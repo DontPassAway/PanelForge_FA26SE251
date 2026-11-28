@@ -1218,6 +1218,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(1000)")
                         .HasColumnName("rework_feedback");
 
+                    b.Property<int>("ReworkRound")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("rework_round");
+
                     b.Property<uint>("RowVersion")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -5115,6 +5121,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(20)")
                         .HasColumnName("layer");
 
+                    b.Property<DateTime?>("ObjectedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("objected_at");
+
+                    b.Property<string>("ObjectionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("objection_reason");
+
                     b.Property<Guid?>("PanelId")
                         .HasColumnType("uuid")
                         .HasColumnName("panel_id");
@@ -5597,6 +5611,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReviewerUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("reviewer_user_id");
+
+                    b.Property<int>("ReworkRound")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("rework_round");
 
                     b.Property<uint>("RowVersion")
                         .IsConcurrencyToken()

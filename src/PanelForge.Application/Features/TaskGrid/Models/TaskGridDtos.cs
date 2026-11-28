@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -25,12 +26,12 @@ public sealed record TaskGridPageDto(Guid Id, int PageNumber);
 public sealed record StageTaskDto(
     Guid Id, Guid PipelineStageId, Guid? PageId, StageTaskStatus Status, Guid? LotId, Guid? AssigneeUserId,
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
-    string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null)
+    string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,
         t.IsInputOutdated, t.OutdatedReason, t.ReviewerUserId, isStartable, t.StartedAt, t.RowVersion,
-        ReopenReason: t.ReopenReason);
+        ReopenReason: t.ReopenReason, ReworkRound: t.ReworkRound);
 }
 
 public sealed record StageTaskLotDto(
@@ -64,10 +65,24 @@ public sealed record SubmitStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 /// <summary>Duyệt nhiều ô một lần (N3), tất cả hoặc không.</summary>
 public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 
-/// <summary>Nhận xét bắt buộc (BR-06), lưu vào lần nộp bị từ chối và gửi người làm.</summary>
-/// <summary>Comment bắt buộc (BR-06); Changes = vùng khoanh trên trang (REV-01), tuỳ chọn.</summary>
+public sealed record RegionCoordinateDto(double X, double Y, double W, double H);
+
+/// <summary>Q35 / BR-39: Một mục yêu cầu sửa theo Panel.</summary>
+public sealed record StageTaskChangeItemRequest(
+    Guid PanelId,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    ChangeRequestLayer Layer,
+    string Comment,
+    RegionCoordinateDto? Region = null,
+    string? RegionJson = null);
+
+/// <summary>
+/// Q35 / BR-39: Trả sửa theo Panel. Items bắt buộc (panelId, layer, comment), comment tổng tùy chọn.
+/// </summary>
 public sealed record RequestStageTaskChangesRequest(
-    string Comment, IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null);
+    IReadOnlyList<StageTaskChangeItemRequest>? Items = null,
+    string? Comment = null,
+    IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null);
 
 public sealed record StageTaskSubmissionDto(Guid Id, int AttemptNumber, string Status, Guid SubmittedByUserId, DateTime SubmittedAt,
     IReadOnlyList<Guid> ArtworkReferenceIds, Guid? DecidedByUserId, DateTime? DecidedAt, string? DecisionComment,

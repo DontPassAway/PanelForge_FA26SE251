@@ -92,6 +92,11 @@ public sealed class RequestReworkBibleEntryRevisionCommandHandler : IRequestHand
 
         await BibleNotifications.NotifyReworkRequestedAsync(_dbContext, cmd.SeriesId, entry, revision, cmd.UserId, cmd.Reason, ct);
 
+        if (revision.ReworkRound >= 3)
+        {
+            await BibleNotifications.NotifyProducerReworkWarningAsync(_dbContext, cmd.SeriesId, entry, revision, ct);
+        }
+
         entry.UpdatedBy = cmd.UserId.ToString();
 
         await _dbContext.SaveChangesAsync(ct);

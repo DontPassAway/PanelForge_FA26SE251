@@ -46,5 +46,9 @@ public enum NotificationType
     /// <summary>Gửi các Editor của Series khi Artist nộp hoặc nộp lại concept.</summary>
     BibleConceptSubmitted = 21,
     /// <summary>Gửi Artist đã nộp concept và các Writer của Series khi Editor khoá Canon.</summary>
-    BibleCanonLocked = 22
+    BibleCanonLocked = 22,
+    /// <summary>Gửi người tạo yêu cầu sửa khi người chịu trách nhiệm phản đối.</summary>
+    ChangeRequestObjected = 23,
+    /// <summary>Cảnh báo mềm gửi Producer khi ô việc hoặc concept Bible bước vào vòng trả sửa thứ 3 trở lên (BR-40).</summary>
+    ReworkLoopWarning = 24
 }

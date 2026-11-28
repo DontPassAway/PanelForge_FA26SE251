@@ -1,4 +1,5 @@
 using PanelForge.Application.Features.Assignments.Commands.ReturnWorkFromReview;
+using PanelForge.Application.Features.Assignments.Commands.ObjectChangeRequest;
 using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -342,15 +343,28 @@ public sealed class AssignmentsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
-    /// <summary>POST .../change-requests/{changeRequestId}/reject — Editor/Producer chấp nhận phản đối, đóng yêu cầu (Open → Rejected), lý do bắt buộc.</summary>
+    /// <summary>POST .../change-requests/{changeRequestId}/reject — BR-39: người tạo hoặc Producer chấp nhận phản đối, đóng yêu cầu (Open → Rejected), lý do bắt buộc.</summary>
     [HttpPost("api/chapters/{chapterId:guid}/change-requests/{changeRequestId:guid}/reject")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [RequireWorkspaceRole]
     [ProducesResponseType(typeof(ChangeRequestDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> RejectChangeRequest(
         Guid chapterId, Guid changeRequestId, [FromBody] ChangeRequestCommentRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(
             new RejectChangeRequestCommand(chapterId, changeRequestId, GetCurrentUserId(), body.Comment), ct);
+        return result.IsSuccess ? Ok(result.Value) : Error(result);
+    }
+
+    /// <summary>POST .../change-requests/{changeRequestId}/object — BR-39: người chịu trách nhiệm phản đối yêu cầu sửa (ghi nhận lý do, CR vẫn Open).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/change-requests/{changeRequestId:guid}/object")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ChangeRequestDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ObjectChangeRequest(
+        Guid chapterId, Guid changeRequestId, [FromBody] ObjectChangeRequestRequest body, CancellationToken ct)
+    {
+        var reason = body.Reason ?? body.Comment ?? string.Empty;
+        var result = await _mediator.Send(
+            new ObjectChangeRequestCommand(chapterId, changeRequestId, GetCurrentUserId(), reason), ct);
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
@@ -396,3 +410,5 @@ public sealed record TransferAssignmentScopeRequest(
 
 /// <summary>Body quyết định kiểm tra ảnh hưởng: <c>decision</c> = Keep | Rework.</summary>
 public sealed record ResolveImpactReviewRequest(ImpactReviewDecision Decision, string? Reason);
+
+public sealed record ObjectChangeRequestRequest(string? Reason, string? Comment = null);

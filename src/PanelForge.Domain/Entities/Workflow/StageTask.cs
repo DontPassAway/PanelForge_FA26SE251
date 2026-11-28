@@ -30,6 +30,7 @@ public class StageTask : BaseEntity
     /// Null khi chưa sẵn sàng, đã bắt đầu, bỏ gán, huỷ hoặc đầu vào lỗi thời.
     /// </summary>
     public DateTime? ReadyAt { get; private set; }
+    public int ReworkRound { get; private set; }
 
     /// <summary>Concurrency token ánh xạ cột hệ thống <c>xmin</c> của PostgreSQL.</summary>
     public uint RowVersion { get; private set; }
@@ -174,6 +175,7 @@ public class StageTask : BaseEntity
     {
         if (Status != StageTaskStatus.UnderReview) throw Invalid("yêu cầu sửa");
         Status = StageTaskStatus.ReworkRequired;
+        ReworkRound++;
         if (prerequisitesApproved)
         {
             ClearOutdated();
@@ -190,6 +192,7 @@ public class StageTask : BaseEntity
         var trimmed = reason?.Trim();
         ReopenReason = string.IsNullOrEmpty(trimmed) ? null : trimmed.Length <= MaxOutdatedReasonLength ? trimmed : trimmed[..MaxOutdatedReasonLength];
         Status = StageTaskStatus.ReworkRequired;
+        ReworkRound++;
         ReadyAt = DateTime.UtcNow; // ô đã duyệt nên tiền đề đã đủ (đầu vào lỗi thời bị chặn ở trên)
         Touch();
     }

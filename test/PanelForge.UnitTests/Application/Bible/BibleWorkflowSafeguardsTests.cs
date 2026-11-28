@@ -533,4 +533,52 @@ public class BibleWorkflowSafeguardsTests
         lockNotifs.Select(n => n.UserId).Should().BeEquivalentTo([artist.Id, writer.Id]);
         lockNotifs.Should().NotContain(n => n.UserId == editor1.Id);
     }
+
+    [Fact]
+    public async Task RequestRework_Round3_NotifiesProducer_Round2DoesNot()
+    {
+        var (db, seriesId, series, bible) = CreateContextWithSeries();
+        var producer = User.Create("producer@panelforge.local", "Producer Kien");
+        var writer = User.Create("writer@panelforge.local", "Writer Minh");
+        var artist = User.Create("artist@panelforge.local", "Artist Danh");
+        db.Users.AddRange(producer, writer, artist);
+        db.SeriesMembers.Add(SeriesMember.Create(seriesId, producer.Id, WorkspaceRole.Producer));
+        db.SeriesMembers.Add(SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer));
+        db.SeriesMembers.Add(SeriesMember.Create(seriesId, artist.Id, WorkspaceRole.Artist));
+
+        var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-KAI", "Kaito", "Protagonist");
+        var rev = entry.AddRevision("v1", "{}", "hash-1", authorId: writer.Id, isInitialVersion: true);
+        rev.SubmitConcept(artist.Id, "https://assets.local/kaito-v1.png", null);
+        db.BibleEntries.Add(entry);
+        db.BibleEntryRevisions.Add(rev);
+        await db.SaveChangesAsync();
+
+        var reworkHandler = new RequestReworkBibleEntryRevisionCommandHandler(db);
+
+        // Lần 1: ReworkRound = 1
+        var r1 = await reworkHandler.Handle(new(seriesId, entry.Id, rev.Id, writer.Id, "Sửa lần 1"), CancellationToken.None);
+        r1.IsSuccess.Should().BeTrue();
+        rev.ReworkRound.Should().Be(1);
+        db.Notifications.Should().NotContain(n => n.Type == NotificationType.ReworkLoopWarning);
+
+        // Artist nộp lại v2
+        rev.SubmitConcept(artist.Id, "https://assets.local/kaito-v2.png", null);
+        await db.SaveChangesAsync();
+
+        // Lần 2: ReworkRound = 2
+        var r2 = await reworkHandler.Handle(new(seriesId, entry.Id, rev.Id, writer.Id, "Sửa lần 2"), CancellationToken.None);
+        r2.IsSuccess.Should().BeTrue();
+        rev.ReworkRound.Should().Be(2);
+        db.Notifications.Should().NotContain(n => n.Type == NotificationType.ReworkLoopWarning);
+
+        // Artist nộp lại v3
+        rev.SubmitConcept(artist.Id, "https://assets.local/kaito-v3.png", null);
+        await db.SaveChangesAsync();
+
+        // Lần 3: ReworkRound = 3 -> có cảnh báo mềm cho Producer
+        var r3 = await reworkHandler.Handle(new(seriesId, entry.Id, rev.Id, writer.Id, "Sửa lần 3"), CancellationToken.None);
+        r3.IsSuccess.Should().BeTrue();
+        rev.ReworkRound.Should().Be(3);
+        db.Notifications.Should().Contain(n => n.UserId == producer.Id && n.Type == NotificationType.ReworkLoopWarning);
+    }
 }

@@ -145,4 +145,29 @@ internal static class BibleNotifications
             }
         }
     }
+
+    public static async Task NotifyProducerReworkWarningAsync(
+        IPanelForgeDbContext db,
+        Guid seriesId,
+        BibleEntry entry,
+        BibleEntryRevision revision,
+        CancellationToken ct)
+    {
+        if (db.Notifications is null) return;
+        var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
+        var title = $"Cảnh báo vòng sửa Bible: {entry.Name}";
+        var message = $"Mục '{entry.Name}' đã bước vào vòng sửa thứ {revision.ReworkRound}.";
+
+        foreach (var producerId in producerIds)
+        {
+            if (producerId != Guid.Empty)
+            {
+                db.Notifications.Add(Notification.Create(
+                    producerId,
+                    NotificationType.ReworkLoopWarning,
+                    title,
+                    message));
+            }
+        }
+    }
 }

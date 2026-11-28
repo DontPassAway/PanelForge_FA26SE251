@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
 
@@ -62,6 +63,18 @@ public sealed class ReopenStageTaskCommandHandler : IRequestHandler<ReopenStageT
         foreach (var group in chapterTasks.Where(t => outdated.Contains(t.Id) && t.LotId is not null)
                      .GroupBy(t => assigneeByLot.GetValueOrDefault(t.LotId!.Value)).Where(g => g.Key != Guid.Empty))
             _db.Notifications.Add(TaskGridNotifications.InputOutdated(group.Key, chapter.Id, group.Count(), $"{stageName} được mở lại: {reason}"));
+
+        if (task.ReworkRound >= 3 && _db.Notifications is not null)
+        {
+            var pageNumber = task.PageId.HasValue
+                ? await _db.Pages.AsNoTracking().Where(p => p.Id == task.PageId.Value).Select(p => (int?)p.PageNumber).FirstOrDefaultAsync(ct)
+                : null;
+            var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct);
+            foreach (var producerId in producerIds)
+            {
+                _db.Notifications.Add(TaskGridNotifications.ReworkLoopWarning(producerId, chapter.Id, chapter.ChapterNumber, stageName, task.ReworkRound, pageNumber));
+            }
+        }
 
         await TaskGridRules.RefreshLotsAsync(_db, [task.LotId], [task], ct);
         await _db.SaveChangesAsync(ct);
