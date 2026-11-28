@@ -94,6 +94,24 @@ public class SeriesReviewStatsTests
     }
 
     [Fact]
+    public async Task ReviewStats_CountsEditionsWaitingForEditorAndProducer()
+    {
+        var inReview = ChapterEdition.Create(_chapter.Id, "en");
+        inReview.SubmitTranslation(_artist);
+        var editorApproved = ChapterEdition.Create(_chapter.Id, "vi");
+        editorApproved.SubmitTranslation(_artist);
+        editorApproved.ReviewApprove();
+        _db.ChapterEditions.AddRange(inReview, editorApproved);
+        await _db.SaveChangesAsync();
+
+        var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+
+        var row = result.Value!.Chapters.Single();
+        row.EditionsInReview.Should().Be(1);
+        row.EditionsEditorApproved.Should().Be(1);
+    }
+
+    [Fact]
     public async Task ReviewStats_UnknownSeries_ReturnsNotFound()
     {
         var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(Guid.NewGuid()), default);
