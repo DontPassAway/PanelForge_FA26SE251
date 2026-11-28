@@ -1939,7 +1939,7 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
 
-                    b.Property<Guid>("BaseVersionId")
+                    b.Property<Guid?>("BaseVersionId")
                         .HasColumnType("uuid")
                         .HasColumnName("base_version_id");
 
@@ -6778,8 +6778,7 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasOne("PanelForge.Domain.Entities.Content.ScriptVersion", null)
                         .WithMany()
                         .HasForeignKey("BaseVersionId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
                         .WithOne()

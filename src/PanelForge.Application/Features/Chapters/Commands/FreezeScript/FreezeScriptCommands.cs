@@ -236,6 +236,12 @@ public sealed class ScriptLifecycleCommandHandler :
         if (!loaded.IsSuccess) return Result<ChapterDetailDto>.Failure(loaded.ErrorMessage!, loaded.ErrorCode);
         var (chapter, workspaceId) = loaded.Value;
 
+        // D9c: Gửi duyệt trỏ vào phiên bản đã Lưu; còn bản nháp tự lưu thì Writer đang thấy nội dung khác bản sẽ gửi
+        if (await _db.ChapterScriptWorkingCopies.AnyAsync(w => w.ChapterId == chapter.Id, ct))
+            return Result<ChapterDetailDto>.Failure(
+                "Còn bản nháp tự lưu chưa lưu thành phiên bản. Bấm Lưu (hoặc Gửi duyệt từ trình soạn thảo) rồi gửi lại.",
+                ResultErrorCodes.UnsavedScriptDraft);
+
         // Gửi duyệt = push: commit bản hiện tại (nếu khác bản gần nhất) rồi đánh dấu đã gửi
         var version = await ScriptSnapshotBuilder.CommitAsync(_db, chapter.Id, cmd.UserId, cmd.Message, ct, _castService);
         if (version.LineCount == 0)
