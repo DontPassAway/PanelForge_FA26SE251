@@ -107,6 +107,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
     public DbSet<StudioPackagePrice> StudioPackagePrices => Set<StudioPackagePrice>();
+    public DbSet<StudioPlan> StudioPlans => Set<StudioPlan>();
     public DbSet<StudioResourcePrice> StudioResourcePrices => Set<StudioResourcePrice>();
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
     public DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings => Set<PanelForge.Domain.Entities.Content.SeriesRating>();

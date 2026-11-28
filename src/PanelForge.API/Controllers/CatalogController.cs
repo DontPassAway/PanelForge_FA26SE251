@@ -4,8 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Models;
 using PanelForge.Application.Features.Catalog;
-using PanelForge.Application.Features.Payments.Models;
-using PanelForge.Application.Features.Payments.Queries.GetStudioPackage;
+using PanelForge.Application.Features.StudioPlans.Models;
+using PanelForge.Application.Features.StudioPlans.Queries.GetStudioPlans;
 
 namespace PanelForge.API.Controllers;
 
@@ -22,12 +22,12 @@ public class CatalogController : ControllerBase
 
     public CatalogController(IMediator mediator) => _mediator = mediator;
 
-    /// <summary>GET /api/catalog/studio-package — giá gói mở Studio đang bán (D11); <c>priceVnd</c> null khi chưa bán.</summary>
-    [HttpGet("studio-package")]
-    [ProducesResponseType(typeof(StudioPackageDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetStudioPackage(CancellationToken cancellationToken)
+    /// <summary>GET /api/catalog/studio-plans — các gói Studio đang bán (D13), cho trang Pricing; rỗng khi chưa bán gói nào.</summary>
+    [HttpGet("studio-plans")]
+    [ProducesResponseType(typeof(IReadOnlyList<StudioPlanDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStudioPlans(CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new GetStudioPackageQuery(), cancellationToken);
+        var result = await _mediator.Send(new GetStudioPlansQuery(), cancellationToken);
         return Ok(result.Value);
     }
 

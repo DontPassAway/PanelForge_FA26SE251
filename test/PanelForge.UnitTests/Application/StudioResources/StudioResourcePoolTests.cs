@@ -1,8 +1,9 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.Admin.Commands.SetStudioPackagePrice;
-using PanelForge.Application.Features.Payments.Commands.PurchaseStudioPackage;
+using PanelForge.Application.Features.StudioPlans.Commands.PurchaseStudioPlan;
+using PanelForge.Application.Features.StudioPlans.Commands.SaveStudioPlan;
+using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.Admin.Commands.UpdateWorkspaceQuota;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherRevenue;
@@ -47,11 +48,13 @@ public class StudioResourcePoolTests
 
     private async Task BuyPackage()
     {
-        await new SetStudioPackagePriceCommandHandler(_db).Handle(new SetStudioPackagePriceCommand(_admin.Id, 100_000), default);
+        var plans = await new SaveStudioPlanCommandHandler(_db).Handle(new SaveStudioPlanCommand(_admin.Id, null,
+            new SaveStudioPlanRequest("Khởi đầu", null, 100_000, _defaults.StorageQuotaBytes, _defaults.MonthlyTokenQuota,
+                false, 1, true)), default);
         _db.ReaderWallets.Add(ReaderWallet.Create(_producer.Id, 1_000_000m));
         await _db.SaveChangesAsync();
-        var bought = await new PurchaseStudioPackageCommandHandler(_db, new DefaultBankSettings(), _defaults)
-            .Handle(new PurchaseStudioPackageCommand(_producer.Id, 100_000), default);
+        var bought = await new PurchaseStudioPlanCommandHandler(_db, new DefaultBankSettings())
+            .Handle(new PurchaseStudioPlanCommand(_producer.Id, plans.Value!.Plans.Single().Id, 100_000), default);
         bought.IsSuccess.Should().BeTrue(bought.ErrorMessage);
     }
 

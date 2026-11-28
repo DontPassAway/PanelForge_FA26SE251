@@ -92,6 +92,7 @@ public interface IPanelForgeDbContext
     DbSet<PaymentTransaction> PaymentTransactions { get; }
     DbSet<PlatformBankAccount> PlatformBankAccounts { get; }
     DbSet<StudioPackagePrice> StudioPackagePrices { get; }
+    DbSet<StudioPlan> StudioPlans { get; }
     DbSet<StudioResourcePrice> StudioResourcePrices { get; }
     DbSet<ChapterEntitlement> ChapterEntitlements { get; }
     DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings { get; }

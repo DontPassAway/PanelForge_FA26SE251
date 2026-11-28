@@ -7,12 +7,13 @@ using PanelForge.Application.Features.Admin.Commands.AssignUserRole;
 using PanelForge.Application.Features.Admin.Commands.CreateUserByAdmin;
 using PanelForge.Application.Features.Admin.Commands.DeactivateUser;
 using PanelForge.Application.Features.Admin.Commands.ResetUserPasswordByAdmin;
-using PanelForge.Application.Features.Admin.Commands.SetStudioPackagePrice;
 using PanelForge.Application.Features.Admin.Commands.ToggleUserStatus;
 using PanelForge.Application.Features.Admin.Commands.UpdateUserByAdmin;
 using PanelForge.Application.Features.Admin.Commands.UpdateWorkspaceQuota;
 using PanelForge.Application.Features.Admin.Models;
-using PanelForge.Application.Features.Admin.Queries.GetAdminStudioPackage;
+using PanelForge.Application.Features.StudioPlans.Commands.SaveStudioPlan;
+using PanelForge.Application.Features.StudioPlans.Models;
+using PanelForge.Application.Features.StudioPlans.Queries.GetAdminStudioPlans;
 using PanelForge.Application.Features.StudioResources.Commands.SetStudioResourcePrice;
 using PanelForge.Application.Features.StudioResources.Models;
 using PanelForge.Application.Features.StudioResources.Queries.GetAdminStudioResourcePrice;
@@ -613,30 +614,42 @@ public class AdminController : ControllerBase
         });
     }
 
-    // ─── D11: Gói mở Studio ────────────────────────────────────────────────────
+    // ─── D13: Danh mục gói Studio ─────────────────────────────────────────────
 
-    /// <summary>GET /api/admin/studio-package — giá gói mở Studio hiện hành và số lượt đã mua.</summary>
-    [HttpGet("studio-package")]
-    [ProducesResponseType(typeof(AdminStudioPackageDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetStudioPackage(CancellationToken cancellationToken)
+    /// <summary>GET /api/admin/studio-plans — toàn bộ gói Studio (cả gói đã ẩn) và số lượt mua.</summary>
+    [HttpGet("studio-plans")]
+    [ProducesResponseType(typeof(AdminStudioPlansDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStudioPlans(CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new GetAdminStudioPackageQuery(), cancellationToken);
+        var result = await _mediator.Send(new GetAdminStudioPlansQuery(), cancellationToken);
         return Ok(result.Value);
     }
 
-    /// <summary>PUT /api/admin/studio-package/price — đặt giá gói mở Studio (append-only, có audit).</summary>
-    [HttpPut("studio-package/price")]
-    [ProducesResponseType(typeof(AdminStudioPackageDto), StatusCodes.Status200OK)]
+    /// <summary>POST /api/admin/studio-plans — tạo gói Studio mới (có audit).</summary>
+    [HttpPost("studio-plans")]
+    [ProducesResponseType(typeof(AdminStudioPlansDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> SetStudioPackagePrice(
-        [FromBody] SetStudioPackagePriceRequest request,
-        CancellationToken cancellationToken)
+    public Task<IActionResult> CreateStudioPlan([FromBody] SaveStudioPlanRequest request, CancellationToken cancellationToken)
+        => SaveStudioPlan(null, request, cancellationToken);
+
+    /// <summary>PUT /api/admin/studio-plans/{id} — sửa giá, tài nguyên, thứ tự hoặc ẩn/hiện gói (có audit).</summary>
+    [HttpPut("studio-plans/{id:guid}")]
+    [ProducesResponseType(typeof(AdminStudioPlansDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> UpdateStudioPlan(Guid id, [FromBody] SaveStudioPlanRequest request, CancellationToken cancellationToken)
+        => SaveStudioPlan(id, request, cancellationToken);
+
+    private async Task<IActionResult> SaveStudioPlan(Guid? id, SaveStudioPlanRequest request, CancellationToken cancellationToken)
     {
         var adminId = CurrentUserId();
         if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
 
-        var result = await _mediator.Send(new SetStudioPackagePriceCommand(adminId.Value, request.PriceVnd), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
+        var result = await _mediator.Send(new SaveStudioPlanCommand(adminId.Value, id, request), cancellationToken);
+        if (result.IsSuccess) return Ok(result.Value);
+        return result.ErrorCode == ResultErrorCodes.NotFound
+            ? NotFound(new { message = result.ErrorMessage })
+            : BadRequest(new { message = result.ErrorMessage });
     }
 
     // ─── D12: Tài nguyên Studio bán cho Producer ───────────────────────────────

@@ -118,6 +118,7 @@ Ghi ngày 2026-11-28. Chỉ kiểm tra trên code và một Postgres tạm trong
 
   10 migration còn lại chỉ thêm bảng / cột / index.
 - **Đề xuất:** chạy thử 12 migration này trên bản sao DB chính thức trước khi promote, export 4 cột ngân hàng của `studio_workspaces`.
+- **28/11 thêm `20261128163222_AddStudioPlans` (D13, danh mục gói Studio):** tạo bảng `studio_plans`, thêm cột `payment_transactions.studio_plan_id` (nullable, FK). `Sql` chép giá gói mới nhất của `studio_package_prices` thành gói "Gói Khởi đầu" (tài nguyên = chính sách hạn mức mới nhất, chưa có thì 5 GB / 1 triệu token). Không xoá dữ liệu; `studio_package_prices` giữ làm lịch sử.
 - **Ai quyết:** chủ nghiệp vụ thanh toán / người duyệt deploy `main`.
 
 ---

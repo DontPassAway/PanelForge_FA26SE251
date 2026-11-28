@@ -5,7 +5,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Features.Payments.Commands.AdminRefundWallet;
 using PanelForge.Application.Features.Payments.Commands.CreateTopup;
-using PanelForge.Application.Features.Payments.Commands.PurchaseStudioPackage;
+using PanelForge.Application.Features.StudioPlans.Commands.PurchaseStudioPlan;
+using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.StudioResources.Commands.PurchaseStudioResources;
 using PanelForge.Application.Features.StudioResources.Models;
 using PanelForge.Application.Features.Payments.Commands.ReportTransactionIssue;
@@ -98,21 +99,22 @@ public class WalletController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/wallet/studio-package
-    /// Độc giả mua gói mở Studio bằng số dư Ví (D11): trừ Ví, cấp quyền tạo Studio vĩnh viễn.
+    /// POST /api/wallet/studio-plans/{id}/purchase
+    /// Mua gói Studio bằng số dư Ví (D13): lần đầu cấp quyền tạo Studio, mọi lần cộng tài nguyên của gói vào kho.
     /// </summary>
-    [HttpPost("studio-package")]
-    [ProducesResponseType(typeof(PurchaseStudioPackageResponse), StatusCodes.Status200OK)]
+    [HttpPost("studio-plans/{id:guid}/purchase")]
+    [ProducesResponseType(typeof(PurchaseStudioPlanResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> PurchaseStudioPackage([FromBody] PurchaseStudioPackageRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> PurchaseStudioPlan(
+        Guid id, [FromBody] PurchaseStudioPlanRequest request, CancellationToken cancellationToken)
     {
         var userId = GetCurrentUserId();
         if (userId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
 
-        var result = await _mediator.Send(new PurchaseStudioPackageCommand(userId, request.ExpectedPriceVnd), cancellationToken);
+        var result = await _mediator.Send(new PurchaseStudioPlanCommand(userId, id, request.ExpectedPriceVnd), cancellationToken);
         if (result.IsSuccess) return Ok(result.Value);
         var body = new { message = result.ErrorMessage, code = result.ErrorCode };
         return result.ErrorCode switch
@@ -120,7 +122,7 @@ public class WalletController : ControllerBase
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.AlreadyOwned or ResultErrorCodes.PriceChanged => Conflict(body),
+            ResultErrorCodes.PriceChanged => Conflict(body),
             _ => BadRequest(body),
         };
     }

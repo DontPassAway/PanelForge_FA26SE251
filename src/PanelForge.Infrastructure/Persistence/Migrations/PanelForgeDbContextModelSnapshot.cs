@@ -4295,6 +4295,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDefaultValue("Pending")
                         .HasColumnName("status");
 
+                    b.Property<Guid?>("StudioPlanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("studio_plan_id");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasColumnType("varchar(30)")
@@ -4333,6 +4337,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasFilter("provider_reference IS NOT NULL");
 
                     b.HasIndex("SeriesId");
+
+                    b.HasIndex("StudioPlanId")
+                        .HasDatabaseName("ix_payment_transactions_studio_plan_id");
 
                     b.HasIndex("UserId", "Status")
                         .HasDatabaseName("ix_payment_transactions_user_status");
@@ -4533,6 +4540,94 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("studio_package_prices", null, t =>
                         {
                             t.HasCheckConstraint("ck_studio_package_prices_price_positive", "price_vnd > 0");
+                        });
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Payments.StudioPlan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<long>("AiTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("ai_tokens");
+
+                    b.Property<Guid>("ChangedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by_user_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("description");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_deleted");
+
+                    b.Property<bool>("IsHighlighted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_highlighted");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("varchar(80)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("PriceVnd")
+                        .HasColumnType("integer")
+                        .HasColumnName("price_vnd");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<long>("StorageBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("storage_bytes");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangedByUserId");
+
+                    b.HasIndex("IsActive", "SortOrder")
+                        .HasDatabaseName("ix_studio_plans_active_sort");
+
+                    b.ToTable("studio_plans", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_studio_plans_price_positive", "price_vnd > 0");
+
+                            t.HasCheckConstraint("ck_studio_plans_resources_non_negative", "storage_bytes >= 0 AND ai_tokens >= 0");
                         });
                 });
 
@@ -7684,6 +7779,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("SeriesId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("PanelForge.Domain.Entities.Payments.StudioPlan", null)
+                        .WithMany()
+                        .HasForeignKey("StudioPlanId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PanelForge.Domain.Entities.Identity.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
@@ -7727,6 +7827,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Payments.StudioPackagePrice", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ChangedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Payments.StudioPlan", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
                         .WithMany()

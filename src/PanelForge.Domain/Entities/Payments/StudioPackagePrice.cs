@@ -3,8 +3,8 @@ using PanelForge.Domain.Common;
 namespace PanelForge.Domain.Entities.Payments;
 
 /// <summary>
-/// Giá gói mở Studio do Admin đặt (spec D11). Append-only: mỗi lần đổi giá thêm một bản ghi, bản ghi mới nhất là giá
-/// đang bán. Chưa có bản ghi nào thì gói chưa được bán.
+/// Lịch sử giá gói mở Studio duy nhất của D11 (append-only). Từ D13 gói bán theo danh mục <see cref="StudioPlan"/>;
+/// bảng này chỉ giữ lịch sử, giá mới nhất được chuyển thành gói đầu tiên khi migrate.
 /// </summary>
 public class StudioPackagePrice : BaseEntity
 {

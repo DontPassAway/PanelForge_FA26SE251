@@ -15,6 +15,8 @@ public class PaymentTransaction : BaseEntity
     public Guid? WorkspaceId { get; private set; }
     public Guid? SeriesId { get; private set; }
     public Guid? ChapterId { get; private set; }
+    /// <summary>Gói Studio đã mua (D13); chỉ có ở giao dịch <see cref="Enums.PaymentTransactionType.StudioPackage"/>.</summary>
+    public Guid? StudioPlanId { get; private set; }
 
     /// <summary>Ngôn ngữ bản phát hành được mua (giao dịch mở chương/trang); null với nạp Ví / VIP.</summary>
     public string? Language { get; private set; }
@@ -63,7 +65,8 @@ public class PaymentTransaction : BaseEntity
         Guid? workspaceId = null,
         Guid? seriesId = null,
         Guid? chapterId = null,
-        string? language = null)
+        string? language = null,
+        Guid? studioPlanId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(orderCode);
         // qrImageUrl được phép rỗng: giao dịch trừ thẳng từ số dư Ví (mở chương / VIP) không có mã VietQR.
@@ -86,7 +89,8 @@ public class PaymentTransaction : BaseEntity
             WorkspaceId = workspaceId,
             SeriesId = seriesId,
             ChapterId = chapterId,
-            Language = language
+            Language = language,
+            StudioPlanId = studioPlanId
         };
     }
 

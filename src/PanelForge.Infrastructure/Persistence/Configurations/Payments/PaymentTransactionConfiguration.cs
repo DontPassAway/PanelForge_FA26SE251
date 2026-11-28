@@ -34,6 +34,10 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
                .HasColumnName("chapter_id")
                .HasColumnType("uuid");
 
+        builder.Property(t => t.StudioPlanId)
+               .HasColumnName("studio_plan_id")
+               .HasColumnType("uuid");
+
         builder.Property(t => t.Language)
                .HasColumnName("language")
                .HasColumnType("varchar(8)");
@@ -136,6 +140,13 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
                .WithMany()
                .HasForeignKey(t => t.UserId)
                .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<StudioPlan>()
+               .WithMany()
+               .HasForeignKey(t => t.StudioPlanId)
+               .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(t => t.StudioPlanId).HasDatabaseName("ix_payment_transactions_studio_plan_id");
 
         builder.HasOne(t => t.Workspace)
                .WithMany()
