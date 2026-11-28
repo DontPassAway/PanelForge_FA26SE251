@@ -2944,6 +2944,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("quoted_text");
 
+                    b.Property<string>("Resolution")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("resolution");
+
+                    b.Property<string>("ResolutionReply")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("resolution_reply");
+
                     b.Property<DateTime?>("ResolvedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("resolved_at");
@@ -2967,6 +2975,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<string>("UpdatedBy")
                         .HasColumnType("text")
                         .HasColumnName("updated_by");
+
+                    b.Property<DateTime?>("WithdrawnAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("withdrawn_at");
 
                     b.HasKey("Id");
 

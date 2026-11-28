@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -358,15 +359,28 @@ public sealed class ChaptersController : ControllerBase
         ToActionResult(await _mediator.Send(new AddScriptCommentCommand(
             chapterId, GetCurrentUserId(), body.SceneId, body.ScriptLineId, body.QuotedText, body.Body), cancellationToken));
 
-    /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/resolve — Writer (hoặc người góp ý) đánh dấu đã xử lý.</summary>
-    [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/resolve")]
+    /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/close — BR-37.4: Writer đóng góp ý (Fixed / Kept).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/close")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(ScriptCommentDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CloseScriptComment(
+        [FromRoute] Guid chapterId,
+        [FromRoute] Guid commentId,
+        [FromBody] CloseScriptCommentRequest body,
+        CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new CloseScriptCommentCommand(
+            chapterId, commentId, GetCurrentUserId(), body.Resolution, body.Reply), cancellationToken));
+
+    /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/withdraw — BR-37.5: Tác giả rút góp ý.</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/withdraw")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(ScriptCommentDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ResolveScriptComment(
+    public async Task<IActionResult> WithdrawScriptComment(
         [FromRoute] Guid chapterId,
         [FromRoute] Guid commentId,
         CancellationToken cancellationToken) =>
-        ToActionResult(await _mediator.Send(new ResolveScriptCommentCommand(chapterId, commentId, GetCurrentUserId()), cancellationToken));
+        ToActionResult(await _mediator.Send(new WithdrawScriptCommentCommand(
+            chapterId, commentId, GetCurrentUserId()), cancellationToken));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/start-production — Gate 1 one action:
@@ -589,6 +603,11 @@ public sealed class ChaptersController : ControllerBase
 }
 
 public sealed record AddScriptCommentRequest(Guid? SceneId, Guid? ScriptLineId, string? QuotedText, string Body);
+
+public sealed record CloseScriptCommentRequest(
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    ScriptCommentResolution Resolution,
+    string? Reply);
 
 public sealed record SetChapterOutlineRequest(string? Outline, long? ExpectedChapterVersion = null);
 

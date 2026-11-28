@@ -62,7 +62,8 @@ public sealed record ChapterScriptSummaryDto(
     int LineCount,
     int UnresolvedCommentsCount,
     int OpenFindingsCount,
-    DateTime? LastUpdatedAt
+    DateTime? LastUpdatedAt,
+    int OpenScriptCommentCount = 0
 );
 
 public sealed record BibleCategoryCountDto(
@@ -205,7 +206,7 @@ public sealed class GetChapterReadinessQueryHandler
             : 0;
 
         var unresolvedCommentsCount = await _db.ScriptComments.AsNoTracking()
-            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null, ct);
+            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null, ct);
         var openFindingsCount = await _db.ConsistencyFindings.AsNoTracking()
             .CountAsync(f => f.ChapterId == chapter.Id && f.Status == ConsistencyFindingStatus.Open, ct);
 
@@ -540,7 +541,8 @@ public sealed class GetChapterReadinessQueryHandler
                 LineCount: currentSnapshot.LineCount,
                 UnresolvedCommentsCount: unresolvedCommentsCount,
                 OpenFindingsCount: openFindingsCount,
-                LastUpdatedAt: latestVersion?.CreatedAt ?? chapter.UpdatedAt ?? chapter.CreatedAt),
+                LastUpdatedAt: latestVersion?.CreatedAt ?? chapter.UpdatedAt ?? chapter.CreatedAt,
+                OpenScriptCommentCount: unresolvedCommentsCount),
             Bible: new ChapterBibleSummaryDto(
                 RequiredTotal: requiredEntities.Count,
                 ReadyCount: readyCount,
