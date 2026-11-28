@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Bible.Commands.AddBibleEntryRevision;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Bible;
@@ -115,6 +116,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
 
         target.SubmitConcept(cmd.ArtistUserId, body.EffectiveImageUrl, body.EffectiveSummary, body.AssetSha256);
         entry.UpdatedBy = cmd.ArtistUserId.ToString();
+        await BibleNotifications.NotifyConceptSubmittedAsync(_db, cmd.SeriesId, entry, cmd.ArtistUserId, ct);
         await _db.SaveChangesAsync(ct);
 
         return Result<BibleEntryRevisionDto>.Success(BibleEntryRevisionDto.From(target));

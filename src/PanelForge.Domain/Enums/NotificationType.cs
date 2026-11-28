@@ -40,5 +40,11 @@ public enum NotificationType
     /// <summary>Gửi người nhận khi mọi việc tiền đề của việc họ giữ đã được duyệt: đến lượt bắt đầu.</summary>
     AssignmentReady = 18,
     /// <summary>Gửi Publisher khi Producer bàn giao chương để phát hành.</summary>
-    ChapterHandedOff = 19
+    ChapterHandedOff = 19,
+    /// <summary>Gửi Artist khi concept bị yêu cầu vẽ lại kèm lý do.</summary>
+    BibleConceptReworkRequested = 20,
+    /// <summary>Gửi các Editor của Series khi Artist nộp hoặc nộp lại concept.</summary>
+    BibleConceptSubmitted = 21,
+    /// <summary>Gửi Artist đã nộp concept và các Writer của Series khi Editor khoá Canon.</summary>
+    BibleCanonLocked = 22
 }

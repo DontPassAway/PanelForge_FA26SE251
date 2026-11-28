@@ -374,6 +374,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         if (command.ArtistUserId is { } artistId && !string.IsNullOrWhiteSpace(command.ReferenceImageUrl))
         {
             revision.SubmitConcept(artistId, command.ReferenceImageUrl, summary);
+            await BibleNotifications.NotifyConceptSubmittedAsync(_dbContext, command.SeriesId, entry, artistId, cancellationToken);
             await _dbContext.SaveChangesAsync(cancellationToken);
         }
 

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Bible;
@@ -22,7 +23,7 @@ public sealed record ConfirmBibleEntryRevisionCommand(
     Guid BibleEntryId,
     Guid RevisionId,
     Guid UserId,
-    Guid? ConceptEventId = null
+    Guid ConceptEventId
 ) : IRequest<Result<BibleEntryRevisionDto>>;
 
 public sealed class ConfirmBibleEntryRevisionCommandHandler
@@ -65,6 +66,12 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
                 "Chỉ khoá Canon được mục có thiết kế hình (Nhân vật, Địa điểm, Đạo cụ).", ResultErrorCodes.Validation);
         }
 
+        if (cmd.ConceptEventId == Guid.Empty)
+        {
+            return Result<BibleEntryRevisionDto>.Failure(
+                "ConceptEventId là bắt buộc.", ResultErrorCodes.Validation);
+        }
+
         if (revision.IsLocked)
         {
             return Result<BibleEntryRevisionDto>.Failure("Revision này đã được khoá trước đó.", ResultErrorCodes.Conflict);
@@ -82,7 +89,7 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
             return Result<BibleEntryRevisionDto>.Failure("Revision chưa có phiên bản concept nào để xác nhận.", ResultErrorCodes.Conflict);
         }
 
-        if (cmd.ConceptEventId.HasValue && cmd.ConceptEventId.Value != targetConceptEventId.Value)
+        if (cmd.ConceptEventId != targetConceptEventId.Value)
         {
             return Result<BibleEntryRevisionDto>.Failure(
                 "Phiên bản concept xác nhận không phải phiên bản đang nộp mới nhất; Artist vừa nộp bản mới.", ResultErrorCodes.Conflict);
@@ -152,6 +159,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         {
             return Result<BibleEntryRevisionDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
         }
+
+        await BibleNotifications.NotifyCanonLockedAsync(_dbContext, cmd.SeriesId, entry, revision, cmd.UserId, ct);
 
         entry.UpdatedBy = cmd.UserId.ToString();
         await _dbContext.SaveChangesAsync(ct);

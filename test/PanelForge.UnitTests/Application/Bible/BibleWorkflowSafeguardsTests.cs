@@ -108,9 +108,12 @@ public class BibleWorkflowSafeguardsTests
         rev.WriterEndorsedAt.Should().NotBeNull();
         rev.WriterEndorsedConceptVersion.Should().Be(2);
 
+        db.SeriesMembers.Add(SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer));
+        await db.SaveChangesAsync();
+
         var reworkHandler = new RequestReworkBibleEntryRevisionCommandHandler(db);
         var rework = await reworkHandler.Handle(
-            new RequestReworkBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, Guid.NewGuid(), "Fix shoulder silhouette"),
+            new RequestReworkBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, writer.Id, "Fix shoulder silhouette"),
             CancellationToken.None);
         rework.IsSuccess.Should().BeTrue();
         rev.ReviewStatus.Should().Be(BibleRevisionStatus.ReworkRequired);
@@ -165,7 +168,7 @@ public class BibleWorkflowSafeguardsTests
 
         var strictHandler = new ConfirmBibleEntryRevisionCommandHandler(dbStrict, inheritance.Object);
         var strictResult = await strictHandler.Handle(
-            new ConfirmBibleEntryRevisionCommand(seriesStrictId, entryStrict.Id, revStrict.Id, sharedUserId),
+            new ConfirmBibleEntryRevisionCommand(seriesStrictId, entryStrict.Id, revStrict.Id, sharedUserId, revStrict.CurrentConceptEventId!.Value),
             CancellationToken.None);
 
         strictResult.IsSuccess.Should().BeFalse();
@@ -183,7 +186,7 @@ public class BibleWorkflowSafeguardsTests
 
         var soloHandler = new ConfirmBibleEntryRevisionCommandHandler(dbSolo, inheritance.Object);
         var soloResult = await soloHandler.Handle(
-            new ConfirmBibleEntryRevisionCommand(seriesSoloId, entrySolo.Id, revSolo.Id, sharedUserId),
+            new ConfirmBibleEntryRevisionCommand(seriesSoloId, entrySolo.Id, revSolo.Id, sharedUserId, revSolo.CurrentConceptEventId!.Value),
             CancellationToken.None);
 
         soloResult.IsSuccess.Should().BeTrue();
@@ -341,5 +344,193 @@ public class BibleWorkflowSafeguardsTests
             CancellationToken.None);
         blockedRename.IsSuccess.Should().BeFalse();
         blockedRename.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task ConfirmCanon_WhenConceptEventIdIsEmpty_ReturnsValidationError()
+    {
+        var (db, seriesId, _, bible) = CreateContextWithSeries();
+        var inheritance = new Mock<IChapterCastInheritanceResolver>();
+        var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-EMPTY", "EmptyCheck", "Desc");
+        var rev = entry.AddRevision("v1", "{}", "hash-empty", isInitialVersion: true);
+        var artistId = Guid.NewGuid();
+        rev.SubmitConcept(artistId, "https://assets.local/c.png", null);
+        db.BibleEntries.Add(entry);
+        db.BibleEntryRevisions.Add(rev);
+        await db.SaveChangesAsync();
+
+        var handler = new ConfirmBibleEntryRevisionCommandHandler(db, inheritance.Object);
+        var result = await handler.Handle(
+            new ConfirmBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, Guid.NewGuid(), Guid.Empty),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorMessage.Should().Contain("ConceptEventId");
+    }
+
+    [Fact]
+    public async Task ConfirmCanon_WhenConceptEventIdMismatched_ReturnsConflict()
+    {
+        var (db, seriesId, _, bible) = CreateContextWithSeries();
+        var inheritance = new Mock<IChapterCastInheritanceResolver>();
+        var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-MISMATCH", "MismatchCheck", "Desc");
+        var rev = entry.AddRevision("v1", "{}", "hash-mismatch", isInitialVersion: true);
+        var artistId = Guid.NewGuid();
+        rev.SubmitConcept(artistId, "https://assets.local/c1.png", null);
+        var oldEventId = rev.CurrentConceptEventId!.Value;
+        rev.SubmitConcept(artistId, "https://assets.local/c2.png", null);
+        db.BibleEntries.Add(entry);
+        db.BibleEntryRevisions.Add(rev);
+        await db.SaveChangesAsync();
+
+        var handler = new ConfirmBibleEntryRevisionCommandHandler(db, inheritance.Object);
+        var result = await handler.Handle(
+            new ConfirmBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, Guid.NewGuid(), oldEventId),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Artist vừa nộp bản mới");
+    }
+
+    [Fact]
+    public async Task RequestRework_RolePermissions_WriterAndProducerCanRework_ArtistReturnsForbidden()
+    {
+        var (db, seriesId, _, bible) = CreateContextWithSeries();
+        var writer = User.Create("writer_rk@panelforge.local", "Writer RK");
+        var artist = User.Create("artist_rk@panelforge.local", "Artist RK");
+        var editor = User.Create("editor_rk@panelforge.local", "Editor RK");
+        var producer = User.Create("producer_rk@panelforge.local", "Producer RK");
+        db.Users.AddRange(writer, artist, editor, producer);
+
+        db.SeriesMembers.AddRange(
+            SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer),
+            SeriesMember.Create(seriesId, artist.Id, WorkspaceRole.Artist),
+            SeriesMember.Create(seriesId, editor.Id, WorkspaceRole.Editor),
+            SeriesMember.Create(seriesId, producer.Id, WorkspaceRole.Producer)
+        );
+
+        var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-ROLES", "RoleTest", "Desc");
+        var rev = entry.AddRevision("v1", "{}", "hash-roles", isInitialVersion: true);
+        rev.SubmitConcept(artist.Id, "https://assets.local/artist.png", null);
+        db.BibleEntries.Add(entry);
+        db.BibleEntryRevisions.Add(rev);
+        await db.SaveChangesAsync();
+
+        var handler = new RequestReworkBibleEntryRevisionCommandHandler(db);
+
+        // 1. Artist attempts to request rework -> 403 Forbidden
+        var artistRes = await handler.Handle(
+            new RequestReworkBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, artist.Id, "Artist self-rework attempt"),
+            CancellationToken.None);
+        artistRes.IsSuccess.Should().BeFalse();
+        artistRes.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+
+        // 2. Writer requests rework -> Success
+        var writerRes = await handler.Handle(
+            new RequestReworkBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, writer.Id, "Writer requests rework"),
+            CancellationToken.None);
+        writerRes.IsSuccess.Should().BeTrue();
+        rev.ReviewStatus.Should().Be(BibleRevisionStatus.ReworkRequired);
+
+        // Re-submit concept to reset status to ConceptSubmitted
+        rev.SubmitConcept(artist.Id, "https://assets.local/artist-v2.png", null);
+        await db.SaveChangesAsync();
+
+        // 3. Producer requests rework -> Success
+        var producerRes = await handler.Handle(
+            new RequestReworkBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, producer.Id, "Producer requests rework"),
+            CancellationToken.None);
+        producerRes.IsSuccess.Should().BeTrue();
+        rev.ReviewStatus.Should().Be(BibleRevisionStatus.ReworkRequired);
+    }
+
+    [Fact]
+    public async Task ReviewNotifications_CreatesCorrectRecipients_ForReworkSubmitAndCanonLock()
+    {
+        var (db, seriesId, series, bible) = CreateContextWithSeries();
+        var writer = User.Create("notif_writer@panelforge.local", "Notif Writer");
+        var artist = User.Create("notif_artist@panelforge.local", "Notif Artist");
+        var editor1 = User.Create("notif_ed1@panelforge.local", "Notif Editor 1");
+        var editor2 = User.Create("notif_ed2@panelforge.local", "Notif Editor 2");
+        db.Users.AddRange(writer, artist, editor1, editor2);
+
+        db.WorkspaceMembers.AddRange(
+            WorkspaceMember.Create(series.WorkspaceId, writer.Id, WorkspaceRole.Member),
+            WorkspaceMember.Create(series.WorkspaceId, artist.Id, WorkspaceRole.Member),
+            WorkspaceMember.Create(series.WorkspaceId, editor1.Id, WorkspaceRole.Member),
+            WorkspaceMember.Create(series.WorkspaceId, editor2.Id, WorkspaceRole.Member)
+        );
+
+        db.SeriesMembers.AddRange(
+            SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer),
+            SeriesMember.Create(seriesId, artist.Id, WorkspaceRole.Artist),
+            SeriesMember.Create(seriesId, editor1.Id, WorkspaceRole.Editor),
+            SeriesMember.Create(seriesId, editor2.Id, WorkspaceRole.Editor)
+        );
+
+        var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-NOTIF", "Zoro", "Swordsman");
+        var rev = entry.AddRevision("v1", "{}", "hash-notif", isInitialVersion: true);
+        db.BibleEntries.Add(entry);
+        db.BibleEntryRevisions.Add(rev);
+        await db.SaveChangesAsync();
+
+        // 1. Submit concept (SubmitBibleConceptCommand) -> notifies all Series Editors (editor1, editor2), not artist
+        var senderMock = new Mock<ISender>();
+        var submitHandler = new SubmitBibleConceptCommandHandler(db, senderMock.Object);
+        var submitCmd = new SubmitBibleConceptCommand(
+            seriesId,
+            entry.Id,
+            artist.Id,
+            new SubmitConceptArtRequest(ReferenceImageUrl: "https://assets.local/zoro-v1.png", Summary: "First draft"));
+        var submitRes = await submitHandler.Handle(submitCmd, CancellationToken.None);
+        submitRes.IsSuccess.Should().BeTrue();
+
+        var submitNotifs = await db.Notifications
+            .Where(n => n.Type == NotificationType.BibleConceptSubmitted)
+            .ToListAsync();
+        submitNotifs.Select(n => n.UserId).Should().BeEquivalentTo([editor1.Id, editor2.Id]);
+        submitNotifs.Should().NotContain(n => n.UserId == artist.Id);
+
+        // 2. Request rework (RequestReworkBibleEntryRevisionCommand) -> notifies Artist who submitted concept, not actor (editor1)
+        var reworkHandler = new RequestReworkBibleEntryRevisionCommandHandler(db);
+        var reworkCmd = new RequestReworkBibleEntryRevisionCommand(seriesId, entry.Id, rev.Id, editor1.Id, "Kiem chua dung mau");
+        var reworkRes = await reworkHandler.Handle(reworkCmd, CancellationToken.None);
+        reworkRes.IsSuccess.Should().BeTrue();
+
+        var reworkNotifs = await db.Notifications
+            .Where(n => n.Type == NotificationType.BibleConceptReworkRequested)
+            .ToListAsync();
+        reworkNotifs.Should().ContainSingle();
+        reworkNotifs[0].UserId.Should().Be(artist.Id);
+        reworkNotifs[0].Title.Should().Contain("Zoro");
+        reworkNotifs[0].Message.Should().Contain("Kiem chua dung mau");
+
+        // Artist submits v2
+        var submitV2Res = await submitHandler.Handle(new SubmitBibleConceptCommand(
+            seriesId,
+            entry.Id,
+            artist.Id,
+            new SubmitConceptArtRequest(ReferenceImageUrl: "https://assets.local/zoro-v2.png")), CancellationToken.None);
+        submitV2Res.IsSuccess.Should().BeTrue();
+
+        // 3. Confirm Canon (ConfirmBibleEntryRevisionCommand) by editor1 -> notifies Artist + Writer(s), excludes actor (editor1)
+        var inheritance = new Mock<IChapterCastInheritanceResolver>();
+        var confirmHandler = new ConfirmBibleEntryRevisionCommandHandler(db, inheritance.Object);
+        var confirmCmd = new ConfirmBibleEntryRevisionCommand(
+            seriesId,
+            entry.Id,
+            rev.Id,
+            editor1.Id,
+            rev.CurrentConceptEventId!.Value);
+        var confirmRes = await confirmHandler.Handle(confirmCmd, CancellationToken.None);
+        confirmRes.IsSuccess.Should().BeTrue();
+
+        var lockNotifs = await db.Notifications
+            .Where(n => n.Type == NotificationType.BibleCanonLocked)
+            .ToListAsync();
+        lockNotifs.Select(n => n.UserId).Should().BeEquivalentTo([artist.Id, writer.Id]);
+        lockNotifs.Should().NotContain(n => n.UserId == editor1.Id);
     }
 }
