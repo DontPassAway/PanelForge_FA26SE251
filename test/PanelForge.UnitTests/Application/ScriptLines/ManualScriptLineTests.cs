@@ -136,10 +136,15 @@ public class ManualScriptLineTests
     [Fact]
     public async Task Create_ByWriterWhenScriptIsFrozen_IsConflict()
     {
-        _chapter.SubmitScript(Guid.NewGuid()); _chapter.StartProduction(Guid.NewGuid(), null);
+        var chapter = Chapter.Create(_series.Id, 2);
+        var scene = Scene.Create(chapter.Id, 1);
+        chapter.SubmitScript(Guid.NewGuid());
+        chapter.StartProduction(Guid.NewGuid(), null);
+        _db.Chapters.Add(chapter);
+        _db.Scenes.Add(scene);
         await _db.SaveChangesAsync();
 
-        (await Create()).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Create(chapterId: chapter.Id, sceneId: scene.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
     [Fact]
