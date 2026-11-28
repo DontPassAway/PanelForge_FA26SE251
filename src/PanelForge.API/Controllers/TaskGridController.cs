@@ -25,6 +25,7 @@ using PanelForge.Application.Features.TaskGrid.Queries.GetChapterTaskGrid;
 using PanelForge.Application.Features.TaskGrid.Queries.GetStageTaskSubmissions;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyTaskLots;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
+using PanelForge.Application.Features.TaskGrid.Queries.GetSeriesActiveTasks;
 using PanelForge.Application.Features.TaskGrid.Queries.GetTaskGridReviewQueue;
 using PanelForge.Application.Features.TaskGrid.Commands.MigrateAssignmentsToGrid;
 using PanelForge.Domain.Enums;
@@ -200,6 +201,13 @@ public sealed class TaskGridController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<TaskGridReviewItemDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ReviewQueue(Guid workspaceId, [FromQuery] Guid? seriesId, CancellationToken ct) =>
         ToResult(await _mediator.Send(new GetTaskGridReviewQueueQuery(workspaceId, seriesId), ct));
+
+    /// <summary>GET /api/series/{seriesId}/task-grid/active — danh sách ô việc đang hoạt động của series (AG-16).</summary>
+    [HttpGet("~/api/series/{seriesId:guid}/task-grid/active")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<SeriesActiveTaskDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ActiveTasks(Guid seriesId, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new GetSeriesActiveTasksQuery(seriesId), ct));
 
     /// <summary>POST /api/series/{seriesId}/task-grid/migrate-assignments — Producer chuyển Assignment V2 sang lưới (gọi lại an toàn).</summary>
     [HttpPost("~/api/series/{seriesId:guid}/task-grid/migrate-assignments")]

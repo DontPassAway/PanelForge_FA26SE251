@@ -136,6 +136,33 @@ public sealed record TaskGridReviewItemDto(
     // Gate 2 ghép: tên công đoạn nhánh song song của trang chưa nộp; khác null thì chưa duyệt được
     string? AwaitingStageName = null);
 
+/// <summary>AG-16: Ô việc đang hoạt động của series ở các chương InProduction (Producer + Editor).</summary>
+public sealed record SeriesActiveTaskDto(
+    Guid TaskId,
+    Guid ChapterId,
+    decimal ChapterNumber,
+    string? ChapterTitle,
+    Guid? PageId,
+    int? PageNumber,
+    Guid PipelineStageId,
+    string StageName,
+    int StageOrder,
+    bool IsApprovalGate,
+    StageTaskStatus Status,
+    Guid? AssigneeUserId,
+    string? AssigneeName,
+    WorkspaceRole? AssignedRole,
+    DateTime? DueDate,
+    bool IsOverdue,
+    DateTime? StartedAt,
+    DateTime? ReadyAt,
+    DateTime? SubmittedAt,
+    Guid? ReviewerUserId,
+    string? ReviewerName,
+    int OpenChangeRequests,
+    bool IsInputOutdated,
+    string? AwaitingStageName);
+
 /// <summary>ART-06: body xác nhận Check Balloon Fit; PanelId null = mọi khung đang bật cờ của trang.</summary>
 public sealed record AcknowledgeBalloonCheckRequest(Guid? PanelId = null);
 
