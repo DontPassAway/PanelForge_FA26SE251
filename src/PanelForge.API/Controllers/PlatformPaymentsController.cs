@@ -74,9 +74,9 @@ public class PlatformPaymentsController : ControllerBase
     public async Task<IActionResult> GetBankAccount(CancellationToken cancellationToken)
         => ToActionResult(await _mediator.Send(new GetPlatformBankAccountQuery(), cancellationToken));
 
-    /// <summary>PUT /api/platform/payments/bank-account — Publisher đổi tài khoản nhận tiền, bắt buộc mã 2FA.</summary>
+    /// <summary>PUT /api/platform/payments/bank-account — Publisher hoặc Admin (bán gói Studio) đổi tài khoản nhận tiền, bắt buộc mã 2FA.</summary>
     [HttpPut("bank-account")]
-    [Authorize(Roles = "Publisher")]
+    [Authorize(Roles = "Publisher,Admin")]
     [ProducesResponseType(typeof(PlatformBankAccountDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
