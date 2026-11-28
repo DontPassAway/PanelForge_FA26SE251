@@ -74,8 +74,8 @@ public class StageTaskFlaggedPanelsTests
     {
         var t = Started();
 
-        t.MarkInputOutdated(StageTask.ScriptChangedReason, [P1]);
-        t.MarkInputOutdated(StageTask.ScriptChangedReason, [P2]);
+        t.MarkInputOutdated("Kịch bản thay đổi", [P1]);
+        t.MarkInputOutdated("Kịch bản thay đổi", [P2]);
 
         t.FlaggedPanelIds.Should().BeEquivalentTo([P1, P2]);
     }
@@ -95,12 +95,12 @@ public class StageTaskFlaggedPanelsTests
     public void ResolveImpact_KeepClears_ReworkKeepsPanels()
     {
         var keep = Started();
-        keep.MarkInputOutdated(StageTask.ScriptChangedReason, [P1]);
+        keep.MarkInputOutdated("Kịch bản thay đổi", [P1]);
         keep.ResolveImpact(keep: true, prerequisitesApproved: true);
         keep.FlaggedPanelIds.Should().BeEmpty();
 
         var rework = Started();
-        rework.MarkInputOutdated(StageTask.ScriptChangedReason, [P1]);
+        rework.MarkInputOutdated("Kịch bản thay đổi", [P1]);
         rework.ResolveImpact(keep: false, prerequisitesApproved: true);
         rework.Status.Should().Be(StageTaskStatus.ReworkRequired);
         rework.FlaggedPanelIds.Should().Equal(P1);

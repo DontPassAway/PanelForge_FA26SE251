@@ -63,6 +63,17 @@ internal static class TaskGridNotifications
     public static Notification ChangesRequested(Guid userId, Guid chapterId, string stageName, string comment) => Notification.Create(
         userId, NotificationType.AssignmentChangesRequested, $"Ô {stageName} bị trả về", comment, chapterId: chapterId);
 
+    public static Notification ReworkLoopWarning(Guid producerId, Guid chapterId, decimal chapterNumber, string stageName, int round, int? pageNumber = null)
+    {
+        var pageInfo = pageNumber.HasValue ? $" (trang {pageNumber.Value})" : "";
+        return Notification.Create(
+            producerId,
+            NotificationType.ReworkLoopWarning,
+            $"Cảnh báo vòng sửa: Chương {chapterNumber} - {stageName}",
+            $"Ô {stageName}{pageInfo} đã bước vào vòng trả sửa thứ {round}.",
+            chapterId: chapterId);
+    }
+
     public static Notification InputOutdated(Guid userId, Guid chapterId, int taskCount, string reason) => Notification.Create(
         userId, NotificationType.AssignmentUpdated, $"Đầu vào của {Cells(taskCount)} đã thay đổi", reason, chapterId: chapterId);
 

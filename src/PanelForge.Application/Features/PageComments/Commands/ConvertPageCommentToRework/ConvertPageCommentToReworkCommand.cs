@@ -82,7 +82,7 @@ public sealed class ConvertPageCommentToReworkCommandHandler
             case StageTaskStatus.Submitted or StageTaskStatus.UnderReview:
             {
                 var requested = await new RequestStageTaskChangesCommandHandler(_db, _pages)
-                    .Handle(new RequestStageTaskChangesCommand(cmd.ChapterId, task.Id, cmd.UserId, trimmedReason, PanelIds: panelIds), ct);
+                    .Handle(new RequestStageTaskChangesCommand(cmd.ChapterId, task.Id, cmd.UserId, Comment: trimmedReason, PanelIds: panelIds), ct);
                 if (!requested.IsSuccess)
                     return Fail(requested.ErrorMessage!, requested.ErrorCode ?? ResultErrorCodes.Conflict);
                 break;

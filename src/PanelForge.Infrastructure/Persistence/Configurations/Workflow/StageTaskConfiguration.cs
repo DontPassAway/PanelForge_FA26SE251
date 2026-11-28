@@ -39,6 +39,7 @@ internal sealed class StageTaskConfiguration : IEntityTypeConfiguration<StageTas
                .HasColumnName("flagged_panel_ids").HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
         builder.Property(t => t.StartedAt).HasColumnName("started_at").HasColumnType("timestamptz");
         builder.Property(t => t.ReadyAt).HasColumnName("ready_at").HasColumnType("timestamptz");
+        builder.Property(t => t.ReworkRound).HasColumnName("rework_round").HasColumnType("integer").HasDefaultValue(0).IsRequired();
         builder.Property(t => t.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
         builder.Property(t => t.UpdatedAt).HasColumnName("updated_at").HasColumnType("timestamptz");
 

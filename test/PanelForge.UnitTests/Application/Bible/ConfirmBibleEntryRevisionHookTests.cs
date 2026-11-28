@@ -76,7 +76,7 @@ public class ConfirmBibleEntryRevisionHookTests
             BibleEntryId: _hero.Id,
             RevisionId: _v2Replacement.Id,
             UserId: _editorId,
-            ConceptEventId: _v2Replacement.CurrentConceptEventId);
+            ConceptEventId: _v2Replacement.CurrentConceptEventId!.Value);
 
         var result = await handler.Handle(cmd, default);
 
@@ -126,7 +126,7 @@ public class ConfirmBibleEntryRevisionHookTests
             BibleEntryId: ryu.Id,
             RevisionId: contentV2.Id,
             UserId: _editorId,
-            ConceptEventId: contentV2.CurrentConceptEventId), default);
+            ConceptEventId: contentV2.CurrentConceptEventId!.Value), default);
 
         result.IsSuccess.Should().BeTrue();
         var binding = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch5.Id && b.BibleEntryId == ryu.Id);

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -5,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.CanvasElements.Common;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Domain.Entities.Workflow;
@@ -15,15 +17,30 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.RequestStageTaskChan
 
 /// <summary>
 /// Editor/Producer trả ô đã nộp về ReworkRequired kèm nhận xét bắt buộc (BR-06: khác người làm; ô đang do người khác duyệt thì không chồng).
-/// REV-01/02 (Module 3 mục 1): <see cref="Changes"/> là các vùng khoanh trên trang. Mỗi vùng sinh một ChangeRequest cho từng khung giao
-/// thoa ≥ 15% (chung GroupId), gửi tới ô đúng lớp lỗi của trang: lớp Tranh → ô vẽ cuối nhánh tranh, lớp Chữ → ô làm chữ. Ô nhận đang chờ
-/// duyệt (hoặc đã tự duyệt) cũng bị trả về. Lỗi lớp Tranh trên khung có bóng thoại bật cờ Check Balloon Fit (REV-03).
+/// Q35 / BR-39: <see cref="Items"/> là các mục yêu cầu sửa theo từng Panel. Mỗi mục sinh đúng một ChangeRequest cho Panel đó,
+/// gửi tới ô đúng lớp lỗi của trang: lớp Artwork → ô vẽ, lớp Lettering → ô làm chữ. Ô nhận đang chờ duyệt (hoặc đã tự duyệt)
+/// cũng bị trả về. Lỗi lớp Artwork trên khung có bóng thoại bật cờ Check Balloon Fit (REV-03).
 /// </summary>
 /// <param name="PanelIds">Panel cần sửa (góp ý ghim trên Panel); null = cả trang.</param>
 public sealed record RequestStageTaskChangesCommand(
-    Guid ChapterId, Guid TaskId, Guid UserId, string Comment, IReadOnlyList<ChangeRequestItemRequest>? Changes = null,
+    Guid ChapterId,
+    Guid TaskId,
+    Guid UserId,
+    IReadOnlyList<StageTaskChangeItemRequest>? Items = null,
+    string? Comment = null,
+    IReadOnlyList<ChangeRequestItemRequest>? Changes = null,
     IReadOnlyList<Guid>? PanelIds = null)
-    : IRequest<Result<StageTaskDto>>, ITransactionalCommand;
+    : IRequest<Result<StageTaskDto>>, ITransactionalCommand
+{
+    public RequestStageTaskChangesCommand(Guid chapterId, Guid taskId, Guid userId, string comment)
+        : this(chapterId, taskId, userId, null, comment, null, null) { }
+
+    public RequestStageTaskChangesCommand(Guid chapterId, Guid taskId, Guid userId, string comment, IReadOnlyList<ChangeRequestItemRequest>? changes)
+        : this(chapterId, taskId, userId, null, comment, changes, null) { }
+
+    public RequestStageTaskChangesCommand(Guid chapterId, Guid taskId, Guid userId, string comment, IReadOnlyList<Guid>? PanelIds = null)
+        : this(chapterId, taskId, userId, null, comment, null, PanelIds) { }
+}
 
 public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<RequestStageTaskChangesCommand, Result<StageTaskDto>>
 {
@@ -40,8 +57,73 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
     {
         static Result<StageTaskDto> Fail(string msg, string code) => Result<StageTaskDto>.Failure(msg, code);
 
-        if (string.IsNullOrWhiteSpace(cmd.Comment)) return Fail("Trả về phải kèm nhận xét (BR-06).", ResultErrorCodes.Validation);
-        if (ChangeRequestRules.ValidateItems(cmd.Changes) is { } itemError) return Fail(itemError, ResultErrorCodes.Validation);
+        // Chuẩn hoá items từ cmd.Items (hoặc chuyển đổi từ cmd.Changes/cmd.PanelIds nếu có)
+        var items = cmd.Items?.ToList();
+        if ((items is null || items.Count == 0) && cmd.Changes is { Count: > 0 } legacyChanges)
+        {
+            items = legacyChanges.Select(c => new StageTaskChangeItemRequest(
+                c.PanelId ?? Guid.Empty,
+                c.Layer,
+                c.Description,
+                null,
+                c.RegionJson)).ToList();
+        }
+        else if ((items is null || items.Count == 0) && cmd.PanelIds is { Count: > 0 } pids)
+        {
+            items = pids.Select(pid => new StageTaskChangeItemRequest(
+                pid,
+                ChangeRequestLayer.Artwork,
+                cmd.Comment ?? "Yêu cầu sửa",
+                null,
+                null)).ToList();
+        }
+        else if ((items is null || items.Count == 0) && !string.IsNullOrWhiteSpace(cmd.Comment))
+        {
+            var taskPageId = await _db.StageTasks.AsNoTracking()
+                .Where(t => t.Id == cmd.TaskId)
+                .Select(t => t.PageId)
+                .FirstOrDefaultAsync(ct);
+            if (taskPageId.HasValue)
+            {
+                var allPanels = await _db.Panels.AsNoTracking()
+                    .Where(p => p.PageId == taskPageId.Value)
+                    .Select(p => p.Id)
+                    .ToListAsync(ct);
+                if (allPanels.Count > 0)
+                {
+                    items = allPanels.Select(pid => new StageTaskChangeItemRequest(
+                        pid,
+                        ChangeRequestLayer.Artwork,
+                        cmd.Comment.Trim(),
+                        null,
+                        null)).ToList();
+                }
+            }
+        }
+
+        if (items is null || items.Count == 0)
+            return Fail("Danh sách mục yêu cầu sửa không được để trống (BR-39).", ResultErrorCodes.Validation);
+
+        foreach (var item in items)
+        {
+            if (item.PanelId == Guid.Empty)
+                return Fail("Mục yêu cầu sửa bắt buộc phải chỉ định khung tranh (panelId).", ResultErrorCodes.Validation);
+            if (item.Layer is not (ChangeRequestLayer.Artwork or ChangeRequestLayer.Lettering))
+                return Fail("Lớp lỗi bắt buộc phải là Artwork hoặc Lettering.", ResultErrorCodes.Validation);
+            if (string.IsNullOrWhiteSpace(item.Comment))
+                return Fail("Nhận xét cho từng mục không được để trống.", ResultErrorCodes.Validation);
+            if (item.Region is { } r)
+            {
+                if (r.X < 0 || r.X > 1 || r.Y < 0 || r.Y > 1 || r.W < 0 || r.W > 1 || r.H < 0 || r.H > 1)
+                    return Fail("Tọa độ vùng khoanh (region) phải được chuẩn hóa từ 0 đến 1.", ResultErrorCodes.Validation);
+            }
+        }
+
+        var comment = !string.IsNullOrWhiteSpace(cmd.Comment)
+            ? cmd.Comment.Trim()
+            : string.Join("; ", items.Select(i => i.Comment.Trim()));
+        if (string.IsNullOrWhiteSpace(comment))
+            return Fail("Trả về phải kèm nhận xét (BR-06).", ResultErrorCodes.Validation);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
@@ -52,8 +134,17 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var task = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
         if (task is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
-        if (cmd.Changes is { Count: > 0 } && task.PageId is null)
-            return Fail("Vùng khoanh chỉ dùng cho ô cấp trang.", ResultErrorCodes.Validation);
+        if (task.PageId is null)
+            return Fail("Yêu cầu sửa theo khung chỉ dùng cho ô cấp trang.", ResultErrorCodes.Validation);
+
+        var pageId = task.PageId.Value;
+        var pagePanels = await _db.Panels.AsNoTracking().Where(p => p.PageId == pageId).Select(p => p.Id).ToListAsync(ct);
+        var validPanelIds = pagePanels.ToHashSet();
+        foreach (var item in items)
+        {
+            if (!validPanelIds.Contains(item.PanelId))
+                return Fail($"Khung {item.PanelId} không thuộc trang của ô công việc.", ResultErrorCodes.Validation);
+        }
 
         var lots = await _db.StageTaskLots.AsNoTracking().Where(l => l.ChapterId == chapter.Id)
             .ToDictionaryAsync(l => l.Id, l => l.AssigneeUserId, ct);
@@ -61,37 +152,70 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
 
         var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         var stageById = stages.ToDictionary(s => s.Id);
-        var comment = cmd.Comment.Trim();
         var returned = new List<StageTask>();
 
         if (await ReturnAsync(task) is { } error) return error;
 
-        // ── Vùng khoanh → ChangeRequest theo khung, đúng lớp lỗi ──
-        if (cmd.Changes is { Count: > 0 } items)
+        // ── Q35 / BR-39: Mỗi mục sinh đúng 1 ChangeRequest cho panelId đó ──
+        foreach (var item in items)
         {
-            var pageId = task.PageId!.Value;
-            var panels = await _db.Panels.AsNoTracking().Where(p => p.PageId == pageId)
-                .Select(p => new { p.Id, p.BoundingBox }).ToListAsync(ct);
-            foreach (var item in items)
-            {
-                var target = TargetFor(item.Layer) ?? task;
-                if (target != task && await ReturnAsync(target) is { } targetError) return targetError;
-                var responsible = HolderOf(target) ?? HolderOf(task);
-                if (responsible is null) return Fail("Ô nhận yêu cầu sửa chưa có người làm.", ResultErrorCodes.Conflict);
+            var target = TargetFor(item.Layer) ?? task;
+            if (target != task && await ReturnAsync(target) is { } targetError) return targetError;
+            var responsible = HolderOf(target) ?? HolderOf(task);
+            if (responsible is null) return Fail("Ô nhận yêu cầu sửa chưa có người làm.", ResultErrorCodes.Conflict);
 
-                var panelIds = item.PanelId is { } given
-                    ? [given]
-                    : string.IsNullOrWhiteSpace(item.RegionJson)
-                        ? []
-                        : PanelOverlap.FindIntersectingPanelIds(item.RegionJson, panels.Select(p => (p.Id, p.BoundingBox)));
-                var groupId = panelIds.Count > 1 ? Guid.NewGuid() : item.GroupId;
-                foreach (var panelId in panelIds.Count > 0 ? panelIds.Cast<Guid?>() : [null])
+            string? regionJson = null;
+            if (item.Region is not null)
+            {
+                regionJson = JsonSerializer.Serialize(new
                 {
-                    _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(
-                        target.Id, chapter.Id, responsible.Value, cmd.UserId, item.Description, item.RegionJson, panelId, groupId,
-                        item.Layer, item.AssetReferenceId, item.DueDate));
-                    if (item.Layer == ChangeRequestLayer.Artwork && panelId is { } flagged)
-                        await BalloonFitRules.FlagAsync(_db, _pages, pageId, flagged, ct);
+                    x = item.Region.X,
+                    y = item.Region.Y,
+                    w = item.Region.W,
+                    h = item.Region.H
+                });
+            }
+            else if (!string.IsNullOrWhiteSpace(item.RegionJson))
+            {
+                regionJson = item.RegionJson;
+            }
+
+            _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(
+                target.Id,
+                chapter.Id,
+                responsible.Value,
+                cmd.UserId,
+                item.Comment.Trim(),
+                regionJson,
+                item.PanelId,
+                null,
+                item.Layer,
+                null,
+                null));
+
+            if (item.Layer == ChangeRequestLayer.Artwork)
+                await BalloonFitRules.FlagAsync(_db, _pages, pageId, item.PanelId, ct);
+        }
+
+        // BR-40: Cảnh báo mềm cho Producer từ vòng trả sửa thứ 3 trở đi
+        if (_db.Notifications is not null)
+        {
+            var highReworkTasks = returned.Where(t => t.ReworkRound >= 3).ToList();
+            if (highReworkTasks.Count > 0)
+            {
+                var pageNumber = await _db.Pages.AsNoTracking()
+                    .Where(p => p.Id == pageId)
+                    .Select(p => (int?)p.PageNumber)
+                    .FirstOrDefaultAsync(ct);
+                var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct);
+                foreach (var rTask in highReworkTasks)
+                {
+                    var stName = stageById.GetValueOrDefault(rTask.PipelineStageId)?.Name ?? "Công đoạn";
+                    foreach (var producerId in producerIds)
+                    {
+                        _db.Notifications.Add(TaskGridNotifications.ReworkLoopWarning(
+                            producerId, chapter.Id, chapter.ChapterNumber, stName, rTask.ReworkRound, pageNumber));
+                    }
                 }
             }
         }
@@ -125,7 +249,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             try
             {
                 if (cell.Status == StageTaskStatus.Submitted) cell.OpenReview(cmd.UserId);
-                cell.RequestChanges(TaskGridRules.PrerequisitesApproved(cell, stages, chapterTasks), isMain ? cmd.PanelIds : null);
+                cell.RequestChanges(TaskGridRules.PrerequisitesApproved(cell, stages, chapterTasks), isMain ? (cmd.PanelIds ?? items?.Select(i => i.PanelId).Distinct().ToList()) : null);
             }
             catch (InvalidOperationException ex) { return Fail(ex.Message, ResultErrorCodes.Conflict); }
 

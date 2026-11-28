@@ -33,6 +33,7 @@ public class BibleEntryRevision : BaseEntity
 
     /// <summary>V2.5: Nhận xét/yêu cầu sửa của Writer, Editor hoặc Producer khi chuyển sang trạng thái ReworkRequired.</summary>
     public string? ReworkFeedback { get; private set; }
+    public int ReworkRound { get; private set; }
 
     /// <summary>
     /// Ảnh Concept hiện hành của phiên bản (ảnh của sự kiện ConceptSubmitted mới nhất). Là trạng thái chiếu từ Events,
@@ -233,6 +234,7 @@ public class BibleEntryRevision : BaseEntity
                 ? "Phiên bản này đang chờ vẽ lại."
                 : "Chưa có Concept để yêu cầu vẽ lại; muốn sửa nội dung hãy tạo bản sửa mới.");
         ReviewStatus = BibleRevisionStatus.ReworkRequired;
+        ReworkRound++;
         ReworkFeedback = feedback.Trim();
         ClearWriterEndorsement();
         var currentEvt = CurrentConceptEventId.HasValue ? Events.FirstOrDefault(e => e.Id == CurrentConceptEventId.Value) : null;
