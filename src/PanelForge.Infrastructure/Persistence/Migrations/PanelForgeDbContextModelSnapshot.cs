@@ -3500,6 +3500,65 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("BibleManifestJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("bible_manifest_json");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("ManifestHash")
+                        .IsRequired()
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("manifest_hash");
+
+                    b.Property<string>("ScriptContentHash")
+                        .IsRequired()
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("script_content_hash");
+
+                    b.Property<Guid>("ScriptVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("script_version_id");
+
+                    b.Property<Guid>("SubmittedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("submitted_by_user_id");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScriptVersionId");
+
+                    b.HasIndex("ChapterId", "ScriptVersionId", "CreatedAt")
+                        .HasDatabaseName("ix_submitted_script_manifests_chapter_version");
+
+                    b.ToTable("submitted_script_manifests", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.TypographyPreset", b =>
                 {
                     b.Property<Guid>("Id")
@@ -7009,6 +7068,21 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
+                        .WithMany()
+                        .HasForeignKey("ChapterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.ScriptVersion", null)
+                        .WithMany()
+                        .HasForeignKey("ScriptVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

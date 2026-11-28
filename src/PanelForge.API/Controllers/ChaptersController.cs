@@ -660,6 +660,7 @@ public sealed class ChaptersController : ControllerBase
             or ResultErrorCodes.ActiveArtworkOnRemovedPage
             or ResultErrorCodes.CannotDeleteActiveProductionPage
             or ResultErrorCodes.ScriptVersionOutdated
+            or ResultErrorCodes.ScriptManifestOutdated
             => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails }),
         _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails })
     };

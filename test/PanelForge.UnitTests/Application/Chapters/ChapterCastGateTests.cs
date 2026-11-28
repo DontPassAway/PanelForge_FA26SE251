@@ -172,6 +172,57 @@ public class ChapterCastGateTests
         binding2.ChosenByWriter.Should().BeFalse();
     }
 
+    /// <summary>
+    /// D2: gửi duyệt đóng băng manifest (phiên bản kịch bản + bản Bible đã giải). Chuỗi kế thừa đổi sau đó (Ch1 chuyển sang
+    /// Canon v2) thì manifest hiện tại của Ch2 không còn khớp — Gate 1 dựa vào đây để trả 409.
+    /// </summary>
+    [Fact]
+    public async Task SubmitScript_FreezesManifest_AndInheritanceChangeAfterwardIsDetected()
+    {
+        var hero = _bible.AddEntry(BibleEntryCategory.Character, "HERO", "Hero", "Anh hùng");
+        var v1 = hero.AddRevision("v1", "{}", "hash-v1", authorId: _writerId, isInitialVersion: true);
+        v1.SubmitConcept(_writerId, "https://r2/v1.png", null);
+        v1.Lock(_editorId);
+        _db.BibleEntries.Add(hero);
+        _db.BibleEntryRevisions.Add(v1);
+        var ch1 = Chapter.Create(_series.Id, 1, "Chương 1");
+        _db.Chapters.Add(ch1);
+        var b1 = ChapterBibleBinding.Create(ch1.Id, hero.Id, v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: false);
+        _db.ChapterBibleBindings.Add(b1);
+        var ch2 = Chapter.Create(_series.Id, 2, "Chương 2");
+        _db.Chapters.Add(ch2);
+        var scene2 = Scene.Create(ch2.Id, 1, "Cảnh 1");
+        _db.Scenes.Add(scene2);
+        _db.ScriptLines.Add(ScriptLine.Create(scene2.Id, 1, "Tôi trở lại!", speakerLabel: "Hero"));
+        await _db.SaveChangesAsync();
+
+        var submit = await new ScriptLifecycleCommandHandler(_db, _auth.Object, _castGate, _castService)
+            .Handle(new SubmitScriptCommand(ch2.Id, _writerId), default);
+        submit.IsSuccess.Should().BeTrue(submit.ErrorMessage);
+
+        var manifest = await _db.SubmittedScriptManifests.SingleAsync(m => m.ChapterId == ch2.Id);
+        var chapter2 = await _db.Chapters.AsNoTracking().SingleAsync(c => c.Id == ch2.Id);
+        manifest.ScriptVersionId.Should().Be(chapter2.LastSubmittedVersionId!.Value);
+        SubmittedScriptManifestBuilder.Read(manifest).Should()
+            .ContainSingle(i => i.BibleEntryId == hero.Id && i.RevisionId == v1.Id && i.PanelId == null && i.EntryName == "Hero");
+        SubmittedScriptManifestBuilder.Hash(await SubmittedScriptManifestBuilder.ResolveAsync(_db, ch2.Id, default))
+            .Should().Be(manifest.ManifestHash);
+
+        // Sau khi gửi: Ch1 chuyển sang Canon v2 → Ch2 (đang kế thừa) giải ra v2 ở lần tính lại của Gate 1
+        var v2 = hero.AddRevision("v2", "{}", "hash-v2", authorId: _writerId);
+        v2.SubmitConcept(_writerId, "https://r2/v2.png", null);
+        v2.Lock(_editorId);
+        _db.BibleEntryRevisions.Add(v2);
+        b1.UpdateBinding(v2.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: true, _writerId);
+        await _db.SaveChangesAsync();
+        await _castGate.EvaluateStartAsync(ch2.Id, default);
+
+        var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, ch2.Id, default);
+        SubmittedScriptManifestBuilder.Hash(current).Should().NotBe(manifest.ManifestHash);
+        SubmittedScriptManifestBuilder.Diff(SubmittedScriptManifestBuilder.Read(manifest), current).Should()
+            .ContainSingle(c => c.BibleEntryId == hero.Id && c.SubmittedRevisionId == v1.Id && c.CurrentRevisionId == v2.Id);
+    }
+
     [Fact]
     public async Task Gate1_SequentialInheritanceAndSupersedeFlow()
     {

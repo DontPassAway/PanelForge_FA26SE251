@@ -93,6 +93,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ScriptLine> ScriptLines => Set<ScriptLine>();
     public DbSet<ScriptComment> ScriptComments => Set<ScriptComment>();
     public DbSet<ScriptVersion> ScriptVersions => Set<ScriptVersion>();
+    public DbSet<SubmittedScriptManifest> SubmittedScriptManifests => Set<SubmittedScriptManifest>();
     public DbSet<ChapterScriptWorkingCopy> ChapterScriptWorkingCopies => Set<ChapterScriptWorkingCopy>();
     public DbSet<Page> Pages => Set<Page>();
     public DbSet<Panel> Panels => Set<Panel>();
@@ -220,6 +221,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         // ReassignPanel: bố cục trang đổi làm khung cũ bị thay (PageLayoutReplacer). Tạm giữ, xem ghi chú ở AssetReference.ReassignPanel.
         [typeof(AssetReference)] = [nameof(AssetReference.PanelId)],
         [typeof(ChapterSnapshot)] = [],
+        // D2: manifest lúc gửi duyệt kịch bản, chỉ insert
+        [typeof(SubmittedScriptManifest)] = [],
         [typeof(AuditLog)] = [],
         [typeof(BibleRevisionEvent)] = [],
     };

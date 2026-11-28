@@ -3,6 +3,7 @@ using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Assignments.Models;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.ScriptVersions;
@@ -302,5 +303,54 @@ public sealed class StartChapterProductionTests
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    // ── D2: manifest lúc gửi duyệt ──
+
+    /// <summary>Chương dùng Hero bản <paramref name="revisionId"/>; ghi manifest cho bản kịch bản đã gửi.</summary>
+    private static async Task<ChapterBibleBinding> SubmitWithManifest(Fixture f, Guid heroId, Guid revisionId)
+    {
+        var binding = ChapterBibleBinding.Create(f.Chapter.Id, heroId, revisionId, ChapterBibleBindingSource.Speaker);
+        f.Db.ChapterBibleBindings.Add(binding);
+        await f.Db.SaveChangesAsync();
+        var version = f.Db.ScriptVersions.Single(v => v.Id == f.Chapter.LastSubmittedVersionId);
+        f.Db.SubmittedScriptManifests.Add(
+            await SubmittedScriptManifestBuilder.CreateAsync(f.Db, f.Chapter.Id, version, f.WriterId, default));
+        await f.Db.SaveChangesAsync();
+        return binding;
+    }
+
+    [Fact]
+    public async Task BibleUnchangedSinceSubmit_StartsProduction()
+    {
+        var f = new Fixture();
+        await SubmitWithManifest(f, Guid.NewGuid(), Guid.NewGuid());
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    [Fact]
+    public async Task BibleChangedSinceSubmit_Returns409WithChanges_AndFreezesNothing()
+    {
+        var f = new Fixture();
+        var heroId = Guid.NewGuid();
+        var v1 = Guid.NewGuid();
+        var v2 = Guid.NewGuid();
+        var binding = await SubmitWithManifest(f, heroId, v1);
+        binding.UpdateBinding(v2, ChapterBibleBindingSource.Speaker, chosenByWriter: false); // chuỗi kế thừa đổi sau khi gửi
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptManifestOutdated);
+        var details = result.ErrorDetails.Should().BeOfType<ScriptManifestOutdatedDto>().Subject;
+        details.ScriptVersionId.Should().Be(f.Chapter.LastSubmittedVersionId!.Value);
+        details.Changes.Should().ContainSingle(c => c.BibleEntryId == heroId && c.SubmittedRevisionId == v1 && c.CurrentRevisionId == v2);
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+        f.Chapter.ScriptStatus.Should().NotBe(ScriptStatus.Frozen);
+        f.Db.StageTasks.Should().BeEmpty();
     }
 }
