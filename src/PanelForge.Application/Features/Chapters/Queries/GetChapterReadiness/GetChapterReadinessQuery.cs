@@ -499,18 +499,6 @@ public sealed class GetChapterReadinessQueryHandler
                 new ReadinessResolutionTargetDto("pre-production", "checks", chapter.Id.ToString())));
         }
 
-        if (isStarted && !chapter.IsScriptFrozen)
-        {
-            warnings.Add(new ReadinessIssueDto(
-                "SCRIPT_UNFROZEN_IN_PRODUCTION",
-                "WARNING",
-                "Kịch bản đang được mở khóa trong khi chương đang sản xuất. Cần khóa lại (Refreeze) sau khi hoàn tất chỉnh sửa.",
-                "script",
-                chapter.Id.ToString(),
-                latestVersion?.Id.ToString(),
-                new ReadinessResolutionTargetDto("pre-production", "changes", chapter.Id.ToString())));
-        }
-
         var mandatoryChecks = checks.Where(c => c.Mandatory).ToList();
         var passedMandatory = mandatoryChecks.Count(c => c.Passed);
         var canStartProduction = !isStarted && blockers.Count == 0 && passedMandatory == mandatoryChecks.Count;

@@ -139,7 +139,7 @@ internal static class ScriptStructureRules
         }
 
         // DbSet.Remove(page) khiến EF Core ChangeTracker cắt FK PageId -> null trên StageTask đang track
-        // trước khi SaveChangesAsync chuyển Delete thành soft-delete; khôi phục để RefreezeScript huỷ đúng ô việc.
+        // trước khi SaveChangesAsync chuyển Delete thành soft-delete.
         foreach (var (entry, pageId, originalState, wasPageIdModified) in preservedTaskPages)
         {
             if (entry.Entity.PageId != pageId)
