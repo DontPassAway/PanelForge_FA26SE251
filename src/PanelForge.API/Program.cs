@@ -243,16 +243,20 @@ using (var scope = app.Services.CreateScope())
         app.Logger.LogWarning("SePay:DefaultBank vẫn là tài khoản giả {AccountNo}. Cấu hình SePay__DefaultBank__* bằng tài khoản thật đã liên kết SePay.",
             DefaultBankSettings.PlaceholderAccountNo);
 
-    if (app.Environment.IsDevelopment())
+    // Seed:Demo=true bật dữ liệu mẫu ở bản test trên server (chạy Staging); bản chính thức không bật.
+    if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Seed:Demo"))
     {
         await DevUserSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<IPasswordHasher>());
         var paymentSeeded = await PaymentDemoSeeder.SeedAsync(db);
         if (paymentSeeded)
             app.Logger.LogInformation("PaymentDemoSeeder: đã seed KomaForge Studio và giao dịch VietQR mẫu.");
-    }
 
-    if (app.Environment.IsDevelopment())
         await DemoPipelineSeeder.EnsureAsync(db);
+        var comics = await DemoComicSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<IPageRepository>(),
+            scope.ServiceProvider.GetRequiredService<IAssetStorage>());
+        if (comics > 0)
+            app.Logger.LogInformation("DemoComicSeeder: đã seed {Count} bộ truyện hoàn thành.", comics);
+    }
 }
 
 app.UseSwagger();
