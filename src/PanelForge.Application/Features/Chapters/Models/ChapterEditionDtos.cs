@@ -22,8 +22,57 @@ public sealed record ChapterEditionDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     // D4: Publisher đã chốt Free/Trả phí (Producer chỉ xem cấu hình)
-    bool IsMonetizationConfigured = false
+    bool IsMonetizationConfigured = false,
+    // BR-34: ấn bản dịch rẽ nhánh — false = Producer chưa mở (FE hiện "Chưa mở")
+    bool IsOpened = false,
+    DateTime? OpenedAt = null,
+    Guid? AssigneeUserId = null,
+    string? AssigneeName = null,
+    Guid? BaseSnapshotId = null,
+    bool IsSourceOutdated = false,
+    string? LastReviewComment = null
 );
+
+/// <summary>Producer mở ấn bản dịch và giao cho một Letterer, Writer hoặc Artist của Series.</summary>
+public sealed record OpenEditionRequest(Guid AssigneeUserId);
+
+/// <summary>Producer đổi người làm ấn bản dịch (khi đang Draft).</summary>
+public sealed record AssignEditionRequest(Guid AssigneeUserId);
+
+/// <summary>Bóng chữ trên lớp bản dịch. <see cref="SourceElementId"/> null = bóng thêm mới ở bản dịch.</summary>
+public sealed record TranslationElementDto(
+    Guid ElementId, Guid? SourceElementId, string ElementType,
+    double X, double Y, double Width, double Height, double Rotation, int ZIndex,
+    string? Text, TextStyle? Style, Guid? ScriptLineId, string? SourceText,
+    bool IsSourceChanged, string? OverflowAckReason, int Version);
+
+/// <summary>Bóng chữ của bản gốc (chỉ đọc) để làm bảng dịch.</summary>
+public sealed record TranslationSourceElementDto(
+    Guid ElementId, string ElementType, double X, double Y, double Width, double Height, double Rotation, int ZIndex,
+    string? Text, TextStyle? Style, Guid? ScriptLineId, Guid? SpeakerId);
+
+public sealed record TranslationWorkspacePageDto(
+    Guid PageId, int PageNumber, int WidthPx, int HeightPx,
+    IReadOnlyList<TranslationSourceElementDto> SourceElements,
+    IReadOnlyList<TranslationElementDto> Elements,
+    IReadOnlyList<PanelForge.Application.Features.CanvasElements.Common.ElementWarningDto> Warnings,
+    IReadOnlyList<Guid> UntranslatedSourceElementIds);
+
+/// <summary>Dữ liệu cho màn dịch tối giản / màn thẩm định: ấn bản + từng trang (bóng gốc, lớp bản dịch, cảnh báo).</summary>
+public sealed record TranslationWorkspaceDto(
+    ChapterEditionDto Edition, string OriginalLanguage, bool CanEdit,
+    IReadOnlyList<TranslationWorkspacePageDto> Pages);
+
+/// <summary>Body thêm/sửa bóng trên lớp bản dịch (gửi đủ trạng thái). ExpectedVersion: BR-11 khi sửa bóng có sẵn.</summary>
+public sealed record UpsertTranslationElementRequest(
+    string ElementType, double X, double Y, double Width, double Height, double Rotation, int ZIndex,
+    string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion = null);
+
+/// <summary>Một ấn bản dịch được giao cho người đang đăng nhập.</summary>
+public sealed record EditionTaskDto(
+    Guid EditionId, Guid ChapterId, decimal ChapterNumber, string? ChapterTitle,
+    Guid SeriesId, string SeriesTitle, Guid WorkspaceId, string LanguageCode, string OriginalLanguage,
+    EditionStatus Status, DateTime? OpenedAt, bool IsSourceOutdated, string? LastReviewComment, int PageCount);
 
 public sealed record SubmitEditionTranslationRequest();
 
@@ -44,7 +93,8 @@ public sealed record ReopenEditionRequest(
 
 public static class ChapterEditionMapping
 {
-    public static ChapterEditionDto ToDto(ChapterEdition e, string? translatorName = null, string? approvedByName = null) =>
+    public static ChapterEditionDto ToDto(
+        ChapterEdition e, string? translatorName = null, string? approvedByName = null, string? assigneeName = null) =>
         new(
             Id: e.Id,
             ChapterId: e.ChapterId,
@@ -63,6 +113,13 @@ public static class ChapterEditionMapping
             Version: e.Version,
             CreatedAt: e.CreatedAt,
             UpdatedAt: e.UpdatedAt,
-            IsMonetizationConfigured: e.IsMonetizationConfigured
+            IsMonetizationConfigured: e.IsMonetizationConfigured,
+            IsOpened: e.IsOpened,
+            OpenedAt: e.OpenedAt,
+            AssigneeUserId: e.AssigneeUserId,
+            AssigneeName: assigneeName ?? e.AssigneeUser?.FullName,
+            BaseSnapshotId: e.BaseSnapshotId,
+            IsSourceOutdated: e.IsSourceOutdated,
+            LastReviewComment: e.LastReviewComment
         );
 }

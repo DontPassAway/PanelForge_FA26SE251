@@ -48,7 +48,7 @@ public sealed class ReviewEditionCommandHandler
                 ResultErrorCodes.Conflict);
 
         // Luật 4 mắt (BR-06): Editor thẩm định phải khác với người dịch
-        if (edition.TranslatorUserId.HasValue && edition.TranslatorUserId.Value == cmd.UserId)
+        if (edition.TranslatorUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId)
             return Result<ChapterEditionDto>.Failure(
                 "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch.",
                 ResultErrorCodes.Forbidden);
@@ -62,31 +62,26 @@ public sealed class ReviewEditionCommandHandler
             if (string.IsNullOrWhiteSpace(cmd.Comment))
                 return Result<ChapterEditionDto>.Failure("Yêu cầu sửa bản dịch bắt buộc phải có nhận xét.", ResultErrorCodes.Validation);
 
-            // Tạo ChangeRequest gắn LanguageCode. change_requests.assignment_id là FK bắt buộc → gắn vào
-            // assignment mới nhất của người dịch trong chương (Artist/Letterer phụ trách chữ).
-            var responsibleUserId = edition.TranslatorUserId ?? cmd.UserId;
+            // Nhận xét luôn lưu trên ấn bản (người được giao thấy ở màn dịch). Ấn bản dịch không gắn việc trên lưới, nên
+            // ChangeRequest (assignment_id bắt buộc) chỉ tạo thêm khi người dịch có Assignment trong chương.
+            var responsibleUserId = edition.AssigneeUserId ?? edition.TranslatorUserId ?? cmd.UserId;
             var assignmentId = await _db.Assignments.AsNoTracking()
                 .Where(a => a.ChapterId == cmd.ChapterId && a.AssigneeUserId == responsibleUserId)
                 .OrderByDescending(a => a.CreatedAt)
                 .Select(a => (Guid?)a.Id)
                 .FirstOrDefaultAsync(ct);
-            if (assignmentId is null)
-                return Result<ChapterEditionDto>.Failure(
-                    "Không tìm thấy phân công của người dịch trong chương để gắn phiếu sửa bản dịch.",
-                    ResultErrorCodes.Conflict);
 
-            edition.ReviewReject();
+            edition.ReviewReject(cmd.Comment);
 
-            var cr = ChangeRequest.Create(
-                assignmentId: assignmentId.Value,
-                chapterId: cmd.ChapterId,
-                submissionId: null,
-                responsibleUserId: responsibleUserId,
-                createdByUserId: cmd.UserId,
-                description: $"[Bản dịch {normLang}] {cmd.Comment.Trim()}",
-                languageCode: normLang
-            );
-            _db.ChangeRequests.Add(cr);
+            if (assignmentId is { } aid)
+                _db.ChangeRequests.Add(ChangeRequest.Create(
+                    assignmentId: aid,
+                    chapterId: cmd.ChapterId,
+                    submissionId: null,
+                    responsibleUserId: responsibleUserId,
+                    createdByUserId: cmd.UserId,
+                    description: $"[Bản dịch {normLang}] {cmd.Comment.Trim()}",
+                    languageCode: normLang));
         }
         else
         {

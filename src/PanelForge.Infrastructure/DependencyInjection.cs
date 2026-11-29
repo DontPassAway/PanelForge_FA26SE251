@@ -71,7 +71,9 @@ public static class DependencyInjection
                 typeof(ElementReadingOrderSetEvent),
                 typeof(ElementStyleUpdatedEvent),
                 typeof(ElementRestoredEvent),
-                typeof(PageDeletedEvent)
+                typeof(PageDeletedEvent),
+                typeof(TranslationElementUpsertedEvent),
+                typeof(TranslationElementRemovedEvent)
             });
 
             // Đăng ký PageProjection tường minh (SingleStreamProjection)
