@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Models;
 using PanelForge.Application.Features.Catalog;
+using PanelForge.Application.Features.StudioPlans.Models;
+using PanelForge.Application.Features.StudioPlans.Queries.GetStudioPlans;
 
 namespace PanelForge.API.Controllers;
 
@@ -19,6 +21,15 @@ public class CatalogController : ControllerBase
     private readonly IMediator _mediator;
 
     public CatalogController(IMediator mediator) => _mediator = mediator;
+
+    /// <summary>GET /api/catalog/studio-plans — các gói Studio đang bán (D13), cho trang Pricing; rỗng khi chưa bán gói nào.</summary>
+    [HttpGet("studio-plans")]
+    [ProducesResponseType(typeof(IReadOnlyList<StudioPlanDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStudioPlans(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetStudioPlansQuery(), cancellationToken);
+        return Ok(result.Value);
+    }
 
     /// <summary>GET /api/catalog/series — danh sách Series có ít nhất một chương Published.</summary>
     [HttpGet("series")]
