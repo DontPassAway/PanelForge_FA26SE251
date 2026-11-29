@@ -71,8 +71,8 @@ public class SeriesCommandTests
     }
 
     /// <summary>
-    /// F-02 / RF-11: Manga là trắng đen, nên template chuẩn có Color vẫn tạo pipeline với Color tắt. Gate 2 theo trang (BR-19):
-    /// cổng duyệt của Color chuyển sang Ink, để tranh vẫn qua Editor duyệt; Webtoon giữ cổng ở Color.
+    /// F-02 / RF-11: Manga là trắng đen, nên template chuẩn có Color vẫn tạo pipeline với Color tắt.
+    /// Quyết định 2026-11-29: cổng Editor theo trang là Pencil và Letter ở mọi định dạng; nhánh tranh (Ink/Color) không có cổng.
     /// </summary>
     [Theory]
     [InlineData("MANGA", false)]
@@ -86,8 +86,8 @@ public class SeriesCommandTests
         var template = PanelForge.Domain.Entities.MasterData.PipelineTemplate.Create("STANDARD_MANGA", "Standard Manga", isDefault: true);
         foreach (var (code, name, order, role, gate) in new[]
                  {
-                     ("PENCIL", "Pencil", 1, WorkspaceRole.Artist, (string?)null), ("INK", "Ink", 2, WorkspaceRole.Artist, null),
-                     ("COLOR", "Color", 3, WorkspaceRole.Artist, "Approval"), ("LETTER", "Letter", 4, WorkspaceRole.Letterer, "Approval")
+                     ("PENCIL", "Pencil", 1, WorkspaceRole.Artist, (string?)"Approval"), ("INK", "Ink", 2, WorkspaceRole.Artist, null),
+                     ("COLOR", "Color", 3, WorkspaceRole.Artist, null), ("LETTER", "Letter", 4, WorkspaceRole.Letterer, "Approval")
                  })
             template.Stages.Add(PanelForge.Domain.Entities.MasterData.PipelineTemplateStage.Create(template.Id, code, name, order, role, gate));
         var pipelines = new List<PanelForge.Domain.Entities.Workflow.PipelineDefinition>();
@@ -108,7 +108,8 @@ public class SeriesCommandTests
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         var stages = pipelines.Should().ContainSingle().Which.Stages;
         stages.Single(s => s.Slug == "color").IsEnabled.Should().Be(colorEnabled);
-        stages.Single(s => s.Slug == "ink").IsApprovalGate.Should().Be(!colorEnabled);
+        stages.Single(s => s.Slug == "pencil").IsApprovalGate.Should().BeTrue();
+        stages.Where(s => s.Slug is "ink" or "color").Should().OnlyContain(s => !s.IsApprovalGate);
         stages.Single(s => s.Slug == "letter").IsApprovalGate.Should().BeTrue();
     }
 
@@ -151,9 +152,9 @@ public class SeriesCommandTests
         stages.Single(s => s.Slug == "review").IsApprovalGate.Should().BeTrue();
         // Quyết định 2026-11-28: chỉ Gate 2 theo trang + Gate 3 chốt chương; Review cấp chương tắt mặc định
         stages.Single(s => s.Slug == "review").IsEnabled.Should().BeFalse();
-        // Gate 2 theo trang: bước cuối mỗi nhánh (Ink ở truyện trắng đen, Letter) có cổng duyệt
-        stages.Where(s => s.Slug is "ink" or "letter").Should().OnlyContain(s => s.IsApprovalGate);
-        stages.Single(s => s.Slug == "pencil").IsApprovalGate.Should().BeFalse();
+        // Quyết định 2026-11-29: Editor duyệt Pencil (trước Ink) và Letter (trang ghép, bước cuối); Ink không có cổng
+        stages.Where(s => s.Slug is "pencil" or "letter").Should().OnlyContain(s => s.IsApprovalGate);
+        stages.Single(s => s.Slug == "ink").IsApprovalGate.Should().BeFalse();
         stages.Single(s => s.Slug == "approved").AllowedRole.Should().Be(WorkspaceRole.Editor);
     }
 
