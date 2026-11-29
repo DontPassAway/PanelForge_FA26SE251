@@ -56,10 +56,6 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
                 c.IsScriptFrozen,
                 c.ScriptFrozenAt,
                 c.ScriptFrozenById,
-                c.ScriptReopenStatus,
-                c.ScriptReopenReason,
-                c.ScriptReopenRequestedById,
-                c.ScriptReopenRequestedAt,
                 SetChapterCoverCommandHandler.CoverUrl(c.Id, c.CoverImageSha256),
                 c.ScriptContentHash,
                 c.ScriptStatus,
@@ -69,8 +65,7 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
                 c.IsHandedOff,
                 c.HandedOffAt,
                 c.HandedOffById,
-                c.FrozenScriptVersionId,
-                c.PreviousFrozenScriptVersionId
+                c.FrozenScriptVersionId
             ))
             .ToListAsync(cancellationToken);
 

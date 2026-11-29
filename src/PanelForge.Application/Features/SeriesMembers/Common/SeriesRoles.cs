@@ -46,4 +46,40 @@ public static class SeriesRoles
         db.WorkspaceMembers.AsNoTracking()
             .Where(m => m.WorkspaceId == workspaceId && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active)
             .Select(m => m.UserId).ToListAsync(ct);
+
+    /// <summary>Tất cả Producer của Series (gồm Producer trong SeriesMembers, Producer của Studio, và Owner của Workspace).</summary>
+    public static async Task<List<Guid>> GetSeriesAndStudioProducerIdsAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
+    {
+        var producerIds = new HashSet<Guid>();
+        if (db.Series is null) return [..producerIds];
+        var series = await db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == seriesId, ct);
+        if (series is null) return [..producerIds];
+
+        if (db.WorkspaceMembers is not null)
+        {
+            var studioProducers = await db.WorkspaceMembers.AsNoTracking()
+                .Where(m => m.WorkspaceId == series.WorkspaceId && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active)
+                .Select(m => m.UserId)
+                .ToListAsync(ct);
+            foreach (var p in studioProducers) producerIds.Add(p);
+        }
+        if (db.SeriesMembers is not null)
+        {
+            var seriesProducers = await db.SeriesMembers.AsNoTracking()
+                .Where(sm => sm.SeriesId == seriesId && sm.Role == WorkspaceRole.Producer && !sm.IsDeleted)
+                .Select(sm => sm.UserId)
+                .ToListAsync(ct);
+            foreach (var p in seriesProducers) producerIds.Add(p);
+        }
+        if (db.StudioWorkspaces is not null)
+        {
+            var ownerId = await db.StudioWorkspaces.AsNoTracking()
+                .Where(w => w.Id == series.WorkspaceId)
+                .Select(w => (Guid?)w.OwnerId)
+                .FirstOrDefaultAsync(ct);
+            if (ownerId.HasValue && ownerId.Value != Guid.Empty)
+                producerIds.Add(ownerId.Value);
+        }
+        return [..producerIds];
+    }
 }

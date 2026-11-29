@@ -1,5 +1,6 @@
 using FluentAssertions;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Assignments.Commands.ObjectChangeRequest;
 using PanelForge.Application.Features.Assignments.Commands.RejectChangeRequest;
 using PanelForge.Application.Features.Assignments.Commands.ReopenChangeRequest;
 using PanelForge.Application.Features.Assignments.Commands.RequestAssignmentChanges;
@@ -8,6 +9,7 @@ using PanelForge.Application.Features.Assignments.Commands.VerifyChangeRequest;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Queries.GetAssignmentSubmissions;
 using PanelForge.Application.Features.Assignments.Queries.GetChangeRequestsByChapter;
+using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using Xunit;
@@ -32,6 +34,10 @@ public partial class AssignmentTests
     private static Task<Result<ChangeRequestDto>> RejectCr(Fixture f, ChangeRequest cr, Guid by, string? reason) =>
         new RejectChangeRequestCommandHandler(f.Db.Object).Handle(
             new RejectChangeRequestCommand(f.Chapter.Id, cr.Id, by, reason), CancellationToken.None);
+
+    private static Task<Result<ChangeRequestDto>> ObjectCr(Fixture f, ChangeRequest cr, Guid by, string reason) =>
+        new ObjectChangeRequestCommandHandler(f.Db.Object).Handle(
+            new ObjectChangeRequestCommand(f.Chapter.Id, cr.Id, by, reason), CancellationToken.None);
 
     /// <summary>Việc đã nộp, được mở review rồi bị Editor trả về với một comment (sinh đúng một ChangeRequest từ comment).</summary>
     private static async Task<(Assignment Assignment, ChangeRequest Cr)> Returned(Fixture f, string comment = "Sửa khung 1")
@@ -314,6 +320,65 @@ public partial class AssignmentTests
         cr.Status.Should().Be(ChangeRequestStatus.Rejected);
         cr.ClosedByUserId.Should().Be(f.EditorId);
         (await Submit(f, a)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Reject_ByResponsible_IsForbidden()
+    {
+        var f = new Fixture();
+        var (_, cr) = await Returned(f);
+
+        var result = await RejectCr(f, cr, f.ArtistId, "Tự từ chối");
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        cr.Status.Should().Be(ChangeRequestStatus.Open);
+    }
+
+    [Fact]
+    public async Task Reject_ByProducer_Succeeds()
+    {
+        var f = new Fixture();
+        f.SeriesMembers.Add(SeriesMember.Create(f.Chapter.SeriesId, f.ProducerId, WorkspaceRole.Producer));
+        var (_, cr) = await Returned(f);
+
+        var result = await RejectCr(f, cr, f.ProducerId, "Producer đồng ý không cần sửa");
+
+        result.IsSuccess.Should().BeTrue();
+        cr.Status.Should().Be(ChangeRequestStatus.Rejected);
+        cr.ClosedByUserId.Should().Be(f.ProducerId);
+    }
+
+    [Fact]
+    public async Task Object_ByResponsible_SetsObjection_AndNotifiesCreator()
+    {
+        var f = new Fixture();
+        var (_, cr) = await Returned(f);
+        f.Notifications.Clear();
+
+        var result = await ObjectCr(f, cr, f.ArtistId, "Góc máy này đúng với storyboard rồi");
+
+        result.IsSuccess.Should().BeTrue();
+        cr.Status.Should().Be(ChangeRequestStatus.Open, "Phản đối thì CR vẫn mở để người tạo/Producer xử lý");
+        cr.ObjectionReason.Should().Be("Góc máy này đúng với storyboard rồi");
+        cr.ObjectedAt.Should().NotBeNull();
+        result.Value!.ObjectionReason.Should().Be("Góc máy này đúng với storyboard rồi");
+        result.Value.ObjectedAt.Should().NotBeNull();
+
+        var n = f.Notifications.Should().ContainSingle().Subject;
+        n.Type.Should().Be(NotificationType.ChangeRequestObjected);
+        n.UserId.Should().Be(f.EditorId, "Người tạo CR nhận thông báo phản đối");
+    }
+
+    [Fact]
+    public async Task Object_ByNonResponsibleUser_IsForbidden()
+    {
+        var f = new Fixture();
+        var (_, cr) = await Returned(f);
+
+        var result = await ObjectCr(f, cr, f.EditorId, "Editor không phải người chịu trách nhiệm");
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        cr.ObjectionReason.Should().BeNull();
     }
 
     // ── Vòng đời ChangeRequest ──

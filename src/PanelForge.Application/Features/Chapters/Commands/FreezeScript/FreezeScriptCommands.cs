@@ -3,12 +3,10 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
-using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.ScriptVersions;
-using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -26,21 +24,11 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
 {
     private readonly IPanelForgeDbContext _dbContext;
     private readonly IChapterCastGate _castGate;
-    private readonly IScriptImpactClassifier _impactClassifier;
 
     public FreezeChapterScriptCommandHandler(IPanelForgeDbContext dbContext, IChapterCastGate castGate)
-        : this(dbContext, castGate, new ScriptImpactClassifier())
-    {
-    }
-
-    public FreezeChapterScriptCommandHandler(
-        IPanelForgeDbContext dbContext,
-        IChapterCastGate castGate,
-        IScriptImpactClassifier impactClassifier)
     {
         _dbContext = dbContext;
         _castGate = castGate;
-        _impactClassifier = impactClassifier;
     }
 
     public async Task<Result<ChapterDetailDto>> Handle(FreezeChapterScriptCommand cmd, CancellationToken ct)
@@ -88,14 +76,6 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
                 ResultErrorCodes.Conflict);
         }
 
-        // Đóng băng lại sau khi mở sửa: gắn cờ ảnh hưởng cho Panel có dòng vừa sửa hoặc đổi binding (WF04 / SCR-01)
-        if (chapter.ScriptReopenStatus == ScriptReopenStatus.Approved && chapter.ScriptReopenRequestedAt.HasValue)
-            await FlagImpactedWorkAsync(
-                chapter.Id,
-                chapter.FrozenScriptVersionId,
-                new ScriptVersionSnapshot(snapshot.Rows, snapshot.CastChoices),
-                ct);
-
         // Đóng băng is_crowd_at_bind và bound_revision_id
         var chapterBindings = await _dbContext.ChapterBibleBindings
             .Include(b => b.BibleEntry)
@@ -116,90 +96,6 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
 
         await _dbContext.SaveChangesAsync(ct);
         return Result<ChapterDetailDto>.Success(ChapterDetailDtoFactory.Create(chapter));
-    }
-
-    private async Task FlagImpactedWorkAsync(
-        Guid chapterId,
-        Guid? frozenScriptVersionId,
-        ScriptVersionSnapshot currentSnapshot,
-        CancellationToken ct)
-    {
-        if (frozenScriptVersionId is null) return;
-        var frozenRowsJson = await _dbContext.ScriptVersions.AsNoTracking()
-            .Where(v => v.Id == frozenScriptVersionId.Value && v.ChapterId == chapterId)
-            .Select(v => v.RowsJson)
-            .FirstOrDefaultAsync(ct);
-        if (frozenRowsJson is null) return;
-
-        var impact = _impactClassifier.Classify(
-            ScriptSnapshotBuilder.DeserializeSnapshot(frozenRowsJson),
-            currentSnapshot);
-        if (!impact.HasVisualImpact) return;
-
-        var pageNumbers = impact.VisualPanels.Select(p => p.PageNumber).Distinct().ToList();
-        var pages = await _dbContext.Pages.AsNoTracking()
-            .Where(p => p.ChapterId == chapterId && pageNumbers.Contains(p.PageNumber))
-            .Select(p => new { p.Id, p.PageNumber })
-            .ToListAsync(ct);
-        var pageNumberById = pages.ToDictionary(p => p.Id, p => p.PageNumber);
-        var affectedPageIds = pages.Select(p => p.Id).ToHashSet();
-
-        var affectedPanelIds = impact.VisualPanels.Where(p => p.PanelId.HasValue)
-            .Select(p => p.PanelId!.Value)
-            .ToHashSet();
-        var currentPanels = await _dbContext.Panels.AsNoTracking()
-            .Where(p => affectedPageIds.Contains(p.PageId))
-            .Select(p => new { p.Id, p.PageId, p.PanelNumber })
-            .ToListAsync(ct);
-        foreach (var panel in currentPanels.Where(panel => impact.VisualPanels.Any(reference =>
-                     reference.PageNumber == pageNumberById[panel.PageId] &&
-                     reference.PanelNumber == panel.PanelNumber)))
-            affectedPanelIds.Add(panel.Id);
-
-        var actionLines = await _dbContext.ScriptLines.AsNoTracking()
-            .Where(l => l.PanelId.HasValue && affectedPanelIds.Contains(l.PanelId.Value) && l.Kind == ScriptLineKind.Action)
-            .Select(l => new { l.Id, PanelId = l.PanelId!.Value })
-            .ToListAsync(ct);
-        var lineByPanel = actionLines.GroupBy(l => l.PanelId).ToDictionary(g => g.Key, g => g.First().Id);
-
-        var artworkStageIds = await _dbContext.PipelineStages.AsNoTracking()
-            .Where(s => s.AllowedRole == WorkspaceRole.Artist)
-            .Select(s => s.Id)
-            .ToListAsync(ct);
-        var affectedTargets = affectedPanelIds.Concat(affectedPageIds).ToHashSet();
-        var startedAssignmentStatuses = new[]
-        {
-            AssignmentStatus.Assigned, AssignmentStatus.InProgress, AssignmentStatus.Submitted, AssignmentStatus.UnderReview,
-            AssignmentStatus.Approved, AssignmentStatus.ReworkRequired
-        };
-
-        foreach (var a in await _dbContext.Assignments
-                     .Where(a => a.ChapterId == chapterId && a.AssignedRole == WorkspaceRole.Artist &&
-                                 startedAssignmentStatuses.Contains(a.Status) && affectedTargets.Contains(a.TargetEntityId))
-                     .ToListAsync(ct))
-        {
-            var lineId = lineByPanel.GetValueOrDefault(a.TargetEntityId, actionLines.FirstOrDefault()?.Id ?? Guid.Empty);
-            a.FlagScriptImpact(lineId);
-            a.FlagImpactReview("Nội dung hình ảnh hoặc Series Bible đã thay đổi khi chốt lại kịch bản (⚑).");
-        }
-
-        foreach (var sp in await _dbContext.StageProgresses
-                      .Where(sp => sp.PanelId.HasValue && affectedPanelIds.Contains(sp.PanelId.Value) &&
-                                   artworkStageIds.Contains(sp.PipelineStageId)).ToListAsync(ct))
-        {
-            var lineId = lineByPanel.GetValueOrDefault(sp.PanelId!.Value, Guid.Empty);
-            sp.FlagScriptImpact(lineId);
-        }
-
-        // Lưới V3: ô cấp Trang (đã bắt đầu) của trang có dòng vừa sửa mang cờ đầu vào lỗi thời → Impact Review, kèm các Panel
-        // bị ảnh hưởng của trang đó (không khớp Panel nào còn sống → cả trang).
-        // Không gắn ô cấp Chương: ô Script chính là phần vừa sửa, gắn cờ sẽ khoá mọi ô sau nó.
-        foreach (var task in await _dbContext.StageTasks
-                     .Where(t => t.ChapterId == chapterId && t.Status != StageTaskStatus.Cancelled &&
-                                 artworkStageIds.Contains(t.PipelineStageId) && t.PageId != null &&
-                                 affectedPageIds.Contains(t.PageId.Value)).ToListAsync(ct))
-            task.MarkInputOutdated(StageTask.ScriptChangedReason,
-                currentPanels.Where(p => p.PageId == task.PageId && affectedPanelIds.Contains(p.Id)).Select(p => p.Id));
     }
 }
 
@@ -294,65 +190,5 @@ public sealed class ScriptLifecycleCommandHandler :
             return Result<(Chapter, Guid)>.Failure("Chỉ Writer mới gửi duyệt hoặc hủy gửi duyệt kịch bản.", ResultErrorCodes.Forbidden);
 
         return Result<(Chapter, Guid)>.Success((chapter, workspaceId));
-    }
-}
-
-/// <summary>
-/// V2.6 Module 4: Producer mở lại kịch bản (Unfreeze Script); lý do bắt buộc và được ghi Audit Log.
-/// </summary>
-public sealed record UnfreezeChapterScriptCommand(Guid ChapterId, Guid UserId, string? Reason) : IRequest<Result<ChapterDetailDto>>;
-
-public sealed class UnfreezeChapterScriptCommandHandler : IRequestHandler<UnfreezeChapterScriptCommand, Result<ChapterDetailDto>>
-{
-    private const int MaxReasonLength = 500;
-    private readonly IPanelForgeDbContext _dbContext;
-
-    public UnfreezeChapterScriptCommandHandler(IPanelForgeDbContext dbContext)
-    {
-        _dbContext = dbContext;
-    }
-
-    public async Task<Result<ChapterDetailDto>> Handle(UnfreezeChapterScriptCommand cmd, CancellationToken ct)
-    {
-        var chapter = await _dbContext.Chapters
-            .Include(c => c.Scenes)
-            .Include(c => c.Pages)
-            .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-
-        var reason = cmd.Reason?.Trim();
-        if (string.IsNullOrEmpty(reason))
-            return Result<ChapterDetailDto>.Failure("Phải nhập lý do mở lại kịch bản (ghi vào Audit Log).", ResultErrorCodes.Validation);
-        if (reason.Length > MaxReasonLength)
-            return Result<ChapterDetailDto>.Failure($"Lý do mở lại kịch bản tối đa {MaxReasonLength} ký tự.", ResultErrorCodes.Validation);
-
-        if (chapter is null)
-            return Result<ChapterDetailDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
-
-        if (chapter.Status != ChapterStatus.InProduction)
-            return Result<ChapterDetailDto>.Failure($"Chỉ mở lại kịch bản được cho chương đang trong sản xuất (InProduction), hiện là {chapter.Status}.", ResultErrorCodes.Conflict);
-
-        if (!chapter.IsScriptFrozen)
-            return Result<ChapterDetailDto>.Failure("Kịch bản của chương này chưa bị đóng băng.", ResultErrorCodes.Conflict);
-
-        chapter.UnfreezeScript(cmd.UserId, reason);
-        chapter.UpdatedBy = cmd.UserId.ToString();
-
-        await ScriptNotifications.NotifyWritersAsync(_dbContext, chapter, cmd.UserId,
-            $"Kịch bản Chương {chapter.ChapterNumber} được mở lại",
-            $"Producer đã mở lại kịch bản Chương {chapter.ChapterNumber} để chỉnh sửa. Lý do: {reason}", ct);
-
-        // BR-18: lý do không có cột trên Chapter → ghi bản audit nghiệp vụ trong cùng SaveChanges với thay đổi trạng thái
-        var workspaceId = await _dbContext.Series.Where(s => s.Id == chapter.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct);
-        _dbContext.AuditLogs.Add(AuditLog.Create(
-            action: "UNFREEZE_SCRIPT",
-            entityName: nameof(Chapter),
-            entityId: chapter.Id.ToString(),
-            workspaceId: workspaceId,
-            userId: cmd.UserId,
-            details: $"Mở lại kịch bản Chương {chapter.ChapterNumber}. Lý do: {reason}"));
-
-        await _dbContext.SaveChangesAsync(ct);
-
-        return Result<ChapterDetailDto>.Success(ChapterDetailDtoFactory.Create(chapter));
     }
 }

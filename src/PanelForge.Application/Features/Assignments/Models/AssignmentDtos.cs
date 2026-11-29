@@ -55,16 +55,13 @@ public sealed record AssignmentDto(
     DateTime? UpdatedAt,
     IReadOnlyList<Guid>? DependsOnAssignmentIds = null,
     string? ImpactReviewReason = null,
-    Guid? PageId = null,   // Trang của việc Page/Panel; chỉ điền ở GET /api/chapters/{chapterId}/assignments
-    bool HasScriptImpact = false,
-    Guid? ImpactedScriptLineId = null)
+    Guid? PageId = null)   // Trang của việc Page/Panel; chỉ điền ở GET /api/chapters/{chapterId}/assignments
 {
     public static AssignmentDto From(Assignment a) => new(
         a.Id, a.SeriesId, a.ChapterId, a.EntityType, a.TargetEntityId, a.PipelineStageId,
         a.AssigneeUserId, a.AssignedRole, a.Brief, a.ReferenceNotes, a.DueDate, a.Priority,
         a.Status, a.DependsOnAssignmentId, a.StartedAt, a.CompletedAt, a.LastFeedbackComment,
-        a.CreatedAt, a.UpdatedAt, a.GetDependsOnAssignmentIds(), a.ImpactReviewReason,
-        HasScriptImpact: a.HasScriptImpact, ImpactedScriptLineId: a.ImpactedScriptLineId);
+        a.CreatedAt, a.UpdatedAt, a.GetDependsOnAssignmentIds(), a.ImpactReviewReason);
 }
 
 /// <summary>DTO dành cho màn hình làm việc cá nhân xuyên suốt toàn bộ Studio (Cross-Chapter Worklist).</summary>
@@ -259,12 +256,16 @@ public sealed record ChangeRequestDto(
 {
     public Guid? GroupId { get; init; }
     public ChangeRequestLayer Layer { get; init; }
+    /// <summary>Ô lưới V3 nhận yêu cầu; khác null thì <c>AssignmentId</c> mang cùng id này để client cũ vẫn gom theo việc.</summary>
+    public Guid? StageTaskId { get; init; }
+    public string? ObjectionReason { get; init; }
+    public DateTime? ObjectedAt { get; init; }
 
     public static ChangeRequestDto From(ChangeRequest c) => new(
-        c.Id, c.AssignmentId, c.ChapterId, c.SubmissionId, c.ResponsibleUserId, c.CreatedByUserId, c.Description,
+        c.Id, c.WorkItemId, c.ChapterId, c.SubmissionId, c.ResponsibleUserId, c.CreatedByUserId, c.Description,
         c.RegionJson, c.DueDate, c.Status, c.ResolutionNote, c.ResolvedAt, c.ReviewerComment, c.ClosedByUserId,
         c.ClosedAt, c.CreatedAt, c.UpdatedAt, c.AssetReferenceId, c.PanelId, c.SceneId, c.ScriptLineId, c.QuotedText)
-        { GroupId = c.GroupId, Layer = c.Layer };
+        { GroupId = c.GroupId, Layer = c.Layer, StageTaskId = c.StageTaskId, ObjectionReason = c.ObjectionReason, ObjectedAt = c.ObjectedAt };
 }
 
 /// <summary>PUT thay toàn bộ: DependsOnAssignmentId null = bỏ dependency; ReferenceNotes/DueDate null = xoá.</summary>

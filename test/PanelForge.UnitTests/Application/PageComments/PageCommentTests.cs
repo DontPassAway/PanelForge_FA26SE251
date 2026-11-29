@@ -258,7 +258,7 @@ public class PageCommentTests
         var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Needs fix", fx.Page1.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, task.Id, "Please redraw"),
             default);
@@ -277,7 +277,7 @@ public class PageCommentTests
         var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Fix pose", fx.Page1.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Fix hand anatomy"),
             default);
@@ -299,7 +299,7 @@ public class PageCommentTests
         var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Too dark", fx.Page1.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Lighten shadows"),
             default);
@@ -319,7 +319,7 @@ public class PageCommentTests
         var onPanel = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Tóc sai màu", fx.Page1.Id, fx.PanelOnPage1.Id);
         var wholePage = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Nền lệch tông", fx.Page1.Id);
         fx.Comments.AddRange([onPanel, wholePage]);
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
 
         (await handler.Handle(new ConvertPageCommentToReworkCommand(
             fx.Chapter.Id, onPanel.Id, fx.Producer.Id, pencilTask.Id, "Sửa màu tóc theo Model Sheet"), default))
@@ -347,7 +347,7 @@ public class PageCommentTests
         comment.MarkConvertedToRework(pencilTask.Id, fx.Producer.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Again"),
             default);
@@ -364,7 +364,7 @@ public class PageCommentTests
         var commentOnPage1 = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Page 1 issue", fx.Page1.Id);
         fx.Comments.Add(commentOnPage1);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, commentOnPage1.Id, fx.Producer.Id, page2Task.Id, "Fix"),
             default);

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -25,15 +26,13 @@ public sealed record TaskGridPageDto(Guid Id, int PageNumber);
 public sealed record StageTaskDto(
     Guid Id, Guid PipelineStageId, Guid? PageId, StageTaskStatus Status, Guid? LotId, Guid? AssigneeUserId,
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
-    string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null,
-    bool HasScriptImpact = false, IReadOnlyList<Guid>? FlaggedPanelIds = null)
+    string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0,
+    IReadOnlyList<Guid>? FlaggedPanelIds = null)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,
         t.IsInputOutdated, t.OutdatedReason, t.ReviewerUserId, isStartable, t.StartedAt, t.RowVersion,
-        ReopenReason: t.ReopenReason,
-        HasScriptImpact: t.IsInputOutdated && t.OutdatedReason == StageTask.ScriptChangedReason,
-        FlaggedPanelIds: t.FlaggedPanelIds);
+        ReopenReason: t.ReopenReason, ReworkRound: t.ReworkRound, FlaggedPanelIds: t.FlaggedPanelIds);
 }
 
 public sealed record StageTaskLotDto(
@@ -67,8 +66,24 @@ public sealed record SubmitStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 /// <summary>Duyệt nhiều ô một lần (N3), tất cả hoặc không.</summary>
 public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 
-/// <summary>Nhận xét bắt buộc (BR-06), lưu vào lần nộp bị từ chối và gửi người làm.</summary>
-public sealed record RequestStageTaskChangesRequest(string Comment);
+public sealed record RegionCoordinateDto(double X, double Y, double W, double H);
+
+/// <summary>Q35 / BR-39: Một mục yêu cầu sửa theo Panel.</summary>
+public sealed record StageTaskChangeItemRequest(
+    Guid PanelId,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    ChangeRequestLayer Layer,
+    string Comment,
+    RegionCoordinateDto? Region = null,
+    string? RegionJson = null);
+
+/// <summary>
+/// Q35 / BR-39: Trả sửa theo Panel. Items bắt buộc (panelId, layer, comment), comment tổng tùy chọn.
+/// </summary>
+public sealed record RequestStageTaskChangesRequest(
+    IReadOnlyList<StageTaskChangeItemRequest>? Items = null,
+    string? Comment = null,
+    IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null);
 
 public sealed record StageTaskSubmissionDto(Guid Id, int AttemptNumber, string Status, Guid SubmittedByUserId, DateTime SubmittedAt,
     IReadOnlyList<Guid> ArtworkReferenceIds, Guid? DecidedByUserId, DateTime? DecidedAt, string? DecisionComment,
@@ -137,6 +152,33 @@ public sealed record TaskGridReviewItemDto(
     string? ReviewerName = null, bool IsInputOutdated = false,
     // Gate 2 ghép: tên công đoạn nhánh song song của trang chưa nộp; khác null thì chưa duyệt được
     string? AwaitingStageName = null);
+
+/// <summary>AG-16: Ô việc đang hoạt động của series ở các chương InProduction (Producer + Editor).</summary>
+public sealed record SeriesActiveTaskDto(
+    Guid TaskId,
+    Guid ChapterId,
+    decimal ChapterNumber,
+    string? ChapterTitle,
+    Guid? PageId,
+    int? PageNumber,
+    Guid PipelineStageId,
+    string StageName,
+    int StageOrder,
+    bool IsApprovalGate,
+    StageTaskStatus Status,
+    Guid? AssigneeUserId,
+    string? AssigneeName,
+    WorkspaceRole? AssignedRole,
+    DateTime? DueDate,
+    bool IsOverdue,
+    DateTime? StartedAt,
+    DateTime? ReadyAt,
+    DateTime? SubmittedAt,
+    Guid? ReviewerUserId,
+    string? ReviewerName,
+    int OpenChangeRequests,
+    bool IsInputOutdated,
+    string? AwaitingStageName);
 
 /// <summary>ART-06: body xác nhận Check Balloon Fit; PanelId null = mọi khung đang bật cờ của trang.</summary>
 public sealed record AcknowledgeBalloonCheckRequest(Guid? PanelId = null);

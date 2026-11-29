@@ -58,5 +58,15 @@ public enum NotificationType
     /// <summary>Gửi người yêu cầu workflow AI khi run lỗi. BR-02, UC-14.</summary>
     AiRunFailed = 27,
     /// <summary>Gửi người yêu cầu workflow AI khi run dừng chờ con người quyết định. BR-02, UC-14.</summary>
-    AiRunWaitingForHuman = 28
+    AiRunWaitingForHuman = 28,
+    /// <summary>Gửi Artist khi concept bị yêu cầu vẽ lại kèm lý do.</summary>
+    BibleConceptReworkRequested = 29,
+    /// <summary>Gửi các Editor của Series khi Artist nộp hoặc nộp lại concept.</summary>
+    BibleConceptSubmitted = 30,
+    /// <summary>Gửi Artist đã nộp concept và các Writer của Series khi Editor khoá Canon.</summary>
+    BibleCanonLocked = 31,
+    /// <summary>Gửi người tạo yêu cầu sửa khi người chịu trách nhiệm phản đối.</summary>
+    ChangeRequestObjected = 32,
+    /// <summary>Cảnh báo mềm gửi Producer khi ô việc hoặc concept Bible bước vào vòng trả sửa thứ 3 trở lên (BR-40).</summary>
+    ReworkLoopWarning = 33
 }

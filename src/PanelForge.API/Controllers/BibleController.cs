@@ -252,8 +252,13 @@ public sealed class BibleController : ControllerBase
         [FromBody] ConfirmBibleRevisionRequest? body,
         CancellationToken cancellationToken)
     {
+        if (body is null || !body.ConceptEventId.HasValue || body.ConceptEventId.Value == Guid.Empty)
+        {
+            return BadRequest(new { error = "ConceptEventId là bắt buộc." });
+        }
+
         var result = await _mediator.Send(
-            new ConfirmBibleEntryRevisionCommand(seriesId, entryId, revisionId, GetCurrentUserId(), body?.ConceptEventId),
+            new ConfirmBibleEntryRevisionCommand(seriesId, entryId, revisionId, GetCurrentUserId(), body.ConceptEventId.Value),
             cancellationToken);
 
         if (!result.IsSuccess)
@@ -297,6 +302,7 @@ public sealed class BibleController : ControllerBase
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(BibleEntryRevisionDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RequestReworkBibleEntryRevision(
@@ -315,6 +321,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };

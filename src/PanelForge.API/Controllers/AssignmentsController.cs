@@ -1,4 +1,5 @@
 using PanelForge.Application.Features.Assignments.Commands.ReturnWorkFromReview;
+using PanelForge.Application.Features.Assignments.Commands.ObjectChangeRequest;
 using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -30,6 +31,7 @@ using PanelForge.Application.Features.Assignments.Queries.GetAssignmentsByChapte
 using PanelForge.Application.Features.Assignments.Queries.GetEditorReviewQueue;
 using PanelForge.Application.Features.Assignments.Queries.GetMyWorkspaceAssignments;
 using PanelForge.Application.Features.Progress.Queries.GetSeriesProgress;
+using PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
 using PanelForge.Application.Features.Progress.Queries.GetStageProgressByChapter;
 using PanelForge.Domain.Enums;
 
@@ -147,6 +149,16 @@ public sealed class AssignmentsController : ControllerBase
     {
         var result = await _mediator.Send(
             new GetEditorReviewQueueQuery(seriesId, GetCurrentUserId(), gate, status), ct);
+        return result.IsSuccess ? Ok(result.Value) : Error(result);
+    }
+
+    /// <summary>GET /api/series/{seriesId}/editor/review-stats — tổng quan duyệt theo chương cho Editor (CF3): hàng chờ, yêu cầu sửa, phát hiện nhất quán, quyết định 30 ngày.</summary>
+    [HttpGet("api/series/{seriesId:guid}/editor/review-stats")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(SeriesReviewStatsDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetSeriesReviewStats(Guid seriesId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetSeriesReviewStatsQuery(seriesId), ct);
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
@@ -282,15 +294,16 @@ public sealed class AssignmentsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
-    /// <summary>GET /api/chapters/{chapterId}/change-requests?assignmentId=&amp;status=&amp;responsibleUserId= (mọi thành viên Workspace).</summary>
+    /// <summary>GET /api/chapters/{chapterId}/change-requests?assignmentId=&amp;stageTaskId=&amp;status=&amp;responsibleUserId= (mọi thành viên Workspace).</summary>
     [HttpGet("api/chapters/{chapterId:guid}/change-requests")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(IReadOnlyList<ChangeRequestDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetChangeRequests(
         Guid chapterId, [FromQuery] Guid? assignmentId, [FromQuery] ChangeRequestStatus? status,
-        [FromQuery] Guid? responsibleUserId, CancellationToken ct)
+        [FromQuery] Guid? responsibleUserId, CancellationToken ct, [FromQuery] Guid? stageTaskId = null)
     {
-        var result = await _mediator.Send(new GetChangeRequestsByChapterQuery(chapterId, assignmentId, status, responsibleUserId), ct);
+        var result = await _mediator.Send(
+            new GetChangeRequestsByChapterQuery(chapterId, assignmentId, status, responsibleUserId, stageTaskId), ct);
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
@@ -330,15 +343,28 @@ public sealed class AssignmentsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
-    /// <summary>POST .../change-requests/{changeRequestId}/reject — Editor/Producer chấp nhận phản đối, đóng yêu cầu (Open → Rejected), lý do bắt buộc.</summary>
+    /// <summary>POST .../change-requests/{changeRequestId}/reject — BR-39: người tạo hoặc Producer chấp nhận phản đối, đóng yêu cầu (Open → Rejected), lý do bắt buộc.</summary>
     [HttpPost("api/chapters/{chapterId:guid}/change-requests/{changeRequestId:guid}/reject")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [RequireWorkspaceRole]
     [ProducesResponseType(typeof(ChangeRequestDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> RejectChangeRequest(
         Guid chapterId, Guid changeRequestId, [FromBody] ChangeRequestCommentRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(
             new RejectChangeRequestCommand(chapterId, changeRequestId, GetCurrentUserId(), body.Comment), ct);
+        return result.IsSuccess ? Ok(result.Value) : Error(result);
+    }
+
+    /// <summary>POST .../change-requests/{changeRequestId}/object — BR-39: người chịu trách nhiệm phản đối yêu cầu sửa (ghi nhận lý do, CR vẫn Open).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/change-requests/{changeRequestId:guid}/object")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ChangeRequestDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ObjectChangeRequest(
+        Guid chapterId, Guid changeRequestId, [FromBody] ObjectChangeRequestRequest body, CancellationToken ct)
+    {
+        var reason = body.Reason ?? body.Comment ?? string.Empty;
+        var result = await _mediator.Send(
+            new ObjectChangeRequestCommand(chapterId, changeRequestId, GetCurrentUserId(), reason), ct);
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
@@ -384,3 +410,5 @@ public sealed record TransferAssignmentScopeRequest(
 
 /// <summary>Body quyết định kiểm tra ảnh hưởng: <c>decision</c> = Keep | Rework.</summary>
 public sealed record ResolveImpactReviewRequest(ImpactReviewDecision Decision, string? Reason);
+
+public sealed record ObjectChangeRequestRequest(string? Reason, string? Comment = null);

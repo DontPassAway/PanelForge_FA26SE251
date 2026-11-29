@@ -189,7 +189,7 @@ internal static class ChapterScriptSaver
             throw new ScriptSaveAbortException("Kịch bản vừa được người khác sửa. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
         }
 
-        // Lưới V3: ở PreProduction, thêm/bớt trang thì đồng bộ ô ngay. Ở InProduction, RefreezeScript đảm nhận đồng bộ + giao lô.
+        // Lưới V3: ở PreProduction, thêm/bớt trang thì đồng bộ ô ngay.
         if (chapter.Status == ChapterStatus.PreProduction && await WorkScopeGuard.UsesGridAsync(db, chapterId, ct))
             await new GenerateStageTasksCommandHandler(db).Handle(new GenerateStageTasksCommand(chapterId, userId), ct);
 

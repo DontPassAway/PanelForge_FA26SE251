@@ -433,16 +433,13 @@ public class ChapterCastGateTests
         v2.SubmitConcept(_writerId, "https://r2/t2.png", null);
         v2.Lock(_editorId);
         _db.BibleEntryRevisions.Add(v2);
-
-        // Producer mở lại Ch1
-        ch1.UnfreezeScript(_producerId);
         await _db.SaveChangesAsync();
 
         // Chạy lại ResolveInheritedAsync
         await _resolver.ResolveInheritedAsync(_series.Id, 1, default);
 
         var ch1Binding = await _db.ChapterBibleBindings.SingleAsync(b => b.ChapterId == ch1.Id);
-        ch1Binding.BoundRevisionId.Should().Be(v1.Id, "Chương đã chốt không tự kế thừa lại khi mở lại");
+        ch1Binding.BoundRevisionId.Should().Be(v1.Id, "Chương đã chốt không tự kế thừa lại");
     }
 
     [Fact]
@@ -469,71 +466,6 @@ public class ChapterCastGateTests
 
         var reloaded = await _db.ChapterBibleBindings.SingleAsync(b => b.ChapterId == chapter.Id);
         reloaded.IsCrowdAtBind.Should().BeTrue("is_crowd_at_bind của chương đã chốt được đóng băng, không bị đổi");
-    }
-
-    [Fact]
-    public async Task RefreezeAfterReopen_DialogueOnly_DoesNotFlagVisualWork()
-    {
-        var hero = _bible.AddEntry(BibleEntryCategory.Character, "SHIKAMARU", "Shikamaru", "Ninja");
-        var v1 = hero.AddRevision("v1", "{}", "hash-s1", authorId: _writerId, isInitialVersion: true);
-        v1.SubmitConcept(_writerId, "https://r2/s1.png", null);
-        v1.Lock(_editorId);
-        _db.BibleEntries.Add(hero);
-        _db.BibleEntryRevisions.Add(v1);
-
-        var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
-        _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
-
-        var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
-        _db.Pages.Add(page);
-        var panel = Panel.Create(page.Id, 1, 1);
-        _db.Panels.Add(panel);
-
-        var line = ScriptLine.Create(scene.Id, 1, "Thật phiền phức...", speakerLabel: "Shikamaru");
-        line.AssignToPanel(panel.Id);
-        _db.ScriptLines.Add(line);
-
-        // Tạo Assignment & StageProgress cho panel
-        var stageId = Guid.NewGuid();
-        var assignment = Assignment.Create(_series.Id, chapter.Id, WorkflowEntityType.Panel, panel.Id, stageId, _writerId, WorkspaceRole.Artist, "Vẽ panel");
-        _db.Assignments.Add(assignment);
-        var stageProgress = StageProgress.Begin(panel.Id, stageId);
-        _db.StageProgresses.Add(stageProgress);
-        await _db.SaveChangesAsync();
-
-        var submitHandler = new ScriptLifecycleCommandHandler(_db, _auth.Object, _castGate, _castService);
-        await submitHandler.Handle(new SubmitScriptCommand(chapter.Id, _writerId), default);
-
-        var freezeHandler = new FreezeChapterScriptCommandHandler(_db, _castGate);
-        await freezeHandler.Handle(new FreezeChapterScriptCommand(chapter.Id, _producerId), default);
-
-        // Producer mở lại kịch bản
-        chapter.UnfreezeScript(_producerId);
-        await _db.SaveChangesAsync();
-
-        var reopenSince = chapter.ScriptReopenRequestedAt!.Value;
-
-        // Writer sửa dòng kịch bản trên panel
-        line.UpdateContent("Chiến lược mới!", null);
-        typeof(ScriptLine).GetProperty(nameof(ScriptLine.UpdatedAt))?.SetValue(line, reopenSince.AddSeconds(5));
-        await _db.SaveChangesAsync();
-
-        // Writer nộp lại và Producer chốt lại
-        await submitHandler.Handle(new SubmitScriptCommand(chapter.Id, _writerId), default);
-        var refreezeResult = await freezeHandler.Handle(new FreezeChapterScriptCommand(chapter.Id, _producerId), default);
-
-        refreezeResult.IsSuccess.Should().BeTrue();
-
-        // Sửa lời thoại thuần túy chỉ làm bóng thoại lỗi thời, không yêu cầu Artist vẽ lại.
-        var reloadedAssignment = await _db.Assignments.SingleAsync(a => a.Id == assignment.Id);
-        reloadedAssignment.HasScriptImpact.Should().BeFalse();
-        reloadedAssignment.ImpactedScriptLineId.Should().BeNull();
-
-        var reloadedStageProgress = await _db.StageProgresses.SingleAsync(sp => sp.Id == stageProgress.Id);
-        reloadedStageProgress.HasScriptImpact.Should().BeFalse();
-        reloadedStageProgress.ImpactedScriptLineId.Should().BeNull();
     }
 
     [Fact]
