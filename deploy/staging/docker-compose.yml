@@ -122,6 +122,8 @@ services:
       Cors__AllowedOrigins__0: ${DEV_FE_ORIGIN:-https://deploy.panelforge-dx3.pages.dev}
       Cors__AllowedOrigins__1: http://localhost:3000
       Cors__AllowedOrigins__2: https://dev.panelforge-dx3.pages.dev
+      # Bản test: seed tài khoản đủ vai trò + truyện mẫu (Program.cs). Không bật ở api-main.
+      Seed__Demo: "true"
     volumes:
       - assets_dev:/data/assets
       - dp_dev:/root/.aspnet/DataProtection-Keys
