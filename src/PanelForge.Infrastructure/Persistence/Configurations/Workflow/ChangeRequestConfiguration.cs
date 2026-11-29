@@ -140,6 +140,14 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                .HasColumnName("closed_at")
                .HasColumnType("timestamptz");
 
+        builder.Property(c => c.ObjectionReason)
+               .HasColumnName("objection_reason")
+               .HasColumnType("text");
+
+        builder.Property(c => c.ObjectedAt)
+               .HasColumnName("objected_at")
+               .HasColumnType("timestamptz");
+
         builder.Property(c => c.CreatedAt)
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")

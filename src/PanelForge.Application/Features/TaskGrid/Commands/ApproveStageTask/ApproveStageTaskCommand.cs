@@ -65,7 +65,13 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         await TaskGridRules.VerifyResolvedChangeRequestsAsync(_db, reviewScope, cmd.UserId, ct);
 
         var stageName = stages.FirstOrDefault(s => s.Id == task.PipelineStageId)?.Name ?? "?";
-        if (lot is not null) _db.Notifications.Add(TaskGridNotifications.Approved(lot.AssigneeUserId, chapter.Id, stageName));
+        int? pageNum = null;
+        if (task.PageId is { } pid)
+        {
+            var p = await _db.Pages.AsNoTracking().FirstOrDefaultAsync(page => page.Id == pid, ct);
+            if (p is not null) pageNum = p.PageNumber;
+        }
+        if (lot is not null) _db.Notifications.Add(TaskGridNotifications.Approved(lot.AssigneeUserId, chapter.Id, stageName, pageNum));
         await TaskGridNotifications.AddReadyAsync(_db, [task], stages, chapterTasks, chapter.Id, ct);
         await TaskGridAutomation.AssignNextStagesAsync(_db, chapter, [task], stages, chapterTasks, ct);
         await TaskGridRules.RefreshLotsAsync(_db, [task.LotId], [task], ct);

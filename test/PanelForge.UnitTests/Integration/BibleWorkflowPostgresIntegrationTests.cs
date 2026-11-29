@@ -105,7 +105,7 @@ public class BibleWorkflowPostgresIntegrationTests
             var inheritanceResolver = new ChapterCastInheritanceResolver(db);
             var confirmHandler = new ConfirmBibleEntryRevisionCommandHandler(db, inheritanceResolver);
             var confirmResult = await confirmHandler.Handle(
-                new ConfirmBibleEntryRevisionCommand(series.Id, stub.Id, targetRevisionId, editor.Id),
+                new ConfirmBibleEntryRevisionCommand(series.Id, stub.Id, targetRevisionId, editor.Id, submitResult.Value.CurrentConceptEventId!.Value),
                 CancellationToken.None);
             confirmResult.IsSuccess.Should().BeTrue();
             confirmResult.Value!.ReviewStatus.Should().Be(BibleRevisionStatus.CanonLocked);

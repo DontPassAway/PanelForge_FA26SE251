@@ -112,6 +112,12 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("rework_feedback")
                .HasColumnType("varchar(1000)");
 
+        builder.Property(r => r.ReworkRound)
+               .HasColumnName("rework_round")
+               .HasColumnType("integer")
+               .HasDefaultValue(0)
+               .IsRequired();
+
         builder.Property(r => r.LockedAt)
                .HasColumnName("locked_at")
                .HasColumnType("timestamptz");

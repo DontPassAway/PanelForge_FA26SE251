@@ -57,11 +57,31 @@ internal static class TaskGridNotifications
         $"Chương {chapterNumber}: một thành viên đã rời Studio. Mở lưới giao việc và dùng Giao tự động để xem người thay.",
         chapterId: chapterId);
 
-    public static Notification Approved(Guid userId, Guid chapterId, string stageName) => Notification.Create(
-        userId, NotificationType.AssignmentApproved, "Ô việc của bạn đã được duyệt", stageName, chapterId: chapterId);
+    public static Notification Approved(Guid userId, Guid chapterId, string stageName, int? pageNumber = null, int? count = null)
+    {
+        var targetDesc = count.HasValue && count.Value > 1
+            ? $"{count.Value} trang {stageName} đã duyệt"
+            : pageNumber.HasValue
+                ? $"Trang {pageNumber.Value} · {stageName} đã duyệt"
+                : $"Ô việc {stageName} đã được duyệt";
+
+        return Notification.Create(
+            userId, NotificationType.AssignmentApproved, "Ô việc của bạn đã được duyệt", targetDesc, chapterId: chapterId);
+    }
 
     public static Notification ChangesRequested(Guid userId, Guid chapterId, string stageName, string comment) => Notification.Create(
         userId, NotificationType.AssignmentChangesRequested, $"Ô {stageName} bị trả về", comment, chapterId: chapterId);
+
+    public static Notification ReworkLoopWarning(Guid producerId, Guid chapterId, decimal chapterNumber, string stageName, int round, int? pageNumber = null)
+    {
+        var pageInfo = pageNumber.HasValue ? $" (trang {pageNumber.Value})" : "";
+        return Notification.Create(
+            producerId,
+            NotificationType.ReworkLoopWarning,
+            $"Cảnh báo vòng sửa: Chương {chapterNumber} - {stageName}",
+            $"Ô {stageName}{pageInfo} đã bước vào vòng trả sửa thứ {round}.",
+            chapterId: chapterId);
+    }
 
     public static Notification InputOutdated(Guid userId, Guid chapterId, int taskCount, string reason) => Notification.Create(
         userId, NotificationType.AssignmentUpdated, $"Đầu vào của {Cells(taskCount)} đã thay đổi", reason, chapterId: chapterId);

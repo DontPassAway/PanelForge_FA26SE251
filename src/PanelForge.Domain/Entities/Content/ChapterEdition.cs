@@ -35,11 +35,61 @@ public class ChapterEdition : BaseEntity
     public DateTime? PublishedAt { get; private set; }
     public long Version { get; private set; } = 0;
 
+    /// <summary>
+    /// BR-34: ấn bản dịch chỉ làm được sau khi Producer mở (rẽ nhánh từ bản gốc đã duyệt). Null = chưa mở — kể cả khi
+    /// hàng Draft đã được tạo sẵn theo ReleaseLanguages của Series.
+    /// </summary>
+    public DateTime? OpenedAt { get; private set; }
+    public Guid? OpenedById { get; private set; }
+    /// <summary>Người được giao làm bản dịch (Letterer, Writer hoặc Artist của Series). Chỉ người này (và Producer) sửa lớp dịch.</summary>
+    public Guid? AssigneeUserId { get; private set; }
+    /// <summary>Snapshot bản gốc mà ấn bản rẽ nhánh từ đó.</summary>
+    public Guid? BaseSnapshotId { get; private set; }
+    /// <summary>Chương gốc đã bị mở lại sau khi rẽ nhánh: người làm cần soát lại trước khi nộp.</summary>
+    public bool IsSourceOutdated { get; private set; }
+    /// <summary>Nhận xét gần nhất của Editor khi yêu cầu sửa bản dịch.</summary>
+    public string? LastReviewComment { get; private set; }
+
+    public bool IsOpened => OpenedAt.HasValue;
+
     public Chapter Chapter { get; private set; } = default!;
     public ChapterSnapshot? CurrentSnapshot { get; private set; }
     public User? TranslatorUser { get; private set; }
+    public User? AssigneeUser { get; private set; }
 
     private ChapterEdition() { }
+
+    /// <summary>BR-34: Producer mở ấn bản dịch rẽ nhánh từ snapshot bản gốc và giao cho một người.</summary>
+    public void Open(Guid assigneeUserId, Guid? baseSnapshotId, Guid openedById)
+    {
+        if (IsOpened)
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' đã được mở.");
+        if (Status != EditionStatus.Draft)
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' đang ở trạng thái {Status}, không mở được.");
+        OpenedAt = DateTime.UtcNow;
+        OpenedById = openedById;
+        AssigneeUserId = assigneeUserId;
+        BaseSnapshotId = baseSnapshotId;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Đổi người làm khi ấn bản đã mở và còn ở Draft.</summary>
+    public void Reassign(Guid assigneeUserId)
+    {
+        if (!IsOpened || Status != EditionStatus.Draft)
+            throw new InvalidOperationException($"Chỉ đổi người làm khi ấn bản '{LanguageCode}' đã mở và đang ở Draft.");
+        AssigneeUserId = assigneeUserId;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void MarkSourceOutdated()
+    {
+        if (!IsOpened) return;
+        IsSourceOutdated = true;
+        UpdatedAt = DateTime.UtcNow;
+    }
 
     public static ChapterEdition Create(
         Guid chapterId, string languageCode, EditionStatus status = EditionStatus.Draft)
@@ -58,8 +108,11 @@ public class ChapterEdition : BaseEntity
 
     public void SubmitTranslation(Guid translatorUserId)
     {
+        if (Status != EditionStatus.Draft)
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' đang ở trạng thái {Status}, chỉ nộp được khi ở Draft.");
         Status = EditionStatus.InReview;
         TranslatorUserId = translatorUserId;
+        IsSourceOutdated = false; // người làm đã soát lại khi nộp
         Version++;
         UpdatedAt = DateTime.UtcNow;
     }
@@ -77,9 +130,10 @@ public class ChapterEdition : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    public void ReviewReject()
+    public void ReviewReject(string? comment = null)
     {
         Status = EditionStatus.Draft;
+        LastReviewComment = string.IsNullOrWhiteSpace(comment) ? LastReviewComment : comment.Trim();
         Version++;
         UpdatedAt = DateTime.UtcNow;
     }

@@ -18,7 +18,7 @@ internal static class PageImageBuilder
     public static async Task<ExportPageImage?> BuildAsync(
         IPanelForgeDbContext db, IAssetStorage storage, IPageRepository pageRepository, IPageLetteringCompositor compositor,
         Guid pageId, IReadOnlyCollection<Guid> assetReferenceIds, CancellationToken ct, string? languageCode = null,
-        long? canvasStreamVersion = null, SnapshotPage? pinned = null)
+        long? canvasStreamVersion = null, SnapshotPage? pinned = null, bool lettering = true)
     {
         // Snapshot có thể trỏ tới trang/Panel đã xoá sau khi duyệt: bỏ bộ lọc xoá mềm để dựng lại đúng bản đã duyệt
         var page = await db.Pages.IgnoreQueryFilters().AsNoTracking().Where(p => p.Id == pageId)
@@ -80,6 +80,7 @@ internal static class PageImageBuilder
             image = compositor.ComposePanels(page.PageNumber, width, height, layers);
         }
 
+        if (!lettering) return image; // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
         return await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
             canvasStreamVersion, pin?.CanvasStreamVersion);
     }
@@ -132,6 +133,15 @@ internal static class PageImageBuilder
             ? await pageRepository.GetAtVersionAsync(pageId, version.Value, ct)
             : await pageRepository.GetAsync(pageId, ct);
         if (page is null) return image;
+
+        // BR-34: ấn bản dịch rẽ nhánh có lớp bóng riêng → vẽ đúng lớp đó thay cho bóng gốc
+        if (!string.IsNullOrEmpty(languageCode) && page.TranslationLayers.ContainsKey(languageCode))
+            return compositor.Compose(image, page.WidthPx, page.HeightPx, page.ActiveTranslationLayer(languageCode)
+                .Select(e => new ExportLetteringElement(e.ElementType, e.X, e.Y, e.Width, e.Height, e.Rotation, e.ZIndex,
+                    e.Content ?? "", e.Style))
+                .ToList());
+
+        // Bản gốc, hoặc dữ liệu cũ dịch thẳng trên bóng gốc (ElementState.Texts)
         var texts = page.Elements.Values
             .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
             .Select(e =>

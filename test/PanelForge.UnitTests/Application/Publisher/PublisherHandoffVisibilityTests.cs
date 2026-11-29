@@ -5,8 +5,12 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Publisher.Monetization;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherChapters;
+using PanelForge.Application.Features.Publisher.Queries.GetPublisherSeries;
+using PanelForge.Application.Features.Publisher.Queries.GetPublisherSeriesDetail;
+using PanelForge.Application.Features.Publisher.Queries.GetPublisherWorkspaces;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
@@ -29,6 +33,11 @@ public class PublisherHandoffVisibilityTests
 
     public PublisherHandoffVisibilityTests()
     {
+        var producer = User.Create("producer@moon.test", "Producer Moon");
+        // Use reflection to set Id to _producerId if needed, or create User with _producerId
+        typeof(PanelForge.Domain.Common.BaseEntity).GetProperty("Id")!.SetValue(producer, _producerId);
+        _db.Users.Add(producer);
+
         _studio = StudioWorkspace.Create("Studio Moon", _producerId);
         _db.StudioWorkspaces.Add(_studio);
         _series = DomainSeries.Create(_studio.Id, "Moon Blade", ReadingDirection.RightToLeft, genre: "Fantasy");
@@ -125,5 +134,57 @@ public class PublisherHandoffVisibilityTests
         var r3 = await handler.Handle(new(handedOff.Id, handedOffPage.Id, "vi"), default);
         r3.IsSuccess.Should().BeTrue();
         r3.Value.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task GetPublisherQueries_DoNotCountOrReturn_ApprovedChaptersWithoutHandOff()
+    {
+        var approvedNotHandedOff = Chapter.Create(_series.Id, 10, "ApprovedNotHandedOff").InProduction();
+        approvedNotHandedOff.Approve();
+
+        _db.Chapters.Add(approvedNotHandedOff);
+        await _db.SaveChangesAsync();
+
+        var workspacesHandler = new GetPublisherWorkspacesQueryHandler(_db);
+        var seriesHandler = new GetPublisherSeriesQueryHandler(_db);
+        var detailHandler = new GetPublisherSeriesDetailQueryHandler(_db);
+
+        // Before handoff:
+        // 1. Workspaces should have 0 approved chapters
+        var wsRes = await workspacesHandler.Handle(new GetPublisherWorkspacesQuery(), default);
+        wsRes.IsSuccess.Should().BeTrue();
+        wsRes.Value!.Single(w => w.Id == _studio.Id).ApprovedChaptersCount.Should().Be(0);
+
+        // 2. Series list: ApprovedChaptersCount should be 0; filter=needs_review should not include series
+        var sList = await seriesHandler.Handle(new GetPublisherSeriesQuery(), default);
+        sList.IsSuccess.Should().BeTrue();
+        sList.Value!.Single(s => s.Id == _series.Id).ApprovedChaptersCount.Should().Be(0);
+
+        var sReview = await seriesHandler.Handle(new GetPublisherSeriesQuery(Filter: "needs_review"), default);
+        sReview.IsSuccess.Should().BeTrue();
+        sReview.Value!.Should().NotContain(s => s.Id == _series.Id);
+
+        // 3. Series detail: chapters list should not contain approvedNotHandedOff
+        var sDetail = await detailHandler.Handle(new GetPublisherSeriesDetailQuery(_series.Id), default);
+        sDetail.ErrorMessage.Should().BeNull();
+        sDetail.IsSuccess.Should().BeTrue();
+        sDetail.Value!.Chapters.Should().NotContain(c => c.Id == approvedNotHandedOff.Id);
+
+        // Now Hand off the chapter
+        approvedNotHandedOff.HandOff(_producerId);
+        await _db.SaveChangesAsync();
+
+        // After handoff:
+        wsRes = await workspacesHandler.Handle(new GetPublisherWorkspacesQuery(), default);
+        wsRes.Value!.Single(w => w.Id == _studio.Id).ApprovedChaptersCount.Should().Be(1);
+
+        sList = await seriesHandler.Handle(new GetPublisherSeriesQuery(), default);
+        sList.Value!.Single(s => s.Id == _series.Id).ApprovedChaptersCount.Should().Be(1);
+
+        sReview = await seriesHandler.Handle(new GetPublisherSeriesQuery(Filter: "needs_review"), default);
+        sReview.Value!.Should().Contain(s => s.Id == _series.Id);
+
+        sDetail = await detailHandler.Handle(new GetPublisherSeriesDetailQuery(_series.Id), default);
+        sDetail.Value!.Chapters.Should().Contain(c => c.Id == approvedNotHandedOff.Id);
     }
 }

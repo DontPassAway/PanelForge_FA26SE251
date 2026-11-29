@@ -1218,6 +1218,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(1000)")
                         .HasColumnName("rework_feedback");
 
+                    b.Property<int>("ReworkRound")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("rework_round");
+
                     b.Property<uint>("RowVersion")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -1501,10 +1507,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("outline");
 
-                    b.Property<Guid?>("PreviousFrozenScriptVersionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("previous_frozen_script_version_id");
-
                     b.Property<Guid?>("PreviousSubmittedVersionId")
                         .HasColumnType("uuid")
                         .HasColumnName("previous_submitted_version_id");
@@ -1524,25 +1526,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ScriptFrozenById")
                         .HasColumnType("uuid")
                         .HasColumnName("script_frozen_by_id");
-
-                    b.Property<string>("ScriptReopenReason")
-                        .HasColumnType("text")
-                        .HasColumnName("script_reopen_reason");
-
-                    b.Property<DateTime?>("ScriptReopenRequestedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("script_reopen_requested_at");
-
-                    b.Property<Guid?>("ScriptReopenRequestedById")
-                        .HasColumnType("uuid")
-                        .HasColumnName("script_reopen_requested_by_id");
-
-                    b.Property<string>("ScriptReopenStatus")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("varchar(20)")
-                        .HasDefaultValue("None")
-                        .HasColumnName("script_reopen_status");
 
                     b.Property<string>("ScriptStatus")
                         .IsRequired()
@@ -1594,9 +1577,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnName("version_vector");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("PreviousFrozenScriptVersionId")
-                        .HasDatabaseName("ix_chapters_previous_frozen_script_version_id");
 
                     b.HasIndex("SeriesId")
                         .HasDatabaseName("ix_chapters_series_id");
@@ -1684,6 +1664,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("approved_by");
 
+                    b.Property<Guid?>("AssigneeUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assignee_user_id");
+
+                    b.Property<Guid?>("BaseSnapshotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("base_snapshot_id");
+
                     b.Property<Guid>("ChapterId")
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
@@ -1726,10 +1714,20 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_paid");
 
+                    b.Property<bool>("IsSourceOutdated")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_source_outdated");
+
                     b.Property<string>("LanguageCode")
                         .IsRequired()
                         .HasColumnType("varchar(10)")
                         .HasColumnName("language_code");
+
+                    b.Property<string>("LastReviewComment")
+                        .HasColumnType("text")
+                        .HasColumnName("last_review_comment");
 
                     b.Property<DateTime?>("MonetizationConfiguredAt")
                         .HasColumnType("timestamptz")
@@ -1738,6 +1736,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("MonetizationConfiguredById")
                         .HasColumnType("uuid")
                         .HasColumnName("monetization_configured_by_id");
+
+                    b.Property<DateTime?>("OpenedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("opened_at");
+
+                    b.Property<Guid?>("OpenedById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("opened_by_id");
 
                     b.Property<decimal>("PriceVnd")
                         .ValueGeneratedOnAdd()
@@ -1775,6 +1781,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnName("version");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AssigneeUserId")
+                        .HasDatabaseName("ix_chapter_editions_assignee_user_id");
 
                     b.HasIndex("CurrentSnapshotId");
 
@@ -1939,7 +1948,7 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
 
-                    b.Property<Guid>("BaseVersionId")
+                    b.Property<Guid?>("BaseVersionId")
                         .HasColumnType("uuid")
                         .HasColumnName("base_version_id");
 
@@ -2970,6 +2979,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("quoted_text");
 
+                    b.Property<string>("Resolution")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("resolution");
+
+                    b.Property<string>("ResolutionReply")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("resolution_reply");
+
                     b.Property<DateTime?>("ResolvedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("resolved_at");
@@ -2993,6 +3010,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<string>("UpdatedBy")
                         .HasColumnType("text")
                         .HasColumnName("updated_by");
+
+                    b.Property<DateTime?>("WithdrawnAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("withdrawn_at");
 
                     b.HasKey("Id");
 
@@ -3498,6 +3519,65 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_series_ratings_stars", "stars BETWEEN 1 AND 5");
                         });
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("BibleManifestJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("bible_manifest_json");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("ManifestHash")
+                        .IsRequired()
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("manifest_hash");
+
+                    b.Property<string>("ScriptContentHash")
+                        .IsRequired()
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("script_content_hash");
+
+                    b.Property<Guid>("ScriptVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("script_version_id");
+
+                    b.Property<Guid>("SubmittedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("submitted_by_user_id");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScriptVersionId");
+
+                    b.HasIndex("ChapterId", "ScriptVersionId", "CreatedAt")
+                        .HasDatabaseName("ix_submitted_script_manifests_chapter_version");
+
+                    b.ToTable("submitted_script_manifests", (string)null);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.TypographyPreset", b =>
@@ -4958,12 +5038,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(20)")
                         .HasColumnName("entity_type");
 
-                    b.Property<bool>("HasScriptImpact")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("has_script_impact");
-
                     b.Property<string>("ImpactReviewReason")
                         .HasColumnType("text")
                         .HasColumnName("impact_review_reason");
@@ -4971,10 +5045,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("ImpactReviewRequestedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("impact_review_requested_at");
-
-                    b.Property<Guid?>("ImpactedScriptLineId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("impacted_script_line_id");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
@@ -5138,6 +5208,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("varchar(20)")
                         .HasColumnName("layer");
+
+                    b.Property<DateTime?>("ObjectedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("objected_at");
+
+                    b.Property<string>("ObjectionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("objection_reason");
 
                     b.Property<Guid?>("PanelId")
                         .HasColumnType("uuid")
@@ -5509,16 +5587,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("deleted_by");
 
-                    b.Property<bool>("HasScriptImpact")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("has_script_impact");
-
-                    b.Property<Guid?>("ImpactedScriptLineId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("impacted_script_line_id");
-
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -5638,6 +5706,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReviewerUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("reviewer_user_id");
+
+                    b.Property<int>("ReworkRound")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("rework_round");
 
                     b.Property<uint>("RowVersion")
                         .IsConcurrencyToken()
@@ -6641,11 +6715,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.Chapter", b =>
                 {
-                    b.HasOne("PanelForge.Domain.Entities.Content.ScriptVersion", null)
-                        .WithMany()
-                        .HasForeignKey("PreviousFrozenScriptVersionId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
                     b.HasOne("PanelForge.Domain.Entities.Content.Series", "Series")
                         .WithMany("Chapters")
                         .HasForeignKey("SeriesId")
@@ -6690,6 +6759,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterEdition", b =>
                 {
+                    b.HasOne("PanelForge.Domain.Entities.Identity.User", "AssigneeUser")
+                        .WithMany()
+                        .HasForeignKey("AssigneeUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", "Chapter")
                         .WithMany("Editions")
                         .HasForeignKey("ChapterId")
@@ -6705,6 +6779,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("TranslatorUserId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AssigneeUser");
 
                     b.Navigation("Chapter");
 
@@ -6729,8 +6805,7 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasOne("PanelForge.Domain.Entities.Content.ScriptVersion", null)
                         .WithMany()
                         .HasForeignKey("BaseVersionId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
                         .WithOne()
@@ -7019,6 +7094,21 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
+                        .WithMany()
+                        .HasForeignKey("ChapterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.ScriptVersion", null)
+                        .WithMany()
+                        .HasForeignKey("ScriptVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

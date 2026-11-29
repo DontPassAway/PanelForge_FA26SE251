@@ -39,6 +39,10 @@ public static class ResultErrorCodes
     public const string HashMismatch = "HASH_MISMATCH";
     /// <summary>Q26: Producer bấm bắt đầu sản xuất trên bản kịch bản cũ, Writer đã nộp bản mới → HTTP 409.</summary>
     public const string ScriptVersionOutdated = "SCRIPT_VERSION_OUTDATED";
+    /// <summary>D2: Gate 1 khi chuỗi kế thừa Series Bible đổi sau lúc Writer gửi duyệt → HTTP 409, Writer gửi duyệt lại.</summary>
+    public const string ScriptManifestOutdated = "SCRIPT_MANIFEST_OUTDATED";
+    /// <summary>D9c: gửi duyệt khi còn bản nháp tự lưu chưa Lưu thành phiên bản → HTTP 409.</summary>
+    public const string UnsavedScriptDraft = "UNSAVED_SCRIPT_DRAFT";
     public const string BibleGateBlocked = "BIBLE_GATE_BLOCKED";
     public const string ActiveArtworkOnRemovedPage = "ACTIVE_ARTWORK_ON_REMOVED_PAGE";
     public const string CannotDeleteActiveProductionPage = "CANNOT_DELETE_ACTIVE_PRODUCTION_PAGE";

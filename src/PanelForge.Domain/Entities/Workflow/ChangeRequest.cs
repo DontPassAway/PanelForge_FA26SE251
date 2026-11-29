@@ -48,6 +48,8 @@ public class ChangeRequest : BaseEntity
     public string? ReviewerComment { get; private set; }
     public Guid? ClosedByUserId { get; private set; }
     public DateTime? ClosedAt { get; private set; }
+    public string? ObjectionReason { get; private set; }
+    public DateTime? ObjectedAt { get; private set; }
 
     private ChangeRequest() { }
 
@@ -141,6 +143,20 @@ public class ChangeRequest : BaseEntity
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         Require(ChangeRequestStatus.Open, ChangeRequestStatus.Rejected);
         Close(ChangeRequestStatus.Rejected, byUserId, reason.Trim());
+    }
+
+    /// <summary>Ghi nhận phản đối của người chịu trách nhiệm (CR vẫn Open); lý do bắt buộc.</summary>
+    public void Object(Guid byUserId, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (byUserId != ResponsibleUserId)
+            throw new InvalidOperationException("Chỉ người chịu trách nhiệm mới có quyền phản đối yêu cầu sửa.");
+        if (Status != ChangeRequestStatus.Open)
+            throw new InvalidOperationException($"Chỉ phản đối được khi yêu cầu sửa đang mở (Open), hiện là {Status}.");
+
+        ObjectionReason = reason.Trim();
+        ObjectedAt = DateTime.UtcNow;
+        UpdatedAt = DateTime.UtcNow;
     }
 
     /// <summary>

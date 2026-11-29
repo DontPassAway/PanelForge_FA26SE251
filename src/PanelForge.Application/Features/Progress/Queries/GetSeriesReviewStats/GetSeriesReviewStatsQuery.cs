@@ -12,13 +12,16 @@ namespace PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
 /// <param name="OpenFindings">Phát hiện nhất quán chưa phân loại (Open / NeedsClarification).</param>
 /// <param name="Approved">Lần nộp được duyệt bởi người khác người nộp (không tính công đoạn tự duyệt).</param>
 /// <param name="FirstPassApproved">Số lần duyệt ngay ở lần nộp đầu.</param>
+/// <param name="EditionsInReview">Ấn bản ngôn ngữ chờ Editor duyệt bản dịch.</param>
+/// <param name="EditionsEditorApproved">Ấn bản Editor đã duyệt, chờ Producer cho phép phát hành.</param>
 public sealed record ChapterReviewStatsDto(
     Guid ChapterId, decimal ChapterNumber, string? Title, ChapterStatus Status, ScriptStatus ScriptStatus,
     int WaitingReview, int InReview,
     int OpenChangeRequests, int ResolvedChangeRequests, int VerifiedChangeRequests, int OverdueChangeRequests,
     int OpenFindings, int BlockingFindings,
     int Approved, int Rejected, int FirstPassApproved,
-    int TasksTotal = 0, int TasksApproved = 0, int TasksInProgress = 0, int TasksRework = 0, int TasksOverdue = 0);
+    int TasksTotal = 0, int TasksApproved = 0, int TasksInProgress = 0, int TasksRework = 0, int TasksOverdue = 0,
+    int EditionsInReview = 0, int EditionsEditorApproved = 0);
 
 /// <summary>Trạng thái thiết kế Series Bible theo revision mới nhất của mỗi mục (bỏ mục stub).</summary>
 public sealed record BibleReviewSummaryDto(int Entries, int Draft, int ConceptSubmitted, int ReworkRequired, int CanonLocked);
@@ -61,10 +64,14 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .ToListAsync(ct);
         var chapterIds = chapters.Select(c => c.Id).ToList();
 
-        var taskStatuses = await _db.StageTasks.AsNoTracking()
-            .Where(t => t.SeriesId == q.SeriesId
-                        && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview))
-            .Select(t => new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
+        // Chỉ đếm ô ở công đoạn đang là cổng duyệt (mặc định Pencil + Letter) để khớp Bàn duyệt của Editor;
+        // ô đã nộp ở công đoạn vừa bị bỏ cổng (dữ liệu cũ) không còn là việc chờ Editor.
+        var taskStatuses = await (
+                from t in _db.StageTasks.AsNoTracking()
+                join st in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals st.Id
+                where t.SeriesId == q.SeriesId && st.IsApprovalGate
+                      && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
+                select new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
         var assignmentStatuses = await _db.Assignments.AsNoTracking()
             .Where(a => a.SeriesId == q.SeriesId
@@ -93,6 +100,12 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .Where(f => chapterIds.Contains(f.ChapterId)
                         && (f.Status == ConsistencyFindingStatus.Open || f.Status == ConsistencyFindingStatus.NeedsClarification))
             .Select(f => new { f.ChapterId, f.Severity })
+            .ToListAsync(ct);
+
+        var editions = await _db.ChapterEditions.AsNoTracking()
+            .Where(e => chapterIds.Contains(e.ChapterId)
+                        && (e.Status == EditionStatus.InReview || e.Status == EditionStatus.EditorApproved))
+            .Select(e => new { e.ChapterId, e.Status })
             .ToListAsync(ct);
 
         // Lần nộp tự duyệt (công đoạn không có cổng) có DecidedBy = người nộp: không phải quyết định của Editor
@@ -133,7 +146,9 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                 TasksApproved: ws.Count(w => Is(w.Status, "Approved")),
                 TasksInProgress: ws.Count(w => Is(w.Status, "Assigned") || Is(w.Status, "InProgress")),
                 TasksRework: ws.Count(w => Is(w.Status, "ReworkRequired")),
-                TasksOverdue: ws.Count(w => w.DueDate is { } due && due < now && !Is(w.Status, "Approved")));
+                TasksOverdue: ws.Count(w => w.DueDate is { } due && due < now && !Is(w.Status, "Approved")),
+                EditionsInReview: editions.Count(e => e.ChapterId == c.Id && e.Status == EditionStatus.InReview),
+                EditionsEditorApproved: editions.Count(e => e.ChapterId == c.Id && e.Status == EditionStatus.EditorApproved));
         }).ToList();
 
         var today = DateOnly.FromDateTime(now);

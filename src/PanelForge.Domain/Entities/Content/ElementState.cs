@@ -39,6 +39,10 @@ public sealed class ElementState
     // Kiểu chữ Letterer chọn (null = kiểu mặc định theo loại element)
     public TextStyle? Style { get; set; }
 
+    // BR-34: chỉ có ở bóng thuộc lớp bản dịch — bóng gốc nó được chép từ (null = thêm mới) và chữ gốc lúc rẽ nhánh
+    public Guid? SourceElementId { get; set; }
+    public string? SourceText { get; set; }
+
     /// <summary>
     /// TRUE = Element đã bị "xóa" (Soft Delete via ElementRemovedEvent).
     /// Không bao giờ hard delete khỏi Event Store.

@@ -81,8 +81,18 @@ public sealed class ConvertPageCommentToReworkCommandHandler
             }
             case StageTaskStatus.Submitted or StageTaskStatus.UnderReview:
             {
+                var effectivePanelIds = panelIds;
+                if (effectivePanelIds is null && task.PageId is { } pageId)
+                {
+                    effectivePanelIds = await _db.Panels.AsNoTracking()
+                        .Where(p => p.PageId == pageId)
+                        .OrderBy(p => p.PanelNumber)
+                        .Select(p => p.Id)
+                        .ToListAsync(ct);
+                }
+
                 var requested = await new RequestStageTaskChangesCommandHandler(_db, _pages)
-                    .Handle(new RequestStageTaskChangesCommand(cmd.ChapterId, task.Id, cmd.UserId, trimmedReason, PanelIds: panelIds), ct);
+                    .Handle(new RequestStageTaskChangesCommand(cmd.ChapterId, task.Id, cmd.UserId, Comment: trimmedReason, PanelIds: effectivePanelIds), ct);
                 if (!requested.IsSuccess)
                     return Fail(requested.ErrorMessage!, requested.ErrorCode ?? ResultErrorCodes.Conflict);
                 break;

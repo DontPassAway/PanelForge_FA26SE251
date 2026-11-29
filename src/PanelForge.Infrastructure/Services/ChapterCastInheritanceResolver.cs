@@ -69,8 +69,7 @@ public sealed class ChapterCastInheritanceResolver : IChapterCastInheritanceReso
             var wasEverFrozen = chapter.ScriptStatus == ScriptStatus.Frozen ||
                                 chapter.IsScriptFrozen ||
                                 chapter.ScriptFrozenAt.HasValue ||
-                                chapter.FrozenScriptVersionId.HasValue ||
-                                chapter.ScriptReopenStatus == ScriptReopenStatus.Approved;
+                                chapter.FrozenScriptVersionId.HasValue;
             var isEligible = chapter.ChapterNumber >= fromChapterNumber && !wasEverFrozen;
 
             if (!isEligible)

@@ -75,6 +75,32 @@ public class SeriesReviewStatsTests
     }
 
     [Fact]
+    public async Task ReviewStats_CountsOnlyGridCellsAtApprovalGateStages()
+    {
+        // Quyết định 2026-11-29: cổng Editor là Pencil + Letter; ô Ink đã nộp từ trước khi bỏ cổng không còn là việc chờ duyệt
+        var pencil = PipelineStage.Create(Guid.NewGuid(), "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        var ink = PipelineStage.Create(pencil.PipelineDefinitionId, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
+        _db.PipelineStages.AddRange(pencil, ink);
+        StageTask Submitted(PipelineStage stage)
+        {
+            var cell = StageTask.Create(_series.Id, _chapter.Id, stage.Id, Guid.NewGuid());
+            cell.AssignTo(Guid.NewGuid(), prerequisitesApproved: true);
+            cell.Start(prerequisitesApproved: true);
+            cell.Submit(null, isApprovalGate: true); // ô Ink: nộp lúc Ink còn là cổng
+            return cell;
+        }
+        var reviewing = Submitted(pencil);
+        reviewing.OpenReview(_editor);
+        _db.StageTasks.AddRange(Submitted(pencil), reviewing, Submitted(ink));
+        await _db.SaveChangesAsync();
+
+        var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+
+        var c = result.Value!.Chapters.Should().ContainSingle().Subject;
+        (c.WaitingReview, c.InReview).Should().Be((1, 1));
+    }
+
+    [Fact]
     public async Task ReviewStats_SummarizesBibleByLatestRevision()
     {
         var bible = SeriesBible.Create(_series.Id, _series.WorkspaceId, "Bible");
@@ -91,6 +117,24 @@ public class SeriesReviewStatsTests
         var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
 
         result.Value!.Bible.Should().Be(new BibleReviewSummaryDto(2, 0, 1, 0, 1));
+    }
+
+    [Fact]
+    public async Task ReviewStats_CountsEditionsWaitingForEditorAndProducer()
+    {
+        var inReview = ChapterEdition.Create(_chapter.Id, "en");
+        inReview.SubmitTranslation(_artist);
+        var editorApproved = ChapterEdition.Create(_chapter.Id, "vi");
+        editorApproved.SubmitTranslation(_artist);
+        editorApproved.ReviewApprove();
+        _db.ChapterEditions.AddRange(inReview, editorApproved);
+        await _db.SaveChangesAsync();
+
+        var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+
+        var row = result.Value!.Chapters.Single();
+        row.EditionsInReview.Should().Be(1);
+        row.EditionsEditorApproved.Should().Be(1);
     }
 
     [Fact]

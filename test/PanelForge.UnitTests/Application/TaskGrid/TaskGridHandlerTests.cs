@@ -795,9 +795,10 @@ public class TaskGridHandlerTests
         await f.Start(color, f.ArtistId);
         await f.Submit(f.ArtistId, color);
 
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
         var handler = new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object);
-        (await handler.Handle(new(f.Chapter.Id, color.Id, f.ArtistId, "x"), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, "Màu da lệch"), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new(f.Chapter.Id, color.Id, f.ArtistId, [new(panel.Id, ChangeRequestLayer.Artwork, "x")]), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Màu da lệch")]), default)).IsSuccess.Should().BeTrue();
 
         color.Status.Should().Be(StageTaskStatus.ReworkRequired);
         (await f.Start(color, f.ArtistId)).IsSuccess.Should().BeTrue();
@@ -807,7 +808,7 @@ public class TaskGridHandlerTests
         history.Should().ContainSingle().Which.Should().Match<StageTaskSubmission>(s =>
             s.AttemptNumber == 1 && s.Status == SubmissionStatus.Rejected && s.DecisionComment == "Màu da lệch");
         f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentChangesRequested);
-        (await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, " "), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, " ")]), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     /// <summary>Người cứu viện: chuyển ô đang làm sang người khác trong 1 bước (cần cờ reassign); Producer gia hạn lô.</summary>
@@ -879,7 +880,8 @@ public class TaskGridHandlerTests
         (await claim.Handle(new(f.Chapter.Id, color.Id, f.EditorId, Open: false), default)).IsSuccess.Should().BeTrue();
         color.Status.Should().Be(StageTaskStatus.Submitted);
 
-        var changed = await new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, "Màu da lệch"), default);
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        var changed = await new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Màu da lệch")]), default);
         changed.Value!.LastDecisionComment.Should().Be("Màu da lệch"); // DTO trả về đã có sẵn, FE khỏi tải lại lưới
         changed.Value.AttemptCount.Should().Be(2);
         var grid = await new GetChapterTaskGridQueryHandler(f.Db.Object).Handle(new GetChapterTaskGridQuery(f.Chapter.Id), default);
@@ -1100,7 +1102,8 @@ public class TaskGridHandlerTests
         var color = f.Cell(f.Color, 0);
         await f.Start(color, f.ArtistId);
         await f.Submit(f.ArtistId, color);
-        await new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, "Sửa"), default);
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        await new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Sửa")]), default);
         await f.Start(color, f.ArtistId);
         await f.Submit(f.ArtistId, color);
         await f.SubmitLettering(0);
@@ -1391,14 +1394,14 @@ public class TaskGridHandlerTests
 
     // ── REV-01/02/03: phiếu sửa cấp khung trên lưới ──
 
-    private static Task<Result<StageTaskDto>> RequestChanges(Fixture f, StageTask task, params ChangeRequestItemRequest[] changes) =>
+    private static Task<Result<StageTaskDto>> RequestChanges(Fixture f, StageTask task, params StageTaskChangeItemRequest[] items) =>
         new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object)
-            .Handle(new(f.Chapter.Id, task.Id, f.EditorId, "Xem các vùng khoanh", changes), default);
+            .Handle(new(f.Chapter.Id, task.Id, f.EditorId, items), default);
 
-    /// <summary>Vùng khoanh chạm 2 khung ≥ 15% sinh 2 phiếu chung nhóm; lỗi Tranh trên khung có bóng bật Check Balloon Fit;
-    /// nộp lại báo đã sửa, duyệt thì Editor xác minh.</summary>
+    /// <summary>Q35 / BR-39: Trả sửa gồm 2 mục cho 2 khung tranh sinh đúng 2 ChangeRequest cho từng khung;
+    /// lỗi Tranh trên khung có bóng bật Check Balloon Fit; nộp lại báo đã sửa, duyệt thì Editor xác minh.</summary>
     [Fact]
-    public async Task RequestChanges_RegionAcrossTwoPanels_SplitsPerPanel_ThenResubmitResolves_AndApproveVerifies()
+    public async Task RequestChanges_TwoPanels_CreatesTwoChangeRequests_ThenResubmitResolves_AndApproveVerifies()
     {
         var f = new Fixture();
         var color = (await f.SubmitColorBothPages())[0];
@@ -1409,13 +1412,14 @@ public class TaskGridHandlerTests
         page.AddElement("SPEECH_BALLOON", 10, 10, 100, 60, 1, f.LettererId, content: "Hi", panelId: left.Id);
         f.PageRepo.Setup(r => r.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
 
-        var result = await RequestChanges(f, color, new ChangeRequestItemRequest("Bóng đổ sai hướng", "{\"x\":0.05,\"y\":0,\"w\":0.1,\"h\":0.1}"));
+        var result = await RequestChanges(f, color,
+            new StageTaskChangeItemRequest(left.Id, ChangeRequestLayer.Artwork, "Bóng đổ sai hướng trái", new RegionCoordinateDto(0.05, 0, 0.1, 0.1)),
+            new StageTaskChangeItemRequest(right.Id, ChangeRequestLayer.Artwork, "Bóng đổ sai hướng phải", new RegionCoordinateDto(0.15, 0, 0.1, 0.1)));
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         color.Status.Should().Be(StageTaskStatus.ReworkRequired);
         f.ChangeRequests.Should().HaveCount(2);
         f.ChangeRequests.Select(c => c.PanelId).Should().BeEquivalentTo(new Guid?[] { left.Id, right.Id });
-        f.ChangeRequests.Select(c => c.GroupId).Distinct().Should().ContainSingle().Which.Should().NotBeNull();
         f.ChangeRequests.Should().OnlyContain(c => c.StageTaskId == color.Id && c.AssignmentId == null && c.ResponsibleUserId == f.ArtistId);
         left.BalloonCheckRequestedAt.Should().NotBeNull("khung có bóng thoại");
         right.BalloonCheckRequestedAt.Should().BeNull("khung không có bóng thì không có gì để kiểm");
@@ -1436,10 +1440,11 @@ public class TaskGridHandlerTests
     {
         var f = new Fixture();
         var color = (await f.SubmitColorBothPages())[0];
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
         var lettering = f.Cell(f.Lettering, 0);
         lettering.Status.Should().Be(StageTaskStatus.Approved, "Lettering không có cổng: nộp là duyệt");
 
-        var result = await RequestChanges(f, color, new ChangeRequestItemRequest("Thoại tràn bóng", Layer: ChangeRequestLayer.Lettering));
+        var result = await RequestChanges(f, color, new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Lettering, "Thoại tràn bóng"));
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         var cr = f.ChangeRequests.Should().ContainSingle().Subject;
@@ -1459,11 +1464,81 @@ public class TaskGridHandlerTests
     }
 
     [Fact]
+    public async Task RequestChanges_Validation_ItemsEmptyOrMissingFieldsOrInvalidPanel()
+    {
+        var f = new Fixture();
+        var color = (await f.SubmitColorBothPages())[0];
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        var handler = new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object);
+
+        // 1. Items rỗng -> 400
+        var emptyRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, Items: []), default);
+        emptyRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        // 2. Thiếu comment -> 400
+        var blankCommentRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, " ")]), default);
+        blankCommentRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        // 3. Thiếu panelId -> 400
+        var emptyPanelRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(Guid.Empty, ChangeRequestLayer.Artwork, "Sửa nét")]), default);
+        emptyPanelRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        // 4. Panel không thuộc trang -> 400
+        var wrongPanelRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(Guid.NewGuid(), ChangeRequestLayer.Artwork, "Sửa nét")]), default);
+        wrongPanelRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        // 5. Region null hợp lệ
+        var nullRegionRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Sửa màu", null)]), default);
+        nullRegionRes.IsSuccess.Should().BeTrue();
+
+        // 6. Chỉ có comment mà không có mục/khung -> 400
+        var commentOnlyRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, comment: "Cần vẽ lại"), default);
+        commentOnlyRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        // 7. PanelIds không có comment -> 400
+        var panelWithoutCommentRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, comment: "", PanelIds: [panel.Id]), default);
+        panelWithoutCommentRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task RequestChanges_ReworkRound3_NotifiesProducer_Round2DoesNot()
+    {
+        var f = new Fixture();
+        f.SeriesMembers.Add(SeriesMember.Create(f.Chapter.SeriesId, f.ProducerId, WorkspaceRole.Producer));
+        var color = (await f.SubmitColorBothPages())[0];
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        var handler = new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object);
+
+        // Lần 1: ReworkRound = 1 -> không có cảnh báo
+        var res1 = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Sửa lần 1")]), default);
+        res1.IsSuccess.Should().BeTrue();
+        color.ReworkRound.Should().Be(1);
+        f.Notifications.Should().NotContain(n => n.Type == NotificationType.ReworkLoopWarning);
+
+        // Lần 2: ReworkRound = 2 -> không có cảnh báo
+        await f.Start(color, f.ArtistId);
+        await f.Submit(f.ArtistId, color);
+        var res2 = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Sửa lần 2")]), default);
+        res2.IsSuccess.Should().BeTrue();
+        color.ReworkRound.Should().Be(2);
+        f.Notifications.Should().NotContain(n => n.Type == NotificationType.ReworkLoopWarning);
+
+        // Lần 3: ReworkRound = 3 -> CÓ cảnh báo mềm gửi Producer
+        await f.Start(color, f.ArtistId);
+        await f.Submit(f.ArtistId, color);
+        var res3 = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Sửa lần 3")]), default);
+        res3.IsSuccess.Should().BeTrue();
+        color.ReworkRound.Should().Be(3);
+        f.Notifications.Should().Contain(n => n.UserId == f.ProducerId && n.Type == NotificationType.ReworkLoopWarning);
+    }
+
+    [Fact]
     public async Task Approve_WithReopenedChangeRequest_IsConflict()
     {
         var f = new Fixture();
         var color = (await f.SubmitColorBothPages())[0];
-        (await RequestChanges(f, color, new ChangeRequestItemRequest("Sai màu tóc"))).IsSuccess.Should().BeTrue();
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        (await RequestChanges(f, color, new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Sai màu tóc"))).IsSuccess.Should().BeTrue();
         await f.Start(color, f.ArtistId);
         await f.Submit(f.ArtistId, color);
         f.ChangeRequests.Single().Reopen("Vẫn chưa đúng");
@@ -1480,7 +1555,7 @@ public class TaskGridHandlerTests
         var f = new Fixture();
         (await f.Generate()).IsSuccess.Should().BeTrue();
         var review = f.Tasks.Single(t => t.PipelineStageId == f.Review.Id && t.PageId == null);
-        (await RequestChanges(f, review, new ChangeRequestItemRequest("x", "{\"x\":0,\"y\":0,\"w\":0.1,\"h\":0.1}")))
+        (await RequestChanges(f, review, new StageTaskChangeItemRequest(Guid.NewGuid(), ChangeRequestLayer.Artwork, "x")))
             .ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 }

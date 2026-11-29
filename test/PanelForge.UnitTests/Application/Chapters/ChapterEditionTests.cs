@@ -71,10 +71,13 @@ public class ChapterEditionTests
         // Approve chapter first
         await new ApproveChapterCommandHandler(_db, _pages.Object).Handle(new ApproveChapterCommand(_chapter.Id, _producerId), default);
 
-        // Add a text element to page
+        // Add a text element to page, then Producer opens the EN edition (branch layer, assign letterer)
         var page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
         page.AddElement(Page.TextElementTypes.First(), 50, 50, 200, 100, 1, _producerId, content: "Xin chào");
+        page.BranchTranslationLayer("en", _producerId);
         _pages.Setup(p => p.GetAsync(_page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
+        _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en").Open(_lettererId, null, _producerId);
+        _db.SaveChanges();
 
         var handler = new SubmitEditionTranslationCommandHandler(_db, _pages.Object);
         var result = await handler.Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
@@ -94,8 +97,11 @@ public class ChapterEditionTests
         var page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
         page.AddElement(Page.TextElementTypes.First(), 50, 50, 200, 100, 1, _producerId, content: "Xin chào");
         var elementId = page.Elements.Keys.Single();
-        page.UpdateElementTranslation(elementId, "en", "Hello", _lettererId);
+        page.UpdateElementTranslation(elementId, "en", "Hello", _lettererId); // bản dịch cũ được chép sang lớp khi rẽ nhánh
+        page.BranchTranslationLayer("en", _producerId);
         _pages.Setup(p => p.GetAsync(_page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
+        _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en").Open(_lettererId, null, _producerId);
+        _db.SaveChanges();
 
         var handler = new SubmitEditionTranslationCommandHandler(_db, _pages.Object);
         var result = await handler.Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
@@ -158,7 +164,7 @@ public class ChapterEditionTests
     }
 
     [Fact]
-    public async Task Review_RequestChange_WithoutTranslatorAssignment_ReturnsConflictAndKeepsInReview()
+    public async Task Review_RequestChange_WithoutTranslatorAssignment_ReturnsToDraftWithCommentOnEdition()
     {
         var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
         edition.SubmitTranslation(_lettererId);
@@ -167,9 +173,11 @@ public class ChapterEditionTests
         var handler = new ReviewEditionCommandHandler(_db);
         var result = await handler.Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.RequestChange, "Sai"), default);
 
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        edition.Status.Should().Be(EditionStatus.InReview);
+        // BR-34: ấn bản dịch không gắn việc trên lưới → không tạo ChangeRequest, nhận xét lưu trên ấn bản
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        edition.Status.Should().Be(EditionStatus.Draft);
+        edition.LastReviewComment.Should().Be("Sai");
+        _db.ChangeRequests.Should().BeEmpty();
     }
 
     [Fact]

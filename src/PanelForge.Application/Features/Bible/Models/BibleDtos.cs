@@ -38,7 +38,8 @@ public sealed record BibleEntryRevisionDto(
     Guid? SupersedesRevisionId = null,
     Guid? CurrentConceptEventId = null,
     int? CurrentConceptVersionNumber = null,
-    WriterEndorsementDto? WriterEndorsement = null
+    WriterEndorsementDto? WriterEndorsement = null,
+    int ReworkRound = 0
 )
 {
     public string? Age => BibleDetailsParser.Parse(SnapshotJson).Age;
@@ -67,7 +68,8 @@ public sealed record BibleEntryRevisionDto(
             r.SupersedesRevisionId,
             r.CurrentConceptEventId,
             currentConceptVer,
-            endorsement);
+            endorsement,
+            r.ReworkRound);
     }
 }
 
