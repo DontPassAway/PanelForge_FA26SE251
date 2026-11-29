@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Application.Features.Consistency.Common;
@@ -199,6 +200,53 @@ public class ConsistencyCheckTests
         var result = await f.Run();
 
         result.Value!.Findings.Any(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal).Should().Be(expectFinding);
+    }
+
+    /// <summary>BR-01/BR-21: quyết định triage không mất khi lỗi đóng rồi mở lại; mọi lần đổi trạng thái là một sự kiện append-only.</summary>
+    [Fact]
+    public async Task TriageThenFixThenRegress_KeepsFullAppendOnlyHistory()
+    {
+        var f = new Fixture();
+        var line = f.Line(1, "Ta là ngọn hải đăng.", "Hải đăng");
+        var finding = (await f.Run()).Value!.Findings.Single();
+        (await new TriageConsistencyFindingCommandHandler(f.Db).Handle(new(f.Chapter.Id, finding.Id, f.UserId,
+            ConsistencyFindingStatus.Confirmed, "Lỗi thật, Writer sửa"), default)).IsSuccess.Should().BeTrue();
+
+        line.UpdateContent("Ta là ngọn hải đăng.", null, speakerLabel: "Mira");   // Writer sửa → Resolved
+        await f.Db.SaveChangesAsync();
+        await f.Run();
+        line.UpdateContent("Ta là ngọn hải đăng.", null, speakerLabel: "Hải đăng"); // sửa nhầm lại → mở lại
+        await f.Db.SaveChangesAsync();
+        var reopened = (await f.Run()).Value!.Findings.Single();
+
+        reopened.Status.Should().Be(ConsistencyFindingStatus.Open);
+        reopened.TriageNote.Should().BeNull("trạng thái hiện tại đã mở lại");
+        var history = await f.Db.Set<ConsistencyFindingEvent>().Where(e => e.FindingId == finding.Id).OrderBy(e => e.At).ToListAsync();
+        history.Select(e => (e.FromStatus, e.ToStatus)).Should().Equal(
+            (ConsistencyFindingStatus.Open, ConsistencyFindingStatus.Confirmed),
+            (ConsistencyFindingStatus.Confirmed, ConsistencyFindingStatus.Resolved),
+            (ConsistencyFindingStatus.Resolved, ConsistencyFindingStatus.Open));
+        history[0].Note.Should().Be("Lỗi thật, Writer sửa");
+        history[0].ByUserId.Should().Be(f.UserId);
+        history[1].ByUserId.Should().BeNull("lượt kiểm lại là hệ thống");
+    }
+
+    /// <summary>BR-15: bản đang được chương gắn không xoá được (trước đây vướng khoá ngoại Restrict → 500).</summary>
+    [Fact]
+    public async Task DeleteRevision_BoundToChapter_IsConflict_NotServerError()
+    {
+        var f = new Fixture();
+        var draft = f.Mira.AddRevision("v2 nháp", "{}", "h-draft");
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, f.Mira.Id, draft.Id,
+            ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        await f.Db.SaveChangesAsync();
+
+        var result = await new PanelForge.Application.Features.Bible.Commands.DeleteBibleEntryRevision.DeleteBibleEntryRevisionCommandHandler(f.Db)
+            .Handle(new(f.Chapter.SeriesId, f.Mira.Id, draft.Id, f.UserId), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("1 chương");
+        (await f.Db.BibleEntryRevisions.AnyAsync(r => r.Id == draft.Id)).Should().BeTrue();
     }
 
     /// <summary>Một định nghĩa "lỗi đang mở" cho mọi nơi đếm: biểu thức SQL và hàm trong bộ nhớ không được lệch nhau.</summary>

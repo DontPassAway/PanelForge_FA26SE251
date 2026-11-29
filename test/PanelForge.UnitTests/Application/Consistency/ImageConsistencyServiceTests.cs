@@ -207,6 +207,29 @@ public class ImageConsistencyServiceTests
         f.AiClientMock.Setup(c => c.CompareImagesAsync(It.IsAny<VisionCompareRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Reply(score, score >= 0.75m ? "Khớp" : "Lệch"));
 
+    /// <summary>Địa điểm/Đạo cụ được dòng thoại của Panel liên kết cũng được Vision kiểm; finding ảnh lưu Panel ở PanelId, không ở SceneId.</summary>
+    [Fact]
+    public async Task LinkedLocation_IsVisionChecked_WithKindPrefix_AndFindingStoresPanelId()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var bible = await f.Db.SeriesBibles.SingleAsync();
+        var tower = bible.AddEntry(BibleEntryCategory.Location, "TOWER", "Tháp đồng hồ", "Bối cảnh",
+            referenceImageUrl: "data:image/png;base64,iVBORw0KGgo=");
+        tower.AddRevision("v1", "{}", "h-tower", isInitialVersion: true).Lock(Guid.NewGuid());
+        var line = await f.Db.ScriptLines.SingleAsync();
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, tower.Id));
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        result.Characters.Should().HaveCount(2, "nhân vật + địa điểm");
+        f.LastRequest!.CharacterName.Should().Be("Địa điểm: Tháp đồng hồ");
+        var finding = await f.Db.ConsistencyFindings.SingleAsync(x => x.BibleEntryId == tower.Id);
+        finding.PanelId.Should().Be(f.Panel.Id);
+        finding.SceneId.Should().BeNull();
+        finding.Message.Should().StartWith("Thiết kế địa điểm");
+    }
+
     [Fact]
     public async Task PassingRecheck_ClosesOpenImageFinding()
     {

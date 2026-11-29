@@ -17,7 +17,8 @@ namespace PanelForge.Application.Features.Consistency.Commands;
 /// (BR-15) và ConsistencyRule đang bật. Ghép kết quả với finding cũ theo fingerprint: lỗi mới → Open; vẫn còn → giữ
 /// trạng thái (Ignored/Rejected không báo lại, BR-21); không còn → Resolved (nếu Confirmed) hoặc Stale.
 /// </summary>
-public sealed record RunConsistencyCheckCommand(Guid ChapterId, Guid UserId) : IRequest<Result<ConsistencyCheckResultDto>>;
+public sealed record RunConsistencyCheckCommand(Guid ChapterId, Guid UserId)
+    : IRequest<Result<ConsistencyCheckResultDto>>, ITransactionalCommand;
 
 public sealed class RunConsistencyCheckCommandHandler
     : IRequestHandler<RunConsistencyCheckCommand, Result<ConsistencyCheckResultDto>>
@@ -40,6 +41,10 @@ public sealed class RunConsistencyCheckCommandHandler
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
             return Result<ConsistencyCheckResultDto>.Failure($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+
+        // Một lượt kiểm mỗi chương tại một thời điểm (nút Kiểm tra, ApproveChapter, Gate 1, Accept AI, triage cùng khoá này):
+        // hai lượt song song từng cùng chèn một fingerprint → vi phạm unique index → 500. Mọi nơi gọi đều chạy trong transaction.
+        await _db.LockChapterAsync(chapter.Id, ct);
 
         // ── Dữ liệu nguồn ──
         var scenes = await _db.Scenes.AsNoTracking().Where(s => s.ChapterId == chapter.Id)
@@ -211,7 +216,16 @@ public sealed class RunConsistencyCheckCommandHandler
             if (wasOpen) cleared++;
         }
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // xmin (BR-11): finding vừa đổi bởi lượt kiểm ảnh/AI (không giữ khoá chương) → báo thử lại, không ghi đè
+            return Result<ConsistencyCheckResultDto>.Failure(
+                "Lỗi nhất quán của chương vừa được cập nhật ở nơi khác. Chạy lại kiểm tra.", ResultErrorCodes.Conflict);
+        }
 
         var open = existing.Where(f => f.IsOpen).ToList();
         return Result<ConsistencyCheckResultDto>.Success(new ConsistencyCheckResultDto(

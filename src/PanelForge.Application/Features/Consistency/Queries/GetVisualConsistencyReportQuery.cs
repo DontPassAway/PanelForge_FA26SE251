@@ -63,7 +63,7 @@ public sealed class GetVisualConsistencyReportQueryHandler
             string? charImg = null;
             Guid? pageId = null;
             int? pageNum = null;
-            Guid? panelId = f.SceneId;
+            Guid? panelId = f.PanelId;
             int? panelNum = null;
             Guid? assetId = null;
             string? artUrl = null;

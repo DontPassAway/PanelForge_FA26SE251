@@ -135,9 +135,11 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             .Select(b => b.Id)
             .ToListAsync(cancellationToken);
 
+        // Mọi danh mục có thiết kế hình (BibleEntry.IsVisualDesign): Nhân vật, Địa điểm, Đạo cụ
         var characterEntries = await _db.BibleEntries.AsNoTracking()
             .Include(e => e.Revisions)
-            .Where(e => bibleIds.Contains(e.SeriesBibleId) && e.Category == BibleEntryCategory.Character)
+            .Where(e => bibleIds.Contains(e.SeriesBibleId) && (e.Category == BibleEntryCategory.Character
+                || e.Category == BibleEntryCategory.Location || e.Category == BibleEntryCategory.Prop))
             .ToListAsync(cancellationToken);
 
         var speakerNames = panelLines
@@ -145,9 +147,10 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             .Select(l => SpeakerResolver.NormalizeSpeaker(l.SpeakerLabel!))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // Chỉ nhân vật thật sự có mặt trong Panel; ưu tiên nhân vật đã có character sheet.
-        var targets = characterEntries.Where(c => linkedEntryIds.Contains(c.Id) || speakerNames.Contains(c.NormalizedName))
-            .OrderBy(c => c.Name).ToList();
+        // Chỉ mục thật sự có mặt trong Panel: được dòng thoại liên kết, hoặc (nhân vật) đang nói. Nhân vật trước, rồi địa điểm, đạo cụ.
+        var targets = characterEntries.Where(c => linkedEntryIds.Contains(c.Id)
+                || (c.Category == BibleEntryCategory.Character && speakerNames.Contains(c.NormalizedName)))
+            .OrderBy(c => c.Category).ThenBy(c => c.Name).ToList();
 
         if (targets.Count == 0)
         {
@@ -192,7 +195,8 @@ public sealed class ImageConsistencyService : IImageConsistencyService
                 ArtworkBytes: artworkBytes,
                 ArtworkMimeType: artworkMime,
                 Threshold: targetThreshold,
-                IsLatestArtwork: string.IsNullOrWhiteSpace(revisionRef)
+                IsLatestArtwork: string.IsNullOrWhiteSpace(revisionRef),
+                Category: character.Category
             ), cancellationToken));
         }
 
@@ -225,7 +229,14 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException("Workspace chưa có API key Gemini hợp lệ (Admin cần nhập/nhập lại key).");
 
-        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(provider, model, apiKey, input.CharacterName,
+        // Tiền tố loại đối tượng: prompt vision_compare.md dùng để chọn tiêu chí chấm (nhân vật / địa điểm / đạo cụ)
+        var subject = input.Category switch
+        {
+            BibleEntryCategory.Location => $"Địa điểm: {input.CharacterName}",
+            BibleEntryCategory.Prop => $"Đạo cụ: {input.CharacterName}",
+            _ => input.CharacterName
+        };
+        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(provider, model, apiKey, subject,
             new ImageReference("character-sheet", input.CharacterSheetMimeType, Convert.ToBase64String(input.CharacterSheetBytes)),
             new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: cred?.AccountId), cancellationToken);
 
@@ -279,7 +290,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var now = DateTime.UtcNow;
         var previous = await _db.ConsistencyFindings
             .Where(f => f.ChapterId == input.ChapterId && f.RuleCode == ConsistencyChecker.ImageInconsistency
-                && f.SceneId == input.PanelId && f.BibleEntryId == input.CharacterId)
+                && f.PanelId == input.PanelId && f.BibleEntryId == input.CharacterId)
             .ToListAsync(cancellationToken);
         foreach (var f in previous.Where(f => f.Fingerprint == fingerprint ? passed : input.IsLatestArtwork))
             f.NoLongerDetected(now);
@@ -295,7 +306,13 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         // Vision chỉ cảnh báo, không chặn duyệt chương: kết luận của model có thể sai, người quyết định qua Review
         var severity = ConsistencyFindingSeverity.Warning;
 
-        var message = $"Ngoại hình nhân vật '{input.CharacterName}' trong Khung {panel?.PanelNumber ?? 1} (Trang {page?.PageNumber ?? 1}) có độ lệch hình ảnh ({score:P0} < {threshold:P0}) so với Character Sheet khóa v{input.CharacterVersion}: {summaryReason}";
+        var subjectLabel = input.Category switch
+        {
+            BibleEntryCategory.Location => "Thiết kế địa điểm",
+            BibleEntryCategory.Prop => "Thiết kế đạo cụ",
+            _ => "Ngoại hình nhân vật"
+        };
+        var message = $"{subjectLabel} '{input.CharacterName}' trong Khung {panel?.PanelNumber ?? 1} (Trang {page?.PageNumber ?? 1}) có độ lệch hình ảnh ({score:P0} < {threshold:P0}) so với Character Sheet khóa v{input.CharacterVersion}: {summaryReason}";
 
         var evidenceObj = new
         {
@@ -344,7 +361,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             message: message,
             fingerprint: fingerprint,
             evidence: evidenceJson,
-            sceneId: input.PanelId,
+            panelId: input.PanelId,
             bibleEntryId: input.CharacterId
         );
 
