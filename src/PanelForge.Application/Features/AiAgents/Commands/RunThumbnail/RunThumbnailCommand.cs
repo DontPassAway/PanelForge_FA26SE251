@@ -10,6 +10,7 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assets.Common;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Enums;
@@ -134,7 +135,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         if (!string.IsNullOrWhiteSpace(cmd.Instruction)) prompt = $"{prompt}\n\nYêu cầu thêm: {cmd.Instruction.Trim()}";
         if (prompt.Length > MaxPromptChars) prompt = prompt[..MaxPromptChars];
         // Cloudflare text-to-image không nhận ảnh tham chiếu → không đọc kho vô ích
-        var references = provider == ImageProviders.Gemini ? await LoadReferencesAsync(panelPrompt.ReferenceIds, ct) : [];
+        var references = provider == ImageProviders.Gemini ? await LoadReferencesAsync(series.Id, panel.Id, chapter.Id, panelPrompt.ReferenceIds, ct) : [];
         // Provenance (BR-10): Bible revision mà prompt ảnh đã dựa vào
         var bibleJson = await _db.AiSuggestions.AsNoTracking().Where(s => s.Id == promptRevision.SourceSuggestionId)
             .Select(s => s.BibleRevisionIdsJson).FirstOrDefaultAsync(ct) ?? "[]";
@@ -237,38 +238,27 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         catch (FormatException) { return null; }
     }
 
-    /// <summary>Ảnh character sheet của nhân vật trong panel: data URL hoặc URL chứa id Asset trong kho. Không tải URL ngoài (tránh SSRF).</summary>
-    private async Task<List<ImageReference>> LoadReferencesAsync(IReadOnlyList<Guid> entryIds, CancellationToken ct)
+    /// <summary>
+    /// Ảnh character sheet của các mục trong panel, theo bản hiệu lực tại panel (bản hồi tưởng / bản chương gắn), cùng nguồn
+    /// với kiểm ảnh Vision. Đọc qua <see cref="BibleImageReader"/> (không tải URL ngoài, tránh SSRF). Giữ thứ tự của prompt.
+    /// </summary>
+    private async Task<List<ImageReference>> LoadReferencesAsync(
+        Guid seriesId, Guid panelId, Guid chapterId, IReadOnlyList<Guid> entryIds, CancellationToken ct)
     {
-        var entries = await _db.BibleEntries.AsNoTracking()
-            .Where(e => entryIds.Contains(e.Id) && e.ReferenceImageUrl != null && e.ReferenceImageUrl != "")
-            .Select(e => new { e.Name, e.ReferenceImageUrl }).Take(MaxReferences).ToListAsync(ct);
+        var entries = await _db.BibleEntries.AsNoTracking().Include(e => e.Revisions)
+            .Where(e => entryIds.Contains(e.Id)).ToListAsync(ct);
+        var sheets = await BibleImageReader.PickSheetsAsync(_db, panelId, chapterId, entries, ct);
+        var byId = entries.ToDictionary(e => e.Id);
         var result = new List<ImageReference>();
-        foreach (var e in entries)
+        foreach (var id in entryIds.Distinct())
         {
-            var bytes = await ResolveImageAsync(e.ReferenceImageUrl!, ct);
+            if (result.Count == MaxReferences) break;
+            if (!byId.TryGetValue(id, out var entry)) continue;
+            var bytes = await BibleImageReader.ReadAsync(_db, _storage, seriesId, sheets[id].Url, ct);
             var mime = bytes is { Length: > 0 and <= MaxReferenceBytes } ? AssetRules.DetectImageContentType(bytes) : null;
-            if (mime is not null) result.Add(new ImageReference(e.Name, mime, Convert.ToBase64String(bytes!)));
+            if (mime is not null) result.Add(new ImageReference(entry.Name, mime, Convert.ToBase64String(bytes!)));
         }
         return result;
-    }
-
-    private async Task<byte[]?> ResolveImageAsync(string url, CancellationToken ct)
-    {
-        if (url.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
-            return url.IndexOf(',') is var i and >= 0 ? TryDecode(url[(i + 1)..]) : null;
-        foreach (var part in url.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!Guid.TryParse(part, out var assetId)) continue;
-            var key = await _db.Assets.AsNoTracking().Where(a => a.Id == assetId).Select(a => a.StorageKey).FirstOrDefaultAsync(ct);
-            if (key is null) continue;
-            await using var stream = await _storage.OpenReadAsync(key, ct);
-            if (stream is null) return null;
-            using var ms = new MemoryStream();
-            await stream.CopyToAsync(ms, ct);
-            return ms.ToArray();
-        }
-        return null;
     }
 }
 

@@ -10,6 +10,8 @@ using PanelForge.API.Controllers;
 using PanelForge.Application.Common.Interfaces.Authentication;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Application.Features.Consistency.Models;
 using PanelForge.Domain.Entities.Assets;
@@ -164,6 +166,100 @@ public class ImageConsistencyServiceTests
 
         result.Skipped.Should().BeTrue();
         fixture.VerifyNoAiCall();
+    }
+
+    /// <summary>Hồi quy: sheet tải lên kho Bible có URL /api/series/{id}/bible/assets/{sha} (không chứa id Asset) trước đây bị coi là "chưa có ảnh".</summary>
+    [Fact]
+    public async Task BibleStoreSheetUrl_IsRead_AndSentToVision()
+    {
+        var fixture = new TestFixture(Reply(0.9m, "Khớp"));
+        var sheet = new byte[] { 0xFF, 0xD8, 0x42 };
+        fixture.Character.UpdateDetails(fixture.Character.Description, null, $"/api/series/{fixture.SeriesId}/bible/assets/{Sha}");
+        fixture.Db.SaveChanges();
+        fixture.StorageMock.Setup(s => s.OpenReadAsync(UploadBibleReferenceImageCommandHandler.StorageKey(fixture.SeriesId, Sha), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(sheet));
+
+        var result = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        result.Skipped.Should().BeFalse();
+        fixture.LastRequest!.CharacterSheet.Base64.Should().Be(Convert.ToBase64String(sheet));
+        fixture.LastRequest.CharacterSheet.MimeType.Should().Be("image/jpeg");
+    }
+
+    [Theory]
+    [InlineData("https://example.com/sheet.png")]                                        // URL ngoài: không tải (SSRF)
+    [InlineData("/api/series/00000000-0000-0000-0000-000000000001/bible/assets/" + Sha)] // kho Bible của series khác
+    [InlineData("/api/series/{series}/bible/assets/not-a-sha")]                          // đúng dạng kho nhưng SHA hỏng
+    [InlineData("data:image/png;base64,@@@")]                                            // base64 hỏng
+    public async Task BibleImageReader_RejectsForeignOrBrokenUrls(string url)
+    {
+        var fixture = new TestFixture(Reply(0.9m));
+
+        var bytes = await BibleImageReader.ReadAsync(fixture.Db, fixture.StorageMock.Object, fixture.SeriesId,
+            url.Replace("{series}", fixture.SeriesId.ToString()), default);
+
+        bytes.Should().BeNull();
+    }
+
+    private const string Sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// <summary>Nhân vật có v1, v2 (đã khoá) và biến thể "Lúc nhỏ" (đã khoá), mỗi bản một ảnh concept riêng.</summary>
+    private static (BibleEntry Entry, BibleEntryRevision V1, BibleEntryRevision V2, BibleEntryRevision Child) VersionedCharacter(TestFixture f)
+    {
+        var bible = f.Db.SeriesBibles.Single();
+        var entry = bible.AddEntry(BibleEntryCategory.Character, "LAM", "Lam", "Nhân vật chính");
+        var by = Guid.NewGuid();
+        BibleEntryRevision Locked(string summary, string url, string? stage = null, bool initial = false)
+        {
+            var r = entry.AddRevision(summary, "{}", $"hash-{summary}", isInitialVersion: initial, stageName: stage);
+            r.SubmitConcept(by, url, null);
+            r.Lock(by);
+            return r;
+        }
+        var v1 = Locked("v1", "url-v1-toc-den", initial: true);
+        var v2 = Locked("v2", "url-v2-toc-bac");
+        var child = Locked("nho", "url-luc-nho", stage: "Lúc nhỏ");
+        f.Db.SaveChanges();
+        return (entry, v1, v2, child);
+    }
+
+    [Fact]
+    public async Task PickSheets_NoBinding_UsesLatestLockedVersion()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var (entry, _, v2, _) = VersionedCharacter(f);
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Revision!.Id.Should().Be(v2.Id);
+        sheets[entry.Id].Url.Should().Be("url-v2-toc-bac");
+    }
+
+    [Fact]
+    public async Task PickSheets_ChapterBoundToOldVersion_UsesBoundVersion_NotLatest()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var (entry, v1, _, _) = VersionedCharacter(f);
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, entry.Id, v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Url.Should().Be("url-v1-toc-den", "chương đã chốt v1 thì AI vẽ và Vision chấm theo v1");
+    }
+
+    [Fact]
+    public async Task PickSheets_FlashbackPanelVariant_BeatsChapterBinding()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var (entry, v1, _, child) = VersionedCharacter(f);
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, entry.Id, v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        f.Db.PanelBibleVariants.Add(PanelBibleVariant.Create(f.Panel.Id, entry.Id, child.Id, Guid.NewGuid()));
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Url.Should().Be("url-luc-nho");
     }
 
     [Fact]

@@ -13,6 +13,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Assets.Common;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Application.Features.Consistency.Models;
@@ -166,24 +167,14 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             );
         }
 
-        // Phiên bản hiệu lực: bản riêng của Panel, rồi bản gắn với chương, rồi bản đã khoá mới nhất (BR-15, BIB-11)
-        var targetIds = targets.Select(c => c.Id).ToList();
-        var panelVariants = await _db.PanelBibleVariants.AsNoTracking()
-            .Where(v => v.PanelId == panel.Id && targetIds.Contains(v.BibleEntryId))
-            .ToDictionaryAsync(v => v.BibleEntryId, v => v.RevisionId, cancellationToken);
-        var chapterBindings = await _db.ChapterBibleBindings.AsNoTracking()
-            .Where(b => b.ChapterId == chapter.Id && targetIds.Contains(b.BibleEntryId) && b.BoundRevisionId != null)
-            .ToDictionaryAsync(b => b.BibleEntryId, b => b.BoundRevisionId!.Value, cancellationToken);
+        // Phiên bản hiệu lực tại Panel (BR-15, BIB-11): cùng hàm với sinh ảnh, nên Vision chấm theo đúng ảnh AI đã dùng để vẽ
+        var sheets = await BibleImageReader.PickSheetsAsync(_db, panel.Id, chapter.Id, targets, cancellationToken);
 
         var results = new List<ImageConsistencyResultDto>();
         foreach (var character in targets)
         {
-            var effectiveId = panelVariants.TryGetValue(character.Id, out var variantId) ? variantId
-                : chapterBindings.TryGetValue(character.Id, out var boundId) ? boundId : (Guid?)null;
-            var revision = character.Revisions.FirstOrDefault(r => r.Id == effectiveId)
-                ?? character.Revisions.Where(r => r.LockedAt != null).OrderByDescending(r => r.VersionNumber).FirstOrDefault();
-            var sheetUrl = string.IsNullOrWhiteSpace(revision?.ConceptImageUrl) ? character.ReferenceImageUrl : revision.ConceptImageUrl;
-            var sheetBytes = string.IsNullOrWhiteSpace(sheetUrl) ? null : await ResolveImageBytesAsync(sheetUrl, cancellationToken);
+            var (revision, sheetUrl) = sheets[character.Id];
+            var sheetBytes = await ReadSheetBytesAsync(series.Id, sheetUrl, cancellationToken);
             if (sheetBytes is null || sheetBytes.Length == 0) continue;
 
             results.Add(await CompareImagesAsync(new ImageConsistencyInput(
@@ -370,33 +361,18 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         }
     }
 
-    private async Task<byte[]?> ResolveImageBytesAsync(string url, CancellationToken cancellationToken)
+    /// <summary>Character sheet qua <see cref="BibleImageReader"/> (data URL, kho Bible của series, Asset). Lỗi kho → bỏ qua nhân vật này.</summary>
+    private async Task<byte[]?> ReadSheetBytesAsync(Guid seriesId, string? url, CancellationToken cancellationToken)
     {
-        // Nếu là Data URL
-        if (url.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            var commaIdx = url.IndexOf(',');
-            if (commaIdx >= 0)
-            {
-                return Convert.FromBase64String(url[(commaIdx + 1)..]);
-            }
+            return await BibleImageReader.ReadAsync(_db, _storage, seriesId, url, cancellationToken);
         }
-
-        // Nếu URL chứa Asset ID Guid
-        var parts = url.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var p in parts)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (Guid.TryParse(p, out var assetId))
-            {
-                var asset = await _db.Assets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == assetId, cancellationToken);
-                if (asset is not null)
-                {
-                    return await ReadAssetBytesAsync(asset.StorageKey, cancellationToken);
-                }
-            }
+            _logger.LogWarning(ex, "Không đọc được character sheet {Url}", url);
+            return null;
         }
-
-        return null;
     }
 
     private static string SniffMime(byte[] b) => b switch

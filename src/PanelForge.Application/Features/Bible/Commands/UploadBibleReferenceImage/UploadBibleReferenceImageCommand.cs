@@ -32,15 +32,26 @@ public sealed class UploadBibleReferenceImageCommandHandler : IRequestHandler<Up
     public static async Task<(bool Found, string? Sha256)> ResolveShaAsync(
         IAssetStorage storage, Guid seriesId, string imageUrl, CancellationToken ct)
     {
+        var (inStore, sha) = ParseStoreUrl(seriesId, imageUrl);
+        if (!inStore) return (true, null);
+        if (sha is null) return (false, null);
+        await using var file = await storage.OpenReadAsync(StorageKey(seriesId, sha), ct);
+        return file is null ? (false, null) : (true, sha);
+    }
+
+    /// <summary>
+    /// URL có thuộc kho Bible của series không (<c>/api/series/{seriesId}/bible/assets/{sha}</c>) và SHA trong đó.
+    /// (false, null) = URL khác; (true, null) = đúng dạng kho nhưng SHA hỏng; (true, sha) = hợp lệ.
+    /// </summary>
+    public static (bool InStore, string? Sha256) ParseStoreUrl(Guid seriesId, string imageUrl)
+    {
         var path = imageUrl.Trim().Split('?', '#')[0];
         var prefix = $"/api/series/{seriesId}/bible/assets/";
         var at = path.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
-        if (at < 0) return (true, null);
+        if (at < 0) return (false, null);
 
         var sha = path[(at + prefix.Length)..].ToLowerInvariant();
-        if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) return (false, null);
-        await using var file = await storage.OpenReadAsync(StorageKey(seriesId, sha), ct);
-        return file is null ? (false, null) : (true, sha);
+        return sha.Length == 64 && sha.All(Uri.IsHexDigit) ? (true, sha) : (true, null);
     }
 
     public const string ConceptImageNotFound = "Ảnh concept không có trong kho Bible của series, hãy tải ảnh lên lại.";
