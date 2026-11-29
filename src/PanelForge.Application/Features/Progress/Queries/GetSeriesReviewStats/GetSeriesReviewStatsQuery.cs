@@ -64,10 +64,14 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .ToListAsync(ct);
         var chapterIds = chapters.Select(c => c.Id).ToList();
 
-        var taskStatuses = await _db.StageTasks.AsNoTracking()
-            .Where(t => t.SeriesId == q.SeriesId
-                        && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview))
-            .Select(t => new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
+        // Chỉ đếm ô ở công đoạn đang là cổng duyệt (mặc định Pencil + Letter) để khớp Bàn duyệt của Editor;
+        // ô đã nộp ở công đoạn vừa bị bỏ cổng (dữ liệu cũ) không còn là việc chờ Editor.
+        var taskStatuses = await (
+                from t in _db.StageTasks.AsNoTracking()
+                join st in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals st.Id
+                where t.SeriesId == q.SeriesId && st.IsApprovalGate
+                      && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
+                select new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
         var assignmentStatuses = await _db.Assignments.AsNoTracking()
             .Where(a => a.SeriesId == q.SeriesId
