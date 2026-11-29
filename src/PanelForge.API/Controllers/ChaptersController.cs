@@ -39,6 +39,7 @@ using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Features.ScriptLines.Commands.RestoreScriptVersion;
+using PanelForge.Application.Features.ScriptLines.Commands.ScriptWorkingCopy;
 using PanelForge.Application.Features.ScriptLines.Commands.SaveChapterScript;
 using PanelForge.Application.Features.ScriptLines.Models;
 using PanelForge.Domain.Enums;
@@ -292,6 +293,36 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(
             new SaveChapterScriptCommand(chapterId, GetCurrentUserId(), body, message), cancellationToken));
+
+    /// <summary>
+    /// PUT /api/chapters/{chapterId}/script/working-copy — D9c tự động lưu: ghi đè bản nháp của chương (cùng cây như PUT script),
+    /// KHÔNG tạo phiên bản. <c>baseVersionId</c> phải là phiên bản mới nhất (lệch → 409). Lưu / gửi duyệt từ trình soạn thảo xoá nháp.
+    /// </summary>
+    [HttpPut("api/chapters/{chapterId:guid}/script/working-copy")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(ScriptWorkingCopySummaryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SaveScriptWorkingCopy(
+        [FromRoute] Guid chapterId, [FromBody] ScriptWorkingCopyBody body, CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new SaveScriptWorkingCopyCommand(chapterId, GetCurrentUserId(), body), cancellationToken));
+
+    /// <summary>GET /api/chapters/{chapterId}/script/working-copy — bản nháp tự lưu của chương (204 khi không có).</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/script/working-copy")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ScriptWorkingCopyDraftDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> GetScriptWorkingCopyDraft([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetScriptWorkingCopyDraftQuery(chapterId, GetCurrentUserId()), cancellationToken);
+        return result is { IsSuccess: true, Value: null } ? NoContent() : ToActionResult(result);
+    }
+
+    /// <summary>DELETE /api/chapters/{chapterId}/script/working-copy — Writer bỏ bản nháp tự lưu (trả true nếu có nháp bị xoá).</summary>
+    [HttpDelete("api/chapters/{chapterId:guid}/script/working-copy")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(bool), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DiscardScriptWorkingCopy([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new DiscardScriptWorkingCopyCommand(chapterId, GetCurrentUserId()), cancellationToken));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/script/submit — SCR-14: lưu cả kịch bản rồi gửi duyệt trong cùng một transaction.
@@ -615,6 +646,8 @@ public sealed class ChaptersController : ControllerBase
             or ResultErrorCodes.ActiveArtworkOnRemovedPage
             or ResultErrorCodes.CannotDeleteActiveProductionPage
             or ResultErrorCodes.ScriptVersionOutdated
+            or ResultErrorCodes.ScriptManifestOutdated
+            or ResultErrorCodes.UnsavedScriptDraft
             => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails }),
         _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails })
     };

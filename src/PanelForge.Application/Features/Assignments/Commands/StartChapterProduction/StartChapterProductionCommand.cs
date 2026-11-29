@@ -108,6 +108,26 @@ public sealed class StartChapterProductionCommandHandler
                         ResultErrorCodes.Conflict,
                         bibleGate.Blockers);
 
+                // D2: Bible chương đang dùng (đã tính lại ở trên) phải trùng manifest lúc Writer gửi duyệt bản này.
+                // Lần gửi trước khi có manifest (dữ liệu cũ) thì bỏ qua.
+                if (chapter.LastSubmittedVersionId is { } submittedVersionId &&
+                    await _db.SubmittedScriptManifests.AsNoTracking()
+                        .Where(m => m.ChapterId == chapter.Id && m.ScriptVersionId == submittedVersionId)
+                        .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(tct) is { } manifest)
+                {
+                    var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, chapter.Id, tct);
+                    if (SubmittedScriptManifestBuilder.Hash(current) != manifest.ManifestHash)
+                    {
+                        var changes = SubmittedScriptManifestBuilder.Diff(SubmittedScriptManifestBuilder.Read(manifest), current);
+                        var names = string.Join(", ", changes.Select(c => c.EntryName).Where(n => n.Length > 0).Distinct());
+                        return Fail(
+                            $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
+                            "Writer cần gửi duyệt lại để Editor đọc đúng bản thiết kế đang dùng.",
+                            ResultErrorCodes.ScriptManifestOutdated,
+                            new ScriptManifestOutdatedDto(submittedVersionId, changes));
+                    }
+                }
+
                 var pages = chapter.Pages.OrderBy(p => p.PageNumber).ToList();
                 if (pages.Count == 0)
                     return Fail("Chương chưa có trang để giao việc.");
