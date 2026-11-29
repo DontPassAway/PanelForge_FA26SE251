@@ -7,6 +7,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterEditions;
+using PanelForge.Application.Features.Chapters.Queries.GetEditionPageArt;
 using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Domain.Enums;
@@ -78,6 +79,17 @@ public sealed class ChapterEditionsController : ControllerBase
     [RequireWorkspaceRole]
     public async Task<IActionResult> GetTranslationWorkspace(Guid chapterId, string lang, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(new GetTranslationWorkspaceQuery(chapterId, lang, GetCurrentUserId()), ct));
+
+    /// <summary>GET /api/chapters/{chapterId}/pages/{pageId}/edition-art — tranh đã duyệt của trang, không có lớp chữ (nền màn dịch).</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/pages/{pageId:guid}/edition-art")]
+    [RequireWorkspaceRole]
+    public async Task<IActionResult> GetEditionPageArt(Guid chapterId, Guid pageId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetEditionPageArtQuery(chapterId, pageId), ct);
+        if (!result.IsSuccess) return ToActionResult(result);
+        Response.Headers.CacheControl = "private, max-age=300";
+        return File(result.Value!.Content, result.Value.ContentType);
+    }
 
     /// <summary>GET /api/me/edition-tasks — ấn bản dịch đang giao cho tôi (chưa phát hành).</summary>
     [HttpGet("api/me/edition-tasks")]

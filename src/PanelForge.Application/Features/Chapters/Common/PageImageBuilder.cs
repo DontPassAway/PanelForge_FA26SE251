@@ -18,7 +18,7 @@ internal static class PageImageBuilder
     public static async Task<ExportPageImage?> BuildAsync(
         IPanelForgeDbContext db, IAssetStorage storage, IPageRepository pageRepository, IPageLetteringCompositor compositor,
         Guid pageId, IReadOnlyCollection<Guid> assetReferenceIds, CancellationToken ct, string? languageCode = null,
-        long? canvasStreamVersion = null, SnapshotPage? pinned = null)
+        long? canvasStreamVersion = null, SnapshotPage? pinned = null, bool lettering = true)
     {
         // Snapshot có thể trỏ tới trang/Panel đã xoá sau khi duyệt: bỏ bộ lọc xoá mềm để dựng lại đúng bản đã duyệt
         var page = await db.Pages.IgnoreQueryFilters().AsNoTracking().Where(p => p.Id == pageId)
@@ -80,6 +80,7 @@ internal static class PageImageBuilder
             image = compositor.ComposePanels(page.PageNumber, width, height, layers);
         }
 
+        if (!lettering) return image; // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
         return await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
             canvasStreamVersion, pin?.CanvasStreamVersion);
     }
