@@ -29,4 +29,6 @@ public class PageProjection : SingleStreamProjection<Page, Guid>
     public void Apply(Page page, ElementStyleUpdatedEvent @event) => page.Apply(@event);
     public void Apply(Page page, ElementRestoredEvent @event) => page.Apply(@event);
     public void Apply(Page page, PageDeletedEvent @event) => page.Apply(@event);
+    public void Apply(Page page, TranslationElementUpsertedEvent @event) => page.Apply(@event);
+    public void Apply(Page page, TranslationElementRemovedEvent @event) => page.Apply(@event);
 }

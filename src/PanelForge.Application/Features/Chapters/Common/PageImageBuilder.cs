@@ -132,6 +132,15 @@ internal static class PageImageBuilder
             ? await pageRepository.GetAtVersionAsync(pageId, version.Value, ct)
             : await pageRepository.GetAsync(pageId, ct);
         if (page is null) return image;
+
+        // BR-34: ấn bản dịch rẽ nhánh có lớp bóng riêng → vẽ đúng lớp đó thay cho bóng gốc
+        if (!string.IsNullOrEmpty(languageCode) && page.TranslationLayers.ContainsKey(languageCode))
+            return compositor.Compose(image, page.WidthPx, page.HeightPx, page.ActiveTranslationLayer(languageCode)
+                .Select(e => new ExportLetteringElement(e.ElementType, e.X, e.Y, e.Width, e.Height, e.Rotation, e.ZIndex,
+                    e.Content ?? "", e.Style))
+                .ToList());
+
+        // Bản gốc, hoặc dữ liệu cũ dịch thẳng trên bóng gốc (ElementState.Texts)
         var texts = page.Elements.Values
             .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
             .Select(e =>

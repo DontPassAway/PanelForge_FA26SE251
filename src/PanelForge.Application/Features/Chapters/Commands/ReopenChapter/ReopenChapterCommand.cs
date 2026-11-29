@@ -49,6 +49,7 @@ public sealed class ReopenChapterCommandHandler : IRequestHandler<ReopenChapterC
             if (ed.Status != EditionStatus.Published)
             {
                 ed.Reopen();
+                ed.MarkSourceOutdated(); // BR-34: ấn bản dịch đã rẽ nhánh phải soát lại theo bản gốc mới
             }
         }
 

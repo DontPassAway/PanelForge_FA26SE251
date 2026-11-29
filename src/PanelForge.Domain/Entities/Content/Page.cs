@@ -31,6 +31,13 @@ public sealed class Page : AggregateRoot
     /// <summary>Read-only view của tất cả Elements (kể cả đã removed).</summary>
     public IReadOnlyDictionary<Guid, ElementState> Elements => _elements;
 
+    // BR-34: lớp bóng chữ riêng của từng ấn bản dịch (key = mã ngôn ngữ). Tách khỏi _elements để mọi luật sản xuất bản gốc
+    // (gắn ScriptLine, WorkScope, nộp Letter, so sánh version) không thấy bóng của bản dịch.
+    private readonly Dictionary<string, Dictionary<Guid, ElementState>> _translationLayers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Lớp bóng của các ấn bản dịch (kể cả bóng đã xóa). Ngôn ngữ chưa rẽ nhánh thì không có key.</summary>
+    public IReadOnlyDictionary<string, Dictionary<Guid, ElementState>> TranslationLayers => _translationLayers;
+
     // ── Canvas metadata ─────────────────────────────────────────────────────
     public Guid ChapterId { get; private set; }
     public int PageNumber { get; private set; }
@@ -290,6 +297,107 @@ public sealed class Page : AggregateRoot
             UpdatedByUserId: updatedByUserId));
     }
 
+    // ── BR-34: lớp bóng của ấn bản dịch (rẽ nhánh từ bản gốc) ──────────────────
+
+    /// <summary>Bóng đang hoạt động trên lớp bản dịch <paramref name="languageCode"/> (rỗng nếu chưa rẽ nhánh).</summary>
+    public IReadOnlyList<ElementState> ActiveTranslationLayer(string languageCode) =>
+        _translationLayers.TryGetValue(languageCode, out var layer)
+            ? layer.Values.Where(e => !e.IsRemoved).ToList()
+            : [];
+
+    /// <summary>
+    /// Rẽ nhánh lớp bản dịch: chép mọi bóng chữ gốc đang hoạt động sang lớp <paramref name="languageCode"/> làm điểm bắt đầu
+    /// (giữ vị trí, kiểu, chữ dịch cũ trong <see cref="ElementState.Texts"/> nếu có). Lớp đã có thì không làm gì. Trả số bóng đã chép.
+    /// </summary>
+    public int BranchTranslationLayer(string languageCode, Guid userId)
+    {
+        var lang = TranslationLanguageOrThrow(languageCode);
+        if (_translationLayers.ContainsKey(lang)) return 0;
+
+        var sources = _elements.Values
+            .Where(e => !e.IsRemoved && TextElementTypes.Contains(e.ElementType))
+            .OrderBy(e => e.ZIndex).ToList();
+        foreach (var e in sources)
+        {
+            e.Texts.TryGetValue(lang, out var legacy);
+            RaiseEvent(new TranslationElementUpsertedEvent(
+                Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, Guid.NewGuid(), e.ElementId, e.ElementType, e.ZIndex,
+                e.X, e.Y, e.Width, e.Height, e.Rotation, string.IsNullOrWhiteSpace(legacy) ? null : legacy.Trim(),
+                e.Style, e.PanelId, e.ScriptLineId, e.RenderedText ?? e.Content, null, userId));
+        }
+        return sources.Count;
+    }
+
+    /// <summary>
+    /// Thêm (<paramref name="elementId"/> null) hoặc sửa toàn bộ trạng thái một bóng trên lớp bản dịch. Xác nhận tràn chữ (BR-20)
+    /// giữ nguyên khi chữ, cỡ hộp và kiểu không đổi; đổi thì mất hiệu lực trừ khi gửi lý do mới. Trả id bóng.
+    /// </summary>
+    public Guid UpsertTranslationElement(
+        string languageCode, Guid? elementId, string elementType,
+        double x, double y, double width, double height, double rotation, int zIndex,
+        string? text, TextStyle? style, string? overflowAckReason, Guid userId)
+    {
+        var lang = TranslationLanguageOrThrow(languageCode);
+        if (width <= 0 || height <= 0)
+            throw new ArgumentException("Width và Height phải > 0.");
+
+        ElementState? current = null;
+        if (elementId is { } id)
+        {
+            if (!_translationLayers.TryGetValue(lang, out var layer) || !layer.TryGetValue(id, out current) || current.IsRemoved)
+                throw new InvalidOperationException($"Bóng {id} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}.");
+            elementType = current.ElementType; // loại bóng cố định sau khi tạo
+        }
+        else if (!TextElementTypes.Contains(elementType))
+        {
+            throw new InvalidOperationException($"Element loại {elementType} không phải bóng chữ.");
+        }
+
+        var newText = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        var newStyle = style?.Validated();
+        var ack = string.IsNullOrWhiteSpace(overflowAckReason) ? null : overflowAckReason.Trim();
+        if (ack is null && current is not null && current.Content == newText && current.Style == newStyle
+            && current.Width == width && current.Height == height)
+            ack = current.OverflowAckReason;
+
+        if (current is not null && current.X == x && current.Y == y && current.Width == width && current.Height == height
+            && current.Rotation == rotation && current.ZIndex == zIndex && current.Content == newText
+            && current.Style == newStyle && current.OverflowAckReason == ack)
+            return current.ElementId;
+
+        var targetId = current?.ElementId ?? Guid.NewGuid();
+        RaiseEvent(new TranslationElementUpsertedEvent(
+            Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, targetId, current?.SourceElementId, elementType, zIndex,
+            x, y, width, height, rotation, newText, newStyle, current?.PanelId, current?.ScriptLineId, current?.SourceText,
+            ack, userId));
+        return targetId;
+    }
+
+    /// <summary>Xóa mềm một bóng khỏi lớp bản dịch.</summary>
+    public void RemoveTranslationElement(string languageCode, Guid elementId, Guid userId)
+    {
+        var lang = TranslationLanguageOrThrow(languageCode);
+        if (!_translationLayers.TryGetValue(lang, out var layer) || !layer.TryGetValue(elementId, out var current) || current.IsRemoved)
+            throw new InvalidOperationException($"Bóng {elementId} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}.");
+        RaiseEvent(new TranslationElementRemovedEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, elementId, userId));
+    }
+
+    /// <summary>BR-11 cho bóng của lớp bản dịch (null = không kiểm).</summary>
+    public void EnsureTranslationElementVersion(string languageCode, Guid elementId, int? expectedVersion)
+    {
+        if (expectedVersion is not { } expected) return;
+        if (!_translationLayers.TryGetValue(languageCode, out var layer) || !layer.TryGetValue(elementId, out var element)) return;
+        if (element.Version != expected)
+            throw new InvalidOperationException(
+                $"{ElementVersionConflictCode}: Xung đột phiên bản: bóng {elementId} đã được người khác sửa " +
+                $"(expected={expected}, actual={element.Version}). Vui lòng tải lại.");
+    }
+
+    private static string TranslationLanguageOrThrow(string languageCode) =>
+        Enums.ContentLanguages.Normalize(languageCode) is { } lang && !string.IsNullOrWhiteSpace(languageCode)
+            ? lang
+            : throw new ArgumentException($"Mã ngôn ngữ '{languageCode}' không hợp lệ.", nameof(languageCode));
+
     /// <summary>BR-20: xác nhận cảnh báo tràn chữ kèm lý do (bắt buộc). → Raises: ElementOverflowAcknowledgedEvent</summary>
     public void AcknowledgeOverflow(Guid elementId, string reason, Guid userId)
     {
@@ -414,6 +522,8 @@ public sealed class Page : AggregateRoot
             case ElementStyleUpdatedEvent e:          Apply(e); break;
             case ElementRestoredEvent e:              Apply(e); break;
             case ElementPanelReassignedEvent e:       Apply(e); break;
+            case TranslationElementUpsertedEvent e:   Apply(e); break;
+            case TranslationElementRemovedEvent e:    Apply(e); break;
             case PageDeletedEvent e:       Apply(e); break;
             // Ignore events không nhận ra (schema evolution / forward compatibility)
         }
@@ -519,6 +629,40 @@ public sealed class Page : AggregateRoot
         {
             element.Texts[e.LanguageCode] = e.Text.Trim();
         }
+        element.Version++;
+    }
+
+    internal void Apply(TranslationElementUpsertedEvent e)
+    {
+        if (!_translationLayers.TryGetValue(e.LanguageCode, out var layer))
+            _translationLayers[e.LanguageCode] = layer = new Dictionary<Guid, ElementState>();
+        var version = layer.TryGetValue(e.ElementId, out var existing) ? existing.Version : 0;
+        layer[e.ElementId] = new ElementState
+        {
+            ElementId         = e.ElementId,
+            ElementType       = e.ElementType,
+            ZIndex            = e.ZIndex,
+            X                 = e.X,
+            Y                 = e.Y,
+            Width             = e.Width,
+            Height            = e.Height,
+            Rotation          = e.Rotation,
+            Content           = e.Text,
+            RenderedText      = e.Text,
+            Style             = e.Style,
+            PanelId           = e.PanelId,
+            ScriptLineId      = e.ScriptLineId,
+            SourceElementId   = e.SourceElementId,
+            SourceText        = e.SourceText,
+            OverflowAckReason = e.OverflowAckReason,
+            Version           = version + 1
+        };
+    }
+
+    internal void Apply(TranslationElementRemovedEvent e)
+    {
+        if (!_translationLayers.TryGetValue(e.LanguageCode, out var layer) || !layer.TryGetValue(e.ElementId, out var element)) return;
+        element.IsRemoved = true;
         element.Version++;
     }
 

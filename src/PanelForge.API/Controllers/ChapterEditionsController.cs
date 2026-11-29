@@ -7,6 +7,8 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterEditions;
+using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
+using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
@@ -52,11 +54,68 @@ public sealed class ChapterEditionsController : ControllerBase
     }
 
     /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/open — Producer mở ấn bản dịch (rẽ nhánh từ bản gốc đã duyệt khóa)
+    /// và giao cho một Letterer/Writer/Artist của Series. Không mở lại giai đoạn sản xuất nào.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/open")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> OpenEdition(
+        Guid chapterId, string lang, [FromBody] OpenEditionRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new OpenEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId()), ct));
+
+    /// <summary>PUT /api/chapters/{chapterId}/editions/{lang}/assignee — Producer đổi người làm (ấn bản đã mở, đang Draft).</summary>
+    [HttpPut("api/chapters/{chapterId:guid}/editions/{lang}/assignee")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> AssignEdition(
+        Guid chapterId, string lang, [FromBody] AssignEditionRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new AssignEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId()), ct));
+
+    /// <summary>
+    /// GET /api/chapters/{chapterId}/editions/{lang}/workspace — dữ liệu màn dịch / màn thẩm định: từng trang có bóng gốc
+    /// (chỉ đọc), lớp bóng bản dịch, cảnh báo tràn chữ; canEdit = người gọi sửa được lúc này.
+    /// </summary>
+    [HttpGet("api/chapters/{chapterId:guid}/editions/{lang}/workspace")]
+    [RequireWorkspaceRole]
+    public async Task<IActionResult> GetTranslationWorkspace(Guid chapterId, string lang, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new GetTranslationWorkspaceQuery(chapterId, lang, GetCurrentUserId()), ct));
+
+    /// <summary>GET /api/me/edition-tasks — ấn bản dịch đang giao cho tôi (chưa phát hành).</summary>
+    [HttpGet("api/me/edition-tasks")]
+    public async Task<IActionResult> GetMyEditionTasks(CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new GetMyEditionTasksQuery(GetCurrentUserId()), ct));
+
+    /// <summary>POST /api/pages/{pageId}/translations/{lang}/elements — thêm bóng trên lớp bản dịch (người được giao / Producer).</summary>
+    [HttpPost("api/pages/{pageId:guid}/translations/{lang}/elements")]
+    [RequireWorkspaceRole]
+    public async Task<IActionResult> AddTranslationElement(
+        Guid pageId, string lang, [FromBody] UpsertTranslationElementRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(ToUpsert(pageId, lang, null, req), ct));
+
+    /// <summary>PUT /api/pages/{pageId}/translations/{lang}/elements/{elementId} — sửa toàn bộ trạng thái một bóng (BR-11: expectedVersion).</summary>
+    [HttpPut("api/pages/{pageId:guid}/translations/{lang}/elements/{elementId:guid}")]
+    [RequireWorkspaceRole]
+    public async Task<IActionResult> UpdateTranslationElement(
+        Guid pageId, string lang, Guid elementId, [FromBody] UpsertTranslationElementRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(ToUpsert(pageId, lang, elementId, req), ct));
+
+    /// <summary>DELETE /api/pages/{pageId}/translations/{lang}/elements/{elementId}?expectedVersion= — xóa mềm bóng khỏi lớp bản dịch.</summary>
+    [HttpDelete("api/pages/{pageId:guid}/translations/{lang}/elements/{elementId:guid}")]
+    [RequireWorkspaceRole]
+    public async Task<IActionResult> RemoveTranslationElement(
+        Guid pageId, string lang, Guid elementId, [FromQuery] int? expectedVersion, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(
+            new RemoveTranslationElementCommand(pageId, lang, elementId, expectedVersion, GetCurrentUserId()), ct));
+
+    private UpsertTranslationElementCommand ToUpsert(Guid pageId, string lang, Guid? elementId, UpsertTranslationElementRequest r) =>
+        new(pageId, lang, elementId, r.ElementType, r.X, r.Y, r.Width, r.Height, r.Rotation, r.ZIndex,
+            r.Text, r.Style, r.OverflowAckReason, r.ExpectedVersion, GetCurrentUserId());
+
+    /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/submit
     /// Letterer / Artist / Producer nộp bản dịch để Editor thẩm định (Gate 2b).
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/submit")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Writer)]
     public async Task<IActionResult> SubmitTranslation(
         Guid chapterId, string lang, CancellationToken ct)
     {

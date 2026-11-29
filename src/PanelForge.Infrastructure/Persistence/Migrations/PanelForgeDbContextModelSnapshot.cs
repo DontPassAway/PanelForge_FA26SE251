@@ -1664,6 +1664,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("approved_by");
 
+                    b.Property<Guid?>("AssigneeUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assignee_user_id");
+
+                    b.Property<Guid?>("BaseSnapshotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("base_snapshot_id");
+
                     b.Property<Guid>("ChapterId")
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
@@ -1706,10 +1714,20 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_paid");
 
+                    b.Property<bool>("IsSourceOutdated")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_source_outdated");
+
                     b.Property<string>("LanguageCode")
                         .IsRequired()
                         .HasColumnType("varchar(10)")
                         .HasColumnName("language_code");
+
+                    b.Property<string>("LastReviewComment")
+                        .HasColumnType("text")
+                        .HasColumnName("last_review_comment");
 
                     b.Property<DateTime?>("MonetizationConfiguredAt")
                         .HasColumnType("timestamptz")
@@ -1718,6 +1736,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("MonetizationConfiguredById")
                         .HasColumnType("uuid")
                         .HasColumnName("monetization_configured_by_id");
+
+                    b.Property<DateTime?>("OpenedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("opened_at");
+
+                    b.Property<Guid?>("OpenedById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("opened_by_id");
 
                     b.Property<decimal>("PriceVnd")
                         .ValueGeneratedOnAdd()
@@ -1755,6 +1781,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnName("version");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AssigneeUserId")
+                        .HasDatabaseName("ix_chapter_editions_assignee_user_id");
 
                     b.HasIndex("CurrentSnapshotId");
 
@@ -6671,6 +6700,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterEdition", b =>
                 {
+                    b.HasOne("PanelForge.Domain.Entities.Identity.User", "AssigneeUser")
+                        .WithMany()
+                        .HasForeignKey("AssigneeUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", "Chapter")
                         .WithMany("Editions")
                         .HasForeignKey("ChapterId")
@@ -6686,6 +6720,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("TranslatorUserId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AssigneeUser");
 
                     b.Navigation("Chapter");
 

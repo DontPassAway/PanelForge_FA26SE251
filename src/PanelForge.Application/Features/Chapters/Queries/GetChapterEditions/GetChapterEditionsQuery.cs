@@ -27,7 +27,7 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
         var releaseLangs = series?.ReleaseLanguages ?? [ContentLanguages.Vietnamese, ContentLanguages.English];
 
         var existing = await _db.ChapterEditions
-            .Include(e => e.TranslatorUser)
+            .Include(e => e.TranslatorUser).Include(e => e.AssigneeUser)
             .Where(e => e.ChapterId == q.ChapterId)
             .ToListAsync(ct);
 
