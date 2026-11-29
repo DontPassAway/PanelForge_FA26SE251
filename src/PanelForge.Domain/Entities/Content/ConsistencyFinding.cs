@@ -61,8 +61,19 @@ public class ConsistencyFinding : BaseEntity
     }
 
     /// <summary>Lỗi còn mở: chưa được kết luận là không phải lỗi / đã sửa.</summary>
-    public bool IsOpen => Status is ConsistencyFindingStatus.Open or ConsistencyFindingStatus.Confirmed
-        or ConsistencyFindingStatus.NeedsClarification;
+    public bool IsOpen => IsOpenStatus(Status);
+
+    /// <summary>
+    /// MỘT định nghĩa "lỗi đang mở" cho mọi nơi đếm (cổng duyệt, Readiness, thống kê review, báo cáo ảnh):
+    /// Open + Confirmed (lỗi thật chưa sửa) + NeedsClarification (chưa kết luận). Đếm lệch nhau thì UI báo 0 lỗi mà cổng vẫn chặn.
+    /// </summary>
+    public static bool IsOpenStatus(ConsistencyFindingStatus status) => status is ConsistencyFindingStatus.Open
+        or ConsistencyFindingStatus.Confirmed or ConsistencyFindingStatus.NeedsClarification;
+
+    /// <summary>Bản dịch được sang SQL của <see cref="IsOpenStatus"/> cho truy vấn EF.</summary>
+    public static readonly System.Linq.Expressions.Expression<Func<ConsistencyFinding, bool>> OpenFilter = f =>
+        f.Status == ConsistencyFindingStatus.Open || f.Status == ConsistencyFindingStatus.Confirmed
+        || f.Status == ConsistencyFindingStatus.NeedsClarification;
 
     /// <summary>
     /// Editor triage (BR-21): Confirmed / Rejected / Ignored / NeedsClarification. Ignored và NeedsClarification bắt buộc ghi lý do / câu hỏi.

@@ -92,9 +92,8 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .Select(cr => new { cr.ChapterId, cr.Status, cr.DueDate })
             .ToListAsync(ct);
 
-        var findings = await _db.ConsistencyFindings.AsNoTracking()
-            .Where(f => chapterIds.Contains(f.ChapterId)
-                        && (f.Status == ConsistencyFindingStatus.Open || f.Status == ConsistencyFindingStatus.NeedsClarification))
+        var findings = await _db.ConsistencyFindings.AsNoTracking().Where(PanelForge.Domain.Entities.Content.ConsistencyFinding.OpenFilter)
+            .Where(f => chapterIds.Contains(f.ChapterId))
             .Select(f => new { f.ChapterId, f.Severity })
             .ToListAsync(ct);
 

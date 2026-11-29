@@ -153,8 +153,8 @@ public sealed class GetVisualConsistencyReportQueryHandler
             TotalEvaluated: evaluated ?? deviations.Count,
             PassedCount: passed ?? 0,
             DeviationCount: deviations.Count,
-            OpenDeviationCount: deviations.Count(d => d.Status == ConsistencyFindingStatus.Open || d.Status == ConsistencyFindingStatus.Confirmed),
-            BlockingDeviationCount: deviations.Count(d => d.Severity == ConsistencyFindingSeverity.Blocking && (d.Status == ConsistencyFindingStatus.Open || d.Status == ConsistencyFindingStatus.Confirmed)),
+            OpenDeviationCount: deviations.Count(d => ConsistencyFinding.IsOpenStatus(d.Status)),
+            BlockingDeviationCount: deviations.Count(d => d.Severity == ConsistencyFindingSeverity.Blocking && ConsistencyFinding.IsOpenStatus(d.Status)),
             Deviations: deviations.OrderByDescending(d => d.Severity).ThenBy(d => d.SimilarityScore).ToList()
         );
     }

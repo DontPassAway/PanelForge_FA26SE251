@@ -2,7 +2,9 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Chapters.Services;
+using PanelForge.Domain.Entities.Bible;
 using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Application.Features.Consistency.Models;
 using PanelForge.Domain.Entities.Content;
@@ -109,6 +111,9 @@ public sealed class RunConsistencyCheckCommandHandler
         {
             int? firstEffective;
             int? firstLocked;
+            // Bản hiệu lực của mục tại chương này: dữ kiện mạch truyện (chương chết, mốc tiết lộ...) phải đọc từ ĐÚNG bản đó,
+            // không phải DetailsJson cấp mục (luôn là bản Canon mới nhất) — chương cũ gắn bản cũ thì kiểm theo dữ kiện cũ (BR-15, Q23).
+            BibleEntryRevision? effectiveRev = null;
 
             if (bindings.Count > 0)
             {
@@ -118,12 +123,14 @@ public sealed class RunConsistencyCheckCommandHandler
                     var boundRev = cb.BoundRevisionId.HasValue
                         ? e.Revisions.FirstOrDefault(r => r.Id == cb.BoundRevisionId.Value)
                         : null;
+                    effectiveRev = boundRev;
                     firstLocked = (boundRev?.IsLocked == true) ? chapterInt : null;
                 }
                 else if (!isFrozen)
                 {
                     // Trước Gate 1: dùng bản tự gắn (auto binding)
                     var autoRev = e.GetDefaultVariantRevision(canonOnly: false);
+                    effectiveRev = autoRev;
                     if (autoRev != null)
                     {
                         firstEffective = chapterInt;
@@ -153,7 +160,7 @@ public sealed class RunConsistencyCheckCommandHandler
 
             entries[e.Id] = new CheckEntry(
                 e.Id, e.Name, e.Category, true, firstEffective, firstLocked,
-                detailsJson: e.DetailsJson, code: e.Id.ToString("N")[..8].ToUpperInvariant(), isCrowd: e.IsCrowd);
+                detailsJson: BibleDetailsParser.DetailsJsonOf(e.DetailsJson, effectiveRev), code: e.Id.ToString("N")[..8].ToUpperInvariant(), isCrowd: e.IsCrowd);
         }
 
         var rules = await _db.ConsistencyRules.AsNoTracking().Where(r => r.SeriesId == chapter.SeriesId && r.IsEnabled)

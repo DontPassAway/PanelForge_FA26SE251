@@ -207,8 +207,8 @@ public sealed class GetChapterReadinessQueryHandler
 
         var unresolvedCommentsCount = await _db.ScriptComments.AsNoTracking()
             .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null, ct);
-        var openFindingsCount = await _db.ConsistencyFindings.AsNoTracking()
-            .CountAsync(f => f.ChapterId == chapter.Id && f.Status == ConsistencyFindingStatus.Open, ct);
+        var openFindingsCount = await _db.ConsistencyFindings.AsNoTracking().Where(PanelForge.Domain.Entities.Content.ConsistencyFinding.OpenFilter)
+            .CountAsync(f => f.ChapterId == chapter.Id, ct);
 
         // 2. Authoritative Chapter Cast & Bible Gate 1
         var castResult = await new GetChapterCastQueryHandler(_db, _auth, _castGate)

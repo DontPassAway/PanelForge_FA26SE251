@@ -171,6 +171,50 @@ public class ConsistencyCheckTests
         same.Evidence.Should().Contain("Ta vẫn là ngọn hải đăng thôi.");
     }
 
+    /// <summary>
+    /// Dữ kiện mạch truyện đọc từ bản chương đang gắn, không phải bản Canon mới nhất: v1 (chương này gắn) tiết lộ bí mật từ
+    /// chương 1, v2 (mới nhất, chép lên cấp mục) đổi thành chương 5. Gắn v1 → không lỗi; gắn v2 → KNOWLEDGE_BEFORE_REVEAL.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Check_ReadsTimelineFactsFromChapterBoundRevision(bool bindLatest, bool expectFinding)
+    {
+        var f = new Fixture();
+        var bible = f.Db.SeriesBibles.Local.Single();
+        var sword = bible.AddEntry(BibleEntryCategory.Prop, "SWORD", "Kiếm cổ", "Thanh kiếm",
+            detailsJson: """{"revealedFromChapter": 5}""");
+        var v1 = sword.AddRevision("v1", """{"DetailsJson":"{\"revealedFromChapter\": 1}"}""", "hs1", isInitialVersion: true);
+        v1.Lock(f.UserId);
+        var v2 = sword.AddRevision("v2", """{"DetailsJson":"{\"revealedFromChapter\": 5}"}""", "hs2");
+        v2.Lock(f.UserId);
+        f.Db.BibleEntries.Add(sword);
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, sword.Id, bindLatest ? v2.Id : v1.Id,
+            ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        await f.Db.SaveChangesAsync();
+        var line = f.Line(1, "Thanh kiếm cổ đây rồi.", "Mira");
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, sword.Id));
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Run();
+
+        result.Value!.Findings.Any(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal).Should().Be(expectFinding);
+    }
+
+    /// <summary>Một định nghĩa "lỗi đang mở" cho mọi nơi đếm: biểu thức SQL và hàm trong bộ nhớ không được lệch nhau.</summary>
+    [Fact]
+    public void OpenFilter_MatchesIsOpenStatus_ForEveryStatus()
+    {
+        var sql = ConsistencyFinding.OpenFilter.Compile();
+        foreach (var status in Enum.GetValues<ConsistencyFindingStatus>())
+        {
+            var finding = ConsistencyFinding.Create(Guid.NewGuid(), "R", ConsistencyFindingSeverity.Warning, "m", "fp");
+            typeof(ConsistencyFinding).GetProperty(nameof(ConsistencyFinding.Status))!.SetValue(finding, status);
+            sql(finding).Should().Be(ConsistencyFinding.IsOpenStatus(status), $"status {status}");
+        }
+        ConsistencyFinding.IsOpenStatus(ConsistencyFindingStatus.Confirmed).Should().BeTrue("lỗi thật chưa sửa vẫn là lỗi đang mở");
+    }
+
     /// <summary>Finding tạo trước khi fingerprint bỏ câu chữ (khoá cũ) vẫn được ghép theo cột luật/dòng/mục Bible, không cần migration.</summary>
     [Fact]
     public async Task Rerun_MatchesLegacyFingerprintByColumns_NoDuplicate()

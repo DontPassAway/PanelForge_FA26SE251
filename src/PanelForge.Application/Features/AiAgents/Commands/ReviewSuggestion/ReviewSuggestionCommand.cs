@@ -10,6 +10,7 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.CanvasElements.Commands.UpdateElementText;
+using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Application.Features.ScriptLines.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Commands.ResolveStageTaskImpact;
@@ -128,6 +129,11 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
                     _db, chapter.Id, cmd.UserId, $"Chấp nhận đề xuất AI ({suggestion.Kind})", ct, _castService);
                 await _db.SaveChangesAsync(ct);
             }
+            // CF3: dòng thoại AI viết đi qua cùng bộ kiểm bằng code như dòng người viết (người nói, chết, tiết lộ, luật Producer),
+            // ngay sau khi áp dụng để finding hiện ra luôn. Không chặn Accept: cổng chặn là ApproveChapter (cũng tự kiểm lại).
+            if (cmd.Decision == AiSuggestionStatus.Accepted &&
+                suggestion.Kind is AiSuggestionKind.Script or AiSuggestionKind.LineRewrite or AiSuggestionKind.ScriptLineInsert)
+                await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), ct);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -196,6 +202,21 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         var snapshot = run is null ? null : AiRunHelpers.ReadSnapshot(run);
         if (run is null || snapshot is null)
             return Applied.Fail("Không đọc được run/snapshot nguồn của đề xuất (thiếu provenance).", ResultErrorCodes.Validation);
+
+        // BR-15/BR-11: Bible mà AI dựa vào phải còn là bản hiệu lực của chương lúc Accept. Đổi Bible (khoá/thay bản, đổi bản gắn)
+        // không tăng Chapter.VersionVector nên phải so trực tiếp từng revision với Bible hiện tại (cùng cách dựng snapshot cho AI).
+        if (snapshot.Bible.Count > 0)
+        {
+            var current = (await AiSnapshotBuilder.BuildBibleAsync(_db, chapter, ct) ?? [])
+                .ToDictionary(b => b.EntryId, b => b.RevisionId);
+            var changed = snapshot.Bible
+                .Where(b => !current.TryGetValue(b.EntryId, out var rev) || rev != b.RevisionId)
+                .Select(b => b.Name).Distinct().ToList();
+            if (changed.Count > 0)
+                return Applied.Fail(
+                    $"Series Bible đã đổi sau khi AI chạy ({string.Join(", ", changed.Take(5))}{(changed.Count > 5 ? ", ..." : "")}). " +
+                    "Chạy lại AI để đề xuất dựa trên Bible hiện tại.", ResultErrorCodes.Conflict);
+        }
 
         // BR-03: Scene vẫn thuộc đúng Chapter/Series
         var scene = await _db.Scenes.FirstOrDefaultAsync(x => x.Id == s.SceneId && x.ChapterId == chapter.Id, ct);

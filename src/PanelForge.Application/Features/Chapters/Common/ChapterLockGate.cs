@@ -41,12 +41,10 @@ public static class ChapterLockGate
             (c.Status == ChangeRequestStatus.Open || c.Status == ChangeRequestStatus.Resolved), ct);
         Block("OPEN_CHANGE_REQUESTS", openRequests, $"Còn {openRequests} yêu cầu sửa chưa đóng, chưa thể duyệt Chapter.");
 
-        var blockingFindings = await db.ConsistencyFindings.CountAsync(f => f.ChapterId == chapter.Id &&
+        var blockingFindings = await db.ConsistencyFindings.Where(ConsistencyFinding.OpenFilter).CountAsync(f => f.ChapterId == chapter.Id &&
             f.Severity == ConsistencyFindingSeverity.Blocking &&
             // Finding ảnh kiểu cũ dùng điểm giả (hash) → không được chặn duyệt chương
-            f.RuleCode != PanelForge.Application.Features.Consistency.Common.ConsistencyChecker.VisualCharacterDeviation &&
-            (f.Status == ConsistencyFindingStatus.Open || f.Status == ConsistencyFindingStatus.Confirmed ||
-             f.Status == ConsistencyFindingStatus.NeedsClarification), ct);
+            f.RuleCode != PanelForge.Application.Features.Consistency.Common.ConsistencyChecker.VisualCharacterDeviation, ct);
         Block("BLOCKING_FINDINGS", blockingFindings, $"Còn {blockingFindings} lỗi nhất quán mức Blocking chưa xử lý, chưa thể duyệt Chapter.");
 
         // BR-12: cờ ảnh hưởng ⚑ chưa quyết định Keep/Rework. FlagImpactReview giữ nguyên trạng thái Approved của việc,
