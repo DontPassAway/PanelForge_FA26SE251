@@ -97,8 +97,17 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
         // Một thông báo cho mỗi (người làm, công đoạn) thay vì mỗi ô
         foreach (var group in tasks.Where(t => t.LotId is { } lid && lots.ContainsKey(lid))
                      .GroupBy(t => (lots[t.LotId!.Value].AssigneeUserId, StageName(t))))
-            _db.Notifications.Add(TaskGridNotifications.Approved(group.Key.AssigneeUserId, chapter.Id,
-                group.Count() == 1 ? group.Key.Item2 : $"{group.Key.Item2} ({group.Count()} ô)"));
+        {
+            var distinctPages = group.Select(t => t.PageId).Where(id => id.HasValue).Select(id => pageNumbers.GetValueOrDefault(id!.Value)).Distinct().ToList();
+            int? singlePage = distinctPages.Count == 1 ? distinctPages[0] : null;
+            _db.Notifications.Add(TaskGridNotifications.Approved(
+                group.Key.AssigneeUserId,
+                chapter.Id,
+                group.Key.Item2,
+                pageNumber: singlePage,
+                count: group.Count() > 1 ? group.Count() : null
+            ));
+        }
 
         await TaskGridNotifications.AddReadyAsync(_db, tasks, stages, chapterTasks, chapter.Id, ct);
         await TaskGridAutomation.AssignNextStagesAsync(_db, chapter, tasks, stages, chapterTasks, ct);
