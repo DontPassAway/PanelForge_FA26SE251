@@ -24,7 +24,16 @@ public sealed class RunConsistencyCheckCommandHandler
 
     public RunConsistencyCheckCommandHandler(IPanelForgeDbContext db) => _db = db;
 
-    public async Task<Result<ConsistencyCheckResultDto>> Handle(RunConsistencyCheckCommand cmd, CancellationToken ct)
+    public Task<Result<ConsistencyCheckResultDto>> Handle(RunConsistencyCheckCommand cmd, CancellationToken ct) =>
+        RunAsync(_db, cmd, ct);
+
+    /// <summary>
+    /// Thân lượt kiểm, dùng chung cho nút "Kiểm tra" (controller), Gate 1 (StartChapterProduction) và ApproveChapter,
+    /// để cổng duyệt luôn dựa trên kết quả kiểm của script HIỆN TẠI chứ không phải lần bấm nút gần nhất (hoặc chưa bấm lần nào).
+    /// Gọi SaveChangesAsync trên cùng DbContext.
+    /// </summary>
+    public static async Task<Result<ConsistencyCheckResultDto>> RunAsync(
+        IPanelForgeDbContext _db, RunConsistencyCheckCommand cmd, CancellationToken ct)
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
@@ -52,8 +61,11 @@ public sealed class RunConsistencyCheckCommandHandler
         var bibleNames = await _db.BibleEntries.AsNoTracking()
             .Where(e => e.SeriesBible.SeriesId == chapter.SeriesId)
             .ToListAsync(ct);
+        // Tên chuẩn hoá có thể trùng giữa các danh mục (vd nhân vật và địa điểm cùng tên): ưu tiên Nhân vật, không ném lỗi
+        // (lượt kiểm chạy cả trong ApproveChapter nên không được crash vì dữ liệu Bible).
         var speakerToEntryMap = bibleNames
-            .ToDictionary(e => e.NormalizedName, e => e.Id);
+            .GroupBy(e => e.NormalizedName)
+            .ToDictionary(g => g.Key, g => (g.FirstOrDefault(e => e.Category == BibleEntryCategory.Character) ?? g.First()).Id);
 
         var lines = rawLines.Select(l =>
         {
@@ -152,15 +164,27 @@ public sealed class RunConsistencyCheckCommandHandler
         var detected = ConsistencyChecker.Check(chapter.ChapterNumber, lines, entries, rules)
             .GroupBy(d => d.Fingerprint).Select(g => g.First()).ToList();
         var existing = await _db.ConsistencyFindings.Where(f => f.ChapterId == chapter.Id).ToListAsync(ct);
-        var byFingerprint = existing.ToDictionary(f => f.Fingerprint);
+        // Ghép theo khoá tính từ chính cột của finding (luật + dòng + mục Bible), nên finding tạo trước khi fingerprint
+        // bỏ câu chữ vẫn ghép được, không cần migration. Trùng khoá (bản cũ sinh mỗi lần sửa chữ): giữ bản đã có khoá mới,
+        // rồi bản người đã kết luận Ignored/Rejected (BR-21), rồi bản còn mở; các bản còn lại thành Stale/Resolved bên dưới.
+        var byKey = existing.Where(f => !ConsistencyChecker.IsAiOrVisualFinding(f.RuleCode))
+            .GroupBy(KeyOf)
+            .ToDictionary(g => g.Key, g => g
+                .OrderByDescending(f => f.Fingerprint == g.Key)
+                .ThenByDescending(f => f.Status is ConsistencyFindingStatus.Ignored or ConsistencyFindingStatus.Rejected)
+                .ThenByDescending(f => f.IsOpen)
+                .ThenByDescending(f => f.LastDetectedAt)
+                .First());
+        var matched = new HashSet<ConsistencyFinding>();
         var now = DateTime.UtcNow;
 
         var newCount = 0;
         foreach (var d in detected)
         {
-            if (byFingerprint.TryGetValue(d.Fingerprint, out var old))
+            if (byKey.TryGetValue(d.Fingerprint, out var old))
             {
-                old.Redetected(now);
+                old.Redetected(now, d.Message, d.Evidence, d.Severity);
+                matched.Add(old);
                 continue;
             }
             var finding = ConsistencyFinding.Create(chapter.Id, d.RuleCode, d.Severity, d.Message, d.Fingerprint,
@@ -168,12 +192,12 @@ public sealed class RunConsistencyCheckCommandHandler
             finding.CreatedBy = cmd.UserId.ToString();
             _db.ConsistencyFindings.Add(finding);
             existing.Add(finding);
+            matched.Add(finding);
             newCount++;
         }
 
-        var detectedSet = detected.Select(d => d.Fingerprint).ToHashSet();
         var cleared = 0;
-        foreach (var f in existing.Where(f => !ConsistencyChecker.IsAiOrVisualFinding(f.RuleCode) && !detectedSet.Contains(f.Fingerprint)))
+        foreach (var f in existing.Where(f => !ConsistencyChecker.IsAiOrVisualFinding(f.RuleCode) && !matched.Contains(f)))
         {
             var wasOpen = f.IsOpen;
             f.NoLongerDetected(now);
@@ -188,6 +212,9 @@ public sealed class RunConsistencyCheckCommandHandler
             open.Count(f => f.Severity == ConsistencyFindingSeverity.Blocking), cleared,
             ConsistencyFindingOrdering.Order(existing).Select(ConsistencyFindingDto.From).ToList()));
     }
+
+    private static string KeyOf(ConsistencyFinding f) =>
+        DetectedFinding.FingerprintOf(f.RuleCode, f.ConsistencyRuleId, f.ScriptLineId, f.BibleEntryId);
 }
 
 internal static class ConsistencyFindingOrdering

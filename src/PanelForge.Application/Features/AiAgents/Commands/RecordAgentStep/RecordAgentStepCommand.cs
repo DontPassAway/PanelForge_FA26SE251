@@ -404,7 +404,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             var fp = new DetectedFinding(ruleCode, sev, msg, ev, sceneId, lineId, bibleId, null).Fingerprint;
             if (!active.Add(fp)) continue;
 
-            if (byFp.TryGetValue(fp, out var old)) old.Redetected(now);
+            if (byFp.TryGetValue(fp, out var old)) old.Redetected(now, msg, ev, sev);
             else
             {
                 var created = ConsistencyFinding.Create(run.ChapterId, ruleCode, sev, msg, fp, ev, sceneId, lineId, bibleId);

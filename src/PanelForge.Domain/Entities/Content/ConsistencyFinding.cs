@@ -88,10 +88,16 @@ public class ConsistencyFinding : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Lần kiểm tra lại vẫn thấy lỗi: lỗi đã Resolved/Stale mở lại thành Open; Ignored/Rejected giữ nguyên (không báo lại).</summary>
-    public void Redetected(DateTime at)
+    /// <summary>
+    /// Lần kiểm tra lại vẫn thấy lỗi: lỗi đã Resolved/Stale mở lại thành Open; Ignored/Rejected giữ nguyên (không báo lại).
+    /// Có truyền thì làm mới thông điệp / bằng chứng / mức độ theo nguồn hiện tại (fingerprint không chứa câu chữ nên câu chữ có thể đã đổi).
+    /// </summary>
+    public void Redetected(DateTime at, string? message = null, string? evidence = null, ConsistencyFindingSeverity? severity = null)
     {
         LastDetectedAt = at;
+        if (!string.IsNullOrWhiteSpace(message) && message != Message) { Message = message; UpdatedAt = at; }
+        if (evidence is not null && evidence != Evidence) { Evidence = evidence; UpdatedAt = at; }
+        if (severity is { } s && s != Severity) { Severity = s; UpdatedAt = at; }
         if (Status is ConsistencyFindingStatus.Resolved or ConsistencyFindingStatus.Stale)
         {
             Status = ConsistencyFindingStatus.Open;

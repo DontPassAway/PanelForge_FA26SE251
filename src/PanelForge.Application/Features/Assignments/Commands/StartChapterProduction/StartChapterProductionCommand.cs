@@ -9,6 +9,7 @@ using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Services;
+using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Common;
@@ -223,6 +224,11 @@ public sealed class StartChapterProductionCommandHandler
                     details: "Gate 1: froze script, generated the task grid and assigned production page ranges."));
 
                 await _db.SaveChangesAsync(tct);
+
+                // CF3: kiểm nhất quán script (bằng code) ngay khi script vừa đóng băng, để finding hiện ra sớm cho Editor.
+                // Kết quả không chặn Gate 1 (cổng của Gate 1 là Bible); lượt kiểm lúc ApproveChapter mới là cổng chặn.
+                await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), tct);
+
                 return Result<StartChapterProductionResultDto>.Success(new(
                     ChapterDetailDtoFactory.Create(chapter), [], lots));
             }, ct);

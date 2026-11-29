@@ -191,7 +191,8 @@ public sealed class ImageConsistencyService : IImageConsistencyService
                 CharacterSheetMimeType: SniffMime(sheetBytes),
                 ArtworkBytes: artworkBytes,
                 ArtworkMimeType: artworkMime,
-                Threshold: targetThreshold
+                Threshold: targetThreshold,
+                IsLatestArtwork: string.IsNullOrWhiteSpace(revisionRef)
             ), cancellationToken));
         }
 
@@ -242,8 +243,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var deviations = response.Deviations.Select(d => new ImageConsistencyDeviationDto(d.Aspect, d.Description, d.RegionHint)).ToList();
         var summaryReason = string.IsNullOrWhiteSpace(response.SummaryReason) ? "Khớp với tạo hình nhân vật." : response.SummaryReason;
         var passed = score >= threshold;
-        Guid? findingId = passed ? null
-            : await RecordConsistencyFindingAsync(input, score, threshold, deviations, summaryReason, cancellationToken);
+        var findingId = await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken);
 
         return new ImageConsistencyResultDto(
             PanelId: input.PanelId,
@@ -261,14 +261,34 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         );
     }
 
-    private async Task<Guid> RecordConsistencyFindingAsync(
+    /// <summary>
+    /// Đồng bộ finding ảnh của (Panel, nhân vật) với lần chấm này. Đạt → các lỗi đang mở được đóng (Confirmed → Resolved,
+    /// Open → Stale); kiểm bản artwork mới nhất → lỗi của các bản artwork cũ (đã vẽ lại) cũng đóng. Không đạt → tạo hoặc
+    /// làm mới finding của bản artwork này. Ignored/Rejected giữ nguyên (BR-21). Trả id finding khi không đạt.
+    /// </summary>
+    private async Task<Guid?> SyncFindingsAsync(
         ImageConsistencyInput input,
+        bool passed,
         decimal score,
         decimal threshold,
         IReadOnlyList<ImageConsistencyDeviationDto> deviations,
         string summaryReason,
         CancellationToken cancellationToken)
     {
+        var fingerprint = ComputeFingerprint(input.ChapterId, input.PanelId, input.CharacterId, input.RevisionRef);
+        var now = DateTime.UtcNow;
+        var previous = await _db.ConsistencyFindings
+            .Where(f => f.ChapterId == input.ChapterId && f.RuleCode == ConsistencyChecker.ImageInconsistency
+                && f.SceneId == input.PanelId && f.BibleEntryId == input.CharacterId)
+            .ToListAsync(cancellationToken);
+        foreach (var f in previous.Where(f => f.Fingerprint == fingerprint ? passed : input.IsLatestArtwork))
+            f.NoLongerDetected(now);
+        if (passed)
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            return null;
+        }
+
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == input.PanelId, cancellationToken);
         var page = panel != null ? await _db.Pages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == panel.PageId, cancellationToken) : null;
 
@@ -304,14 +324,15 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
         };
         var evidenceJson = JsonSerializer.Serialize(evidenceObj, jsonOptions);
-        var fingerprint = ComputeFingerprint(input.ChapterId, input.PanelId, input.CharacterId, input.RevisionRef);
 
-        var existingFinding = await _db.ConsistencyFindings
-            .FirstOrDefaultAsync(f => f.ChapterId == input.ChapterId && f.Fingerprint == fingerprint, cancellationToken);
+        // Cùng bản artwork chấm lại vẫn lệch: làm mới điểm / mô tả, không tạo finding trùng
+        var existingFinding = previous.FirstOrDefault(f => f.Fingerprint == fingerprint)
+            ?? await _db.ConsistencyFindings
+                .FirstOrDefaultAsync(f => f.ChapterId == input.ChapterId && f.Fingerprint == fingerprint, cancellationToken);
 
         if (existingFinding is not null)
         {
-            existingFinding.Redetected(DateTime.UtcNow);
+            existingFinding.Redetected(now, message, evidenceJson);
             await _db.SaveChangesAsync(cancellationToken);
             return existingFinding.Id;
         }

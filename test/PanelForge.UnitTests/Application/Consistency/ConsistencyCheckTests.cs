@@ -149,6 +149,46 @@ public class ConsistencyCheckTests
         second.Value.OpenCount.Should().Be(0);
     }
 
+    /// <summary>Fingerprint = luật + dòng + mục Bible: sửa chữ mà lỗi vẫn còn thì vẫn là lỗi cũ, giữ triage và làm mới bằng chứng.</summary>
+    [Fact]
+    public async Task Rerun_AfterRewordingLine_KeepsSameFindingAndTriage_RefreshesEvidence()
+    {
+        var f = new Fixture();
+        var line = f.Line(1, "Ta là ngọn hải đăng.", "Hải đăng");
+        var first = await f.Run();
+        var finding = first.Value!.Findings.Single();
+        (await new TriageConsistencyFindingCommandHandler(f.Db).Handle(new(f.Chapter.Id, finding.Id, f.UserId,
+            ConsistencyFindingStatus.Ignored, "Hải đăng biết nói trong giấc mơ"), default)).IsSuccess.Should().BeTrue();
+
+        line.UpdateContent("Ta vẫn là ngọn hải đăng thôi.", null, speakerLabel: "Hải đăng");
+        await f.Db.SaveChangesAsync();
+        var second = await f.Run();
+
+        second.Value!.NewCount.Should().Be(0, "sửa chữ không sinh lỗi mới");
+        var same = second.Value.Findings.Should().ContainSingle().Which;
+        same.Id.Should().Be(finding.Id);
+        same.Status.Should().Be(ConsistencyFindingStatus.Ignored, "quyết định của Editor không bị mất (BR-21)");
+        same.Evidence.Should().Contain("Ta vẫn là ngọn hải đăng thôi.");
+    }
+
+    /// <summary>Finding tạo trước khi fingerprint bỏ câu chữ (khoá cũ) vẫn được ghép theo cột luật/dòng/mục Bible, không cần migration.</summary>
+    [Fact]
+    public async Task Rerun_MatchesLegacyFingerprintByColumns_NoDuplicate()
+    {
+        var f = new Fixture();
+        var line = f.Line(1, "Ta là ngọn hải đăng.", "Hải đăng");
+        var legacy = ConsistencyFinding.Create(f.Chapter.Id, ConsistencyChecker.SpeakerNotCharacter, ConsistencyFindingSeverity.Blocking,
+            "msg cũ", "legacy-fingerprint-with-quote", "Ta là ngọn hải đăng.", f.Scene.Id, line.Id, f.Lighthouse.Id);
+        legacy.Triage(ConsistencyFindingStatus.Ignored, "Trong giấc mơ", f.UserId);
+        f.Db.ConsistencyFindings.Add(legacy);
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Run();
+
+        result.Value!.NewCount.Should().Be(0);
+        result.Value.Findings.Should().ContainSingle().Which.Status.Should().Be(ConsistencyFindingStatus.Ignored);
+    }
+
     [Fact]
     public async Task Triage_IgnoredWithoutReason_IsRejected_AndClosedFindingCannotBeTriagedAgain()
     {

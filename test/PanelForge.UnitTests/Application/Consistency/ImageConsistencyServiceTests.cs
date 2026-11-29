@@ -203,6 +203,54 @@ public class ImageConsistencyServiceTests
 
     private const string Sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+    private void ReplyWith(TestFixture f, decimal score) =>
+        f.AiClientMock.Setup(c => c.CompareImagesAsync(It.IsAny<VisionCompareRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Reply(score, score >= 0.75m ? "Khớp" : "Lệch"));
+
+    [Fact]
+    public async Task PassingRecheck_ClosesOpenImageFinding()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var failed = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+        failed.FindingId.Should().NotBeNull();
+
+        ReplyWith(f, 0.9m);
+        var passed = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        passed.Passed.Should().BeTrue();
+        (await f.Db.ConsistencyFindings.SingleAsync()).Status.Should().Be(ConsistencyFindingStatus.Stale, "Artist đã sửa, lần kiểm sau đạt");
+    }
+
+    [Fact]
+    public async Task RedrawnArtwork_ClosesFindingOfOldArtwork_AndOpensOneForNewArtwork()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var oldFinding = (await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id)).FindingId!.Value;
+        var asset = await f.Db.Assets.SingleAsync();
+        f.Db.AssetReferences.Add(AssetReference.Create(asset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, Guid.NewGuid(), 2, null,
+            "panel1-v2.png", Guid.NewGuid(), f.Panel.Id));
+        await f.Db.SaveChangesAsync();
+
+        var redrawn = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        redrawn.FindingId.Should().NotBe(oldFinding);
+        (await f.Db.ConsistencyFindings.SingleAsync(x => x.Id == oldFinding)).Status.Should().Be(ConsistencyFindingStatus.Stale);
+        (await f.Db.ConsistencyFindings.SingleAsync(x => x.Id == redrawn.FindingId)).Status.Should().Be(ConsistencyFindingStatus.Open);
+    }
+
+    [Fact]
+    public async Task SameArtworkStillFailing_RefreshesFinding_NoDuplicate()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var first = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+        ReplyWith(f, 0.6m);
+
+        var second = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        second.FindingId.Should().Be(first.FindingId);
+        (await f.Db.ConsistencyFindings.SingleAsync()).Message.Should().Contain("60");
+    }
+
     /// <summary>Nhân vật có v1, v2 (đã khoá) và biến thể "Lúc nhỏ" (đã khoá), mỗi bản một ảnh concept riêng.</summary>
     private static (BibleEntry Entry, BibleEntryRevision V1, BibleEntryRevision V2, BibleEntryRevision Child) VersionedCharacter(TestFixture f)
     {

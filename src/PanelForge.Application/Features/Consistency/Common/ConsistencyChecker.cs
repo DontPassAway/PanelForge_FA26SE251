@@ -139,9 +139,15 @@ public sealed record DetectedFinding(
     string RuleCode, ConsistencyFindingSeverity Severity, string Message, string? Evidence,
     Guid? SceneId, Guid? ScriptLineId, Guid? BibleEntryId, Guid? ConsistencyRuleId)
 {
-    /// <summary>Định danh "cùng một lỗi" qua các lần chạy: đổi chữ vi phạm / đổi luật thì là lỗi mới.</summary>
-    public string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        $"{RuleCode}|{ConsistencyRuleId}|{ScriptLineId}|{BibleEntryId}|{Evidence}"))).ToLowerInvariant();
+    /// <summary>
+    /// Định danh "cùng một lỗi" qua các lần chạy = luật + dòng + mục Bible. KHÔNG băm câu chữ: sửa chữ trong dòng mà lỗi
+    /// vẫn còn thì vẫn là lỗi cũ (giữ triage Ignored/Rejected, BR-21), không thành lỗi mới kèm "đã sửa" giả cho lỗi cũ.
+    /// </summary>
+    public string Fingerprint => FingerprintOf(RuleCode, ConsistencyRuleId, ScriptLineId, BibleEntryId);
+
+    public static string FingerprintOf(string ruleCode, Guid? consistencyRuleId, Guid? scriptLineId, Guid? bibleEntryId) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{ruleCode}|{consistencyRuleId}|{scriptLineId}|{bibleEntryId}"))).ToLowerInvariant();
 }
 
 /// <summary>

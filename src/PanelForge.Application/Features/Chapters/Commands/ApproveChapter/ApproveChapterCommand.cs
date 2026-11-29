@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -35,6 +36,10 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
             return Result<ChapterReviewDto>.Failure(loaded.ErrorMessage!, loaded.ErrorCode);
 
         var (chapter, workspaceId) = loaded.Value;
+
+        // CF3/BR-12: kiểm nhất quán script bằng code ngay lúc duyệt, để cổng không cho qua chương chưa từng được kiểm
+        // hoặc có finding đã cũ so với script hiện tại. Kiểm ảnh (Vision, tốn quota) vẫn do Editor chủ động chạy.
+        await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), ct);
 
         // Cùng bộ luật với GET /api/chapters/{id}/lock-gate (ChapterLockGate): chặn ở điều kiện Blocking đầu tiên
         var blocker = (await ChapterLockGate.EvaluateAsync(_db, chapter, ct)).FirstOrDefault(i => i.Blocking);

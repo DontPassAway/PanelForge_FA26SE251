@@ -52,5 +52,7 @@ public sealed record ImageConsistencyInput(
     byte[] ArtworkBytes,
     string ArtworkMimeType,
     decimal? Threshold = null,
-    Guid? UserId = null
+    Guid? UserId = null,
+    // Kiểm bản artwork mới nhất của Panel (không chỉ định bản cụ thể): lỗi ảnh của các bản cũ hơn được đóng lại
+    bool IsLatestArtwork = true
 );
