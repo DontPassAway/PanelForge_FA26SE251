@@ -68,5 +68,7 @@ public enum NotificationType
     /// <summary>Gửi người tạo yêu cầu sửa khi người chịu trách nhiệm phản đối.</summary>
     ChangeRequestObjected = 32,
     /// <summary>Cảnh báo mềm gửi Producer khi ô việc hoặc concept Bible bước vào vòng trả sửa thứ 3 trở lên (BR-40).</summary>
-    ReworkLoopWarning = 33
+    ReworkLoopWarning = 33,
+    /// <summary>Gửi Writer + Editor của series khi một mục Bible đổi làm chương đang làm có lỗi kịch bản mới hoặc lỗi ảnh cần kiểm lại.</summary>
+    BibleChangeAffectsChapters = 34
 }

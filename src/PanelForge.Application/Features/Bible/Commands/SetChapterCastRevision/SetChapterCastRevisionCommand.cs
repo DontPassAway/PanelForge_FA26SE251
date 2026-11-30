@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -28,7 +29,7 @@ public sealed record SetChapterCastRevisionCommand(
     Guid BibleEntryId,
     Guid? RevisionId,
     Guid UserId
-) : IRequest<Result<SetChapterCastRevisionResultDto>>;
+) : IRequest<Result<SetChapterCastRevisionResultDto>>, ITransactionalCommand; // kiểm lại chương cần khoá chương
 
 public sealed class SetChapterCastRevisionCommandHandler
     : IRequestHandler<SetChapterCastRevisionCommand, Result<SetChapterCastRevisionResultDto>>
@@ -72,6 +73,8 @@ public sealed class SetChapterCastRevisionCommandHandler
             return Result<SetChapterCastRevisionResultDto>.Failure(
                 $"Mục BibleEntry {cmd.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
         }
+
+        var bindingsBefore = await BibleChangeConsistency.SnapshotBindingsAsync(_dbContext, entry.Id, ct);
 
         var binding = await _dbContext.ChapterBibleBindings
             .FirstOrDefaultAsync(b => b.ChapterId == cmd.ChapterId && b.BibleEntryId == cmd.BibleEntryId, ct);
@@ -165,6 +168,10 @@ public sealed class SetChapterCastRevisionCommandHandler
             details: $"Đổi bản thực thể '{entry.Name}' cho Chương {chapter.ChapterNumber} thành {(cmd.RevisionId.HasValue ? cmd.RevisionId.Value.ToString() : "bản kế thừa")} (ChosenByWriter={binding.ChosenByWriter})."));
 
         await _dbContext.SaveChangesAsync(ct);
+
+        // Chương này và chương sau kế thừa theo đổi bản: kiểm lại kịch bản, lỗi ảnh cũ thành Stale, báo Writer + Editor
+        await BibleChangeConsistency.ReconcileAsync(_dbContext, chapter.SeriesId, entry.Id, entry.Name,
+            $"đổi bản dùng từ Chương {chapter.ChapterNumber:0.##}", bindingsBefore, cmd.UserId, ct);
 
         return Result<SetChapterCastRevisionResultDto>.Success(new SetChapterCastRevisionResultDto(
             ChapterId: chapter.Id,
