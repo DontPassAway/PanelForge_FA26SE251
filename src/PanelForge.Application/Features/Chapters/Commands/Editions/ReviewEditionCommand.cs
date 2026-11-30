@@ -60,8 +60,6 @@ public sealed class ReviewEditionCommandHandler
 
         if (cmd.Action == ReviewEditionAction.Approve)
         {
-            edition.ReviewApprove();
-
             foreach (var pageId in pageIds)
             {
                 if (!existingReviews.TryGetValue(pageId, out var review))
@@ -71,6 +69,16 @@ public sealed class ReviewEditionCommandHandler
                 {
                     review.Review(PageTranslationStatus.Approved, cmd.UserId, "Editor approved whole edition");
                 }
+            }
+
+            // Chỉ gọi edition.ReviewApprove() (lên EditorApproved) khi 100% trang Approved;
+            // còn trang chưa duyệt thì chỉ duyệt các trang Submitted, ấn bản giữ InReview.
+            var allPagesApproved = pageIds.Count > 0 && pageIds.All(pid =>
+                existingReviews.TryGetValue(pid, out var r) && r.Status == PageTranslationStatus.Approved);
+
+            if (allPagesApproved)
+            {
+                edition.ReviewApprove();
             }
         }
         else if (cmd.Action == ReviewEditionAction.RequestChange)

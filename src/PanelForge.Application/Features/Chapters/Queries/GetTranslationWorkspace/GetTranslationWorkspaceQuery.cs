@@ -49,30 +49,80 @@ public sealed class GetTranslationWorkspaceQueryHandler
 
         var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId)
             .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
+
+        var gate2Map = await EditionWorkGuard.BatchCheckPageGate2Async(_db, chapter, pageRows, ct);
+        var pageAggs = await _pages.GetManyAsync(pageRows, ct);
+        if (pageAggs is null)
+        {
+            var dict = new Dictionary<Guid, Page>();
+            foreach (var id in pageRows)
+            {
+                var page = await _pages.GetAsync(id, ct);
+                if (page is not null) dict[id] = page;
+            }
+            pageAggs = dict;
+        }
+
         var pages = new List<TranslationWorkspacePageDto>();
         foreach (var pageId in pageRows)
         {
-            var page = await _pages.GetAsync(pageId, ct);
-            if (page is null || page.IsDeleted) continue;
+            if (!pageAggs.TryGetValue(pageId, out var page) || page.IsDeleted) continue;
 
-            if (await EditionWorkGuard.IsPageGate2ApprovedAsync(_db, chapter, page.Id, ct))
-            {
-                await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, q.UserId, ct);
-            }
+            var isGate2 = gate2Map.GetValueOrDefault(page.Id, false);
 
             var sources = page.Elements.Values
                 .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
                 .OrderBy(e => e.ZIndex).ToList();
-            var layer = page.ActiveTranslationLayer(lang).OrderBy(e => e.ZIndex).ToList();
-            var covered = layer.Where(e => e.SourceElementId.HasValue).Select(e => e.SourceElementId!.Value).ToHashSet();
+            var realLayer = page.ActiveTranslationLayer(lang).OrderBy(e => e.ZIndex).ToList();
+
+            List<TranslationElementDto> layerDtos;
+            List<Guid> uncoveredSourceIds;
+
+            if (realLayer.Count > 0 || !isGate2)
+            {
+                layerDtos = realLayer.Select(e => EditionWorkGuard.ToDto(page, e)).ToList();
+                var covered = realLayer.Where(e => e.SourceElementId.HasValue).Select(e => e.SourceElementId!.Value).ToHashSet();
+                uncoveredSourceIds = sources.Where(e => !covered.Contains(e.ElementId)).Select(e => e.ElementId).ToList();
+            }
+            else
+            {
+                // Query chỉ chiếu "lớp ảo": trang qua Gate 2 chưa có lớp dịch → trả bóng gốc chưa dịch
+                // với SourceText = chữ gốc hiện tại, không ghi event Marten.
+                layerDtos = sources.Select(e =>
+                {
+                    e.Texts.TryGetValue(lang, out var legacy);
+                    var text = !string.IsNullOrWhiteSpace(legacy) ? legacy.Trim() : null;
+                    var sourceText = e.RenderedText ?? e.Content;
+                    return new TranslationElementDto(
+                        ElementId: Guid.NewGuid(),
+                        SourceElementId: e.ElementId,
+                        ElementType: e.ElementType,
+                        X: e.X,
+                        Y: e.Y,
+                        Width: e.Width,
+                        Height: e.Height,
+                        Rotation: e.Rotation,
+                        ZIndex: e.ZIndex,
+                        Text: text,
+                        Style: e.Style,
+                        ScriptLineId: e.ScriptLineId,
+                        SourceText: sourceText,
+                        IsSourceChanged: false,
+                        OverflowAckReason: null,
+                        Version: 0
+                    );
+                }).ToList();
+
+                uncoveredSourceIds = [];
+            }
 
             pages.Add(new TranslationWorkspacePageDto(
                 page.Id, page.PageNumber, page.WidthPx, page.HeightPx,
                 sources.Select(e => new TranslationSourceElementDto(e.ElementId, e.ElementType, e.X, e.Y, e.Width, e.Height,
                     e.Rotation, e.ZIndex, e.RenderedText ?? e.Content, e.Style, e.ScriptLineId, e.SpeakerId)).ToList(),
-                layer.Select(e => EditionWorkGuard.ToDto(page, e)).ToList(),
+                layerDtos,
                 EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
-                sources.Where(e => !covered.Contains(e.ElementId)).Select(e => e.ElementId).ToList()));
+                uncoveredSourceIds));
         }
 
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(

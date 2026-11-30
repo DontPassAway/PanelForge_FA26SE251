@@ -115,21 +115,95 @@ internal static class EditionWorkGuard
             && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active, ct);
 
     /// <summary>
-    /// Rẽ nhánh lười lớp bản dịch cho một trang khi trang đã qua Gate 2 và được mở/ghi/nộp lần đầu.
+    /// Rẽ nhánh lười lớp bản dịch cho một trang khi trang đã qua Gate 2 và được ghi/nộp lần đầu.
+    /// Nếu gặp xung đột phiên bản (ConcurrentPageUpdateException), tải lại Page aggregate: nếu lớp dịch đã có
+    /// do request đồng thời tạo thì trả về page đã tải lại, không ném 500.
     /// </summary>
-    public static async Task<bool> EnsurePageTranslationLayerAsync(
+    public static async Task<Page> EnsurePageTranslationLayerAsync(
         IPageRepository pages, Page pageAgg, string language, Guid userId, CancellationToken ct)
     {
         if (pageAgg.TranslationLayers.ContainsKey(language))
-            return false;
+            return pageAgg;
 
         var branched = pageAgg.BranchTranslationLayer(language, userId);
         if (branched > 0)
         {
-            await pages.SaveAsync(pageAgg, ct);
-            return true;
+            try
+            {
+                await pages.SaveAsync(pageAgg, ct);
+            }
+            catch (ConcurrentPageUpdateException)
+            {
+                var reloaded = await pages.GetAsync(pageAgg.Id, ct);
+                if (reloaded is not null && reloaded.TranslationLayers.ContainsKey(language))
+                {
+                    return reloaded;
+                }
+                throw;
+            }
         }
-        return false;
+        return pageAgg;
+    }
+
+    /// <summary>
+    /// Nạp StageTasks, Panels, Assignments cho toàn bộ trang của chương một lần và tính Gate 2 trong bộ nhớ.
+    /// Loại bỏ N+1 query.
+    /// </summary>
+    public static async Task<Dictionary<Guid, bool>> BatchCheckPageGate2Async(
+        IPanelForgeDbContext db, Chapter chapter, IReadOnlyList<Guid> pageIds, CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, bool>();
+        if (chapter.Status == ChapterStatus.ChapterApproved || chapter.Status == ChapterStatus.HandedOffAndPublished)
+        {
+            foreach (var id in pageIds) result[id] = true;
+            return result;
+        }
+
+        if (chapter.Status != ChapterStatus.InProduction)
+        {
+            foreach (var id in pageIds) result[id] = false;
+            return result;
+        }
+
+        var allTasks = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapter.Id && t.Status != StageTaskStatus.Cancelled)
+            .ToListAsync(ct);
+        var tasksByPage = allTasks.Where(t => t.PageId.HasValue).ToLookup(t => t.PageId!.Value);
+
+        var allPanels = await db.Panels.AsNoTracking()
+            .Where(p => pageIds.Contains(p.PageId))
+            .Select(p => new { p.Id, p.PageId })
+            .ToListAsync(ct);
+        var panelToPage = allPanels.ToDictionary(p => p.Id, p => p.PageId);
+
+        var allAssignments = await db.Assignments.AsNoTracking()
+            .Where(a => a.ChapterId == chapter.Id && a.CancelReason == null)
+            .ToListAsync(ct);
+
+        var assignmentsByPage = new Dictionary<Guid, List<Assignment>>();
+        foreach (var id in pageIds)
+        {
+            assignmentsByPage[id] = new List<Assignment>();
+        }
+        foreach (var a in allAssignments)
+        {
+            if (a.EntityType == WorkflowEntityType.Page && assignmentsByPage.TryGetValue(a.TargetEntityId, out var pageList))
+            {
+                pageList.Add(a);
+            }
+            else if (a.EntityType == WorkflowEntityType.Panel && panelToPage.TryGetValue(a.TargetEntityId, out var pgId) && assignmentsByPage.TryGetValue(pgId, out var panelPageList))
+            {
+                panelPageList.Add(a);
+            }
+        }
+
+        foreach (var id in pageIds)
+        {
+            result[id] = ComputeIsPageGate2Approved(
+                chapter.Status, id, tasksByPage[id].ToList(), assignmentsByPage[id]);
+        }
+
+        return result;
     }
 
     /// <summary>

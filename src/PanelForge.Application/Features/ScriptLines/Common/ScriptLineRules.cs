@@ -28,6 +28,23 @@ internal static class ScriptLineRules
     public static async Task<string?> ReworkApprovedLetteringAsync(
         IPanelForgeDbContext db, IPageRepository pages, Guid chapterId, ScriptLine line, string reason, CancellationToken ct)
     {
+        var pageIds = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId).Select(p => p.Id).ToListAsync(ct);
+        var boundByPage = new List<(Guid pageId, List<ElementState> bound)>();
+
+        foreach (var pageId in pageIds)
+        {
+            var page = await pages.GetAsync(pageId, ct);
+            var bound = page?.Elements.Values.Where(e => !e.IsRemoved && e.ScriptLineId == line.Id).ToList() ?? [];
+            if (bound.Count > 0)
+            {
+                boundByPage.Add((pageId, bound));
+                // TASK-10.6 AC #5: ScriptLine đổi làm trang có bóng gắn dòng này mất trạng thái Approved
+                // Tách nhánh này để luôn chạy kể cả khi chương không có Lettering đã duyệt
+                await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
+                    db, pageId, "Thoại trên kịch bản đã thay đổi, cần cập nhật lại bản dịch.", ct);
+            }
+        }
+
         // Lưới V3: ô của công đoạn Letterer đã duyệt (sẽ mở lại ô nằm trên trang có bóng gắn dòng này)
         var gridLettering = await (from t in db.StageTasks
                                    join s in db.PipelineStages.AsNoTracking() on t.PipelineStageId equals s.Id
@@ -36,28 +53,19 @@ internal static class ScriptLineRules
                                    select t).ToListAsync(ct);
         var v2Approved = await db.Assignments.AnyAsync(a => a.ChapterId == chapterId && a.Status == AssignmentStatus.Approved
                                                             && a.AssignedRole == WorkspaceRole.Letterer, ct);
-        // Không có việc Lettering nào đã duyệt thì khỏi dựng lại canvas
+        // Không có việc Lettering nào đã duyệt thì khỏi mở lại việc Lettering
         if (!v2Approved && gridLettering.Count == 0)
             return null;
 
-        var pageIds = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId).Select(p => p.Id).ToListAsync(ct);
         var panelIds = new HashSet<Guid>();
         var reopened = new List<Domain.Entities.Workflow.StageTask>();
-        foreach (var pageId in pageIds)
+        foreach (var (pageId, bound) in boundByPage)
         {
-            var page = await pages.GetAsync(pageId, ct);
-            var bound = page?.Elements.Values.Where(e => !e.IsRemoved && e.ScriptLineId == line.Id).ToList() ?? [];
-            if (bound.Count == 0) continue;
-
             foreach (var cell in gridLettering.Where(t => t.PageId == pageId))
             {
                 cell.Reopen("Thoại trên trang đã thay đổi, cần dàn chữ lại.");
                 reopened.Add(cell);
             }
-
-            // TASK-10.6 AC #5: ScriptLine đổi làm trang có bóng gắn dòng này mất trạng thái Approved
-            await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
-                db, pageId, "Thoại trên kịch bản đã thay đổi, cần cập nhật lại bản dịch.", ct);
 
             var pagePanels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).Select(p => p.Id).ToListAsync(ct);
             foreach (var element in bound)

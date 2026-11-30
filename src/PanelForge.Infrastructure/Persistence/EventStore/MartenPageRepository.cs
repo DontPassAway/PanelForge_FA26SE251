@@ -66,6 +66,18 @@ public sealed class MartenPageRepository : IPageRepository
         return page;
     }
 
+    public async Task<IReadOnlyDictionary<Guid, Page>> GetManyAsync(
+        IReadOnlyCollection<Guid> pageIds, CancellationToken ct = default)
+    {
+        if (pageIds.Count == 0) return new Dictionary<Guid, Page>();
+
+        var tasks = pageIds.Select(async id => (id, page: await GetAsync(id, ct)));
+        var results = await Task.WhenAll(tasks);
+        return results
+            .Where(r => r.page is not null)
+            .ToDictionary(r => r.id, r => r.page!);
+    }
+
     public async Task<IReadOnlyList<PanelForge.Domain.Common.IDomainEvent>> GetEventsAsync(
         Guid pageId, CancellationToken ct = default)
     {

@@ -5,6 +5,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Domain.Entities.Content;
 
 namespace PanelForge.Application.Features.CanvasElements.Commands.RemoveElement;
 
@@ -35,6 +36,9 @@ public sealed class RemoveElementCommandHandler
             return Result<bool>.Failure(outOfScope, ResultErrorCodes.Forbidden);
 
         // 2. Domain method — validate element tồn tại và chưa bị xóa
+        page.Elements.TryGetValue(command.ElementId, out var targetElement);
+        var isText = targetElement is not null && Page.TextElementTypes.Contains(targetElement.ElementType);
+
         try
         {
             page.EnsureElementVersion(command.ElementId, command.ExpectedElementVersion);
@@ -49,18 +53,28 @@ public sealed class RemoveElementCommandHandler
             return Result<bool>.Failure(ex.Message);
         }
 
-        // 3. Persist ElementRemovedEvent — thao tác APPEND duy nhất, KHÔNG có DELETE SQL
+        // 3. Chuẩn bị thay đổi EF trước nếu là element mang chữ
+        if (isText)
+        {
+            await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
+                _db, command.PageId, "Bóng thoại gốc đã bị xóa, cần cập nhật lại bản dịch.", cancellationToken);
+        }
+
+        // 4. Persist ElementRemovedEvent — thao tác APPEND duy nhất vào Marten
         try
         {
             await _pageRepository.SaveAsync(page, cancellationToken);
-
-            // TASK-10.6 AC #5: Nguồn đổi làm trang Approved mất trạng thái Approved và hạ ấn bản EditorApproved về InReview
-            await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
-                _db, command.PageId, "Bóng thoại gốc đã bị xóa, cần cập nhật lại bản dịch.", cancellationToken);
         }
         catch (ConcurrentPageUpdateException ex)
         {
             return Result<bool>.Failure(ex.Message);
+        }
+
+        // 5. Sau khi Marten thành công: lưu EF (retry 1 lần nếu gặp xung đột concurrency xmin)
+        if (isText)
+        {
+            await Chapters.Common.EditionSourceInvalidation.SaveWithRetryAsync(
+                _db, command.PageId, "Bóng thoại gốc đã bị xóa, cần cập nhật lại bản dịch.", cancellationToken);
         }
 
         return Result<bool>.Success(true);

@@ -84,7 +84,7 @@ public sealed class SubmitPageTranslationCommandHandler
                 ResultErrorCodes.NotFound);
 
         // Rẽ nhánh lười lớp bản dịch nếu trang vừa qua Gate 2 và chưa có lớp dịch
-        await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, cmd.UserId, ct);
+        pageAgg = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, cmd.UserId, ct);
 
         // AC #2: Kiểm tra bóng thoại đầy đủ, không Stale, không tràn chữ cứng
         var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, page.PageNumber);

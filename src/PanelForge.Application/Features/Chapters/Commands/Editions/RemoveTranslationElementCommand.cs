@@ -40,6 +40,21 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
         if (review?.Status == Domain.Enums.PageTranslationStatus.Submitted)
             return Result<bool>.Failure("Trang đã nộp và đang chờ thẩm định. Phải rút lại (Recall) trước khi chỉnh sửa.", ResultErrorCodes.Conflict);
 
+        // Tạo lớp dịch lười nếu chưa có
+        page = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
+
+        try
+        {
+            page.EnsureTranslationElementVersion(lang, cmd.ElementId, cmd.ExpectedVersion);
+            page.RemoveTranslationElement(lang, cmd.ElementId, cmd.UserId);
+            await _pages.SaveAsync(page, ct);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
+        {
+            return Result<bool>.Failure(ex.Message, ResultErrorCodes.Conflict);
+        }
+
+        // Sau khi kiểm version và ghi Marten thành công: nếu trang đã duyệt thì mới hạ Approved và lưu EF
         if (review?.Status == Domain.Enums.PageTranslationStatus.Approved)
         {
             review.DemoteToInProgress("Người dịch chỉnh sửa lại bản dịch trên trang đã duyệt.");
@@ -50,19 +65,6 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
             await _db.SaveChangesAsync(ct);
         }
 
-        // Tạo lớp dịch lười nếu chưa có
-        await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
-
-        try
-        {
-            page.EnsureTranslationElementVersion(lang, cmd.ElementId, cmd.ExpectedVersion);
-            page.RemoveTranslationElement(lang, cmd.ElementId, cmd.UserId);
-            await _pages.SaveAsync(page, ct);
-            return Result<bool>.Success(true);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
-        {
-            return Result<bool>.Failure(ex.Message, ResultErrorCodes.Conflict);
-        }
+        return Result<bool>.Success(true);
     }
 }

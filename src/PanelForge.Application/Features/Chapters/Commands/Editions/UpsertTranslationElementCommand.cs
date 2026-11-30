@@ -56,6 +56,27 @@ public sealed class UpsertTranslationElementCommandHandler
         if (review?.Status == Domain.Enums.PageTranslationStatus.Submitted)
             return Fail("Trang đã nộp và đang chờ thẩm định. Phải rút lại (Recall) trước khi chỉnh sửa.", ResultErrorCodes.Conflict);
 
+        // Tạo lớp dịch lười nếu chưa có (xử lý concurrency reload trong helper)
+        page = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
+
+        Guid elementId;
+        try
+        {
+            if (cmd.ElementId is { } id) page.EnsureTranslationElementVersion(lang, id, cmd.ExpectedVersion);
+            elementId = page.UpsertTranslationElement(lang, cmd.ElementId, cmd.ElementType,
+                cmd.X, cmd.Y, cmd.Width, cmd.Height, cmd.Rotation, cmd.ZIndex, cmd.Text, cmd.Style, cmd.OverflowAckReason, cmd.UserId);
+            if (page.UncommittedEvents.Count > 0) await _pages.SaveAsync(page, ct);
+        }
+        catch (ArgumentException ex)
+        {
+            return Fail(ex.Message, ResultErrorCodes.Validation);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
+        {
+            return Fail(ex.Message, ResultErrorCodes.Conflict);
+        }
+
+        // Sau khi kiểm version và ghi Marten thành công: nếu trang đã duyệt thì mới hạ Approved và lưu EF
         if (review?.Status == Domain.Enums.PageTranslationStatus.Approved)
         {
             review.DemoteToInProgress("Người dịch chỉnh sửa lại bản dịch trên trang đã duyệt.");
@@ -66,24 +87,6 @@ public sealed class UpsertTranslationElementCommandHandler
             await _db.SaveChangesAsync(ct);
         }
 
-        // Tạo lớp dịch lười nếu chưa có
-        await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
-
-        try
-        {
-            if (cmd.ElementId is { } id) page.EnsureTranslationElementVersion(lang, id, cmd.ExpectedVersion);
-            var elementId = page.UpsertTranslationElement(lang, cmd.ElementId, cmd.ElementType,
-                cmd.X, cmd.Y, cmd.Width, cmd.Height, cmd.Rotation, cmd.ZIndex, cmd.Text, cmd.Style, cmd.OverflowAckReason, cmd.UserId);
-            if (page.UncommittedEvents.Count > 0) await _pages.SaveAsync(page, ct);
-            return Result<TranslationElementDto>.Success(EditionWorkGuard.ToDto(page, page.TranslationLayers[lang][elementId]));
-        }
-        catch (ArgumentException ex)
-        {
-            return Fail(ex.Message, ResultErrorCodes.Validation);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
-        {
-            return Fail(ex.Message, ResultErrorCodes.Conflict);
-        }
+        return Result<TranslationElementDto>.Success(EditionWorkGuard.ToDto(page, page.TranslationLayers[lang][elementId]));
     }
 }

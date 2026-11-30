@@ -36,71 +36,63 @@ public sealed class GetEditionPagesQueryHandler
     public async Task<Result<List<PageTranslationStatusDto>>> Handle(
         GetEditionPagesQuery q, CancellationToken ct)
     {
-        var loaded = await EditionWorkGuard.LoadAsync(_db, q.ChapterId, q.LanguageCode, ct);
-        if (!loaded.IsSuccess)
-            return Result<List<PageTranslationStatusDto>>.Failure(loaded.ErrorMessage!, loaded.ErrorCode);
+        var chapter = await _db.Chapters.AsNoTracking().Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
+        if (chapter is null)
+            return Result<List<PageTranslationStatusDto>>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
 
-        var (chapter, _, normLang, edition) = loaded.Value!;
+        var normLang = ContentLanguages.Normalize(q.LanguageCode);
+        if (string.IsNullOrWhiteSpace(q.LanguageCode) || normLang is null || !chapter.Series.ReleaseLanguages.Contains(normLang)
+            || normLang.Equals(chapter.Series.OriginalLanguage, StringComparison.OrdinalIgnoreCase))
+            return Result<List<PageTranslationStatusDto>>.Failure(
+                $"Ngôn ngữ '{q.LanguageCode}' không hợp lệ: phải thuộc ReleaseLanguages và khác ngôn ngữ gốc ('{chapter.Series.OriginalLanguage}').",
+                ResultErrorCodes.Validation);
+
+        if (chapter.Status == ChapterStatus.PreProduction)
+            return Result<List<PageTranslationStatusDto>>.Failure(
+                "Chương gốc phải vào giai đoạn sản xuất (InProduction) hoặc đã duyệt thì mới làm ấn bản dịch (BR-34).",
+                ResultErrorCodes.Conflict);
+
+        var edition = await _db.ChapterEditions.AsNoTracking()
+            .FirstOrDefaultAsync(e => e.ChapterId == q.ChapterId && e.LanguageCode == normLang, ct);
+
+        if (edition is null || !edition.IsOpened)
+            return Result<List<PageTranslationStatusDto>>.Failure(
+                $"Ấn bản '{normLang}' chưa được Producer mở cho chương này.", ResultErrorCodes.Conflict);
 
         var pages = await _db.Pages.AsNoTracking()
             .Where(p => p.ChapterId == q.ChapterId)
             .OrderBy(p => p.PageNumber)
             .ToListAsync(ct);
 
-        var reviews = await _db.PageTranslationReviews
+        var pageIds = pages.Select(p => p.Id).ToList();
+
+        var reviews = await _db.PageTranslationReviews.AsNoTracking()
             .Include(r => r.SubmittedByUser)
             .Include(r => r.ReviewedByUser)
             .Where(r => r.EditionId == edition.Id)
             .ToDictionaryAsync(r => r.PageId, ct);
 
-        // N+1 fix: nạp StageTasks, Panels, Assignments một lần cho toàn chương
-        var allTasks = await _db.StageTasks.AsNoTracking()
-            .Where(t => t.ChapterId == chapter.Id && t.Status != StageTaskStatus.Cancelled)
-            .ToListAsync(ct);
-        var tasksByPage = allTasks.Where(t => t.PageId.HasValue).ToLookup(t => t.PageId!.Value);
-
-        var pageIds = pages.Select(p => p.Id).ToList();
-        var allPanels = await _db.Panels.AsNoTracking()
-            .Where(p => pageIds.Contains(p.PageId))
-            .Select(p => new { p.Id, p.PageId })
-            .ToListAsync(ct);
-        var panelToPage = allPanels.ToDictionary(p => p.Id, p => p.PageId);
-
-        var allAssignments = await _db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapter.Id && a.CancelReason == null)
-            .ToListAsync(ct);
-
-        var assignmentsByPage = new Dictionary<Guid, List<Assignment>>();
-        foreach (var p in pages)
+        // N+1 fix: nạp batch Gate 2 và Page aggregates một lần cho toàn chương
+        var gate2Map = await EditionWorkGuard.BatchCheckPageGate2Async(_db, chapter, pageIds, ct);
+        var pageAggs = await _pages.GetManyAsync(pageIds, ct);
+        if (pageAggs is null)
         {
-            assignmentsByPage[p.Id] = new List<Assignment>();
-        }
-        foreach (var a in allAssignments)
-        {
-            if (a.EntityType == WorkflowEntityType.Page && assignmentsByPage.TryGetValue(a.TargetEntityId, out var pageList))
+            var dict = new Dictionary<Guid, Page>();
+            foreach (var id in pageIds)
             {
-                pageList.Add(a);
+                var page = await _pages.GetAsync(id, ct);
+                if (page is not null) dict[id] = page;
             }
-            else if (a.EntityType == WorkflowEntityType.Panel && panelToPage.TryGetValue(a.TargetEntityId, out var pgId) && assignmentsByPage.TryGetValue(pgId, out var panelPageList))
-            {
-                panelPageList.Add(a);
-            }
+            pageAggs = dict;
         }
 
         var result = new List<PageTranslationStatusDto>();
 
         foreach (var p in pages)
         {
-            var isGate2 = EditionWorkGuard.ComputeIsPageGate2Approved(
-                chapter.Status, p.Id, tasksByPage[p.Id].ToList(), assignmentsByPage[p.Id]);
-
+            var isGate2 = gate2Map.GetValueOrDefault(p.Id, false);
             reviews.TryGetValue(p.Id, out var review);
-
-            var pageAgg = await _pages.GetAsync(p.Id, ct);
-            if (isGate2 && pageAgg is not null)
-            {
-                await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, q.UserId, ct);
-            }
+            pageAggs.TryGetValue(p.Id, out var pageAgg);
 
             var translatedCount = 0;
             var totalCount = 0;
