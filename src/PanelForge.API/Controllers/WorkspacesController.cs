@@ -386,10 +386,11 @@ public class WorkspacesController : ControllerBase
     /// <summary>
     /// GET /api/workspaces/{id}/readership-dashboard?seriesId&amp;chapterId&amp;language&amp;from&amp;to
     /// RDR-06 Owner 360° Dashboard (BR-32): lượt xem, độc giả thực, tỷ lệ đọc hết, thời gian đọc TB, Web/Mobile,
-    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Chỉ Producer của Studio (Admin giám sát).
+    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Producer của Studio; Publisher và Admin chỉ xem.
     /// </summary>
     [HttpGet("{id:guid}/readership-dashboard")]
     [AllowAdminOversight]
+    [AllowPublisherRead]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(ReadershipDashboardDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

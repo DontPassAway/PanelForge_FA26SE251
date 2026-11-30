@@ -49,4 +49,14 @@ public class ControllerAuthorizationCoverageTests
 
         unprotected.Should().BeEmpty("endpoint không có [Authorize], quyền Workspace hay [AllowAnonymous] rõ ràng sẽ truy cập được không cần đăng nhập");
     }
+
+    [Fact]
+    public void ReadershipDashboard_IsReadableByPublisherAndAdmin()
+    {
+        var action = typeof(PanelForge.API.Controllers.WorkspacesController)
+            .GetMethod(nameof(PanelForge.API.Controllers.WorkspacesController.GetReadershipDashboard))!;
+
+        action.GetCustomAttribute<AllowPublisherReadAttribute>().Should().NotBeNull("BR-32: Publisher xem Dashboard 360°");
+        action.GetCustomAttribute<AllowAdminOversightAttribute>().Should().NotBeNull("BR-32: Admin giám sát");
+    }
 }
