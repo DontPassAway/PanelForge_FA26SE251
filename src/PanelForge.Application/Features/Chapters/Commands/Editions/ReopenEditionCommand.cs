@@ -74,7 +74,8 @@ public sealed class ReopenEditionCommandHandler
             ? await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == edition.ApprovedById.Value, ct)
             : null;
 
+        var originalLanguage = await ChapterEditionMapping.OriginalLanguageAsync(_db, chapter.Id, ct);
         return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
-            edition, edition.TranslatorUser?.FullName, approver?.FullName));
+            edition, edition.TranslatorUser?.FullName, approver?.FullName, originalLanguage: originalLanguage));
     }
 }

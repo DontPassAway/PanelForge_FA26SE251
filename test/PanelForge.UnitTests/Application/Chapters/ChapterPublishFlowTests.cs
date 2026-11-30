@@ -576,7 +576,7 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
-    public async Task PublishEditionById_TranslatedEdition_ShouldPublishNow_AndRejectScheduleWithConflict()
+    public async Task PublishEditionById_TranslatedEdition_SchedulesIndependently_ThenGoesLiveOnlyAtTime_GAP01()
     {
         await Approve();
         await HandOff();
@@ -591,16 +591,22 @@ public class ChapterPublishFlowTests
 
         var handler = new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db);
 
-        var scheduleResult = await handler.Handle(
-            new(enEdition.Id, _publisherId, PublishAt: DateTime.UtcNow.AddDays(1), IsSchedule: true), default);
-        scheduleResult.IsSuccess.Should().BeFalse();
-        scheduleResult.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var missingTime = await handler.Handle(
+            new(enEdition.Id, _publisherId, PublishAt: null, IsSchedule: true), default);
+        missingTime.ErrorCode.Should().Be(ResultErrorCodes.Validation);
         enEdition.Status.Should().Be(EditionStatus.Approved);
 
-        var publishResult = await handler.Handle(
-            new(enEdition.Id, _publisherId, PublishAt: null, IsSchedule: false), default);
-        publishResult.IsSuccess.Should().BeTrue();
+        var scheduleResult = await handler.Handle(
+            new(enEdition.Id, _publisherId, PublishAt: DateTime.UtcNow.AddDays(1), IsSchedule: true), default);
+        scheduleResult.IsSuccess.Should().BeTrue();
         enEdition.Status.Should().Be(EditionStatus.Published);
+
+        // Chưa tới giờ hẹn: Reader chỉ thấy bản gốc
+        (await PanelForge.Application.Features.Catalog.ChapterReadAccess.AvailableLanguagesAsync(_db, _chapter.Id, default))
+            .Should().NotContain("en");
+        (await PanelForge.Application.Features.Catalog.ChapterReadAccess.AvailableLanguagesAsync(
+                _db, _chapter.Id, default, DateTime.UtcNow.AddDays(2)))
+            .Should().Contain("en");
     }
 
     [Fact]

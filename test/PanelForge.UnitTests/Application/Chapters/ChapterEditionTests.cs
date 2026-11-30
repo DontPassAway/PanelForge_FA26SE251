@@ -226,6 +226,99 @@ public class ChapterEditionTests
         result.Value.Status.Should().Be(EditionStatus.Published);
     }
 
+    private async Task<ChapterEdition> ApprovedEnEditionAsync()
+    {
+        var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
+        await new ApproveChapterCommandHandler(_db, _pages.Object).Handle(new ApproveChapterCommand(_chapter.Id, _producerId), default);
+        edition.Approve(Guid.NewGuid(), _producerId);
+        edition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _producerId);
+        _db.SaveChanges();
+        return edition;
+    }
+
+    [Fact]
+    public async Task Publish_WithFuturePublishAt_SchedulesTranslatedEdition_GAP01()
+    {
+        var edition = await ApprovedEnEditionAsync();
+        var publishAt = DateTime.UtcNow.AddDays(2);
+
+        var result = await new PublishEditionCommandHandler(_db)
+            .Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId, publishAt), default);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.ScheduledPublishAt.Should().BeCloseTo(publishAt, TimeSpan.FromSeconds(1));
+        result.Value.PublishedAt.Should().BeNull("ấn bản chưa lên Catalog tới giờ hẹn");
+        result.Value.IsOriginal.Should().BeFalse();
+        edition.IsScheduledAt(DateTime.UtcNow).Should().BeTrue();
+        _db.ChapterReviews.Single(r => r.Action == ChapterReviewAction.PublisherPublished)
+            .ScheduledAt.Should().BeCloseTo(publishAt, TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task Publish_WithPastPublishAt_ReturnsValidation_GAP01()
+    {
+        var edition = await ApprovedEnEditionAsync();
+
+        var result = await new PublishEditionCommandHandler(_db)
+            .Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId, DateTime.UtcNow.AddHours(-1)), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        edition.Status.Should().Be(EditionStatus.Approved);
+    }
+
+    [Fact]
+    public async Task Unschedule_ScheduledEdition_ReturnsToApproved_GAP01()
+    {
+        var edition = await ApprovedEnEditionAsync();
+        await new PublishEditionCommandHandler(_db)
+            .Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId, DateTime.UtcNow.AddDays(1)), default);
+
+        var result = await new UnscheduleEditionCommandHandler(_db)
+            .Handle(new UnscheduleEditionCommand(_chapter.Id, "en", _producerId), default);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Status.Should().Be(EditionStatus.Approved);
+        result.Value.ScheduledPublishAt.Should().BeNull();
+        edition.PublishedAt.Should().BeNull();
+        _db.AuditLogs.Should().ContainSingle(a => a.Action == UnscheduleEditionCommandHandler.AuditAction);
+    }
+
+    [Fact]
+    public async Task Unschedule_LiveEdition_ReturnsConflict_GAP01()
+    {
+        var edition = await ApprovedEnEditionAsync();
+        await new PublishEditionCommandHandler(_db)
+            .Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId), default);
+
+        var result = await new UnscheduleEditionCommandHandler(_db)
+            .Handle(new UnscheduleEditionCommand(_chapter.Id, "en", _producerId), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        edition.Status.Should().Be(EditionStatus.Published);
+    }
+
+    [Fact]
+    public async Task PublishById_TranslatedEditionSchedule_IsSupported_GAP01()
+    {
+        var edition = await ApprovedEnEditionAsync();
+
+        var result = await new PublishEditionByIdCommandHandler(_db)
+            .Handle(new PublishEditionByIdCommand(edition.Id, _producerId, DateTime.UtcNow.AddDays(3), IsSchedule: true), default);
+
+        result.IsSuccess.Should().BeTrue();
+        edition.IsScheduledAt(DateTime.UtcNow).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GetEditions_FlagsOriginalLanguage_GAP07()
+    {
+        var result = await new PanelForge.Application.Features.Chapters.Queries.GetChapterEditions.GetChapterEditionsQueryHandler(_db)
+            .Handle(new PanelForge.Application.Features.Chapters.Queries.GetChapterEditions.GetChapterEditionsQuery(_chapter.Id), default);
+
+        result.Value!.Should().Contain(e => e.LanguageCode == "vi" && e.IsOriginal);
+        result.Value.Should().Contain(e => e.LanguageCode == "en" && !e.IsOriginal);
+    }
+
     [Fact]
     public async Task Publish_OriginalLanguageBeforeChapterRelease_ReturnsConflict_ChapterStaysApproved()
     {

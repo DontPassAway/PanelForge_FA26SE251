@@ -89,6 +89,8 @@ public sealed class ReviewEditionCommandHandler
         }
 
         await _db.SaveChangesAsync(ct);
-        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(edition, edition.TranslatorUser?.FullName));
+        var originalLanguage = await ChapterEditionMapping.OriginalLanguageAsync(_db, cmd.ChapterId, ct);
+        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
+            edition, edition.TranslatorUser?.FullName, originalLanguage: originalLanguage));
     }
 }

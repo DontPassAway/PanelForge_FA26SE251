@@ -148,12 +148,32 @@ public class ChapterEdition : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    public void Publish()
+    /// <summary>
+    /// Phát hành ấn bản. <paramref name="publishAt"/> trong tương lai = hẹn giờ (GAP-01): ấn bản ở Published nhưng
+    /// Reader chỉ thấy từ <see cref="PublishedAt"/> — cùng quy ước với <c>Chapter.PublishedAt</c>.
+    /// </summary>
+    public void Publish(DateTime? publishAt = null)
     {
+        var now = DateTime.UtcNow;
         Status = EditionStatus.Published;
-        PublishedAt = DateTime.UtcNow;
+        PublishedAt = publishAt?.ToUniversalTime() ?? now;
         Version++;
-        UpdatedAt = DateTime.UtcNow;
+        UpdatedAt = now;
+    }
+
+    /// <summary>Ấn bản đã hẹn giờ nhưng chưa tới giờ lên Catalog.</summary>
+    public bool IsScheduledAt(DateTime utcNow) =>
+        Status == EditionStatus.Published && PublishedAt.HasValue && PublishedAt.Value > utcNow;
+
+    /// <summary>GAP-01: hủy hẹn giờ của ấn bản chưa lên Catalog → quay về Approved, chờ Publisher phát hành lại.</summary>
+    public void Unschedule(DateTime utcNow)
+    {
+        if (!IsScheduledAt(utcNow))
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' không có lịch phát hành nào chưa tới giờ để hủy.");
+        Status = EditionStatus.Approved;
+        PublishedAt = null;
+        Version++;
+        UpdatedAt = utcNow;
     }
 
     public void Reopen()

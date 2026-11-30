@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -30,8 +32,18 @@ public sealed record ChapterEditionDto(
     string? AssigneeName = null,
     Guid? BaseSnapshotId = null,
     bool IsSourceOutdated = false,
-    string? LastReviewComment = null
+    string? LastReviewComment = null,
+    // GAP-07: ấn bản là ngôn ngữ gốc của Series (phát hành cùng chương), FE khỏi gọi thêm /api/series/{id}
+    bool IsOriginal = false,
+    // GAP-01: đã hẹn giờ nhưng chưa lên Catalog (Status = Published, PublishedAt = null tới giờ hẹn)
+    DateTime? ScheduledPublishAt = null
 );
+
+/// <summary>GAP-01: body hẹn giờ ấn bản dịch. <see cref="PublishAt"/> phải ở tương lai (UTC).</summary>
+public sealed record ScheduleEditionRequest(DateTime PublishAt);
+
+/// <summary>Body tùy chọn của phát hành ấn bản: null/bỏ trống = phát hành ngay; thời điểm tương lai = hẹn giờ.</summary>
+public sealed record PublishEditionRequest(DateTime? PublishAt);
 
 /// <summary>Producer mở ấn bản dịch và giao cho một Letterer, Writer hoặc Artist của Series.</summary>
 public sealed record OpenEditionRequest(Guid AssigneeUserId);
@@ -93,9 +105,19 @@ public sealed record ReopenEditionRequest(
 
 public static class ChapterEditionMapping
 {
+    /// <summary>Ngôn ngữ gốc của Series chứa chương (mặc định <see cref="ContentLanguages.Original"/>).</summary>
+    public static async Task<string> OriginalLanguageAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct) =>
+        await db.Chapters.AsNoTracking()
+            .Where(c => c.Id == chapterId)
+            .Select(c => c.Series.OriginalLanguage)
+            .FirstOrDefaultAsync(ct) ?? ContentLanguages.Original;
+
     public static ChapterEditionDto ToDto(
-        ChapterEdition e, string? translatorName = null, string? approvedByName = null, string? assigneeName = null) =>
-        new(
+        ChapterEdition e, string? translatorName = null, string? approvedByName = null, string? assigneeName = null,
+        string? originalLanguage = null, DateTime? utcNow = null)
+    {
+        var scheduled = e.IsScheduledAt(utcNow ?? DateTime.UtcNow);
+        return new(
             Id: e.Id,
             ChapterId: e.ChapterId,
             LanguageCode: e.LanguageCode,
@@ -109,7 +131,7 @@ public static class ChapterEditionMapping
             ApprovedAt: e.ApprovedAt,
             ApprovedById: e.ApprovedById,
             ApprovedByName: approvedByName,
-            PublishedAt: e.PublishedAt,
+            PublishedAt: scheduled ? null : e.PublishedAt,
             Version: e.Version,
             CreatedAt: e.CreatedAt,
             UpdatedAt: e.UpdatedAt,
@@ -120,6 +142,9 @@ public static class ChapterEditionMapping
             AssigneeName: assigneeName ?? e.AssigneeUser?.FullName,
             BaseSnapshotId: e.BaseSnapshotId,
             IsSourceOutdated: e.IsSourceOutdated,
-            LastReviewComment: e.LastReviewComment
+            LastReviewComment: e.LastReviewComment,
+            IsOriginal: originalLanguage is not null && e.LanguageCode == ContentLanguages.Normalize(originalLanguage),
+            ScheduledPublishAt: scheduled ? e.PublishedAt : null
         );
+    }
 }

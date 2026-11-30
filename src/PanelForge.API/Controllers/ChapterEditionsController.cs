@@ -167,17 +167,43 @@ public sealed class ChapterEditionsController : ControllerBase
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/publish
-    /// Publisher phát hành ấn bản dịch đã nghiệm thu (Approved) (BR-33, D1).
+    /// Publisher phát hành ấn bản dịch đã nghiệm thu (Approved) (BR-33, D1). Body tùy chọn
+    /// <c>{ publishAt }</c>: thời điểm tương lai = hẹn giờ (GAP-01), bỏ trống = ngay.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/publish")]
     [RequireWorkspaceRole(WorkspaceRole.Publisher)]
     public async Task<IActionResult> PublishEdition(
-        Guid chapterId, string lang, CancellationToken ct)
+        Guid chapterId, string lang, [FromBody] PublishEditionRequest? req, CancellationToken ct)
     {
         var userId = GetCurrentUserId();
-        var result = await _mediator.Send(new PublishEditionCommand(chapterId, lang, userId), ct);
+        var result = await _mediator.Send(new PublishEditionCommand(chapterId, lang, userId, req?.PublishAt), ct);
         return ToActionResult(result);
     }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/schedule — GAP-01: Publisher hẹn giờ phát hành ấn bản dịch
+    /// độc lập với chương gốc. Ấn bản chỉ lên Catalog từ <c>publishAt</c>; DTO trả <c>scheduledPublishAt</c>.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/schedule")]
+    [RequireWorkspaceRole(WorkspaceRole.Publisher)]
+    public async Task<IActionResult> ScheduleEdition(
+        Guid chapterId, string lang, [FromBody] ScheduleEditionRequest req, CancellationToken ct)
+    {
+        if (req.PublishAt.ToUniversalTime() <= DateTime.UtcNow)
+            return BadRequest(new { error = "Thời điểm hẹn giờ phải ở tương lai.", code = ResultErrorCodes.Validation });
+        return ToActionResult(await _mediator.Send(
+            new PublishEditionCommand(chapterId, lang, GetCurrentUserId(), req.PublishAt), ct));
+    }
+
+    /// <summary>
+    /// DELETE /api/chapters/{chapterId}/editions/{lang}/schedule — GAP-01: hủy hẹn giờ ấn bản dịch chưa tới giờ
+    /// (về Approved). POST .../unschedule là bí danh cho client không gửi được DELETE.
+    /// </summary>
+    [HttpDelete("api/chapters/{chapterId:guid}/editions/{lang}/schedule")]
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/unschedule")]
+    [RequireWorkspaceRole(WorkspaceRole.Publisher)]
+    public async Task<IActionResult> UnscheduleEdition(Guid chapterId, string lang, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new UnscheduleEditionCommand(chapterId, lang, GetCurrentUserId()), ct));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/reopen

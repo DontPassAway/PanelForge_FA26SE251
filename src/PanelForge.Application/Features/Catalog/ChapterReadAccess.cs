@@ -82,7 +82,7 @@ public static class ChapterReadAccess
         }
 
         var publishedLangs = await db.ChapterEditions.AsNoTracking()
-            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && !e.IsDeleted)
+            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now) && !e.IsDeleted)
             .Select(e => e.LanguageCode)
             .ToListAsync(ct);
 
