@@ -115,6 +115,54 @@ public class TranslationGlossaryTests
         db.BibleGlossaryTerms.Should().ContainSingle(g => g.Term == "Hidden Leaf");
     }
 
+    [Fact]
+    public async Task Translator_CanEditGlossaryOnlyForTheLanguageTheyAreAssigned()
+    {
+        var (db, series, entry) = Seed();
+        var translator = Guid.NewGuid();
+        var stranger = Guid.NewGuid();
+        db.WorkspaceMembers.Add(PanelForge.Domain.Entities.Workspaces.WorkspaceMember.Create(series.WorkspaceId, translator, WorkspaceRole.Letterer));
+        db.WorkspaceMembers.Add(PanelForge.Domain.Entities.Workspaces.WorkspaceMember.Create(series.WorkspaceId, stranger, WorkspaceRole.Artist));
+        var chapter = Chapter.Create(series.Id, 1m, "Chương 1");
+        db.Chapters.Add(chapter);
+        var edition = ChapterEdition.Create(chapter.Id, "en", EditionStatus.Draft);
+        edition.Open(translator, null, Guid.NewGuid());
+        db.ChapterEditions.Add(edition);
+        // Người dịch tiếng Anh của series KHÁC không được sửa thuật ngữ series này
+        var otherTranslator = Guid.NewGuid();
+        db.WorkspaceMembers.Add(PanelForge.Domain.Entities.Workspaces.WorkspaceMember.Create(series.WorkspaceId, otherTranslator, WorkspaceRole.Letterer));
+        var otherChapter = Chapter.Create(Guid.NewGuid(), 1m, "Chương khác");
+        db.Chapters.Add(otherChapter);
+        var otherEdition = ChapterEdition.Create(otherChapter.Id, "en", EditionStatus.Draft);
+        otherEdition.Open(otherTranslator, null, Guid.NewGuid());
+        db.ChapterEditions.Add(otherEdition);
+        db.SaveChanges();
+        var upsert = new UpsertBibleGlossaryTermCommandHandler(db);
+
+        (await upsert.Handle(new UpsertBibleGlossaryTermCommand(series.Id, entry.Id, "en", "Leaf Village", translator), default))
+            .IsSuccess.Should().BeTrue("người được giao bản tiếng Anh chốt thuật ngữ tiếng Anh");
+        (await upsert.Handle(new UpsertBibleGlossaryTermCommand(series.Id, entry.Id, "en", "Konoha", otherTranslator), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "chỉ được giao bản dịch của series khác");
+        (await upsert.Handle(new UpsertBibleGlossaryTermCommand(series.Id, entry.Id, "en", "Hidden Leaf", stranger), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Artist không được giao ấn bản nào");
+        (await new DeleteBibleGlossaryTermCommandHandler(db)
+                .Handle(new DeleteBibleGlossaryTermCommand(series.Id, entry.Id, "en", stranger), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+    }
+
+    [Fact]
+    public async Task Writer_StillEditsAnyTranslationLanguage()
+    {
+        var (db, series, entry) = Seed();
+        var writer = Guid.NewGuid();
+        db.WorkspaceMembers.Add(PanelForge.Domain.Entities.Workspaces.WorkspaceMember.Create(series.WorkspaceId, writer, WorkspaceRole.Writer));
+        db.SaveChanges();
+
+        (await new UpsertBibleGlossaryTermCommandHandler(db)
+                .Handle(new UpsertBibleGlossaryTermCommand(series.Id, entry.Id, "en", "Leaf Village", writer), default))
+            .IsSuccess.Should().BeTrue();
+    }
+
     private static (PanelForge.Infrastructure.Persistence.PanelForgeDbContext Db, Series Series, BibleEntry Location) Seed()
     {
         var db = InMemoryDb.Create();
