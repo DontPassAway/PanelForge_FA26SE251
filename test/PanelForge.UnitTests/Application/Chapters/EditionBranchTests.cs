@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
@@ -180,6 +181,61 @@ public class EditionBranchTests
     }
 
     [Fact]
+    public async Task Open_ArtStagesDetectedByPipelineOrderNotName_AndOtherWorkspaceStagesIgnored()
+    {
+        var chap = Chapter.Create(_series.Id, 12, "Tên công đoạn tuỳ ý").InProduction();
+        _db.Chapters.Add(chap);
+        var page = Page.CreateNew(chap.Id, 1, default, 1200, 1800, 300);
+        _db.Pages.Add(page);
+
+        var pipeline = PipelineDefinition.Create(Guid.NewGuid(), "Quy trình riêng", seriesId: _series.Id);
+        var sSketch = pipeline.AddStage("Phác hoạ nhanh", "buoc-1", 1, "#3B82F6", WorkspaceRole.Artist);
+        var sShade = pipeline.AddStage("Đổ bóng", "buoc-2", 2, "#3B82F6", WorkspaceRole.Artist);
+        var sLetter = pipeline.AddStage("Chữ", "buoc-3", 3, "#EC4899", WorkspaceRole.Letterer);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.PipelineStages.AddRange(sSketch, sShade, sLetter);
+
+        // Quy trình của studio khác: không được tính vào điều kiện mở.
+        var foreign = PipelineDefinition.Create(Guid.NewGuid(), "Studio khác", seriesId: Guid.NewGuid());
+        var foreignStage = foreign.AddStage("Pencil", "pencil", 1, "#3B82F6", WorkspaceRole.Artist);
+        _db.PipelineDefinitions.Add(foreign);
+        _db.PipelineStages.Add(foreignStage);
+
+        var sketch = ApprovedTask(chap.Id, sSketch.Id, page.Id);
+        var shade = StageTask.Create(_series.Id, chap.Id, sShade.Id, page.Id);
+        shade.AssignTo(Guid.NewGuid(), true);
+        _db.StageTasks.AddRange(sketch, shade);
+        _db.SaveChanges();
+        _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
+
+        var blocked = await new OpenEditionCommandHandler(_db, _pages.Object)
+            .Handle(new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId), default);
+        blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "\"Đổ bóng\" đứng trước Chữ nên là công đoạn vẽ dù tên không chứa art/ink");
+        blocked.ErrorMessage.Should().Contain("Đổ bóng").And.NotContain("Pencil");
+
+        shade.Start(true);
+        shade.Submit(Guid.NewGuid(), isApprovalGate: true);
+        shade.OpenReview(_editorId);
+        shade.Approve();
+        _db.SaveChanges();
+
+        var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
+            .Handle(new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId), default);
+        opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
+    }
+
+    private StageTask ApprovedTask(Guid chapterId, Guid stageId, Guid pageId)
+    {
+        var task = StageTask.Create(_series.Id, chapterId, stageId, pageId);
+        task.AssignTo(Guid.NewGuid(), true);
+        task.Start(true);
+        task.Submit(Guid.NewGuid(), isApprovalGate: true);
+        task.OpenReview(_editorId);
+        task.Approve();
+        return task;
+    }
+
+    [Fact]
     public async Task Open_WhenChapterInPreProduction_IsConflict()
     {
         var draft = Chapter.Create(_series.Id, 2, "Chưa xong");
@@ -234,6 +290,38 @@ public class EditionBranchTests
         mine.Value!.Text.Should().Be("Hello");
 
         (await Upsert(_lettererId, copyId, "Stale", expected: 1)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    [Fact]
+    public async Task VirtualLayer_IdIsStable_AndUpsertBySourceId_WritesOneBalloonPerSource()
+    {
+        await Open(_producerId, _lettererId);
+        var late = Page.CreateNew(_chapter.Id, 2, default, 1200, 1800, 300);
+        late.AddElement("SPEECH_BALLOON", 40, 40, 180, 90, 1, _producerId, content: "Trang thêm sau");
+        var sourceId = late.Elements.Keys.Single();
+        _db.Pages.Add(late);
+        _db.SaveChanges();
+        _pages.Setup(p => p.GetAsync(late.Id, It.IsAny<CancellationToken>())).ReturnsAsync(late);
+
+        var query = new GetTranslationWorkspaceQueryHandler(_db, _pages.Object);
+        var first = await query.Handle(new GetTranslationWorkspaceQuery(_chapter.Id, "en", _lettererId), default);
+        var second = await query.Handle(new GetTranslationWorkspaceQuery(_chapter.Id, "en", _lettererId), default);
+        var virtualId = first.Value!.Pages.Single(p => p.PageId == late.Id).Elements.Single().ElementId;
+        second.Value!.Pages.Single(p => p.PageId == late.Id).Elements.Single().ElementId.Should().Be(virtualId);
+        virtualId.Should().Be(sourceId);
+        late.TranslationLayers.Should().NotContainKey("en", "query không được rẽ nhánh lớp dịch");
+
+        var handler = new UpsertTranslationElementCommandHandler(_db, _pages.Object);
+        UpsertTranslationElementCommand Write(string text) => new(
+            late.Id, "en", virtualId, "SPEECH_BALLOON", 40, 40, 180, 90, 0, 1, text, null, null, null, _lettererId);
+
+        (await handler.Handle(Write("Added later"), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(Write("Added later, edited"), default)).IsSuccess.Should().BeTrue();
+
+        var layer = late.ActiveTranslationLayer("en");
+        layer.Should().ContainSingle("ghi hai lần bằng khoá lớp ảo không được sinh bóng trùng");
+        layer.Single().SourceElementId.Should().Be(sourceId);
+        layer.Single().Content.Should().Be("Added later, edited");
     }
 
     [Fact]

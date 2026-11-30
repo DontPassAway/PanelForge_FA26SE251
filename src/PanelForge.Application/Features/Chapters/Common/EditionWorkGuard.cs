@@ -196,34 +196,14 @@ internal static class EditionWorkGuard
             return Result<bool>.Failure("Chương chưa có trang nào để mở ấn bản dịch.", ResultErrorCodes.Conflict);
         }
 
-        var series = chapter.Series ?? await db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == chapter.SeriesId, ct);
-        List<PipelineStage>? stages = null;
-        if (series?.PipelineDefinitionId is { } pDefId)
-        {
-            stages = await db.PipelineStages.AsNoTracking()
-                .Where(s => s.PipelineDefinitionId == pDefId && s.IsEnabled)
-                .OrderBy(s => s.StageOrder)
-                .ToListAsync(ct);
-        }
+        var stages = (await TaskGrid.Common.TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct))
+            .Where(s => s.IsEnabled).ToList();
 
-        if (stages is null || stages.Count == 0)
-        {
-            stages = await db.PipelineStages.AsNoTracking()
-                .Where(s => s.IsEnabled)
-                .OrderBy(s => s.StageOrder)
-                .ToListAsync(ct);
-        }
-
-        // Xác định công đoạn Lettering và các công đoạn vẽ trước Lettering
-        var letteringStage = stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Letterer || s.Slug.Contains("letter"));
+        // Quyết định 14: công đoạn vẽ = stage trước stage Letterer đầu tiên, trừ stage của Writer.
+        var letteringStage = stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Letterer);
         var artStages = stages.Where(s =>
             (letteringStage == null || s.StageOrder < letteringStage.StageOrder)
-            && s.AllowedRole != WorkspaceRole.Writer
-            && !s.Slug.Contains("script")
-            && (s.AllowedRole == WorkspaceRole.Artist
-                || s.Slug.Contains("pencil") || s.Slug.Contains("ink") || s.Slug.Contains("color")
-                || s.Slug.Contains("art") || s.Slug.Contains("draw") || s.Slug.Contains("thumbnail")
-                || s.AssignmentGranularity == WorkflowEntityType.Page))
+            && s.AllowedRole != WorkspaceRole.Writer)
             .ToList();
 
         var artStageIds = artStages.Select(s => s.Id).ToHashSet();
@@ -409,44 +389,6 @@ internal static class EditionWorkGuard
             return pageAssignments.All(a => a.Status == AssignmentStatus.Approved);
 
         return false;
-    }
-
-    /// <summary>
-    /// TASK-10.6: Kiểm tra trang bản gốc đã qua Gate 2 (Quality &amp; Composite Gate) hay chưa.
-    /// Nếu chương đã duyệt (ChapterApproved hoặc HandedOffAndPublished), mọi trang xem như đã qua Gate 2.
-    /// Nếu chương InProduction, trang qua Gate 2 khi mọi tác vụ (StageTasks hoặc Assignments) của trang đó đã Approved.
-    /// </summary>
-    public static async Task<bool> IsPageGate2ApprovedAsync(
-        IPanelForgeDbContext db, Chapter chapter, Guid pageId, CancellationToken ct)
-    {
-        if (chapter.Status == ChapterStatus.ChapterApproved || chapter.Status == ChapterStatus.HandedOffAndPublished)
-            return true;
-
-        if (chapter.Status != ChapterStatus.InProduction)
-            return false;
-
-        // 1. Kiểm tra StageTasks trên lưới nếu có
-        var pageTasks = await db.StageTasks.AsNoTracking()
-            .Where(t => t.ChapterId == chapter.Id && t.PageId == pageId && t.Status != StageTaskStatus.Cancelled)
-            .ToListAsync(ct);
-
-        if (pageTasks.Count > 0)
-            return pageTasks.All(t => t.Status == StageTaskStatus.Approved);
-
-        // 2. Kiểm tra Assignments của trang hoặc các Panel thuộc trang
-        var panelIds = await db.Panels.AsNoTracking()
-            .Where(p => p.PageId == pageId)
-            .Select(p => p.Id)
-            .ToListAsync(ct);
-
-        var assignments = await db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapter.Id &&
-                ((a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId) ||
-                 (a.EntityType == WorkflowEntityType.Panel && panelIds.Contains(a.TargetEntityId))) &&
-                a.CancelReason == null)
-            .ToListAsync(ct);
-
-        return ComputeIsPageGate2Approved(chapter.Status, pageId, pageTasks, assignments);
     }
 
     /// <summary>

@@ -50,25 +50,12 @@ public sealed class GetTranslationWorkspaceQueryHandler
         var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId)
             .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
 
-        var gate2Map = await EditionWorkGuard.BatchCheckPageGate2Async(_db, chapter, pageRows, ct);
         var pageAggs = await _pages.GetManyAsync(pageRows, ct);
-        if (pageAggs is null)
-        {
-            var dict = new Dictionary<Guid, Page>();
-            foreach (var id in pageRows)
-            {
-                var page = await _pages.GetAsync(id, ct);
-                if (page is not null) dict[id] = page;
-            }
-            pageAggs = dict;
-        }
 
         var pages = new List<TranslationWorkspacePageDto>();
         foreach (var pageId in pageRows)
         {
             if (!pageAggs.TryGetValue(pageId, out var page) || page.IsDeleted) continue;
-
-            var isGate2 = gate2Map.GetValueOrDefault(page.Id, false);
 
             var sources = page.Elements.Values
                 .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
@@ -88,13 +75,14 @@ public sealed class GetTranslationWorkspaceQueryHandler
             {
                 // Quyết định 13: Mọi trang của ấn bản đã mở đều dịch được → chiếu "lớp ảo" từ bóng gốc
                 // với SourceText = chữ gốc hiện tại, không ghi event Marten.
+                // Lớp ảo dùng khoá tất định: ElementId = SourceElementId (id bóng gốc).
                 layerDtos = sources.Select(e =>
                 {
                     e.Texts.TryGetValue(lang, out var legacy);
                     var text = !string.IsNullOrWhiteSpace(legacy) ? legacy.Trim() : null;
                     var sourceText = e.RenderedText ?? e.Content;
                     return new TranslationElementDto(
-                        ElementId: Guid.NewGuid(),
+                        ElementId: e.ElementId,
                         SourceElementId: e.ElementId,
                         ElementType: e.ElementType,
                         X: e.X,

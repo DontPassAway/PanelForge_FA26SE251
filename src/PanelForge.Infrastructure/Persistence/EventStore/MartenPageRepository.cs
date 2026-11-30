@@ -66,18 +66,6 @@ public sealed class MartenPageRepository : IPageRepository
         return page;
     }
 
-    public async Task<IReadOnlyDictionary<Guid, Page>> GetManyAsync(
-        IReadOnlyCollection<Guid> pageIds, CancellationToken ct = default)
-    {
-        if (pageIds.Count == 0) return new Dictionary<Guid, Page>();
-
-        var tasks = pageIds.Select(async id => (id, page: await GetAsync(id, ct)));
-        var results = await Task.WhenAll(tasks);
-        return results
-            .Where(r => r.page is not null)
-            .ToDictionary(r => r.id, r => r.page!);
-    }
-
     public async Task<IReadOnlyList<PanelForge.Domain.Common.IDomainEvent>> GetEventsAsync(
         Guid pageId, CancellationToken ct = default)
     {
@@ -96,16 +84,11 @@ public sealed class MartenPageRepository : IPageRepository
     {
         if (pageIds.Count == 0) return new Dictionary<Guid, long>();
 
-        var result = pageIds.ToDictionary(id => id, _ => -1L);
-        var tasks = pageIds.Select(async id =>
+        var result = new Dictionary<Guid, long>();
+        foreach (var id in pageIds)
         {
             var state = await _session.Events.FetchStreamStateAsync(id, ct);
-            return (id, version: state?.Version ?? -1L);
-        });
-        var states = await Task.WhenAll(tasks);
-        foreach (var s in states)
-        {
-            result[s.id] = s.version;
+            result[id] = state?.Version ?? -1L;
         }
         return result;
     }

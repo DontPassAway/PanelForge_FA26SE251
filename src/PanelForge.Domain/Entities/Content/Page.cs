@@ -344,8 +344,8 @@ public sealed class Page : AggregateRoot
         ElementState? current = null;
         if (elementId is { } id)
         {
-            if (!_translationLayers.TryGetValue(lang, out var layer) || !layer.TryGetValue(id, out current) || current.IsRemoved)
-                throw new InvalidOperationException($"Bóng {id} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}.");
+            current = FindTranslationElement(lang, id)
+                ?? throw new InvalidOperationException($"Bóng {id} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}.");
             elementType = current.ElementType; // loại bóng cố định sau khi tạo
         }
         else if (!TextElementTypes.Contains(elementType))
@@ -377,16 +377,27 @@ public sealed class Page : AggregateRoot
     public void RemoveTranslationElement(string languageCode, Guid elementId, Guid userId)
     {
         var lang = TranslationLanguageOrThrow(languageCode);
-        if (!_translationLayers.TryGetValue(lang, out var layer) || !layer.TryGetValue(elementId, out var current) || current.IsRemoved)
-            throw new InvalidOperationException($"Bóng {elementId} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}.");
-        RaiseEvent(new TranslationElementRemovedEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, elementId, userId));
+        var current = FindTranslationElement(lang, elementId)
+            ?? throw new InvalidOperationException($"Bóng {elementId} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}.");
+        RaiseEvent(new TranslationElementRemovedEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, current.ElementId, userId));
+    }
+
+    /// <summary>
+    /// Bóng còn hiệu lực trên lớp bản dịch theo id bóng dịch, hoặc theo id bóng gốc (khoá của "lớp ảo" mà
+    /// màn dịch nhận được khi trang chưa rẽ nhánh lớp dịch).
+    /// </summary>
+    private ElementState? FindTranslationElement(string languageCode, Guid id)
+    {
+        if (!_translationLayers.TryGetValue(languageCode, out var layer)) return null;
+        if (layer.TryGetValue(id, out var byId) && !byId.IsRemoved) return byId;
+        return layer.Values.FirstOrDefault(x => !x.IsRemoved && x.SourceElementId == id);
     }
 
     /// <summary>BR-11 cho bóng của lớp bản dịch (null = không kiểm).</summary>
     public void EnsureTranslationElementVersion(string languageCode, Guid elementId, int? expectedVersion)
     {
         if (expectedVersion is not { } expected) return;
-        if (!_translationLayers.TryGetValue(languageCode, out var layer) || !layer.TryGetValue(elementId, out var element)) return;
+        if (FindTranslationElement(languageCode, elementId) is not { } element) return;
         if (element.Version != expected)
             throw new InvalidOperationException(
                 $"{ElementVersionConflictCode}: Xung đột phiên bản: bóng {elementId} đã được người khác sửa " +

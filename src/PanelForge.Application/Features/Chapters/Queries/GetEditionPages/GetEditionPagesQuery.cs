@@ -75,16 +75,6 @@ public sealed class GetEditionPagesQueryHandler
         // N+1 fix: nạp batch Gate 2 và Page aggregates một lần cho toàn chương
         var gate2Map = await EditionWorkGuard.BatchCheckPageGate2Async(_db, chapter, pageIds, ct);
         var pageAggs = await _pages.GetManyAsync(pageIds, ct);
-        if (pageAggs is null)
-        {
-            var dict = new Dictionary<Guid, Page>();
-            foreach (var id in pageIds)
-            {
-                var page = await _pages.GetAsync(id, ct);
-                if (page is not null) dict[id] = page;
-            }
-            pageAggs = dict;
-        }
 
         var result = new List<PageTranslationStatusDto>();
 
@@ -107,7 +97,15 @@ public sealed class GetEditionPagesQueryHandler
                     .ToList();
 
                 totalCount = originalTexts.Count > 0 ? originalTexts.Count : activeLayer.Count;
-                translatedCount = activeLayer.Count(e => !string.IsNullOrWhiteSpace(e.Content));
+                if (activeLayer.Count > 0)
+                {
+                    translatedCount = activeLayer.Count(e => !string.IsNullOrWhiteSpace(e.Content));
+                }
+                else
+                {
+                    // Lớp ảo: đếm chữ dịch từ legacy texts nếu có
+                    translatedCount = originalTexts.Count(e => e.Texts.TryGetValue(normLang, out var t) && !string.IsNullOrWhiteSpace(t));
+                }
 
                 hasStale = activeLayer.Any(e => EditionWorkGuard.IsSourceChanged(pageAgg, e));
 

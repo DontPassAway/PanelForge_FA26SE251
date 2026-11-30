@@ -14,15 +14,6 @@ public interface IPageRepository
     /// </summary>
     Task<Page?> GetAsync(Guid pageId, CancellationToken ct = default);
 
-    /// <summary>Load nhiều Page aggregates một lần. Trả dictionary theo PageId (bỏ qua trang không có stream hoặc đã xoá).</summary>
-    async Task<IReadOnlyDictionary<Guid, Page>> GetManyAsync(IReadOnlyCollection<Guid> pageIds, CancellationToken ct = default)
-    {
-        if (pageIds.Count == 0) return new Dictionary<Guid, Page>();
-        var tasks = pageIds.Select(async id => (id, page: await GetAsync(id, ct)));
-        var results = await Task.WhenAll(tasks);
-        return results.Where(r => r.page is not null).ToDictionary(r => r.id, r => r.page!);
-    }
-
     /// <summary>Page dựng lại tới đúng <paramref name="version"/> của stream (xem lại bản đã nộp, BR-01). Null nếu không có.</summary>
     Task<Page?> GetAtVersionAsync(Guid pageId, long version, CancellationToken ct = default);
 
@@ -48,4 +39,22 @@ public sealed class ConcurrentPageUpdateException : Exception
 {
     public ConcurrentPageUpdateException(Guid pageId, Exception? inner = null)
         : base($"Xung đột phiên bản: Page {pageId} vừa được người khác cập nhật. Vui lòng tải lại và thử lại.", inner) { }
+}
+
+public static class PageRepositoryExtensions
+{
+    /// <summary>
+    /// Nạp nhiều Page aggregate theo thứ tự (một session Marten không chạy lệnh song song).
+    /// Bỏ qua trang không có stream.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<Guid, Page>> GetManyAsync(
+        this IPageRepository pages, IReadOnlyCollection<Guid> pageIds, CancellationToken ct = default)
+    {
+        var result = new Dictionary<Guid, Page>();
+        foreach (var id in pageIds)
+        {
+            if (await pages.GetAsync(id, ct) is { } page) result[id] = page;
+        }
+        return result;
+    }
 }
