@@ -47,6 +47,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
 
         var canEdit = (await EditionWorkGuard.ForWriteAsync(_db, q.ChapterId, lang, q.UserId, ct)).IsSuccess;
 
+        var glossary = await TranslationGlossaryRules.LoadAsync(_db, chapter.SeriesId, lang, ct);
         var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId)
             .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
         var pages = new List<TranslationWorkspacePageDto>();
@@ -66,7 +67,9 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 sources.Select(e => new TranslationSourceElementDto(e.ElementId, e.ElementType, e.X, e.Y, e.Width, e.Height,
                     e.Rotation, e.ZIndex, e.RenderedText ?? e.Content, e.Style, e.ScriptLineId, e.SpeakerId)).ToList(),
                 layer.Select(e => EditionWorkGuard.ToDto(page, e)).ToList(),
-                EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
+                // Tràn chữ (BR-20) + dùng sai tên trong Series Bible (TASK-401); cả hai chỉ cảnh báo
+                [.. EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
+                    .. TranslationGlossaryRules.Evaluate(layer, glossary)],
                 sources.Where(e => !covered.Contains(e.ElementId)).Select(e => e.ElementId).ToList()));
         }
 

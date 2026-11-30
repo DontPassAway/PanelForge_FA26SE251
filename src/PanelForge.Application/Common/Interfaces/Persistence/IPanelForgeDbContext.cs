@@ -50,6 +50,7 @@ public interface IPanelForgeDbContext
     DbSet<ChapterBibleBinding> ChapterBibleBindings { get; }
     DbSet<PanelBibleVariant> PanelBibleVariants { get; }
     DbSet<BibleConceptComment> BibleConceptComments { get; }
+    DbSet<BibleGlossaryTerm> BibleGlossaryTerms { get; }
     DbSet<PipelineDefinition> PipelineDefinitions { get; }
     DbSet<PipelineStage> PipelineStages { get; }
     DbSet<StageTransition> StageTransitions { get; }

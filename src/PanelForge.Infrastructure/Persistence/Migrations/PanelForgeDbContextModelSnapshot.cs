@@ -1296,6 +1296,51 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("bible_entry_revisions", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Bible.BibleGlossaryTerm", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("BibleEntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("bible_entry_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("LanguageCode")
+                        .IsRequired()
+                        .HasColumnType("varchar(10)")
+                        .HasColumnName("language_code");
+
+                    b.Property<string>("Term")
+                        .IsRequired()
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("term");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BibleEntryId", "LanguageCode")
+                        .IsUnique()
+                        .HasDatabaseName("ux_bible_glossary_terms_entry_language");
+
+                    b.ToTable("bible_glossary_terms", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Bible.BibleRevisionEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -6682,6 +6727,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("CurrentConceptEvent");
 
                     b.Navigation("SupersedesRevision");
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Bible.BibleGlossaryTerm", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Bible.BibleEntry", null)
+                        .WithMany()
+                        .HasForeignKey("BibleEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Bible.BibleRevisionEvent", b =>
