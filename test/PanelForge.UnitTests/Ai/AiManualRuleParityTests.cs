@@ -68,6 +68,25 @@ public sealed class AiManualRuleParityTests
         (await h.Db.AiWorkflowRuns.CountAsync()).Should().Be(runs);
     }
 
+    /// <summary>BR-15/BR-11: khoá bản Bible mới sau khi AI chạy không tăng VersionVector, nhưng Accept vẫn phải phát hiện snapshot đã cũ.</summary>
+    [Fact]
+    public async Task AcceptScript_IsConflict_WhenBibleRevisionChangedAfterRun()
+    {
+        var h = await AiHarness.CreateAsync();
+        var script = await h.SuggestionAsync(await h.CompleteDemoRunAsync(), AiSuggestionKind.Script);
+        var entry = await h.Db.BibleEntries.Include(e => e.Revisions)
+            .FirstAsync(e => e.Category == BibleEntryCategory.Character && e.Revisions.Any(r => r.LockedAt != null));
+        var v2 = entry.AddRevision("v2", "{}", "hash-v2-after-run");
+        v2.SubmitConcept(AiHarness.Artist, "/sheet-v2.png", null);
+        v2.Lock(AiHarness.Producer);
+        await h.Db.SaveChangesAsync();
+
+        var result = await h.ReviewAsync(script.Id, AiSuggestionStatus.Accepted, AiHarness.Writer);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Bible đã đổi").And.Contain(entry.Name);
+    }
+
     [Fact]
     public async Task AcceptScript_IsBlocked_WhenSceneHasLinkedLine()
     {

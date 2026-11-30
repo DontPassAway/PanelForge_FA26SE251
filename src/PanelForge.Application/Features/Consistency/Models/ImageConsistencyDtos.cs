@@ -52,5 +52,9 @@ public sealed record ImageConsistencyInput(
     byte[] ArtworkBytes,
     string ArtworkMimeType,
     decimal? Threshold = null,
-    Guid? UserId = null
+    Guid? UserId = null,
+    // Kiểm bản artwork mới nhất của Panel (không chỉ định bản cụ thể): lỗi ảnh của các bản cũ hơn được đóng lại
+    bool IsLatestArtwork = true,
+    // Loại mục Bible được so (nhân vật / địa điểm / đạo cụ): báo cho Vision tiêu chí chấm và đặt lời cho finding
+    PanelForge.Domain.Enums.BibleEntryCategory Category = PanelForge.Domain.Enums.BibleEntryCategory.Character
 );

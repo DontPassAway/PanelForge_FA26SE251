@@ -13,6 +13,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Assets.Common;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Application.Features.Consistency.Models;
@@ -134,9 +135,11 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             .Select(b => b.Id)
             .ToListAsync(cancellationToken);
 
+        // Mọi danh mục có thiết kế hình (BibleEntry.IsVisualDesign): Nhân vật, Địa điểm, Đạo cụ
         var characterEntries = await _db.BibleEntries.AsNoTracking()
             .Include(e => e.Revisions)
-            .Where(e => bibleIds.Contains(e.SeriesBibleId) && e.Category == BibleEntryCategory.Character)
+            .Where(e => bibleIds.Contains(e.SeriesBibleId) && (e.Category == BibleEntryCategory.Character
+                || e.Category == BibleEntryCategory.Location || e.Category == BibleEntryCategory.Prop))
             .ToListAsync(cancellationToken);
 
         var speakerNames = panelLines
@@ -144,9 +147,10 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             .Select(l => SpeakerResolver.NormalizeSpeaker(l.SpeakerLabel!))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // Chỉ nhân vật thật sự có mặt trong Panel; ưu tiên nhân vật đã có character sheet.
-        var targets = characterEntries.Where(c => linkedEntryIds.Contains(c.Id) || speakerNames.Contains(c.NormalizedName))
-            .OrderBy(c => c.Name).ToList();
+        // Chỉ mục thật sự có mặt trong Panel: được dòng thoại liên kết, hoặc (nhân vật) đang nói. Nhân vật trước, rồi địa điểm, đạo cụ.
+        var targets = characterEntries.Where(c => linkedEntryIds.Contains(c.Id)
+                || (c.Category == BibleEntryCategory.Character && speakerNames.Contains(c.NormalizedName)))
+            .OrderBy(c => c.Category).ThenBy(c => c.Name).ToList();
 
         if (targets.Count == 0)
         {
@@ -166,24 +170,14 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             );
         }
 
-        // Phiên bản hiệu lực: bản riêng của Panel, rồi bản gắn với chương, rồi bản đã khoá mới nhất (BR-15, BIB-11)
-        var targetIds = targets.Select(c => c.Id).ToList();
-        var panelVariants = await _db.PanelBibleVariants.AsNoTracking()
-            .Where(v => v.PanelId == panel.Id && targetIds.Contains(v.BibleEntryId))
-            .ToDictionaryAsync(v => v.BibleEntryId, v => v.RevisionId, cancellationToken);
-        var chapterBindings = await _db.ChapterBibleBindings.AsNoTracking()
-            .Where(b => b.ChapterId == chapter.Id && targetIds.Contains(b.BibleEntryId) && b.BoundRevisionId != null)
-            .ToDictionaryAsync(b => b.BibleEntryId, b => b.BoundRevisionId!.Value, cancellationToken);
+        // Phiên bản hiệu lực tại Panel (BR-15, BIB-11): cùng hàm với sinh ảnh, nên Vision chấm theo đúng ảnh AI đã dùng để vẽ
+        var sheets = await BibleImageReader.PickSheetsAsync(_db, panel.Id, chapter.Id, targets, cancellationToken);
 
         var results = new List<ImageConsistencyResultDto>();
         foreach (var character in targets)
         {
-            var effectiveId = panelVariants.TryGetValue(character.Id, out var variantId) ? variantId
-                : chapterBindings.TryGetValue(character.Id, out var boundId) ? boundId : (Guid?)null;
-            var revision = character.Revisions.FirstOrDefault(r => r.Id == effectiveId)
-                ?? character.Revisions.Where(r => r.LockedAt != null).OrderByDescending(r => r.VersionNumber).FirstOrDefault();
-            var sheetUrl = string.IsNullOrWhiteSpace(revision?.ConceptImageUrl) ? character.ReferenceImageUrl : revision.ConceptImageUrl;
-            var sheetBytes = string.IsNullOrWhiteSpace(sheetUrl) ? null : await ResolveImageBytesAsync(sheetUrl, cancellationToken);
+            var (revision, sheetUrl) = sheets[character.Id];
+            var sheetBytes = await ReadSheetBytesAsync(series.Id, sheetUrl, cancellationToken);
             if (sheetBytes is null || sheetBytes.Length == 0) continue;
 
             results.Add(await CompareImagesAsync(new ImageConsistencyInput(
@@ -200,7 +194,9 @@ public sealed class ImageConsistencyService : IImageConsistencyService
                 CharacterSheetMimeType: SniffMime(sheetBytes),
                 ArtworkBytes: artworkBytes,
                 ArtworkMimeType: artworkMime,
-                Threshold: targetThreshold
+                Threshold: targetThreshold,
+                IsLatestArtwork: string.IsNullOrWhiteSpace(revisionRef),
+                Category: character.Category
             ), cancellationToken));
         }
 
@@ -238,7 +234,14 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         if (!started.IsAvailable)
             throw new InvalidOperationException(started.Message);
 
-        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(provider, model, apiKey, input.CharacterName,
+        // Tiền tố loại đối tượng: prompt vision_compare.md dùng để chọn tiêu chí chấm (nhân vật / địa điểm / đạo cụ)
+        var subject = input.Category switch
+        {
+            BibleEntryCategory.Location => $"Địa điểm: {input.CharacterName}",
+            BibleEntryCategory.Prop => $"Đạo cụ: {input.CharacterName}",
+            _ => input.CharacterName
+        };
+        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(provider, model, apiKey, subject,
             new ImageReference("character-sheet", input.CharacterSheetMimeType, Convert.ToBase64String(input.CharacterSheetBytes)),
             new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: cred?.AccountId), cancellationToken);
 
@@ -256,8 +259,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var deviations = response.Deviations.Select(d => new ImageConsistencyDeviationDto(d.Aspect, d.Description, d.RegionHint)).ToList();
         var summaryReason = string.IsNullOrWhiteSpace(response.SummaryReason) ? "Khớp với tạo hình nhân vật." : response.SummaryReason;
         var passed = score >= threshold;
-        Guid? findingId = passed ? null
-            : await RecordConsistencyFindingAsync(input, score, threshold, deviations, summaryReason, cancellationToken);
+        var findingId = await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken);
 
         return new ImageConsistencyResultDto(
             PanelId: input.PanelId,
@@ -275,21 +277,47 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         );
     }
 
-    private async Task<Guid> RecordConsistencyFindingAsync(
+    /// <summary>
+    /// Đồng bộ finding ảnh của (Panel, nhân vật) với lần chấm này. Đạt → các lỗi đang mở được đóng (Confirmed → Resolved,
+    /// Open → Stale); kiểm bản artwork mới nhất → lỗi của các bản artwork cũ (đã vẽ lại) cũng đóng. Không đạt → tạo hoặc
+    /// làm mới finding của bản artwork này. Ignored/Rejected giữ nguyên (BR-21). Trả id finding khi không đạt.
+    /// </summary>
+    private async Task<Guid?> SyncFindingsAsync(
         ImageConsistencyInput input,
+        bool passed,
         decimal score,
         decimal threshold,
         IReadOnlyList<ImageConsistencyDeviationDto> deviations,
         string summaryReason,
         CancellationToken cancellationToken)
     {
+        var fingerprint = ComputeFingerprint(input.ChapterId, input.PanelId, input.CharacterId, input.RevisionRef);
+        var now = DateTime.UtcNow;
+        var previous = await _db.ConsistencyFindings
+            .Where(f => f.ChapterId == input.ChapterId && f.RuleCode == ConsistencyChecker.ImageInconsistency
+                && f.PanelId == input.PanelId && f.BibleEntryId == input.CharacterId)
+            .ToListAsync(cancellationToken);
+        foreach (var f in previous.Where(f => f.Fingerprint == fingerprint ? passed : input.IsLatestArtwork))
+            f.NoLongerDetected(now);
+        if (passed)
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            return null;
+        }
+
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == input.PanelId, cancellationToken);
         var page = panel != null ? await _db.Pages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == panel.PageId, cancellationToken) : null;
 
         // Vision chỉ cảnh báo, không chặn duyệt chương: kết luận của model có thể sai, người quyết định qua Review
         var severity = ConsistencyFindingSeverity.Warning;
 
-        var message = $"Ngoại hình nhân vật '{input.CharacterName}' trong Khung {panel?.PanelNumber ?? 1} (Trang {page?.PageNumber ?? 1}) có độ lệch hình ảnh ({score:P0} < {threshold:P0}) so với Character Sheet khóa v{input.CharacterVersion}: {summaryReason}";
+        var subjectLabel = input.Category switch
+        {
+            BibleEntryCategory.Location => "Thiết kế địa điểm",
+            BibleEntryCategory.Prop => "Thiết kế đạo cụ",
+            _ => "Ngoại hình nhân vật"
+        };
+        var message = $"{subjectLabel} '{input.CharacterName}' trong Khung {panel?.PanelNumber ?? 1} (Trang {page?.PageNumber ?? 1}) có độ lệch hình ảnh ({score:P0} < {threshold:P0}) so với Character Sheet khóa v{input.CharacterVersion}: {summaryReason}";
 
         var evidenceObj = new
         {
@@ -318,14 +346,15 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
         };
         var evidenceJson = JsonSerializer.Serialize(evidenceObj, jsonOptions);
-        var fingerprint = ComputeFingerprint(input.ChapterId, input.PanelId, input.CharacterId, input.RevisionRef);
 
-        var existingFinding = await _db.ConsistencyFindings
-            .FirstOrDefaultAsync(f => f.ChapterId == input.ChapterId && f.Fingerprint == fingerprint, cancellationToken);
+        // Cùng bản artwork chấm lại vẫn lệch: làm mới điểm / mô tả, không tạo finding trùng
+        var existingFinding = previous.FirstOrDefault(f => f.Fingerprint == fingerprint)
+            ?? await _db.ConsistencyFindings
+                .FirstOrDefaultAsync(f => f.ChapterId == input.ChapterId && f.Fingerprint == fingerprint, cancellationToken);
 
         if (existingFinding is not null)
         {
-            existingFinding.Redetected(DateTime.UtcNow);
+            existingFinding.Redetected(now, message, evidenceJson);
             await _db.SaveChangesAsync(cancellationToken);
             return existingFinding.Id;
         }
@@ -337,7 +366,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             message: message,
             fingerprint: fingerprint,
             evidence: evidenceJson,
-            sceneId: input.PanelId,
+            panelId: input.PanelId,
             bibleEntryId: input.CharacterId
         );
 
@@ -375,33 +404,18 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         }
     }
 
-    private async Task<byte[]?> ResolveImageBytesAsync(string url, CancellationToken cancellationToken)
+    /// <summary>Character sheet qua <see cref="BibleImageReader"/> (data URL, kho Bible của series, Asset). Lỗi kho → bỏ qua nhân vật này.</summary>
+    private async Task<byte[]?> ReadSheetBytesAsync(Guid seriesId, string? url, CancellationToken cancellationToken)
     {
-        // Nếu là Data URL
-        if (url.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            var commaIdx = url.IndexOf(',');
-            if (commaIdx >= 0)
-            {
-                return Convert.FromBase64String(url[(commaIdx + 1)..]);
-            }
+            return await BibleImageReader.ReadAsync(_db, _storage, seriesId, url, cancellationToken);
         }
-
-        // Nếu URL chứa Asset ID Guid
-        var parts = url.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var p in parts)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (Guid.TryParse(p, out var assetId))
-            {
-                var asset = await _db.Assets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == assetId, cancellationToken);
-                if (asset is not null)
-                {
-                    return await ReadAssetBytesAsync(asset.StorageKey, cancellationToken);
-                }
-            }
+            _logger.LogWarning(ex, "Không đọc được character sheet {Url}", url);
+            return null;
         }
-
-        return null;
     }
 
     private static string SniffMime(byte[] b) => b switch

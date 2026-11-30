@@ -2153,6 +2153,16 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("message");
 
+                    b.Property<Guid?>("PanelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("panel_id");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.Property<string>("RuleCode")
                         .IsRequired()
                         .HasColumnType("varchar(60)")
@@ -2207,6 +2217,46 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_consistency_findings_chapter_status");
 
                     b.ToTable("consistency_findings", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.ConsistencyFindingEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("at");
+
+                    b.Property<Guid?>("ByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("by_user_id");
+
+                    b.Property<Guid>("FindingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("finding_id");
+
+                    b.Property<string>("FromStatus")
+                        .IsRequired()
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("from_status");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text")
+                        .HasColumnName("note");
+
+                    b.Property<string>("ToStatus")
+                        .IsRequired()
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("to_status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FindingId", "At")
+                        .HasDatabaseName("ix_consistency_finding_events_finding_at");
+
+                    b.ToTable("consistency_finding_events", (string)null);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ConsistencyRule", b =>
@@ -7499,6 +7549,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.ConsistencyFindingEvent", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.ConsistencyFinding", null)
+                        .WithMany("Events")
+                        .HasForeignKey("FindingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ConsistencyRule", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.Series", "Series")
@@ -8339,6 +8398,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("Scenes");
 
                     b.Navigation("Script");
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.ConsistencyFinding", b =>
+                {
+                    b.Navigation("Events");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.Page", b =>

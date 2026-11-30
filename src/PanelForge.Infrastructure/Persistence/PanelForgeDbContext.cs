@@ -233,6 +233,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         [typeof(SubmittedScriptManifest)] = [],
         [typeof(AuditLog)] = [],
         [typeof(BibleRevisionEvent)] = [],
+        [typeof(ConsistencyFindingEvent)] = [],
     };
 
     // SaveChanges đồng bộ không đi qua SaveChangesAsync: vẫn phải chạy guard, nếu không lịch sử bị sửa được.

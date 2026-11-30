@@ -47,6 +47,16 @@ public sealed class DeleteBibleEntryRevisionCommandHandler : IRequestHandler<Del
         if (revision.HasReviewHistory)
             return Result<bool>.Failure("Không thể xóa phiên bản đã có lịch sử nộp Concept hoặc kiểm duyệt.", ResultErrorCodes.Conflict);
 
+        // BR-15: bản đang được chương gắn (Writer chọn) hoặc làm bản riêng của Panel là nguồn sự thật của chương đó;
+        // xoá sẽ vướng khoá ngoại Restrict (500) hoặc làm chương mất bản hiệu lực. Báo rõ để người đổi bản gắn trước.
+        var boundChapters = await _dbContext.ChapterBibleBindings.AsNoTracking()
+            .Where(b => b.BoundRevisionId == revision.Id).Select(b => b.ChapterId).Distinct().CountAsync(ct);
+        var panelVariants = await _dbContext.PanelBibleVariants.AsNoTracking().CountAsync(v => v.RevisionId == revision.Id, ct);
+        if (boundChapters > 0 || panelVariants > 0)
+            return Result<bool>.Failure(
+                $"Không thể xóa phiên bản v{revision.VersionNumber}: đang được {boundChapters} chương gắn và {panelVariants} Panel dùng làm bản riêng. " +
+                "Đổi bản gắn của các chương/Panel đó trước.", ResultErrorCodes.Conflict);
+
         entry.RemoveRevision(revision);
         _dbContext.BibleEntryRevisions.Remove(revision);
 

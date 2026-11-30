@@ -13,7 +13,7 @@ namespace PanelForge.Application.Features.Consistency.Commands;
 /// </summary>
 public sealed record TriageConsistencyFindingCommand(
     Guid ChapterId, Guid FindingId, Guid UserId, ConsistencyFindingStatus Decision, string? Note)
-    : IRequest<Result<ConsistencyFindingDto>>;
+    : IRequest<Result<ConsistencyFindingDto>>, ITransactionalCommand;
 
 public sealed class TriageConsistencyFindingCommandHandler
     : IRequestHandler<TriageConsistencyFindingCommand, Result<ConsistencyFindingDto>>
@@ -24,6 +24,8 @@ public sealed class TriageConsistencyFindingCommandHandler
 
     public async Task<Result<ConsistencyFindingDto>> Handle(TriageConsistencyFindingCommand cmd, CancellationToken ct)
     {
+        // Cùng khoá chương với lượt kiểm (RunConsistencyCheck): triage không xen giữa lúc lượt kiểm đang đóng/mở lại finding
+        await _db.LockChapterAsync(cmd.ChapterId, ct);
         var finding = await _db.ConsistencyFindings
             .FirstOrDefaultAsync(f => f.Id == cmd.FindingId && f.ChapterId == cmd.ChapterId, ct);
         if (finding is null)
@@ -43,7 +45,16 @@ public sealed class TriageConsistencyFindingCommandHandler
         }
 
         finding.UpdatedBy = cmd.UserId.ToString();
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // xmin (BR-11): finding vừa đổi bởi lượt kiểm ảnh/AI hoặc người khác → không ghi đè lặng lẽ
+            return Result<ConsistencyFindingDto>.Failure(
+                "Finding vừa được cập nhật bởi lượt kiểm khác hoặc người khác. Tải lại rồi quyết định lại.", ResultErrorCodes.Conflict);
+        }
         return Result<ConsistencyFindingDto>.Success(ConsistencyFindingDto.From(finding));
     }
 }

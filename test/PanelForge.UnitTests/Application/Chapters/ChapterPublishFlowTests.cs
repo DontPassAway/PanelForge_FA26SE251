@@ -204,7 +204,8 @@ public class ChapterPublishFlowTests
     [Fact]
     public async Task Approve_WhenBlockingConsistencyFindingOpen_ShouldConflict_UntilTriaged()
     {
-        var blocking = ConsistencyFinding.Create(_chapter.Id, "SPEAKER_NOT_CHARACTER", ConsistencyFindingSeverity.Blocking,
+        // Finding AI: lượt kiểm bằng code lúc duyệt không tự đóng loại này, chỉ người triage được
+        var blocking = ConsistencyFinding.Create(_chapter.Id, "AI_CONTINUITY_CHARACTER", ConsistencyFindingSeverity.Blocking,
             "Cảnh 1, dòng 1: người nói không phải nhân vật.", "fp-1");
         _db.ConsistencyFindings.AddRange(blocking, ConsistencyFinding.Create(
             _chapter.Id, "SPEAKER_MISSING", ConsistencyFindingSeverity.Warning, "Cảnh 1, dòng 2: thiếu người nói.", "fp-2"));
@@ -219,6 +220,30 @@ public class ChapterPublishFlowTests
         blocking.Triage(ConsistencyFindingStatus.Ignored, "Cảnh trong mơ", Guid.NewGuid());
         await _db.SaveChangesAsync();
         (await Approve()).IsSuccess.Should().BeTrue();
+    }
+
+    /// <summary>Chưa ai bấm "Kiểm tra" nhưng script đang có lỗi chặn: duyệt tự kiểm và chặn; script hết lỗi thì lỗi cũ thành Stale và duyệt qua.</summary>
+    [Fact]
+    public async Task Approve_RunsScriptCheck_BlocksNeverCheckedChapter_ThenPassesOnceFixed()
+    {
+        var scene = Scene.Create(_chapter.Id, 1);
+        var bible = PanelForge.Domain.Entities.Bible.SeriesBible.Create(_series.Id, _series.WorkspaceId, "Bible");
+        bible.AddEntry(BibleEntryCategory.Location, "CASTLE", "Castle", "Lâu đài");
+        var line = ScriptLine.Create(scene.Id, 1, "I am the castle.", speakerLabel: "Castle");
+        _db.Scenes.Add(scene);
+        _db.SeriesBibles.Add(bible);
+        _db.ScriptLines.Add(line);
+        await _db.SaveChangesAsync();
+        _db.ConsistencyFindings.Should().BeEmpty("chưa từng chạy kiểm");
+
+        var blocked = await Approve();
+        blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _db.ConsistencyFindings.Should().Contain(f => f.RuleCode == "SPEAKER_NOT_CHARACTER" && f.Status == ConsistencyFindingStatus.Open);
+
+        line.UpdateContent("The castle stands silent.", "Lâu đài im lặng.");
+        await _db.SaveChangesAsync();
+        (await Approve()).IsSuccess.Should().BeTrue();
+        _db.ConsistencyFindings.Single(f => f.RuleCode == "SPEAKER_NOT_CHARACTER").Status.Should().Be(ConsistencyFindingStatus.Stale);
     }
 
     [Fact]

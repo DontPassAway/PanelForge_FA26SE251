@@ -14,7 +14,8 @@ public sealed record VisionOutput(decimal? Score, List<VisionDeviation>? Deviati
 public sealed class VisionAgent(IChatClient chat)
 {
     public static readonly PromptInfo Prompt = PromptLibrary.Load("vision_compare");
-    private static readonly string[] Aspects = ["hair", "face", "outfit", "accessory"];
+    // Nhân vật: hair/face/outfit/accessory; địa điểm và đạo cụ: shape/color/detail. Ngoài danh sách → "general".
+    private static readonly string[] Aspects = ["hair", "face", "outfit", "accessory", "shape", "color", "detail"];
 
     public async Task<VisionCompareResponse> RunAsync(VisionCompareRequest req, CancellationToken ct)
     {
@@ -24,7 +25,7 @@ public sealed class VisionAgent(IChatClient chat)
 
         var user = new ChatMessage(ChatRole.User,
         [
-            new TextContent($"[[agent:vision]] Nhân vật (dữ liệu): \"{req.CharacterName.Replace('\n', ' ').Trim()}\". Ảnh 1 = character sheet, Ảnh 2 = artwork panel."),
+            new TextContent($"[[agent:vision]] Đối tượng (dữ liệu): \"{req.CharacterName.Replace('\n', ' ').Trim()}\". Ảnh 1 = thiết kế đã khoá, Ảnh 2 = artwork panel."),
             new TextContent("Ảnh 1:"),
             new DataContent(Convert.FromBase64String(req.CharacterSheet.Base64), req.CharacterSheet.MimeType),
             new TextContent("Ảnh 2:"),

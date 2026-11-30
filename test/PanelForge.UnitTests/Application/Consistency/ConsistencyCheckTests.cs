@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Application.Features.Consistency.Common;
@@ -147,6 +148,137 @@ public class ConsistencyCheckTests
         after[ConsistencyChecker.EntryNotYetEffective].Should().Be(ConsistencyFindingStatus.Stale);
         second.Value.NewCount.Should().Be(0);
         second.Value.OpenCount.Should().Be(0);
+    }
+
+    /// <summary>Fingerprint = luật + dòng + mục Bible: sửa chữ mà lỗi vẫn còn thì vẫn là lỗi cũ, giữ triage và làm mới bằng chứng.</summary>
+    [Fact]
+    public async Task Rerun_AfterRewordingLine_KeepsSameFindingAndTriage_RefreshesEvidence()
+    {
+        var f = new Fixture();
+        var line = f.Line(1, "Ta là ngọn hải đăng.", "Hải đăng");
+        var first = await f.Run();
+        var finding = first.Value!.Findings.Single();
+        (await new TriageConsistencyFindingCommandHandler(f.Db).Handle(new(f.Chapter.Id, finding.Id, f.UserId,
+            ConsistencyFindingStatus.Ignored, "Hải đăng biết nói trong giấc mơ"), default)).IsSuccess.Should().BeTrue();
+
+        line.UpdateContent("Ta vẫn là ngọn hải đăng thôi.", null, speakerLabel: "Hải đăng");
+        await f.Db.SaveChangesAsync();
+        var second = await f.Run();
+
+        second.Value!.NewCount.Should().Be(0, "sửa chữ không sinh lỗi mới");
+        var same = second.Value.Findings.Should().ContainSingle().Which;
+        same.Id.Should().Be(finding.Id);
+        same.Status.Should().Be(ConsistencyFindingStatus.Ignored, "quyết định của Editor không bị mất (BR-21)");
+        same.Evidence.Should().Contain("Ta vẫn là ngọn hải đăng thôi.");
+    }
+
+    /// <summary>
+    /// Dữ kiện mạch truyện đọc từ bản chương đang gắn, không phải bản Canon mới nhất: v1 (chương này gắn) tiết lộ bí mật từ
+    /// chương 1, v2 (mới nhất, chép lên cấp mục) đổi thành chương 5. Gắn v1 → không lỗi; gắn v2 → KNOWLEDGE_BEFORE_REVEAL.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Check_ReadsTimelineFactsFromChapterBoundRevision(bool bindLatest, bool expectFinding)
+    {
+        var f = new Fixture();
+        var bible = f.Db.SeriesBibles.Local.Single();
+        var sword = bible.AddEntry(BibleEntryCategory.Prop, "SWORD", "Kiếm cổ", "Thanh kiếm",
+            detailsJson: """{"revealedFromChapter": 5}""");
+        var v1 = sword.AddRevision("v1", """{"DetailsJson":"{\"revealedFromChapter\": 1}"}""", "hs1", isInitialVersion: true);
+        v1.Lock(f.UserId);
+        var v2 = sword.AddRevision("v2", """{"DetailsJson":"{\"revealedFromChapter\": 5}"}""", "hs2");
+        v2.Lock(f.UserId);
+        f.Db.BibleEntries.Add(sword);
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, sword.Id, bindLatest ? v2.Id : v1.Id,
+            ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        await f.Db.SaveChangesAsync();
+        var line = f.Line(1, "Thanh kiếm cổ đây rồi.", "Mira");
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, sword.Id));
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Run();
+
+        result.Value!.Findings.Any(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal).Should().Be(expectFinding);
+    }
+
+    /// <summary>BR-01/BR-21: quyết định triage không mất khi lỗi đóng rồi mở lại; mọi lần đổi trạng thái là một sự kiện append-only.</summary>
+    [Fact]
+    public async Task TriageThenFixThenRegress_KeepsFullAppendOnlyHistory()
+    {
+        var f = new Fixture();
+        var line = f.Line(1, "Ta là ngọn hải đăng.", "Hải đăng");
+        var finding = (await f.Run()).Value!.Findings.Single();
+        (await new TriageConsistencyFindingCommandHandler(f.Db).Handle(new(f.Chapter.Id, finding.Id, f.UserId,
+            ConsistencyFindingStatus.Confirmed, "Lỗi thật, Writer sửa"), default)).IsSuccess.Should().BeTrue();
+
+        line.UpdateContent("Ta là ngọn hải đăng.", null, speakerLabel: "Mira");   // Writer sửa → Resolved
+        await f.Db.SaveChangesAsync();
+        await f.Run();
+        line.UpdateContent("Ta là ngọn hải đăng.", null, speakerLabel: "Hải đăng"); // sửa nhầm lại → mở lại
+        await f.Db.SaveChangesAsync();
+        var reopened = (await f.Run()).Value!.Findings.Single();
+
+        reopened.Status.Should().Be(ConsistencyFindingStatus.Open);
+        reopened.TriageNote.Should().BeNull("trạng thái hiện tại đã mở lại");
+        var history = await f.Db.Set<ConsistencyFindingEvent>().Where(e => e.FindingId == finding.Id).OrderBy(e => e.At).ToListAsync();
+        history.Select(e => (e.FromStatus, e.ToStatus)).Should().Equal(
+            (ConsistencyFindingStatus.Open, ConsistencyFindingStatus.Confirmed),
+            (ConsistencyFindingStatus.Confirmed, ConsistencyFindingStatus.Resolved),
+            (ConsistencyFindingStatus.Resolved, ConsistencyFindingStatus.Open));
+        history[0].Note.Should().Be("Lỗi thật, Writer sửa");
+        history[0].ByUserId.Should().Be(f.UserId);
+        history[1].ByUserId.Should().BeNull("lượt kiểm lại là hệ thống");
+    }
+
+    /// <summary>BR-15: bản đang được chương gắn không xoá được (trước đây vướng khoá ngoại Restrict → 500).</summary>
+    [Fact]
+    public async Task DeleteRevision_BoundToChapter_IsConflict_NotServerError()
+    {
+        var f = new Fixture();
+        var draft = f.Mira.AddRevision("v2 nháp", "{}", "h-draft");
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, f.Mira.Id, draft.Id,
+            ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        await f.Db.SaveChangesAsync();
+
+        var result = await new PanelForge.Application.Features.Bible.Commands.DeleteBibleEntryRevision.DeleteBibleEntryRevisionCommandHandler(f.Db)
+            .Handle(new(f.Chapter.SeriesId, f.Mira.Id, draft.Id, f.UserId), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("1 chương");
+        (await f.Db.BibleEntryRevisions.AnyAsync(r => r.Id == draft.Id)).Should().BeTrue();
+    }
+
+    /// <summary>Một định nghĩa "lỗi đang mở" cho mọi nơi đếm: biểu thức SQL và hàm trong bộ nhớ không được lệch nhau.</summary>
+    [Fact]
+    public void OpenFilter_MatchesIsOpenStatus_ForEveryStatus()
+    {
+        var sql = ConsistencyFinding.OpenFilter.Compile();
+        foreach (var status in Enum.GetValues<ConsistencyFindingStatus>())
+        {
+            var finding = ConsistencyFinding.Create(Guid.NewGuid(), "R", ConsistencyFindingSeverity.Warning, "m", "fp");
+            typeof(ConsistencyFinding).GetProperty(nameof(ConsistencyFinding.Status))!.SetValue(finding, status);
+            sql(finding).Should().Be(ConsistencyFinding.IsOpenStatus(status), $"status {status}");
+        }
+        ConsistencyFinding.IsOpenStatus(ConsistencyFindingStatus.Confirmed).Should().BeTrue("lỗi thật chưa sửa vẫn là lỗi đang mở");
+    }
+
+    /// <summary>Finding tạo trước khi fingerprint bỏ câu chữ (khoá cũ) vẫn được ghép theo cột luật/dòng/mục Bible, không cần migration.</summary>
+    [Fact]
+    public async Task Rerun_MatchesLegacyFingerprintByColumns_NoDuplicate()
+    {
+        var f = new Fixture();
+        var line = f.Line(1, "Ta là ngọn hải đăng.", "Hải đăng");
+        var legacy = ConsistencyFinding.Create(f.Chapter.Id, ConsistencyChecker.SpeakerNotCharacter, ConsistencyFindingSeverity.Blocking,
+            "msg cũ", "legacy-fingerprint-with-quote", "Ta là ngọn hải đăng.", f.Scene.Id, line.Id, f.Lighthouse.Id);
+        legacy.Triage(ConsistencyFindingStatus.Ignored, "Trong giấc mơ", f.UserId);
+        f.Db.ConsistencyFindings.Add(legacy);
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Run();
+
+        result.Value!.NewCount.Should().Be(0);
+        result.Value.Findings.Should().ContainSingle().Which.Status.Should().Be(ConsistencyFindingStatus.Ignored);
     }
 
     [Fact]
