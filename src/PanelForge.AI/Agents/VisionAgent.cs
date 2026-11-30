@@ -37,7 +37,8 @@ public sealed class VisionAgent(IChatClient chat)
         try
         {
             response = await chat.GetResponseAsync([new ChatMessage(ChatRole.System, Prompt.Text), user],
-                new ChatOptions { Temperature = 0.1f, ResponseFormat = ChatResponseFormat.Json }, ct);
+                // Như AgentRunner: JSON mode của Workers AI (@cf/) sinh JSON hỏng, để model trả văn bản và OutputParser tự tách
+                new ChatOptions { Temperature = 0.1f, ResponseFormat = AgentRunner.IsCloudflareModel(req.Model) ? null : ChatResponseFormat.Json }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

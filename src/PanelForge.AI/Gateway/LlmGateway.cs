@@ -34,7 +34,7 @@ public sealed class LlmResilience
     public void RecordFailure(Exception e, int attempt)
     {
         _lastFailure = LlmGateway.Describe(e);
-        _logger.LogWarning("Gọi Gemini lỗi tạm thời ở lần thử {Attempt}: {Cause}", attempt + 1, _lastFailure);
+        _logger.LogWarning("Gọi AI lỗi tạm thời ở lần thử {Attempt}: {Cause}", attempt + 1, _lastFailure);
     }
 
     /// <summary>
@@ -112,7 +112,7 @@ public sealed class LlmResilience
                 BreakDuration = TimeSpan.FromSeconds(o.BreakerBreakSeconds),
                 OnOpened = _ =>
                 {
-                    _logger.LogWarning("Tạm dừng gọi Gemini {Seconds} giây vì lỗi liên tiếp; lỗi gần nhất: {Cause}",
+                    _logger.LogWarning("Tạm dừng gọi AI {Seconds} giây vì lỗi liên tiếp; lỗi gần nhất: {Cause}",
                         o.BreakerBreakSeconds, _lastFailure ?? "không rõ");
                     return default;
                 }
@@ -126,7 +126,7 @@ public sealed class LlmResilience
 
 /// <summary>Mạch đang mở: không gọi provider; mang theo lỗi gần nhất để báo người dùng lý do thật.</summary>
 public sealed class ProviderPausedException(string? cause, int seconds)
-    : Exception($"Tạm dừng gọi Gemini {seconds} giây; lỗi gần nhất: {cause ?? "không rõ"}.")
+    : Exception($"Tạm dừng gọi AI {seconds} giây; lỗi gần nhất: {cause ?? "không rõ"}.")
 {
     public string? Cause { get; } = cause;
     public int Seconds { get; } = seconds;
@@ -192,7 +192,7 @@ public sealed class LlmGateway : DelegatingChatClient
     public static string Describe(Exception e) => e switch
     {
         ClientResultException { Status: 429 } => "HTTP 429, giới hạn tần suất hoặc hết quota",
-        ClientResultException { Status: >= 500 } c => $"HTTP {c.Status}, Gemini quá tải hoặc lỗi máy chủ",
+        ClientResultException { Status: >= 500 } c => $"HTTP {c.Status}, nhà cung cấp AI quá tải hoặc lỗi máy chủ",
         ClientResultException c => $"HTTP {c.Status}",
         TimeoutRejectedException => "hết thời gian chờ phản hồi",
         HttpRequestException => "không kết nối được",
@@ -203,17 +203,17 @@ public sealed class LlmGateway : DelegatingChatClient
     public static (string Code, string Message) Classify(Exception ex) => ex switch
     {
         ProviderPausedException p => ("PROVIDER_UNAVAILABLE",
-            $"Tạm dừng gọi Gemini {p.Seconds} giây vì lỗi liên tiếp (lỗi gần nhất: {p.Cause ?? "không rõ"}). Thử lại sau {p.Seconds} giây."),
-        BrokenCircuitException => ("PROVIDER_UNAVAILABLE", "Tạm dừng gọi Gemini vì lỗi liên tiếp. Thử lại sau ít phút."),
-        TimeoutRejectedException => ("PROVIDER_UNAVAILABLE", "Gemini không phản hồi trong thời gian chờ. Thử lại sau."),
-        HttpRequestException => ("PROVIDER_UNAVAILABLE", "Không kết nối được Gemini. Kiểm tra mạng rồi thử lại."),
-        ClientResultException { Status: 401 or 403 } e => ("PROVIDER_AUTH_FAILED", $"Gemini từ chối API key (HTTP {e.Status})."),
+            $"Tạm dừng gọi AI {p.Seconds} giây vì lỗi liên tiếp (lỗi gần nhất: {p.Cause ?? "không rõ"}). Thử lại sau {p.Seconds} giây."),
+        BrokenCircuitException => ("PROVIDER_UNAVAILABLE", "Tạm dừng gọi AI vì lỗi liên tiếp. Thử lại sau ít phút."),
+        TimeoutRejectedException => ("PROVIDER_UNAVAILABLE", "Nhà cung cấp AI không phản hồi trong thời gian chờ. Thử lại sau."),
+        HttpRequestException => ("PROVIDER_UNAVAILABLE", "Không kết nối được nhà cung cấp AI. Kiểm tra mạng rồi thử lại."),
+        ClientResultException { Status: 401 or 403 } e => ("PROVIDER_AUTH_FAILED", $"Nhà cung cấp AI từ chối API key (HTTP {e.Status})."),
         ClientResultException { Status: 404 } => ("MODEL_UNAVAILABLE", "Model không tồn tại hoặc không khả dụng cho API key này (HTTP 404)."),
         ClientResultException { Status: 429 } => ("PROVIDER_UNAVAILABLE",
-            "Gemini giới hạn tần suất hoặc API key đã hết quota (HTTP 429). Thử lại sau khoảng 1 phút; nếu vẫn lỗi, Admin kiểm tra quota của key."),
+            "Nhà cung cấp AI giới hạn tần suất hoặc API key đã hết quota (HTTP 429). Thử lại sau khoảng 1 phút; nếu vẫn lỗi, Admin kiểm tra quota của key."),
         ClientResultException { Status: >= 500 } e => ("PROVIDER_ERROR",
-            $"Gemini đang quá tải hoặc lỗi máy chủ (HTTP {e.Status}). Thử lại sau ít phút."),
-        ClientResultException e => ("PROVIDER_ERROR", $"Gemini trả lỗi HTTP {e.Status}."),
+            $"Nhà cung cấp AI đang quá tải hoặc lỗi máy chủ (HTTP {e.Status}). Thử lại sau ít phút."),
+        ClientResultException e => ("PROVIDER_ERROR", $"Nhà cung cấp AI trả lỗi HTTP {e.Status}."),
         OperationCanceledException => ("RUN_TIMEOUT", "Run bị huỷ hoặc quá thời gian."),
         _ => ("PROVIDER_ERROR", $"Lỗi khi gọi provider ({ex.GetType().Name}).")
     };
