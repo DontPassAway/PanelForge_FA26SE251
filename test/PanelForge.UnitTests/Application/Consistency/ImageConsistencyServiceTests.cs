@@ -307,6 +307,48 @@ public class ImageConsistencyServiceTests
     }
 
     [Fact]
+    public async Task PickSheets_NoBinding_PrefersDefaultVariant_OverHigherVersionOfOtherVariant()
+    {
+        // TASK-402: số phiên bản đánh theo từng biến thể, "Lúc nhỏ" v2 không được thắng "Mặc định" v1
+        var f = new TestFixture(Reply(0.9m));
+        var entry = f.Db.SeriesBibles.Single().AddEntry(BibleEntryCategory.Character, "LAM", "Lam", "Nhân vật chính");
+        var by = Guid.NewGuid();
+        BibleEntryRevision Locked(string summary, string url, string? stage = null, bool initial = false)
+        {
+            var r = entry.AddRevision(summary, "{}", $"hash-{summary}", isInitialVersion: initial, stageName: stage);
+            r.SubmitConcept(by, url, null);
+            r.Lock(by);
+            return r;
+        }
+        var adult = Locked("v1", "url-mac-dinh", initial: true);
+        Locked("nho-1", "url-luc-nho-1", stage: "Lúc nhỏ");
+        Locked("nho-2", "url-luc-nho-2", stage: "Lúc nhỏ");
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Revision!.Id.Should().Be(adult.Id);
+        sheets[entry.Id].Url.Should().Be("url-mac-dinh");
+    }
+
+    [Fact]
+    public async Task PickSheets_NoBinding_DefaultVariantNotLocked_FallsBackToLockedVariant()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var entry = f.Db.SeriesBibles.Single().AddEntry(BibleEntryCategory.Character, "LAM", "Lam", "Nhân vật chính");
+        var by = Guid.NewGuid();
+        entry.AddRevision("v1", "{}", "hash-v1", isInitialVersion: true).SubmitConcept(by, "url-mac-dinh-nhap", null);
+        var child = entry.AddRevision("nho", "{}", "hash-nho", stageName: "Lúc nhỏ");
+        child.SubmitConcept(by, "url-luc-nho", null);
+        child.Lock(by);
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Url.Should().Be("url-luc-nho", "bản mặc định chưa khoá Canon thì không dùng làm ảnh tham chiếu");
+    }
+
+    [Fact]
     public async Task PickSheets_ChapterBoundToOldVersion_UsesBoundVersion_NotLatest()
     {
         var f = new TestFixture(Reply(0.9m));

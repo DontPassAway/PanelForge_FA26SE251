@@ -34,7 +34,10 @@ public static class BibleImageReader
         {
             var effectiveId = panelVariants.TryGetValue(e.Id, out var variantId) ? variantId
                 : chapterBindings.TryGetValue(e.Id, out var boundId) ? boundId : (Guid?)null;
+            // Chưa gắn bản: dùng Canon của biến thể mặc định như AiSnapshotBuilder / ChapterCastInheritanceResolver (Q23),
+            // không lấy bản khoá số lớn nhất của biến thể bất kỳ (vd "Lúc nhỏ") làm ảnh tham chiếu
             var revision = e.Revisions.FirstOrDefault(r => r.Id == effectiveId)
+                ?? (e.GetDefaultVariantRevision(canonOnly: true) is { IsLocked: true } defaultCanon ? defaultCanon : null)
                 ?? e.Revisions.Where(r => r.LockedAt != null).OrderByDescending(r => r.VersionNumber).FirstOrDefault();
             var url = string.IsNullOrWhiteSpace(revision?.ConceptImageUrl) ? e.ReferenceImageUrl : revision.ConceptImageUrl;
             return (revision, url);
