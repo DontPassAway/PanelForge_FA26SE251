@@ -153,6 +153,9 @@ internal sealed class ChapterEditionConfiguration : IEntityTypeConfiguration<Cha
         builder.Property(e => e.BaseSnapshotId).HasColumnName("base_snapshot_id").HasColumnType("uuid");
         builder.Property(e => e.IsSourceOutdated).HasColumnName("is_source_outdated").HasDefaultValue(false).IsRequired();
         builder.Property(e => e.LastReviewComment).HasColumnName("last_review_comment").HasColumnType("text");
+        // GAP-03: tên chương theo ngôn ngữ ấn bản (null = dùng chapters.title)
+        builder.Property(e => e.LocalizedTitle).HasColumnName("localized_title")
+               .HasColumnType($"varchar({ChapterEdition.MaxLocalizedTitleLength})");
         builder.Ignore(e => e.IsOpened);
         builder.HasIndex(e => e.AssigneeUserId).HasDatabaseName("ix_chapter_editions_assignee_user_id");
 

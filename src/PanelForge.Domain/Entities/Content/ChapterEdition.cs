@@ -52,6 +52,22 @@ public class ChapterEdition : BaseEntity
 
     public bool IsOpened => OpenedAt.HasValue;
 
+    public const int MaxLocalizedTitleLength = 200;
+
+    /// <summary>GAP-03: tên chương ở ngôn ngữ của ấn bản; null = dùng <c>Chapter.Title</c>.</summary>
+    public string? LocalizedTitle { get; private set; }
+
+    /// <summary>GAP-03: Publisher đặt tên chương bản địa hóa; rỗng = bỏ, quay về tên gốc. Không đổi trạng thái ấn bản.</summary>
+    public void SetLocalizedTitle(string? title)
+    {
+        var t = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        if (t is not null && t.Length > MaxLocalizedTitleLength)
+            throw new ArgumentOutOfRangeException(nameof(title), $"Tên chương tối đa {MaxLocalizedTitleLength} ký tự.");
+        LocalizedTitle = t;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public Chapter Chapter { get; private set; } = default!;
     public ChapterSnapshot? CurrentSnapshot { get; private set; }
     public User? TranslatorUser { get; private set; }

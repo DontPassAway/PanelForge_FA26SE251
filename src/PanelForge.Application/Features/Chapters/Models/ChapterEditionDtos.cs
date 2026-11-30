@@ -36,7 +36,9 @@ public sealed record ChapterEditionDto(
     // GAP-07: ấn bản là ngôn ngữ gốc của Series (phát hành cùng chương), FE khỏi gọi thêm /api/series/{id}
     bool IsOriginal = false,
     // GAP-01: đã hẹn giờ nhưng chưa lên Catalog (Status = Published, PublishedAt = null tới giờ hẹn)
-    DateTime? ScheduledPublishAt = null
+    DateTime? ScheduledPublishAt = null,
+    // GAP-03: tên chương ở ngôn ngữ ấn bản (null = dùng tên gốc)
+    string? LocalizedTitle = null
 );
 
 /// <summary>GAP-01: body hẹn giờ ấn bản dịch. <see cref="PublishAt"/> phải ở tương lai (UTC).</summary>
@@ -144,7 +146,8 @@ public static class ChapterEditionMapping
             IsSourceOutdated: e.IsSourceOutdated,
             LastReviewComment: e.LastReviewComment,
             IsOriginal: originalLanguage is not null && e.LanguageCode == ContentLanguages.Normalize(originalLanguage),
-            ScheduledPublishAt: scheduled ? e.PublishedAt : null
+            ScheduledPublishAt: scheduled ? e.PublishedAt : null,
+            LocalizedTitle: e.LocalizedTitle
         );
     }
 }
