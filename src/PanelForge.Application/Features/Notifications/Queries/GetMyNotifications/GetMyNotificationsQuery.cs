@@ -14,7 +14,9 @@ public sealed record NotificationDto(
     Guid? AssignmentId,
     Guid? ChapterId,
     DateTime? ReadAt,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    Guid? SeriesId = null,
+    Guid? BibleEntryId = null);
 
 public sealed record NotificationListDto(
     IReadOnlyList<NotificationDto> Items,
@@ -51,7 +53,7 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
             .ToListAsync(ct);
 
         var items = rows.Select(n => new NotificationDto(
-            n.Id, n.Type, n.Title, n.Message, n.AssignmentId, n.ChapterId, n.ReadAt, n.CreatedAt)).ToList();
+            n.Id, n.Type, n.Title, n.Message, n.AssignmentId, n.ChapterId, n.ReadAt, n.CreatedAt, n.SeriesId, n.BibleEntryId)).ToList();
 
         return Result<NotificationListDto>.Success(new NotificationListDto(items, total, unreadCount, pageIndex, pageSize));
     }

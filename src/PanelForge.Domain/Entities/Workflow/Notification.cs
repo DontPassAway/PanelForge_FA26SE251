@@ -15,6 +15,10 @@ public class Notification : BaseEntity
     public string Message { get; private set; } = default!;
     public Guid? AssignmentId { get; private set; }
     public Guid? ChapterId { get; private set; }
+
+    /// <summary>Thông báo Series Bible (concept, góp ý concept, Canon): để client mở đúng màn Bible của series.</summary>
+    public Guid? SeriesId { get; private set; }
+    public Guid? BibleEntryId { get; private set; }
     public DateTime? ReadAt { get; private set; }
 
     private Notification() { }
@@ -25,7 +29,9 @@ public class Notification : BaseEntity
         string title,
         string message,
         Guid? assignmentId = null,
-        Guid? chapterId = null)
+        Guid? chapterId = null,
+        Guid? seriesId = null,
+        Guid? bibleEntryId = null)
     {
         if (userId == Guid.Empty) throw new ArgumentException("Thông báo phải có người nhận.", nameof(userId));
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
@@ -39,6 +45,8 @@ public class Notification : BaseEntity
             Message = message.Trim(),
             AssignmentId = assignmentId,
             ChapterId = chapterId,
+            SeriesId = seriesId,
+            BibleEntryId = bibleEntryId,
             CreatedAt = DateTime.UtcNow
         };
     }

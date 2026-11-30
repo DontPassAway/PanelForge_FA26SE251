@@ -34,7 +34,9 @@ internal static class BibleNotifications
                 artistUserId.Value,
                 NotificationType.BibleConceptReworkRequested,
                 title,
-                message));
+                message,
+                seriesId: seriesId,
+                bibleEntryId: entry.Id));
         }
 
         return Task.CompletedTask;
@@ -80,7 +82,9 @@ internal static class BibleNotifications
                     editorId,
                     NotificationType.BibleConceptSubmitted,
                     title,
-                    message));
+                    message,
+                    seriesId: seriesId,
+                    bibleEntryId: entry.Id));
             }
         }
     }
@@ -141,7 +145,9 @@ internal static class BibleNotifications
                     recipientId,
                     NotificationType.BibleCanonLocked,
                     title,
-                    message));
+                    message,
+                    seriesId: seriesId,
+                    bibleEntryId: entry.Id));
             }
         }
     }
@@ -166,7 +172,9 @@ internal static class BibleNotifications
                     producerId,
                     NotificationType.ReworkLoopWarning,
                     title,
-                    message));
+                    message,
+                    seriesId: seriesId,
+                    bibleEntryId: entry.Id));
             }
         }
     }

@@ -1,18 +1,14 @@
-# FE ghép URL SignalR thành <VITE_API_URL>/hubs/... = /api/hubs/..., còn hub của API nằm ở /hubs/...
-(hubs) {
-	uri replace /api/hubs/ /hubs/ 1
-}
+# Hub SignalR của API nằm dưới /api/hubs/... (khớp <VITE_API_URL>/hubs/... của FE và cookie pf_access Path=/api),
+# nên proxy giữ nguyên đường dẫn, không đổi /api/hubs/ thành /hubs/.
 
 # Bản chính thức (nhánh main)
 {$MAIN_SITE} {
 	encode zstd gzip
-	import hubs
 	reverse_proxy api-main:8080
 }
 
 # Bản test (nhánh dev)
 {$DEV_SITE} {
 	encode zstd gzip
-	import hubs
 	reverse_proxy api-dev:8080
 }

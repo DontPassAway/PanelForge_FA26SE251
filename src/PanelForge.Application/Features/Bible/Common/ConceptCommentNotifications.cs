@@ -17,16 +17,19 @@ internal static class ConceptCommentNotifications
             .Where(r => r.Id == revisionId).Select(r => r.ArtistUserId).FirstOrDefaultAsync(ct);
 
     /// <summary>Góp ý mới trên concept: báo Artist đã nộp concept (trừ khi chính họ viết).</summary>
-    public static void NotifyArtist(IPanelForgeDbContext db, Guid? artistId, Guid actorUserId, string message)
+    public static void NotifyArtist(
+        IPanelForgeDbContext db, Guid seriesId, Guid entryId, Guid? artistId, Guid actorUserId, string message)
     {
         if (artistId is not { } artist || artist == actorUserId) return;
         db.Notifications.Add(Notification.Create(
-            artist, NotificationType.ConceptCommentAdded, "Có góp ý mới trên concept của bạn", Preview(message)));
+            artist, NotificationType.ConceptCommentAdded, "Có góp ý mới trên concept của bạn", Preview(message),
+            seriesId: seriesId, bibleEntryId: entryId));
     }
 
     /// <summary>Trả lời: báo Artist và mọi người trong luồng (gốc + các trả lời), trừ người vừa trả lời.</summary>
     public static async Task NotifyThreadAsync(
-        IPanelForgeDbContext db, Guid? artistId, Guid rootCommentId, Guid actorUserId, string message, CancellationToken ct)
+        IPanelForgeDbContext db, Guid seriesId, Guid entryId, Guid? artistId, Guid rootCommentId, Guid actorUserId, string message,
+        CancellationToken ct)
     {
         var recipients = await db.BibleConceptComments.AsNoTracking()
             .Where(c => !c.IsDeleted && (c.Id == rootCommentId || c.ParentCommentId == rootCommentId))
@@ -40,7 +43,8 @@ internal static class ConceptCommentNotifications
         foreach (var userId in set)
         {
             db.Notifications.Add(Notification.Create(
-                userId, NotificationType.ConceptCommentReplied, "Có trả lời mới trong góp ý concept", Preview(message)));
+                userId, NotificationType.ConceptCommentReplied, "Có trả lời mới trong góp ý concept", Preview(message),
+                seriesId: seriesId, bibleEntryId: entryId));
         }
     }
 
