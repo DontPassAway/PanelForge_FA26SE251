@@ -94,6 +94,7 @@ public interface IPanelForgeDbContext
     DbSet<PlatformBankAccount> PlatformBankAccounts { get; }
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings { get; }
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs { get; }
     DbSet<StudioPackagePrice> StudioPackagePrices { get; }
     DbSet<StudioPlan> StudioPlans { get; }
     DbSet<StudioResourcePrice> StudioResourcePrices { get; }
