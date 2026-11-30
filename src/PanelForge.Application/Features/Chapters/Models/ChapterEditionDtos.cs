@@ -123,3 +123,69 @@ public static class ChapterEditionMapping
             LastReviewComment: e.LastReviewComment
         );
 }
+
+public enum PageTranslationReviewAction
+{
+    Approve = 1,
+    ReworkRequired = 2
+}
+
+public sealed record ReviewPageTranslationRequest(
+    PageTranslationReviewAction Action,
+    string? Note = null
+);
+
+public sealed record PageTranslationReviewDto(
+    Guid Id,
+    Guid EditionId,
+    Guid ChapterId,
+    Guid PageId,
+    string LanguageCode,
+    PageTranslationStatus Status,
+    Guid? SubmittedByUserId,
+    string? SubmittedByName,
+    DateTime? SubmittedAt,
+    Guid? ReviewedByUserId,
+    string? ReviewedByName,
+    DateTime? ReviewedAt,
+    string? ReviewNote
+);
+
+public sealed record PageTranslationStatusDto(
+    Guid PageId,
+    int PageNumber,
+    PageTranslationStatus Status,
+    Guid? SubmittedByUserId,
+    string? SubmittedByName,
+    DateTime? SubmittedAt,
+    Guid? ReviewedByUserId,
+    string? ReviewedByName,
+    DateTime? ReviewedAt,
+    string? ReviewNote,
+    int TranslatedBalloons,
+    int TotalBalloons,
+    bool IsGate2Approved,
+    bool HasStaleBalloons,
+    bool HasHardOverflow
+);
+
+public static class PageTranslationReviewMapping
+{
+    public static PageTranslationReviewDto ToDto(
+        PageTranslationReview r, string? submittedByName = null, string? reviewedByName = null) =>
+        new(
+            Id: r.Id,
+            EditionId: r.EditionId,
+            ChapterId: r.ChapterId,
+            PageId: r.PageId,
+            LanguageCode: r.LanguageCode,
+            Status: r.Status,
+            SubmittedByUserId: r.SubmittedByUserId,
+            SubmittedByName: submittedByName ?? r.SubmittedByUser?.FullName,
+            SubmittedAt: r.SubmittedAt,
+            ReviewedByUserId: r.ReviewedByUserId,
+            ReviewedByName: reviewedByName ?? r.ReviewedByUser?.FullName,
+            ReviewedAt: r.ReviewedAt,
+            ReviewNote: r.ReviewNote
+        );
+}

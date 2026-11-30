@@ -8,6 +8,7 @@ using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterEditions;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPageArt;
+using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
 using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Domain.Enums;
@@ -121,6 +122,46 @@ public sealed class ChapterEditionsController : ControllerBase
     private UpsertTranslationElementCommand ToUpsert(Guid pageId, string lang, Guid? elementId, UpsertTranslationElementRequest r) =>
         new(pageId, lang, elementId, r.ElementType, r.X, r.Y, r.Width, r.Height, r.Rotation, r.ZIndex,
             r.Text, r.Style, r.OverflowAckReason, r.ExpectedVersion, GetCurrentUserId());
+
+    /// <summary>
+    /// GET /api/chapters/{chapterId}/editions/{lang}/pages
+    /// Danh sách tiến độ và trạng thái thẩm định từng trang của ấn bản ngôn ngữ (TASK-10.6).
+    /// </summary>
+    [HttpGet("api/chapters/{chapterId:guid}/editions/{lang}/pages")]
+    [RequireWorkspaceRole]
+    public async Task<IActionResult> GetEditionPages(Guid chapterId, string lang, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new GetEditionPagesQuery(chapterId, lang, GetCurrentUserId()), ct));
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/pages/{pageId}/submit
+    /// Letterer nộp bản dịch của một trang sau khi hoàn tất (Gate 2b cuốn chiếu, TASK-10.6).
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/submit")]
+    [RequireWorkspaceRole(WorkspaceRole.Letterer)]
+    public async Task<IActionResult> SubmitPageTranslation(
+        Guid chapterId, string lang, Guid pageId, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new SubmitPageTranslationCommand(chapterId, lang, pageId, GetCurrentUserId()), ct));
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/pages/{pageId}/recall
+    /// Letterer rút lại trang đã nộp để chỉnh sửa thêm (khi còn ở trạng thái Submitted, TASK-10.6).
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/recall")]
+    [RequireWorkspaceRole(WorkspaceRole.Letterer)]
+    public async Task<IActionResult> RecallPageTranslation(
+        Guid chapterId, string lang, Guid pageId, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new RecallPageTranslationCommand(chapterId, lang, pageId, GetCurrentUserId()), ct));
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/pages/{pageId}/review
+    /// Editor thẩm định bản dịch của một trang (Approved hoặc ReworkRequired, TASK-10.6).
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/review")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    public async Task<IActionResult> ReviewPageTranslation(
+        Guid chapterId, string lang, Guid pageId, [FromBody] ReviewPageTranslationRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new ReviewPageTranslationCommand(
+            chapterId, lang, pageId, GetCurrentUserId(), req.Action, req.Note), ct));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/submit

@@ -5,6 +5,8 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
@@ -34,11 +36,20 @@ public sealed class SubmitEditionTranslationCommandHandler
     public async Task<Result<ChapterEditionDto>> Handle(
         SubmitEditionTranslationCommand cmd, CancellationToken ct)
     {
-        // Ấn bản đã mở, đang Draft, chương gốc đã duyệt khóa; chỉ người được giao (hoặc Producer) nộp
+        var chapter = await _db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
+        if (chapter is null)
+            return Result<ChapterEditionDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+
+        if (chapter.Status != ChapterStatus.ChapterApproved && chapter.Status != ChapterStatus.HandedOffAndPublished)
+            return Result<ChapterEditionDto>.Failure(
+                "Chương gốc phải được Producer duyệt khóa (ChapterApproved) thì mới nộp cả ấn bản dịch (BR-34).",
+                ResultErrorCodes.Conflict);
+
+        // Ấn bản đã mở, đang Draft; chỉ người được giao (hoặc Producer) nộp
         var guard = await EditionWorkGuard.ForWriteAsync(_db, cmd.ChapterId, cmd.LanguageCode, cmd.UserId, ct);
         if (!guard.IsSuccess)
             return Result<ChapterEditionDto>.Failure(guard.ErrorMessage!, guard.ErrorCode);
-        var (chapter, _, normLang, edition) = guard.Value!;
+        var (_, _, normLang, edition) = guard.Value!;
 
         // Mọi bóng trên lớp bản dịch phải có chữ, và không còn tràn chữ chưa xác nhận (BR-20)
         var pages = await _db.Pages.Where(p => p.ChapterId == cmd.ChapterId).OrderBy(p => p.PageNumber).ToListAsync(ct);
@@ -70,6 +81,24 @@ public sealed class SubmitEditionTranslationCommandHandler
         }
 
         edition.SubmitTranslation(cmd.UserId);
+
+        var existingReviews = await _db.PageTranslationReviews
+            .Where(r => r.EditionId == edition.Id)
+            .ToDictionaryAsync(r => r.PageId, ct);
+
+        foreach (var p in pages)
+        {
+            if (!existingReviews.TryGetValue(p.Id, out var review))
+            {
+                review = PageTranslationReview.Create(edition.Id, chapter.Id, p.Id, normLang);
+                _db.PageTranslationReviews.Add(review);
+            }
+            if (review.Status != PageTranslationStatus.Submitted && review.Status != PageTranslationStatus.Approved)
+            {
+                review.Submit(cmd.UserId);
+            }
+        }
+
         await _db.SaveChangesAsync(ct);
 
         var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == cmd.UserId, ct);

@@ -1,4 +1,5 @@
 ﻿using MediatR;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Common;
@@ -52,6 +53,25 @@ public sealed class RemoveElementCommandHandler
         try
         {
             await _pageRepository.SaveAsync(page, cancellationToken);
+
+            // TASK-10.6 AC #5: Nguồn đổi làm trang Approved mất trạng thái Approved
+            var approvedReviews = await _db.PageTranslationReviews
+                .Where(r => r.PageId == command.PageId && r.Status == Domain.Enums.PageTranslationStatus.Approved)
+                .ToListAsync(cancellationToken);
+            if (approvedReviews.Count > 0)
+            {
+                foreach (var r in approvedReviews)
+                {
+                    r.InvalidateApproved("Bóng thoại gốc đã bị xóa, cần cập nhật lại bản dịch.");
+                }
+                var edIds = approvedReviews.Select(r => r.EditionId).Distinct().ToList();
+                var eds = await _db.ChapterEditions.Where(e => edIds.Contains(e.Id) && e.Status == Domain.Enums.EditionStatus.EditorApproved).ToListAsync(cancellationToken);
+                foreach (var ed in eds)
+                {
+                    ed.SubmitTranslation(ed.TranslatorUserId ?? command.RemovedByUserId);
+                }
+                await _db.SaveChangesAsync(cancellationToken);
+            }
         }
         catch (ConcurrentPageUpdateException ex)
         {

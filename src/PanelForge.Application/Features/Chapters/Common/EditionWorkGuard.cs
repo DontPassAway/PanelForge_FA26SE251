@@ -34,9 +34,9 @@ internal static class EditionWorkGuard
                 $"Ngôn ngữ '{languageCode}' không hợp lệ: phải thuộc ReleaseLanguages và khác ngôn ngữ gốc ('{chapter.Series.OriginalLanguage}').",
                 ResultErrorCodes.Validation);
 
-        if (chapter.Status != ChapterStatus.ChapterApproved && chapter.Status != ChapterStatus.HandedOffAndPublished)
+        if (chapter.Status == ChapterStatus.PreProduction)
             return Result<EditionWorkContext>.Failure(
-                "Chương gốc phải được Producer duyệt khóa (ChapterApproved) thì mới làm ấn bản dịch (BR-34).",
+                "Chương gốc phải vào giai đoạn sản xuất (InProduction) hoặc đã duyệt thì mới làm ấn bản dịch (BR-34).",
                 ResultErrorCodes.Conflict);
 
         var edition = await db.ChapterEditions.FirstOrDefaultAsync(e => e.ChapterId == chapterId && e.LanguageCode == lang, ct);
@@ -59,9 +59,9 @@ internal static class EditionWorkGuard
         if (!ctx.Edition.IsOpened)
             return Result<EditionWorkContext>.Failure(
                 $"Ấn bản '{ctx.Language}' chưa được Producer mở cho chương này.", ResultErrorCodes.Conflict);
-        if (ctx.Edition.Status != EditionStatus.Draft)
+        if (ctx.Edition.Status != EditionStatus.Draft && ctx.Edition.Status != EditionStatus.InReview)
             return Result<EditionWorkContext>.Failure(
-                $"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, chỉ sửa được khi ở Draft (BR-34).",
+                $"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, chỉ sửa được khi ở Draft hoặc InReview (BR-34).",
                 ResultErrorCodes.Conflict);
         if (ctx.Edition.AssigneeUserId != userId && !await IsProducerAsync(db, ctx.WorkspaceId, userId, ct))
             return Result<EditionWorkContext>.Failure(
@@ -109,4 +109,101 @@ internal static class EditionWorkGuard
         await db.StudioWorkspaces.AsNoTracking().AnyAsync(w => w.Id == workspaceId && w.OwnerId == userId, ct)
         || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
             && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active, ct);
+
+    /// <summary>
+    /// TASK-10.6: Kiểm tra trang bản gốc đã qua Gate 2 (Quality &amp; Composite Gate) hay chưa.
+    /// Nếu chương đã duyệt (ChapterApproved hoặc HandedOffAndPublished), mọi trang xem như đã qua Gate 2.
+    /// Nếu chương InProduction, trang qua Gate 2 khi mọi tác vụ (StageTasks hoặc Assignments) của trang đó đã Approved.
+    /// </summary>
+    public static async Task<bool> IsPageGate2ApprovedAsync(
+        IPanelForgeDbContext db, Chapter chapter, Guid pageId, CancellationToken ct)
+    {
+        if (chapter.Status == ChapterStatus.ChapterApproved || chapter.Status == ChapterStatus.HandedOffAndPublished)
+            return true;
+
+        if (chapter.Status != ChapterStatus.InProduction)
+            return false;
+
+        // 1. Kiểm tra StageTasks trên lưới nếu có
+        var pageTasks = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapter.Id && t.PageId == pageId && t.Status != StageTaskStatus.Cancelled)
+            .ToListAsync(ct);
+
+        if (pageTasks.Count > 0)
+            return pageTasks.All(t => t.Status == StageTaskStatus.Approved);
+
+        // 2. Kiểm tra Assignments của trang hoặc các Panel thuộc trang
+        var panelIds = await db.Panels.AsNoTracking()
+            .Where(p => p.PageId == pageId)
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+
+        var assignments = await db.Assignments.AsNoTracking()
+            .Where(a => a.ChapterId == chapter.Id &&
+                ((a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId) ||
+                 (a.EntityType == WorkflowEntityType.Panel && panelIds.Contains(a.TargetEntityId))) &&
+                a.CancelReason == null)
+            .ToListAsync(ct);
+
+        if (assignments.Count > 0)
+            return assignments.All(a => a.Status == AssignmentStatus.Approved);
+
+        // 3. Nếu không có task/assignment nào, kiểm tra tranh hoàn thiện của trang đã có chưa
+        var artworks = await FinalArtwork.SelectAsync(db, chapter.Id, ct, pageId);
+        return artworks.Count > 0;
+    }
+
+    /// <summary>
+    /// TASK-10.6: Điểm kiểm tra duy nhất cho điều kiện nộp trang bản dịch.
+    /// Mọi bóng của trang phải có chữ dịch, không bóng nào Stale/IsSourceChanged, không tràn chữ cứng.
+    /// Nơi thay thế khi TASK-10.3 TranslationDisposition được triển khai.
+    /// </summary>
+    public static Result<bool> ValidatePageSubmission(
+        Page pageAgg, string language, ReadingDirection direction, int pageNumber)
+    {
+        var activeElements = pageAgg.ActiveTranslationLayer(language);
+        var originalTextElements = pageAgg.Elements.Values
+            .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
+            .ToList();
+
+        if (originalTextElements.Count > 0 && activeElements.Count == 0)
+            return Result<bool>.Failure(
+                $"Trang {pageNumber} chưa có bóng thoại bản dịch nào.",
+                ResultErrorCodes.Conflict);
+
+        var missingBalloons = new List<string>();
+        var staleBalloons = new List<string>();
+
+        foreach (var e in activeElements)
+        {
+            if (string.IsNullOrWhiteSpace(e.Content))
+                missingBalloons.Add($"Element {e.ElementId}");
+
+            var isSourceChanged = e.SourceElementId is { } sid
+                && (!pageAgg.Elements.TryGetValue(sid, out var source) || source.IsRemoved
+                    || (source.RenderedText ?? source.Content) != e.SourceText);
+
+            if (isSourceChanged)
+                staleBalloons.Add($"Element {e.ElementId}");
+        }
+
+        if (missingBalloons.Count > 0)
+            return Result<bool>.Failure(
+                $"Trang {pageNumber} còn {missingBalloons.Count} bóng thoại chưa có bản dịch: {string.Join(", ", missingBalloons)}.",
+                ResultErrorCodes.Conflict);
+
+        if (staleBalloons.Count > 0)
+            return Result<bool>.Failure(
+                $"Trang {pageNumber} có {staleBalloons.Count} bóng thoại bị lệch với bản gốc (Stale / IsSourceChanged): {string.Join(", ", staleBalloons)}.",
+                ResultErrorCodes.Conflict);
+
+        var warnings = LayerWarnings(pageAgg, language, direction);
+        var hardOverflow = warnings.FirstOrDefault(w => w.Code == LetteringWarningRules.TextOverflow);
+        if (hardOverflow is not null)
+            return Result<bool>.Failure(
+                $"Trang {pageNumber} có bóng thoại bị tràn chữ cứng (vượt quá dung lượng bóng): {hardOverflow.Message}",
+                ResultErrorCodes.Conflict);
+
+        return Result<bool>.Success(true);
+    }
 }

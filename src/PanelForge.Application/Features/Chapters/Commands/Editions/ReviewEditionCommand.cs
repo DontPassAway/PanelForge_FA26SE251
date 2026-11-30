@@ -53,14 +53,47 @@ public sealed class ReviewEditionCommandHandler
                 "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch.",
                 ResultErrorCodes.Forbidden);
 
+        var pageIds = await _db.Pages.Where(p => p.ChapterId == cmd.ChapterId).Select(p => p.Id).ToListAsync(ct);
+        var existingReviews = await _db.PageTranslationReviews
+            .Where(r => r.EditionId == edition.Id)
+            .ToDictionaryAsync(r => r.PageId, ct);
+
         if (cmd.Action == ReviewEditionAction.Approve)
         {
             edition.ReviewApprove();
+
+            foreach (var pageId in pageIds)
+            {
+                if (!existingReviews.TryGetValue(pageId, out var review))
+                {
+                    review = PageTranslationReview.Create(edition.Id, cmd.ChapterId, pageId, normLang);
+                    _db.PageTranslationReviews.Add(review);
+                }
+                if (review.Status != PageTranslationStatus.Submitted)
+                {
+                    review.Submit(edition.TranslatorUserId ?? cmd.UserId);
+                }
+                review.Review(PageTranslationStatus.Approved, cmd.UserId, "Editor approved whole edition");
+            }
         }
         else if (cmd.Action == ReviewEditionAction.RequestChange)
         {
             if (string.IsNullOrWhiteSpace(cmd.Comment))
                 return Result<ChapterEditionDto>.Failure("Yêu cầu sửa bản dịch bắt buộc phải có nhận xét.", ResultErrorCodes.Validation);
+
+            foreach (var pageId in pageIds)
+            {
+                if (!existingReviews.TryGetValue(pageId, out var review))
+                {
+                    review = PageTranslationReview.Create(edition.Id, cmd.ChapterId, pageId, normLang);
+                    _db.PageTranslationReviews.Add(review);
+                }
+                if (review.Status != PageTranslationStatus.Submitted)
+                {
+                    review.Submit(edition.TranslatorUserId ?? cmd.UserId);
+                }
+                review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Comment.Trim());
+            }
 
             // Nhận xét luôn lưu trên ấn bản (người được giao thấy ở màn dịch). Ấn bản dịch không gắn việc trên lưới, nên
             // ChangeRequest (assignment_id bắt buộc) chỉ tạo thêm khi người dịch có Assignment trong chương.

@@ -53,6 +53,15 @@ public sealed class ReopenChapterCommandHandler : IRequestHandler<ReopenChapterC
             }
         }
 
+        // TASK-10.6 AC #5: Mở lại chương làm mọi trang bản dịch đã Approved mất trạng thái Approved
+        var approvedPageReviews = await _db.PageTranslationReviews
+            .Where(r => r.ChapterId == chapter.Id && r.Status == PageTranslationStatus.Approved)
+            .ToListAsync(ct);
+        foreach (var pr in approvedPageReviews)
+        {
+            pr.InvalidateApproved("Chương gốc đã được mở lại để chỉnh sửa.");
+        }
+
         // CF5: mở lại thì link xem thử của bản cũ bị thu hồi (BR-17)
         foreach (var link in await _db.PreviewLinks.Where(l => l.ChapterId == chapter.Id && l.RevokedAt == null).ToListAsync(ct))
             link.Revoke(cmd.UserId, "Chương được mở lại");

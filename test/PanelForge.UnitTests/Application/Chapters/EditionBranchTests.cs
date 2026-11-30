@@ -115,9 +115,9 @@ public class EditionBranchTests
     }
 
     [Fact]
-    public async Task Open_WhenChapterNotApproved_IsConflict()
+    public async Task Open_WhenChapterInPreProduction_IsConflict()
     {
-        var draft = Chapter.Create(_series.Id, 2, "Chưa xong").InProduction();
+        var draft = Chapter.Create(_series.Id, 2, "Chưa xong");
         _db.Chapters.Add(draft);
         _db.SaveChanges();
 

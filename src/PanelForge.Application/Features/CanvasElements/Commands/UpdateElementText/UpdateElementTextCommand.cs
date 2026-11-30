@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -69,6 +70,25 @@ public sealed class UpdateElementTextCommandHandler
         {
             page.UpdateElementText(cmd.ElementId, content, cmd.UserId, lineId, speakerId, sourceText);
             await _pages.SaveAsync(page, ct);
+
+            // TASK-10.6 AC #5: Nguồn đổi làm trang Approved mất trạng thái Approved
+            var approvedReviews = await _db.PageTranslationReviews
+                .Where(r => r.PageId == cmd.PageId && r.Status == Domain.Enums.PageTranslationStatus.Approved)
+                .ToListAsync(ct);
+            if (approvedReviews.Count > 0)
+            {
+                foreach (var r in approvedReviews)
+                {
+                    r.InvalidateApproved("Nội dung bóng gốc đã thay đổi, cần dịch và kiểm tra lại.");
+                }
+                var edIds = approvedReviews.Select(r => r.EditionId).Distinct().ToList();
+                var eds = await _db.ChapterEditions.Where(e => edIds.Contains(e.Id) && e.Status == Domain.Enums.EditionStatus.EditorApproved).ToListAsync(ct);
+                foreach (var ed in eds)
+                {
+                    ed.SubmitTranslation(ed.TranslatorUserId ?? cmd.UserId);
+                }
+                await _db.SaveChangesAsync(ct);
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
         {

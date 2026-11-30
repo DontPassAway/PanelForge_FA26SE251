@@ -56,6 +56,7 @@ public class ChapterEdition : BaseEntity
     public ChapterSnapshot? CurrentSnapshot { get; private set; }
     public User? TranslatorUser { get; private set; }
     public User? AssigneeUser { get; private set; }
+    public ICollection<PageTranslationReview> PageReviews { get; private set; } = [];
 
     private ChapterEdition() { }
 
