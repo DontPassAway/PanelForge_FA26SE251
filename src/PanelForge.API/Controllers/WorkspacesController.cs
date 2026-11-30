@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MediatR;
+using PanelForge.Application.Features.Readership;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -379,6 +380,31 @@ public class WorkspacesController : ControllerBase
     public async Task<IActionResult> GetReaderStats(Guid id, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new GetWorkspaceReaderStatsQuery(id), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/workspaces/{id}/readership-dashboard?seriesId&amp;chapterId&amp;language&amp;from&amp;to
+    /// RDR-06 Owner 360° Dashboard (BR-32): lượt xem, độc giả thực, tỷ lệ đọc hết, thời gian đọc TB, Web/Mobile,
+    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Chỉ Producer của Studio (Admin giám sát).
+    /// </summary>
+    [HttpGet("{id:guid}/readership-dashboard")]
+    [AllowAdminOversight]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(ReadershipDashboardDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReadershipDashboard(
+        Guid id,
+        [FromQuery] Guid? seriesId = null,
+        [FromQuery] Guid? chapterId = null,
+        [FromQuery] string? language = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(
+            new GetReadershipDashboardQuery(id, seriesId, chapterId, language, from, to), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

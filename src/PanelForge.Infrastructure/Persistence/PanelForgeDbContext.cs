@@ -114,6 +114,9 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
     public DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings => Set<PanelForge.Domain.Entities.Content.SeriesRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews => Set<PanelForge.Domain.Entities.Content.ChapterView>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadSession> ChapterReadSessions => Set<PanelForge.Domain.Entities.Content.ChapterReadSession>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadershipMetric> ChapterReadershipMetrics => Set<PanelForge.Domain.Entities.Content.ChapterReadershipMetric>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterRating> ChapterRatings => Set<PanelForge.Domain.Entities.Content.ChapterRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems => Set<PanelForge.Domain.Entities.Content.ReaderLibraryItem>();
     public DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones => Set<PanelForge.Domain.Entities.Content.PageKeepOutZones>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress => Set<PanelForge.Domain.Entities.Content.ReaderReadingProgress>();

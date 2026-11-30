@@ -98,6 +98,9 @@ public interface IPanelForgeDbContext
     DbSet<ChapterEntitlement> ChapterEntitlements { get; }
     DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings { get; }
     DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterReadSession> ChapterReadSessions { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterReadershipMetric> ChapterReadershipMetrics { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterRating> ChapterRatings { get; }
     DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems { get; }
     DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones { get; }
     DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress { get; }

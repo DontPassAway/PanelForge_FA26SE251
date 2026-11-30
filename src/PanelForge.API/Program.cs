@@ -140,6 +140,7 @@ builder.Services.AddHostedService<AssignmentReminderWorker>();
 
 // ── UC-12 / UC-14: chạy bản xuất chương (CBZ, PDF, ảnh trang, webtoon) ────────────────
 builder.Services.AddHostedService<ExportWorker>();
+builder.Services.AddHostedService<PanelForge.API.Common.ReadHeartbeatFlushWorker>();
 
 // ── Swagger ───────────────────────────────────────────────────────────────────
 builder.Services.AddEndpointsApiExplorer();
@@ -219,6 +220,14 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    options.AddPolicy(PanelForge.API.Common.ReadHeartbeatRateLimit.Policy, httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = PanelForge.API.Common.ReadHeartbeatRateLimit.PermitPerMinute,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));

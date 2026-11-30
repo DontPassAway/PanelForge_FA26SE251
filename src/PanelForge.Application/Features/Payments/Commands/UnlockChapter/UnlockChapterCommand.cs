@@ -26,7 +26,34 @@ public sealed class UnlockChapterCommandHandler : IRequestHandler<UnlockChapterC
         _defaultBank = defaultBank;
     }
 
+    private const int MaxAttempts = 3;
+
+    /// <summary>
+    /// RDR-13: mở khóa idempotent theo (độc giả, chương, ngôn ngữ). Hai request mở khóa cùng lúc cùng qua bước
+    /// "đã mở khóa chưa?": request về sau đụng unique index của quyền đọc hoặc xmin của Ví khi lưu → đọc lại từ đầu,
+    /// lúc đó thấy đã mở khóa và trả 200 mà không trừ tiền lần hai.
+    /// </summary>
     public async Task<Result<UnlockChapterResponse>> Handle(UnlockChapterCommand command, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await HandleOnceAsync(command, ct);
+            }
+            catch (DbUpdateException) when (attempt < MaxAttempts && _db is DbContext efDb)
+            {
+                efDb.ChangeTracker.Clear();
+            }
+            catch (DbUpdateException)
+            {
+                return Result<UnlockChapterResponse>.Failure(
+                    "Ví đang được cập nhật bởi một giao dịch khác. Vui lòng thử lại.", ResultErrorCodes.Conflict);
+            }
+        }
+    }
+
+    private async Task<Result<UnlockChapterResponse>> HandleOnceAsync(UnlockChapterCommand command, CancellationToken ct)
     {
         var req = command.Request;
         var language = ContentLanguages.Normalize(req.Language);

@@ -94,6 +94,7 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddSingleton<ITotpService, OtpNetTotpService>();
+        services.AddSingleton<IReadHeartbeatBuffer, ReadHeartbeatBuffer>();
         services.AddSingleton<IExternalIdentityVerifier, FirebaseIdentityVerifier>();
 
         // Google Play Billing: xác thực purchaseToken với Google Play Developer API trước khi cộng Ví.
