@@ -70,20 +70,13 @@ public sealed class SubmitPageTranslationCommandHandler
                 $"Trang {cmd.PageId} không tồn tại trong chương này.",
                 ResultErrorCodes.NotFound);
 
-        // AC #1: Trang qua Gate 2 bản gốc mới nộp được
-        var isGate2 = await EditionWorkGuard.IsPageGate2ApprovedAsync(_db, chapter, cmd.PageId, ct);
-        if (!isGate2)
-            return Result<PageTranslationReviewDto>.Failure(
-                $"Trang {page.PageNumber} chưa qua kiểm định chất lượng (Gate 2) ở bản gốc nên chưa thể nộp bản dịch.",
-                ResultErrorCodes.Conflict);
-
         var pageAgg = await _pages.GetAsync(cmd.PageId, ct);
         if (pageAgg is null)
             return Result<PageTranslationReviewDto>.Failure(
                 "Không đọc được dữ liệu trang.",
                 ResultErrorCodes.NotFound);
 
-        // Rẽ nhánh lười lớp bản dịch nếu trang vừa qua Gate 2 và chưa có lớp dịch
+        // Quyết định 13: Mọi trang của ấn bản đã mở đều dịch được (rẽ nhánh lười lớp dịch nếu chưa có)
         pageAgg = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, cmd.UserId, ct);
 
         // AC #2: Kiểm tra bóng thoại đầy đủ, không Stale, không tràn chữ cứng

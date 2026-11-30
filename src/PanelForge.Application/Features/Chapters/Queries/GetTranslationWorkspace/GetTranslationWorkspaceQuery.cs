@@ -78,7 +78,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
             List<TranslationElementDto> layerDtos;
             List<Guid> uncoveredSourceIds;
 
-            if (realLayer.Count > 0 || !isGate2)
+            if (realLayer.Count > 0)
             {
                 layerDtos = realLayer.Select(e => EditionWorkGuard.ToDto(page, e)).ToList();
                 var covered = realLayer.Where(e => e.SourceElementId.HasValue).Select(e => e.SourceElementId!.Value).ToHashSet();
@@ -86,7 +86,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
             }
             else
             {
-                // Query chỉ chiếu "lớp ảo": trang qua Gate 2 chưa có lớp dịch → trả bóng gốc chưa dịch
+                // Quyết định 13: Mọi trang của ấn bản đã mở đều dịch được → chiếu "lớp ảo" từ bóng gốc
                 // với SourceText = chữ gốc hiện tại, không ghi event Marten.
                 layerDtos = sources.Select(e =>
                 {

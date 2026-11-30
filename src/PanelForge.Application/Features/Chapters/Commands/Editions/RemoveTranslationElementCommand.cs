@@ -31,10 +31,6 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
         if (!guard.IsSuccess) return Result<bool>.Failure(guard.ErrorMessage!, guard.ErrorCode);
         var (chapter, _, lang, edition) = guard.Value!;
 
-        var isGate2 = await EditionWorkGuard.IsPageGate2ApprovedAsync(_db, chapter, page.Id, ct);
-        if (!isGate2)
-            return Result<bool>.Failure($"Trang {page.PageNumber} chưa qua kiểm định chất lượng (Gate 2) ở bản gốc nên chưa thể ghi bản dịch.", ResultErrorCodes.Conflict);
-
         var review = await _db.PageTranslationReviews
             .FirstOrDefaultAsync(r => r.EditionId == edition.Id && r.PageId == page.Id, ct);
         if (review?.Status == Domain.Enums.PageTranslationStatus.Submitted)
@@ -62,6 +58,7 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
             {
                 edition.InvalidateEditorApproval();
             }
+            await EditionWorkGuard.NotifyPageDemotedAsync(_db, chapter, chapter.Series.WorkspaceId, page.PageNumber, lang, cmd.UserId, ct);
             await _db.SaveChangesAsync(ct);
         }
 

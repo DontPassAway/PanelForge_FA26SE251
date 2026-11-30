@@ -47,9 +47,27 @@ public sealed class UpsertTranslationElementCommandHandler
         if (!guard.IsSuccess) return Fail(guard.ErrorMessage!, guard.ErrorCode);
         var (chapter, _, lang, edition) = guard.Value!;
 
-        var isGate2 = await EditionWorkGuard.IsPageGate2ApprovedAsync(_db, chapter, page.Id, ct);
-        if (!isGate2)
-            return Fail($"Trang {page.PageNumber} chưa qua kiểm định chất lượng (Gate 2) ở bản gốc nên chưa thể ghi bản dịch.", ResultErrorCodes.Conflict);
+        // Quyết định 13: Lớp dịch chỉ cho phép thao tác bóng thoại/chữ, không cho đổi loại element khác
+        if (!Page.TextElementTypes.Contains(cmd.ElementType))
+            return Fail($"Lớp bản dịch chỉ cho phép bóng thoại/chữ. Loại '{cmd.ElementType}' không hợp lệ.", ResultErrorCodes.Validation);
+
+        if (cmd.ElementId is { } targetId)
+        {
+            if (page.TranslationLayers.TryGetValue(lang, out var layer) && layer.TryGetValue(targetId, out var curr))
+            {
+                if (!Page.TextElementTypes.Contains(curr.ElementType))
+                    return Fail($"Element '{targetId}' không phải bóng thoại/chữ, không thể chỉnh sửa trên lớp bản dịch.", ResultErrorCodes.Validation);
+                if (curr.ElementType != cmd.ElementType)
+                    return Fail($"Không được phép đổi loại element '{curr.ElementType}' thành '{cmd.ElementType}' trên lớp bản dịch.", ResultErrorCodes.Validation);
+            }
+            else if (page.Elements.TryGetValue(targetId, out var baseEl))
+            {
+                if (!Page.TextElementTypes.Contains(baseEl.ElementType))
+                    return Fail($"Element '{targetId}' không phải bóng thoại/chữ, không thể chỉnh sửa trên lớp bản dịch.", ResultErrorCodes.Validation);
+                if (baseEl.ElementType != cmd.ElementType)
+                    return Fail($"Không được phép đổi loại element '{baseEl.ElementType}' thành '{cmd.ElementType}' trên lớp bản dịch.", ResultErrorCodes.Validation);
+            }
+        }
 
         var review = await _db.PageTranslationReviews
             .FirstOrDefaultAsync(r => r.EditionId == edition.Id && r.PageId == page.Id, ct);
@@ -84,6 +102,7 @@ public sealed class UpsertTranslationElementCommandHandler
             {
                 edition.InvalidateEditorApproval();
             }
+            await EditionWorkGuard.NotifyPageDemotedAsync(_db, chapter, chapter.Series.WorkspaceId, page.PageNumber, lang, cmd.UserId, ct);
             await _db.SaveChangesAsync(ct);
         }
 
