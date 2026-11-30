@@ -357,6 +357,33 @@ public class ImageConsistencyServiceTests
     }
 
     [Fact]
+    public async Task PanelArtwork_FromLaterStage_WinsOverHigherVersionOfEarlierStage()
+    {
+        // Version đánh riêng theo công đoạn: Pencil v2 không được thắng Ink v1 của cùng panel
+        var f = new TestFixture(Reply(0.9m, "Khớp"));
+        var pipelineId = Guid.NewGuid();
+        var pencil = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(pipelineId, "Pencil", "pencil", 3);
+        var ink = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(pipelineId, "Ink", "ink", 4);
+        f.Db.PipelineStages.AddRange(pencil, ink);
+        var pencilAsset = Asset.Create(f.WorkspaceId, new string('d', 64), 10, "image/png");
+        var inkAsset = Asset.Create(f.WorkspaceId, new string('e', 64), 10, "image/png");
+        f.Db.Assets.AddRange(pencilAsset, inkAsset);
+        f.Db.AssetReferences.Add(AssetReference.Create(pencilAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, pencil.Id, 2, null,
+            "pencil-v2.png", Guid.NewGuid(), f.Panel.Id));
+        f.Db.AssetReferences.Add(AssetReference.Create(inkAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, ink.Id, 1, null,
+            "ink-v1.png", Guid.NewGuid(), f.Panel.Id));
+        await f.Db.SaveChangesAsync();
+        f.StorageMock.Setup(s => s.OpenReadAsync(pencilAsset.StorageKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(new byte[] { 3, 3, 3 }));
+        f.StorageMock.Setup(s => s.OpenReadAsync(inkAsset.StorageKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(new byte[] { 4, 4, 4 }));
+
+        await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        f.LastRequest!.Artwork.Base64.Should().Be(Convert.ToBase64String(new byte[] { 4, 4, 4 }));
+    }
+
+    [Fact]
     public async Task SameArtworkStillFailing_RefreshesFinding_NoDuplicate()
     {
         var f = new TestFixture(Reply(0.5m, "Lệch"));

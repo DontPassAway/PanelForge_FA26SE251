@@ -95,10 +95,18 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             artworkQuery = artworkQuery.Where(a => a.Id == refId);
         }
 
-        // TASK-409: ảnh panel Artist đã tách luôn thắng ảnh cả trang. Hai loại đánh số phiên bản riêng nên không so version chéo.
-        var artworkRef = await artworkQuery
-            .OrderByDescending(a => a.PanelId == panel.Id)
-            .ThenByDescending(a => a.VersionNumber)
+        // TASK-409: ảnh panel Artist đã tách luôn thắng ảnh cả trang.
+        // Số phiên bản đánh riêng theo (trang, panel, công đoạn) nên không so version chéo công đoạn:
+        // lấy công đoạn muộn nhất của pipeline (thumbnail < pencil < ink < color), rồi version, rồi bản tạo sau.
+        var artworkRef = await (
+                from a in artworkQuery
+                join s in _db.PipelineStages.AsNoTracking() on a.PipelineStageId equals s.Id into stages
+                from s in stages.DefaultIfEmpty()
+                orderby a.PanelId == panel.Id descending,
+                    (s == null ? -1 : s.StageOrder) descending,
+                    a.VersionNumber descending,
+                    a.CreatedAt descending
+                select a)
             .FirstOrDefaultAsync(cancellationToken);
 
         byte[]? artworkBytes = null;
