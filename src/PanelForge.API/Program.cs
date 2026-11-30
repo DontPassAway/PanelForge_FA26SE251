@@ -179,7 +179,11 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-builder.Services.AddControllers(options => options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>())
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>();
+    options.Filters.Add<PanelForge.API.Hubs.ChapterChangeBroadcastFilter>();
+})
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
@@ -282,5 +286,6 @@ app.MapGet("/", () => Results.Redirect("/swagger"));
 app.MapControllers();
 // Nằm dưới /api: cookie pf_access có Path=/api nên mới được gửi kèm, và khớp FE (VITE_API_URL đã có /api).
 app.MapHub<AiStreamHub>("/api/hubs/ai-stream");
+app.MapHub<PanelForge.API.Hubs.ProductionHub>("/api/hubs/production");
 
 app.Run();
