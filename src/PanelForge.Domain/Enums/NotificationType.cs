@@ -70,5 +70,5 @@ public enum NotificationType
     /// <summary>Cảnh báo mềm gửi Producer khi ô việc hoặc concept Bible bước vào vòng trả sửa thứ 3 trở lên (BR-40).</summary>
     ReworkLoopWarning = 33,
     /// <summary>Gửi Producer và Editor của Series khi Letterer sửa bản dịch trên trang đã duyệt khiến trang bị hạ duyệt.</summary>
-    PageTranslationDemoted = 34
+    PageTranslationDemoted = 37
 }
