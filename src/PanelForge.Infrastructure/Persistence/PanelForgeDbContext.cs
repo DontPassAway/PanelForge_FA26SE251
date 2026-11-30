@@ -108,6 +108,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ReaderWallet> ReaderWallets => Set<ReaderWallet>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
+    public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings => Set<PanelForge.Domain.Entities.Platform.PlatformEmailSettings>();
+    public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates => Set<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate>();
     public DbSet<StudioPackagePrice> StudioPackagePrices => Set<StudioPackagePrice>();
     public DbSet<StudioPlan> StudioPlans => Set<StudioPlan>();
     public DbSet<StudioResourcePrice> StudioResourcePrices => Set<StudioResourcePrice>();
