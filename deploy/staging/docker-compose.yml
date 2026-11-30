@@ -1,5 +1,5 @@
 # BE PanelForge trên 1 VM, 2 môi trường; mỗi môi trường có API, AI, Postgres riêng, dùng chung Caddy + LibreTranslate:
-#   main = bản chính thức (nhánh main), dev = bản test (nhánh dev). Code lên dev trước, test ổn thì promote dev → main.
+#   main = bản chính thức (nhánh main), dev = bản test (nhánh DEV_BRANCH, mặc định deploy). Test ổn trên bản test rồi mới promote vào main.
 # Chạy trong /opt/panelforge; mã nguồn ở ./src-main và ./src-dev. Biến ${...} lấy từ .env (bootstrap.sh sinh, chmod 600).
 name: panelforge
 
@@ -105,7 +105,7 @@ services:
       POSTGRES_PASSWORD: ${MAIN_POSTGRES_PASSWORD}
     volumes: [pg_main:/var/lib/postgresql/data]
 
-  # ── Bản test: nhánh dev ────────────────────────────────────────────────────
+  # ── Bản test: nhánh DEV_BRANCH (mặc định deploy) ───────────────────────────
   api-dev:
     build: ./src-dev
     image: panelforge-api:dev
@@ -118,9 +118,12 @@ services:
       JwtSettings__Secret: ${DEV_JWT_SECRET}
       AiService__ServiceUrl: http://ai-dev:5055
       AiService__ServiceKey: ${DEV_AI_SERVICE_KEY}
-      # FE nhánh dev (preview Cloudflare Pages) và FE chạy local trỏ vào bản test.
-      Cors__AllowedOrigins__0: ${DEV_FE_ORIGIN:-https://dev.panelforge-dx3.pages.dev}
+      # FE preview Cloudflare Pages của nhánh deploy và dev, và FE chạy local, đều trỏ vào bản test.
+      Cors__AllowedOrigins__0: ${DEV_FE_ORIGIN:-https://deploy.panelforge-dx3.pages.dev}
       Cors__AllowedOrigins__1: http://localhost:3000
+      Cors__AllowedOrigins__2: https://dev.panelforge-dx3.pages.dev
+      # Bản test: seed tài khoản đủ vai trò + truyện mẫu (Program.cs). Không bật ở api-main.
+      Seed__Demo: "true"
     volumes:
       - assets_dev:/data/assets
       - dp_dev:/root/.aspnet/DataProtection-Keys

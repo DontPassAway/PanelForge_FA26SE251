@@ -5,17 +5,17 @@ Một VM Ubuntu 24.04 chạy **2 môi trường**, mỗi môi trường có API,
 | Môi trường | Nhánh | Địa chỉ (Azure hiện tại) | DB |
 |---|---|---|---|
 | **Bản chính thức** | `main` | `https://panelforge.koreacentral.cloudapp.azure.com` | volume `pg_main` |
-| **Bản test** | `dev` | `https://panelforge.koreacentral.cloudapp.azure.com:8443` | volume `pg_dev` |
+| **Bản test** | `deploy` (biến `DEV_BRANCH`) | `https://panelforge.koreacentral.cloudapp.azure.com:8443` | volume `pg_dev` |
 
-Quy trình: code mới vào `dev` → tự lên bản test → test ổn thì promote `dev` vào `main` (như nhóm đang làm) → tự lên bản chính thức. Hai DB tách hẳn: dữ liệu thử trên bản test không lẫn vào bản chính thức.
+Quy trình: push code lên nhánh `deploy` → tự lên bản test → test ổn thì promote vào `main` (qua `dev` như nhóm đang làm) → tự lên bản chính thức. Môi trường tên `dev` (container `api-dev`, DB `pg_dev`) chỉ là tên bản test; nhánh nó theo dõi đặt ở `DEV_BRANCH` trong `/opt/panelforge/.env` (mặc định `deploy`). Hai DB tách hẳn: dữ liệu thử trên bản test không lẫn vào bản chính thức.
 
 VM tự build từ mã nguồn, không dùng image GHCR (image do `ci.yml` build chỉ có x64 và có thể private).
 
 ## Luồng CI/CD
 
-1. Push lên `dev`/`main` → GitHub Actions (`.github/workflows/ci.yml`) chạy build + test như cũ.
-2. Trên VM, `panelforge-deploy.timer` chạy `deploy.sh` mỗi 2 phút. Với từng môi trường: nhánh có commit mới thì `git reset` về commit đó, build lại API + AI của môi trường đó, `up -d`, rồi đợi `/swagger/v1/swagger.json` trả 200.
-3. Build lỗi thì giữ bản cũ đang chạy, ghi log, không build lại cho tới commit sau. Hai môi trường build lần lượt (chung một khoá), không chạy song song.
+1. Push lên `deploy`/`dev`/`main` → GitHub Actions (`.github/workflows/ci.yml`) chạy build + test như cũ.
+2. Trên VM, `panelforge-deploy.timer` chạy `deploy.sh` mỗi 2 phút. Với từng môi trường: nhánh có commit mới (`main` cho bản chính thức, `DEV_BRANCH` trong `.env` cho bản test, mặc định `deploy`) thì `git reset` về commit đó, gắn tag `:<env>-previous` cho image đang chạy, build lại API + AI, **pg_dump DB** của môi trường đó, `up -d`, rồi đợi `/swagger/v1/swagger.json` trả 200 (tối đa 120 giây).
+3. Build lỗi thì giữ bản cũ đang chạy, ghi log, không build lại cho tới commit sau. pg_dump lỗi thì không chạy bản mới. API bản mới không lên thì tự chạy lại image trước (xem [Backup và rollback](#backup-và-rollback)). Hai môi trường build lần lượt (chung một khoá), không chạy song song.
 
 VM không giữ secret nào của GitHub và GitHub không cần SSH key vào VM.
 
@@ -26,7 +26,7 @@ VM không giữ secret nào của GitHub và GitHub không cần SSH key vào VM
 | `caddy` | Reverse proxy: `MAIN_SITE` → `api-main`, `DEV_SITE` → `api-dev`; tự cấp HTTPS khi dùng tên miền |
 | `translate` | LibreTranslate (model en/vi), dùng chung |
 | `api-main`, `ai-main`, `postgres-main` | Bản chính thức, mã nguồn `./src-main` |
-| `api-dev`, `ai-dev`, `postgres-dev` | Bản test, mã nguồn `./src-dev` |
+| `api-dev`, `ai-dev`, `postgres-dev` | Bản test, mã nguồn `./src-dev` (nhánh `DEV_BRANCH`) |
 
 Volume quan trọng của mỗi môi trường: `pg_*` (DB), `assets_*` (ảnh upload), `dp_*` (khoá mã hoá AI key của Studio; mất là phải nhập lại key).
 
@@ -66,6 +66,7 @@ Cập nhật cấu hình server khi file trong `deploy/staging` đổi: chạy l
 
 | Biến | Ghi chú |
 |---|---|
+| `DEV_BRANCH` | Nhánh bản test theo dõi, mặc định `deploy`. Đổi xong chạy `sudo ENVS=dev ./deploy.sh --force` |
 | `MAIN_SITE`, `DEV_SITE` | Không có tên miền: `:80` và `:8443` (HTTP). Có tên miền: `ten.mien` và `ten.mien:8443` (HTTPS) |
 | `MAIN_*`, `DEV_*` (`POSTGRES_PASSWORD`, `JWT_SECRET`, `AI_SERVICE_KEY`) | Sinh tự động, riêng từng môi trường. Không đổi `*_POSTGRES_PASSWORD` sau khi DB đã tạo |
 | `MAIN_SEPAY_WEBHOOK_API_KEY` | Webhook SePay trỏ về bản chính thức, xem `docs/setup/SEPAY_SETUP.md` |
@@ -73,6 +74,25 @@ Cập nhật cấu hình server khi file trong `deploy/staging` đổi: chạy l
 | `FIREBASE_PROJECT_ID` | Đăng nhập Google; file key chưa được mount |
 
 Sửa xong: `sudo docker compose up -d` (chỉ đổi biến) hoặc `sudo ./deploy.sh --force`.
+
+### Backup và rollback
+
+API tự chạy migration EF khi khởi động, nên mỗi lần deploy `deploy.sh` sao lưu DB trước khi chạy bản mới:
+
+- **Backup:** `pg_dump -Fc` của `postgres-<env>` vào `/opt/panelforge/backups/<env>-<UTC>.dump` (quyền 600), giữ 10 bản mới nhất mỗi môi trường. Đổi bằng biến `BACKUP_DIR`, `BACKUP_KEEP`. Dump lỗi (hoặc file rỗng) thì môi trường đó **không** deploy, bản đang chạy giữ nguyên.
+- **Rollback image:** trước khi build, image đang chạy được gắn tag `panelforge-api:<env>-previous` và `panelforge-ai:<env>-previous`. Nếu API bản mới không trả lời sau `HEALTH_TIMEOUT` giây (mặc định 120), script đưa hai image đó về tag `:<env>`, `up -d` lại, rồi thoát với mã lỗi. Lần deploy đầu chưa có bản trước nên không rollback được.
+- **DB không tự khôi phục.** Nếu bản mới đã chạy migration làm bản cũ không chạy được, khôi phục tay từ bản dump mà log in ra (`journalctl -u panelforge-deploy`):
+
+```bash
+cd /opt/panelforge
+ls -lt backups/                                        # chọn bản dump, ví dụ backups/dev-20261128T140000Z.dump
+sudo docker compose stop api-dev ai-dev                # dừng API để không ghi vào DB khi đang khôi phục
+sudo docker compose exec -T postgres-dev pg_restore -U panelforge -d panelforge --clean --if-exists --no-owner \
+  < backups/dev-20261128T140000Z.dump
+sudo docker compose up -d api-dev ai-dev               # bản test; bản chính thức thay dev bằng main
+```
+
+Sau khi khôi phục, sửa lỗi rồi push commit mới (hoặc `sudo ENVS=dev ./deploy.sh --force`). Bản dump có dữ liệu thật: không copy ra khỏi VM nếu không cần.
 
 ### Tạo tài khoản Admin đầu tiên (mỗi môi trường làm riêng)
 
@@ -85,9 +105,19 @@ cd /opt/panelforge && sudo docker compose exec postgres-main psql -U panelforge 
   -c "UPDATE users SET is_email_confirmed = true, role = 'Admin' WHERE email = '<email>';"   # postgres-dev cho bản test
 ```
 
+### Backup DB
+
+```bash
+cd /opt/panelforge
+sudo docker compose exec -T postgres-main pg_dump -U panelforge -Fc panelforge > ~/pg_main_$(date +%F_%H%M).dump   # postgres-dev cho bản test
+# Khôi phục (dừng api-main trước):
+# sudo docker compose exec -T postgres-main pg_restore -U panelforge -d panelforge --clean --if-exists < ~/pg_main_<ngày>.dump
+```
+
 ## Giới hạn đã biết
 
 - VM 4 GB chạy cả 2 môi trường khá sát RAM; thiếu thì nâng cỡ VM (Azure: Size → `B2s_v2` 8 GB) hoặc tạm dừng bản test (`sudo docker compose stop api-dev ai-dev postgres-dev`).
 - OpenCV chỉ có native x64 (`OpenCvSharp4.official.runtime.linux-x64.slim`): tách khung tranh (`SplitArtwork`) lỗi nếu chạy trên VM ARM (Oracle).
-- CORS của API đang cố định `localhost`: FE deploy ở domain khác cần sửa `Program.cs`.
+- CORS lấy từ `Cors__AllowedOrigins__*` trong `docker-compose.yml`: bản chính thức `MAIN_FE_ORIGIN` (mặc định `https://panelforge-dx3.pages.dev`), bản test `DEV_FE_ORIGIN` (mặc định `https://deploy.panelforge-dx3.pages.dev`), `https://dev.panelforge-dx3.pages.dev` và `http://localhost:3000`. FE ở domain khác thì đặt biến tương ứng trong `.env`.
+- **Cookie đăng nhập khác site:** FE chạy ở `*.pages.dev`, API ở `*.cloudapp.azure.com`, là hai site khác nhau. Cookie refresh token vì vậy phải là `SameSite=None; Secure`, và bị chặn trên Safari (ITP) cũng như ở chế độ ẩn danh hoặc khi trình duyệt chặn cookie bên thứ ba: người dùng sẽ bị đăng xuất khi access token hết hạn. Cách sửa lâu dài là dùng chung một tên miền gốc, ví dụ `app.<domain>` cho FE và `api.<domain>` cho API, để cookie là same-site. Việc này chưa đổi code cookie.
 - Oracle thu hồi VM Always Free nhàn rỗi (CPU < 20% suốt 7 ngày) với tài khoản Free Tier.

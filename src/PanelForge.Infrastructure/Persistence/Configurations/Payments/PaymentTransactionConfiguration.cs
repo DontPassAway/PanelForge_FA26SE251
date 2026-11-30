@@ -34,6 +34,10 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
                .HasColumnName("chapter_id")
                .HasColumnType("uuid");
 
+        builder.Property(t => t.StudioPlanId)
+               .HasColumnName("studio_plan_id")
+               .HasColumnType("uuid");
+
         builder.Property(t => t.Language)
                .HasColumnName("language")
                .HasColumnType("varchar(8)");
@@ -46,6 +50,15 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
         builder.HasIndex(t => t.OrderCode)
                .IsUnique()
                .HasDatabaseName("ix_payment_transactions_order_code");
+
+        builder.Property(t => t.ProviderReference)
+               .HasColumnName("provider_reference")
+               .HasColumnType("varchar(64)");
+
+        builder.HasIndex(t => t.ProviderReference)
+               .IsUnique()
+               .HasFilter("provider_reference IS NOT NULL")
+               .HasDatabaseName("ix_payment_transactions_provider_reference");
 
         builder.Property(t => t.Type)
                .HasColumnName("type")
@@ -127,6 +140,13 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
                .WithMany()
                .HasForeignKey(t => t.UserId)
                .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<StudioPlan>()
+               .WithMany()
+               .HasForeignKey(t => t.StudioPlanId)
+               .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(t => t.StudioPlanId).HasDatabaseName("ix_payment_transactions_studio_plan_id");
 
         builder.HasOne(t => t.Workspace)
                .WithMany()
