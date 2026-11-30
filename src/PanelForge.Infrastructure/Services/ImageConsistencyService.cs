@@ -95,8 +95,10 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             artworkQuery = artworkQuery.Where(a => a.Id == refId);
         }
 
+        // TASK-409: ảnh panel Artist đã tách luôn thắng ảnh cả trang. Hai loại đánh số phiên bản riêng nên không so version chéo.
         var artworkRef = await artworkQuery
-            .OrderByDescending(a => a.VersionNumber)
+            .OrderByDescending(a => a.PanelId == panel.Id)
+            .ThenByDescending(a => a.VersionNumber)
             .FirstOrDefaultAsync(cancellationToken);
 
         byte[]? artworkBytes = null;

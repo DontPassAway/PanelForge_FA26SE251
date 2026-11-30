@@ -318,6 +318,45 @@ public class ImageConsistencyServiceTests
     }
 
     [Fact]
+    public async Task PanelArtwork_WinsOverNewerPageArtwork()
+    {
+        // TASK-409: ảnh panel Artist đã tách (v1) phải thắng ảnh cả trang dù trang có version cao hơn
+        var f = new TestFixture(Reply(0.9m, "Khớp"));
+        var pageAsset = Asset.Create(f.WorkspaceId, new string('c', 64), 2048, "image/png");
+        f.Db.Assets.Add(pageAsset);
+        f.Db.AssetReferences.Add(AssetReference.Create(pageAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, Guid.NewGuid(), 5, null,
+            "page1.png", Guid.NewGuid()));
+        await f.Db.SaveChangesAsync();
+        f.StorageMock.Setup(s => s.OpenReadAsync(pageAsset.StorageKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(new byte[] { 9, 9, 9 }));
+
+        await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        f.LastRequest!.Artwork.Base64.Should().Be(Convert.ToBase64String(new byte[] { 1, 2, 3 }));
+    }
+
+    [Fact]
+    public async Task PageArtwork_UsedWhenPanelHasNoOwnArtwork()
+    {
+        var f = new TestFixture(Reply(0.9m, "Khớp"));
+        var panel2 = Panel.Create(f.Page.Id, 2, 2);
+        f.Db.Panels.Add(panel2);
+        var line = ScriptLine.Create(Guid.NewGuid(), 2, "Đi thôi!", null, null);
+        line.AssignToPanel(panel2.Id);
+        f.Db.ScriptLines.Add(line);
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, f.Character.Id));
+        var pageAsset = await f.Db.Assets.SingleAsync();
+        f.Db.AssetReferences.Add(AssetReference.Create(pageAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, Guid.NewGuid(), 1, null,
+            "page1.png", Guid.NewGuid()));
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.CreateService().CheckPanelConsistencyAsync(panel2.Id);
+
+        result.Skipped.Should().BeFalse();
+        f.LastRequest.Should().NotBeNull("chương chưa tách panel vẫn so bằng ảnh cả trang");
+    }
+
+    [Fact]
     public async Task SameArtworkStillFailing_RefreshesFinding_NoDuplicate()
     {
         var f = new TestFixture(Reply(0.5m, "Lệch"));
