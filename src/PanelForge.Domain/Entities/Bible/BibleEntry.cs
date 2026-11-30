@@ -154,7 +154,7 @@ public class BibleEntry : BaseEntity
     }
 
     /// <summary>
-    /// Danh mục có thiết kế hình (Nhân vật, Địa điểm, Đạo cụ): Artist nộp Concept → Editor duyệt → Producer khoá Canon,
+    /// Danh mục có thiết kế hình (Nhân vật, Địa điểm, Đạo cụ): Artist nộp Concept → Writer đồng ý (không bắt buộc) → Editor xác nhận = khoá Canon,
     /// và AI chỉ dùng bản đã khoá. Thuật ngữ/Quy tắc/Sự kiện chỉ là văn bản, có hiệu lực ngay không cần khoá.
     /// </summary>
     public bool IsVisualDesign

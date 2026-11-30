@@ -135,7 +135,7 @@ public sealed class WriterAgent
                 : "chỉ được dùng " + string.Join(", ", keys.CharactersByCode.Values.Select(c => c.Code));
             return (null, unknownSpeakers.Select(kv =>
                 $"Speaker '{kv.Key}' (dòng {string.Join(", ", kv.Value)}) không nằm trong danh sách nhân vật AI được dùng ({allowed}). " +
-                "Nhân vật phải có hồ sơ đã được Producer khoá thì AI mới dùng được.").ToList());
+                "Nhân vật phải có hồ sơ đã được Editor khoá canon thì AI mới dùng được.").ToList());
         }
 
 

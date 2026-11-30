@@ -249,7 +249,7 @@ public static class ConsistencyChecker
                     && !entry.IsCrowd
                     && !(entry.FirstLockedChapter <= chapterNumber) && notLockedReported.Add(entryId))
                     found.Add(new(CharacterNotLocked, ConsistencyFindingSeverity.Warning,
-                        $"\"{entry.Name}\" chưa có bản thiết kế được Producer khoá ở chương {chapterNumber}: AI sẽ không dùng mục này làm tham chiếu.",
+                        $"\"{entry.Name}\" chưa có bản thiết kế được Editor khoá canon ở chương {chapterNumber}: AI sẽ không dùng mục này làm tham chiếu.",
                         entry.Name, null, null, entryId, null));
             }
 
