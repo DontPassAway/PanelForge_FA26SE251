@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
@@ -51,6 +52,17 @@ public sealed class RecallPageTranslationCommandHandler
         catch (InvalidOperationException ex)
         {
             return Result<PageTranslationReviewDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
+        }
+
+        // TASK-10.6: Nếu không còn trang nào ở trạng thái Submitted thì ấn bản InReview -> Draft
+        if (edition.Status == EditionStatus.InReview)
+        {
+            var hasOtherSubmitted = await _db.PageTranslationReviews
+                .AnyAsync(r => r.EditionId == edition.Id && r.Id != review.Id && r.Status == PageTranslationStatus.Submitted, ct);
+            if (!hasOtherSubmitted)
+            {
+                edition.RecallToDraft();
+            }
         }
 
         await _db.SaveChangesAsync(ct);

@@ -51,33 +51,26 @@ public sealed class SubmitEditionTranslationCommandHandler
             return Result<ChapterEditionDto>.Failure(guard.ErrorMessage!, guard.ErrorCode);
         var (_, _, normLang, edition) = guard.Value!;
 
+        if (edition.Status != EditionStatus.Draft)
+        {
+            return Result<ChapterEditionDto>.Failure(
+                $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ nộp được khi ở Draft.",
+                ResultErrorCodes.Conflict);
+        }
+
         // Mọi bóng trên lớp bản dịch phải có chữ, và không còn tràn chữ chưa xác nhận (BR-20)
         var pages = await _db.Pages.Where(p => p.ChapterId == cmd.ChapterId).OrderBy(p => p.PageNumber).ToListAsync(ct);
-        var missingBalloons = new List<string>();
 
         foreach (var p in pages)
         {
             var pageAgg = await _pages.GetAsync(p.Id, ct);
             if (pageAgg is null) continue;
 
-            foreach (var e in pageAgg.ActiveTranslationLayer(normLang).Where(e => string.IsNullOrWhiteSpace(e.Content)))
-                missingBalloons.Add($"Trang {p.PageNumber} (Element {e.ElementId})");
-
-            var unacked = EditionWorkGuard.LayerWarnings(pageAgg, normLang, chapter.Series.ReadingDirection)
-                .Count(w => w.Code == LetteringWarningRules.TextOverflow && !w.Acknowledged);
-            if (unacked > 0)
+            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, p.PageNumber);
+            if (!validation.IsSuccess)
             {
-                return Result<ChapterEditionDto>.Failure(
-                    $"Trang {p.PageNumber} còn {unacked} cảnh báo tràn chữ chưa xác nhận kèm lý do cho ngôn ngữ '{normLang}' (BR-20).",
-                    ResultErrorCodes.Conflict);
+                return Result<ChapterEditionDto>.Failure($"Chưa đủ bản dịch: {validation.ErrorMessage}", validation.ErrorCode);
             }
-        }
-
-        if (missingBalloons.Count > 0)
-        {
-            return Result<ChapterEditionDto>.Failure(
-                $"Chưa đủ bản dịch cho mọi bóng thoại của chương. Còn thiếu {missingBalloons.Count} bóng thoại: {string.Join(", ", missingBalloons)}.",
-                ResultErrorCodes.Conflict);
         }
 
         edition.SubmitTranslation(cmd.UserId);

@@ -60,10 +60,9 @@ public sealed class ApproveEditionCommandHandler
                 $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ có thể nghiệm thu khi Editor đã duyệt (EditorApproved) (BR-34).",
                 ResultErrorCodes.Conflict);
 
-        // AC #4: Producer không Approve Edition khi còn trang chưa Approved
+        // AC #4: Producer không Approve Edition khi còn trang chưa Approved (trang không có review = chưa Approved -> 409)
         var pageIds = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == cmd.ChapterId).Select(p => p.Id).ToListAsync(ct);
-        var hasPageReviews = await _db.PageTranslationReviews.AnyAsync(r => r.EditionId == edition.Id, ct);
-        if (hasPageReviews && pageIds.Count > 0)
+        if (pageIds.Count > 0)
         {
             var approvedPagesCount = await _db.PageTranslationReviews.CountAsync(r =>
                 r.EditionId == edition.Id && pageIds.Contains(r.PageId) && r.Status == PageTranslationStatus.Approved, ct);

@@ -131,6 +131,26 @@ public class ChapterEdition : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>Hạ ấn bản từ EditorApproved về InReview khi nguồn/bản dịch trên trang Approved bị thay đổi.</summary>
+    public void InvalidateEditorApproval()
+    {
+        if (Status != EditionStatus.EditorApproved)
+            return;
+        Status = EditionStatus.InReview;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Hạ ấn bản từ InReview về Draft khi không còn trang nào ở trạng thái Submitted.</summary>
+    public void RecallToDraft()
+    {
+        if (Status != EditionStatus.InReview)
+            return;
+        Status = EditionStatus.Draft;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void ReviewReject(string? comment = null)
     {
         Status = EditionStatus.Draft;

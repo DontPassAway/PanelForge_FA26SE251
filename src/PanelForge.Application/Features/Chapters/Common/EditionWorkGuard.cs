@@ -59,9 +59,9 @@ internal static class EditionWorkGuard
         if (!ctx.Edition.IsOpened)
             return Result<EditionWorkContext>.Failure(
                 $"Ấn bản '{ctx.Language}' chưa được Producer mở cho chương này.", ResultErrorCodes.Conflict);
-        if (ctx.Edition.Status != EditionStatus.Draft && ctx.Edition.Status != EditionStatus.InReview)
+        if (ctx.Edition.Status != EditionStatus.Draft && ctx.Edition.Status != EditionStatus.InReview && ctx.Edition.Status != EditionStatus.EditorApproved)
             return Result<EditionWorkContext>.Failure(
-                $"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, chỉ sửa được khi ở Draft hoặc InReview (BR-34).",
+                $"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, chỉ sửa được khi ở Draft, InReview hoặc EditorApproved (BR-34).",
                 ResultErrorCodes.Conflict);
         if (ctx.Edition.AssigneeUserId != userId && !await IsProducerAsync(db, ctx.WorkspaceId, userId, ct))
             return Result<EditionWorkContext>.Failure(
@@ -78,12 +78,16 @@ internal static class EditionWorkGuard
                 .ToList(),
             direction, new Dictionary<Guid, (int, int)>());
 
+    /// <summary>Kiểm tra bóng trên lớp dịch có bị lệch với bóng gốc (đã đổi chữ hoặc bóng gốc đã bị xoá) hay không.</summary>
+    public static bool IsSourceChanged(Page page, ElementState e) =>
+        e.SourceElementId is { } sid
+        && (!page.Elements.TryGetValue(sid, out var source) || source.IsRemoved
+            || (source.RenderedText ?? source.Content) != e.SourceText);
+
     /// <summary>Bóng lớp bản dịch → DTO. IsSourceChanged: chữ bóng gốc đã khác lúc rẽ nhánh, hoặc bóng gốc đã bị xóa.</summary>
     public static TranslationElementDto ToDto(Page page, ElementState e)
     {
-        var changed = e.SourceElementId is { } sid
-            && (!page.Elements.TryGetValue(sid, out var source) || source.IsRemoved
-                || (source.RenderedText ?? source.Content) != e.SourceText);
+        var changed = IsSourceChanged(page, e);
         return new TranslationElementDto(e.ElementId, e.SourceElementId, e.ElementType, e.X, e.Y, e.Width, e.Height,
             e.Rotation, e.ZIndex, e.Content, e.Style, e.ScriptLineId, e.SourceText, changed, e.OverflowAckReason, e.Version);
     }
@@ -109,6 +113,48 @@ internal static class EditionWorkGuard
         await db.StudioWorkspaces.AsNoTracking().AnyAsync(w => w.Id == workspaceId && w.OwnerId == userId, ct)
         || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
             && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active, ct);
+
+    /// <summary>
+    /// Rẽ nhánh lười lớp bản dịch cho một trang khi trang đã qua Gate 2 và được mở/ghi/nộp lần đầu.
+    /// </summary>
+    public static async Task<bool> EnsurePageTranslationLayerAsync(
+        IPageRepository pages, Page pageAgg, string language, Guid userId, CancellationToken ct)
+    {
+        if (pageAgg.TranslationLayers.ContainsKey(language))
+            return false;
+
+        var branched = pageAgg.BranchTranslationLayer(language, userId);
+        if (branched > 0)
+        {
+            await pages.SaveAsync(pageAgg, ct);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Hàm tính toán thuần trạng thái Gate 2 của một trang trong bộ nhớ.
+    /// </summary>
+    public static bool ComputeIsPageGate2Approved(
+        ChapterStatus chapterStatus,
+        Guid pageId,
+        IReadOnlyList<StageTask> pageTasks,
+        IReadOnlyList<Assignment> pageAssignments)
+    {
+        if (chapterStatus == ChapterStatus.ChapterApproved || chapterStatus == ChapterStatus.HandedOffAndPublished)
+            return true;
+
+        if (chapterStatus != ChapterStatus.InProduction)
+            return false;
+
+        if (pageTasks.Count > 0)
+            return pageTasks.All(t => t.Status == StageTaskStatus.Approved);
+
+        if (pageAssignments.Count > 0)
+            return pageAssignments.All(a => a.Status == AssignmentStatus.Approved);
+
+        return false;
+    }
 
     /// <summary>
     /// TASK-10.6: Kiểm tra trang bản gốc đã qua Gate 2 (Quality &amp; Composite Gate) hay chưa.
@@ -145,12 +191,7 @@ internal static class EditionWorkGuard
                 a.CancelReason == null)
             .ToListAsync(ct);
 
-        if (assignments.Count > 0)
-            return assignments.All(a => a.Status == AssignmentStatus.Approved);
-
-        // 3. Nếu không có task/assignment nào, kiểm tra tranh hoàn thiện của trang đã có chưa
-        var artworks = await FinalArtwork.SelectAsync(db, chapter.Id, ct, pageId);
-        return artworks.Count > 0;
+        return ComputeIsPageGate2Approved(chapter.Status, pageId, pageTasks, assignments);
     }
 
     /// <summary>
@@ -179,11 +220,7 @@ internal static class EditionWorkGuard
             if (string.IsNullOrWhiteSpace(e.Content))
                 missingBalloons.Add($"Element {e.ElementId}");
 
-            var isSourceChanged = e.SourceElementId is { } sid
-                && (!pageAgg.Elements.TryGetValue(sid, out var source) || source.IsRemoved
-                    || (source.RenderedText ?? source.Content) != e.SourceText);
-
-            if (isSourceChanged)
+            if (IsSourceChanged(pageAgg, e))
                 staleBalloons.Add($"Element {e.ElementId}");
         }
 

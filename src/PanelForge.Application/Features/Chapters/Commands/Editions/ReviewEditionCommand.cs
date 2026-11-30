@@ -65,15 +65,12 @@ public sealed class ReviewEditionCommandHandler
             foreach (var pageId in pageIds)
             {
                 if (!existingReviews.TryGetValue(pageId, out var review))
+                    continue; // Luồng cũ Approve không đánh Approved trang chưa từng nộp/chưa qua Gate 2 (để nguyên trạng thái)
+
+                if (review.Status == PageTranslationStatus.Submitted)
                 {
-                    review = PageTranslationReview.Create(edition.Id, cmd.ChapterId, pageId, normLang);
-                    _db.PageTranslationReviews.Add(review);
+                    review.Review(PageTranslationStatus.Approved, cmd.UserId, "Editor approved whole edition");
                 }
-                if (review.Status != PageTranslationStatus.Submitted)
-                {
-                    review.Submit(edition.TranslatorUserId ?? cmd.UserId);
-                }
-                review.Review(PageTranslationStatus.Approved, cmd.UserId, "Editor approved whole edition");
             }
         }
         else if (cmd.Action == ReviewEditionAction.RequestChange)
@@ -83,16 +80,10 @@ public sealed class ReviewEditionCommandHandler
 
             foreach (var pageId in pageIds)
             {
-                if (!existingReviews.TryGetValue(pageId, out var review))
+                if (existingReviews.TryGetValue(pageId, out var review) && review.Status == PageTranslationStatus.Submitted)
                 {
-                    review = PageTranslationReview.Create(edition.Id, cmd.ChapterId, pageId, normLang);
-                    _db.PageTranslationReviews.Add(review);
+                    review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Comment.Trim());
                 }
-                if (review.Status != PageTranslationStatus.Submitted)
-                {
-                    review.Submit(edition.TranslatorUserId ?? cmd.UserId);
-                }
-                review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Comment.Trim());
             }
 
             // Nhận xét luôn lưu trên ấn bản (người được giao thấy ở màn dịch). Ấn bản dịch không gắn việc trên lưới, nên

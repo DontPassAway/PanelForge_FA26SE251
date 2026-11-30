@@ -6,6 +6,7 @@ using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
@@ -52,15 +53,55 @@ public sealed class GetEditionPagesQueryHandler
             .Where(r => r.EditionId == edition.Id)
             .ToDictionaryAsync(r => r.PageId, ct);
 
+        // N+1 fix: nạp StageTasks, Panels, Assignments một lần cho toàn chương
+        var allTasks = await _db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapter.Id && t.Status != StageTaskStatus.Cancelled)
+            .ToListAsync(ct);
+        var tasksByPage = allTasks.Where(t => t.PageId.HasValue).ToLookup(t => t.PageId!.Value);
+
+        var pageIds = pages.Select(p => p.Id).ToList();
+        var allPanels = await _db.Panels.AsNoTracking()
+            .Where(p => pageIds.Contains(p.PageId))
+            .Select(p => new { p.Id, p.PageId })
+            .ToListAsync(ct);
+        var panelToPage = allPanels.ToDictionary(p => p.Id, p => p.PageId);
+
+        var allAssignments = await _db.Assignments.AsNoTracking()
+            .Where(a => a.ChapterId == chapter.Id && a.CancelReason == null)
+            .ToListAsync(ct);
+
+        var assignmentsByPage = new Dictionary<Guid, List<Assignment>>();
+        foreach (var p in pages)
+        {
+            assignmentsByPage[p.Id] = new List<Assignment>();
+        }
+        foreach (var a in allAssignments)
+        {
+            if (a.EntityType == WorkflowEntityType.Page && assignmentsByPage.TryGetValue(a.TargetEntityId, out var pageList))
+            {
+                pageList.Add(a);
+            }
+            else if (a.EntityType == WorkflowEntityType.Panel && panelToPage.TryGetValue(a.TargetEntityId, out var pgId) && assignmentsByPage.TryGetValue(pgId, out var panelPageList))
+            {
+                panelPageList.Add(a);
+            }
+        }
+
         var result = new List<PageTranslationStatusDto>();
 
         foreach (var p in pages)
         {
-            var isGate2 = await EditionWorkGuard.IsPageGate2ApprovedAsync(_db, chapter, p.Id, ct);
+            var isGate2 = EditionWorkGuard.ComputeIsPageGate2Approved(
+                chapter.Status, p.Id, tasksByPage[p.Id].ToList(), assignmentsByPage[p.Id]);
 
             reviews.TryGetValue(p.Id, out var review);
 
             var pageAgg = await _pages.GetAsync(p.Id, ct);
+            if (isGate2 && pageAgg is not null)
+            {
+                await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, q.UserId, ct);
+            }
+
             var translatedCount = 0;
             var totalCount = 0;
             var hasStale = false;
@@ -76,10 +117,7 @@ public sealed class GetEditionPagesQueryHandler
                 totalCount = originalTexts.Count > 0 ? originalTexts.Count : activeLayer.Count;
                 translatedCount = activeLayer.Count(e => !string.IsNullOrWhiteSpace(e.Content));
 
-                hasStale = activeLayer.Any(e =>
-                    e.SourceElementId is { } sid
-                    && (!pageAgg.Elements.TryGetValue(sid, out var source) || source.IsRemoved
-                        || (source.RenderedText ?? source.Content) != e.SourceText));
+                hasStale = activeLayer.Any(e => EditionWorkGuard.IsSourceChanged(pageAgg, e));
 
                 var warnings = EditionWorkGuard.LayerWarnings(pageAgg, normLang, chapter.Series.ReadingDirection);
                 hasOverflow = warnings.Any(w => w.Code == LetteringWarningRules.TextOverflow);

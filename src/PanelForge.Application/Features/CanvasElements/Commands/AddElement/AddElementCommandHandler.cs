@@ -109,7 +109,14 @@ public sealed class AddElementCommandHandler
 
         // 5. Persist: Marten APPEND ElementAddedEvent vào stream (không INSERT row elements).
         //    Stream đã đổi từ lúc load (request song song) → ConcurrentPageUpdateException, trả lỗi xung đột thay vì 500.
-        try { await _pageRepository.SaveAsync(page, cancellationToken); }
+        try
+        {
+            await _pageRepository.SaveAsync(page, cancellationToken);
+
+            // TASK-10.6 AC #5: Thêm bóng gốc mới làm trang Approved mất trạng thái Approved
+            await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
+                _db, command.PageId, "Bóng thoại gốc mới được thêm vào trang, cần cập nhật lại bản dịch.", cancellationToken);
+        }
         catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message); }
 
         return Result<AddElementResponse>.Success(new AddElementResponse(

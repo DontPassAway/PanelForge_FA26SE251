@@ -61,22 +61,25 @@ public sealed class ReviewPageTranslationCommandHandler
 
         if (cmd.Action == PageTranslationReviewAction.Approve)
         {
-            var page = await _db.Pages.FirstOrDefaultAsync(p => p.Id == cmd.PageId, ct);
+            var page = await _db.Pages.FirstOrDefaultAsync(p => p.Id == cmd.PageId && p.ChapterId == cmd.ChapterId, ct);
+            if (page is null)
+                return Result<PageTranslationReviewDto>.Failure($"Trang {cmd.PageId} không tồn tại trong chương này.", ResultErrorCodes.NotFound);
+
             var pageAgg = await _pages.GetAsync(cmd.PageId, ct);
-            if (pageAgg is not null)
-            {
-                var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, page?.PageNumber ?? 0);
-                if (!validation.IsSuccess)
-                    return Result<PageTranslationReviewDto>.Failure(
-                        $"Không thể duyệt trang khi còn lỗi: {validation.ErrorMessage}",
-                        ResultErrorCodes.Conflict);
-            }
+            if (pageAgg is null)
+                return Result<PageTranslationReviewDto>.Failure($"Không tìm thấy dữ liệu trang {cmd.PageId}.", ResultErrorCodes.NotFound);
+
+            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, page.PageNumber);
+            if (!validation.IsSuccess)
+                return Result<PageTranslationReviewDto>.Failure(
+                    $"Không thể duyệt trang khi còn lỗi: {validation.ErrorMessage}",
+                    ResultErrorCodes.Conflict);
 
             try
             {
                 review.Review(PageTranslationStatus.Approved, cmd.UserId, cmd.Note);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {
                 return Result<PageTranslationReviewDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
             }
@@ -103,7 +106,7 @@ public sealed class ReviewPageTranslationCommandHandler
             {
                 review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Note.Trim());
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {
                 return Result<PageTranslationReviewDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
             }

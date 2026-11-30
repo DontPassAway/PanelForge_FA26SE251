@@ -103,14 +103,28 @@ public class PageTranslationReview : BaseEntity
     }
 
     /// <summary>
-    /// Khi nội dung hoặc bóng của bản gốc bị thay đổi, trang đã Approved sẽ mất trạng thái Approved và chuyển về ReworkRequired.
+    /// Khi nội dung hoặc bóng của bản gốc bị thay đổi, hoặc chương mở lại:
+    /// Trang Approved hoặc Submitted sẽ mất trạng thái và chuyển về ReworkRequired.
     /// </summary>
     public void InvalidateApproved(string? reason = null)
     {
-        if (Status == PageTranslationStatus.Approved)
+        if (Status is PageTranslationStatus.Approved or PageTranslationStatus.Submitted)
         {
             Status = PageTranslationStatus.ReworkRequired;
             ReviewNote = string.IsNullOrWhiteSpace(reason) ? "Nội dung bản gốc đã thay đổi, cần dịch và kiểm tra lại." : reason.Trim();
+            UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>
+    /// Khi người dịch sửa lại bóng trên trang đã Approved, trang hạ về InProgress để tiếp tục hoàn thiện.
+    /// </summary>
+    public void DemoteToInProgress(string? reason = null)
+    {
+        if (Status == PageTranslationStatus.Approved)
+        {
+            Status = PageTranslationStatus.InProgress;
+            ReviewNote = string.IsNullOrWhiteSpace(reason) ? "Bản dịch đã duyệt được mở lại để chỉnh sửa." : reason.Trim();
             UpdatedAt = DateTime.UtcNow;
         }
     }

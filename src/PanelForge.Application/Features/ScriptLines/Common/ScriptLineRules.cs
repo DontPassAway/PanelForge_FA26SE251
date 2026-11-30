@@ -55,6 +55,10 @@ internal static class ScriptLineRules
                 reopened.Add(cell);
             }
 
+            // TASK-10.6 AC #5: ScriptLine đổi làm trang có bóng gắn dòng này mất trạng thái Approved
+            await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
+                db, pageId, "Thoại trên kịch bản đã thay đổi, cần cập nhật lại bản dịch.", ct);
+
             var pagePanels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).Select(p => p.Id).ToListAsync(ct);
             foreach (var element in bound)
             {

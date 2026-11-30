@@ -55,6 +55,11 @@ public sealed class GetTranslationWorkspaceQueryHandler
             var page = await _pages.GetAsync(pageId, ct);
             if (page is null || page.IsDeleted) continue;
 
+            if (await EditionWorkGuard.IsPageGate2ApprovedAsync(_db, chapter, page.Id, ct))
+            {
+                await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, q.UserId, ct);
+            }
+
             var sources = page.Elements.Values
                 .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
                 .OrderBy(e => e.ZIndex).ToList();

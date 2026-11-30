@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
@@ -44,7 +45,29 @@ public sealed class UpsertTranslationElementCommandHandler
 
         var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorMessage!, guard.ErrorCode);
-        var lang = guard.Value!.Language;
+        var (chapter, _, lang, edition) = guard.Value!;
+
+        var isGate2 = await EditionWorkGuard.IsPageGate2ApprovedAsync(_db, chapter, page.Id, ct);
+        if (!isGate2)
+            return Fail($"Trang {page.PageNumber} chưa qua kiểm định chất lượng (Gate 2) ở bản gốc nên chưa thể ghi bản dịch.", ResultErrorCodes.Conflict);
+
+        var review = await _db.PageTranslationReviews
+            .FirstOrDefaultAsync(r => r.EditionId == edition.Id && r.PageId == page.Id, ct);
+        if (review?.Status == Domain.Enums.PageTranslationStatus.Submitted)
+            return Fail("Trang đã nộp và đang chờ thẩm định. Phải rút lại (Recall) trước khi chỉnh sửa.", ResultErrorCodes.Conflict);
+
+        if (review?.Status == Domain.Enums.PageTranslationStatus.Approved)
+        {
+            review.DemoteToInProgress("Người dịch chỉnh sửa lại bản dịch trên trang đã duyệt.");
+            if (edition.Status == Domain.Enums.EditionStatus.EditorApproved)
+            {
+                edition.InvalidateEditorApproval();
+            }
+            await _db.SaveChangesAsync(ct);
+        }
+
+        // Tạo lớp dịch lười nếu chưa có
+        await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
 
         try
         {

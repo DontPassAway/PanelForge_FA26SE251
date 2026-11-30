@@ -54,24 +54,9 @@ public sealed class RemoveElementCommandHandler
         {
             await _pageRepository.SaveAsync(page, cancellationToken);
 
-            // TASK-10.6 AC #5: Nguồn đổi làm trang Approved mất trạng thái Approved
-            var approvedReviews = await _db.PageTranslationReviews
-                .Where(r => r.PageId == command.PageId && r.Status == Domain.Enums.PageTranslationStatus.Approved)
-                .ToListAsync(cancellationToken);
-            if (approvedReviews.Count > 0)
-            {
-                foreach (var r in approvedReviews)
-                {
-                    r.InvalidateApproved("Bóng thoại gốc đã bị xóa, cần cập nhật lại bản dịch.");
-                }
-                var edIds = approvedReviews.Select(r => r.EditionId).Distinct().ToList();
-                var eds = await _db.ChapterEditions.Where(e => edIds.Contains(e.Id) && e.Status == Domain.Enums.EditionStatus.EditorApproved).ToListAsync(cancellationToken);
-                foreach (var ed in eds)
-                {
-                    ed.SubmitTranslation(ed.TranslatorUserId ?? command.RemovedByUserId);
-                }
-                await _db.SaveChangesAsync(cancellationToken);
-            }
+            // TASK-10.6 AC #5: Nguồn đổi làm trang Approved mất trạng thái Approved và hạ ấn bản EditorApproved về InReview
+            await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
+                _db, command.PageId, "Bóng thoại gốc đã bị xóa, cần cập nhật lại bản dịch.", cancellationToken);
         }
         catch (ConcurrentPageUpdateException ex)
         {

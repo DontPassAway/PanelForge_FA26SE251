@@ -11,39 +11,31 @@ public sealed class PanelForgeDbContextFactory : IDesignTimeDbContextFactory<Pan
         var currentDir = Directory.GetCurrentDirectory();
         var apiPath = currentDir;
 
-        if (Directory.Exists(Path.Combine(currentDir, "src", "PanelForge.API")))
-        {
-            apiPath = Path.Combine(currentDir, "src", "PanelForge.API");
-        }
-        else if (currentDir.EndsWith("PanelForge.API", StringComparison.OrdinalIgnoreCase))
+        if (File.Exists(Path.Combine(currentDir, "appsettings.json")))
         {
             apiPath = currentDir;
         }
-        else if (Directory.Exists(Path.Combine(currentDir, "..", "PanelForge.API")))
+        else if (File.Exists(Path.Combine(currentDir, "src", "PanelForge.API", "appsettings.json")))
         {
-            apiPath = Path.GetFullPath(Path.Combine(currentDir, "..", "PanelForge.API"));
+            apiPath = Path.Combine(currentDir, "src", "PanelForge.API");
+        }
+        else if (File.Exists(Path.Combine(currentDir, "..", "PanelForge.API", "appsettings.json")))
+        {
+            apiPath = Path.Combine(currentDir, "..", "PanelForge.API");
+        }
+        else
+        {
+            apiPath = Path.Combine(currentDir, "src", "PanelForge.API");
         }
 
         var configuration = new ConfigurationBuilder()
             .SetBasePath(apiPath)
-            .AddJsonFile("appsettings.json", optional: true)
+            .AddJsonFile("appsettings.json", optional: false)
             .AddJsonFile("appsettings.Development.json", optional: true)
-            .AddJsonFile("appsettings.Example.json", optional: true)
-            .AddJsonFile("appsettings.Development.Example.json", optional: true)
             .AddEnvironmentVariables()
             .Build();
 
-        string connectionString;
-        try
-        {
-            connectionString = DatabaseConnection.Resolve(configuration);
-        }
-        catch
-        {
-            connectionString = configuration.GetConnectionString("PostgreSQL")
-                ?? configuration.GetConnectionString("PostgreSQLDocker")
-                ?? "Host=localhost;Port=5432;Database=panelforge_dev;Username=postgres;Password=postgres";
-        }
+        var connectionString = DatabaseConnection.Resolve(configuration);
 
         var optionsBuilder = new DbContextOptionsBuilder<PanelForgeDbContext>();
         optionsBuilder.UseNpgsql(connectionString, npgsql =>
