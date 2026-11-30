@@ -100,6 +100,24 @@ public class EditionBranchTests
     }
 
     [Fact]
+    public void Domain_Upsert_BySourceIdAddedAfterBranch_CreatesLinkedBalloonOnce()
+    {
+        _page.BranchTranslationLayer("en", _producerId);
+        _page.AddElement("SPEECH_BALLOON", 300, 300, 200, 100, 2, _producerId, content: "Tạm biệt");
+        var lateSourceId = _page.Elements.Keys.Single(k => k != _balloonId);
+
+        var id = _page.UpsertTranslationElement("en", lateSourceId, "SPEECH_BALLOON", 300, 300, 200, 100, 0, 2, "Bye", null, null, _lettererId);
+        var again = _page.UpsertTranslationElement("en", lateSourceId, "SPEECH_BALLOON", 300, 300, 200, 100, 0, 2, "Goodbye", null, null, _lettererId);
+
+        again.Should().Be(id);
+        var created = _page.TranslationLayers["en"][id];
+        created.SourceElementId.Should().Be(lateSourceId);
+        created.SourceText.Should().Be("Tạm biệt");
+        created.Content.Should().Be("Goodbye");
+        _page.ActiveTranslationLayer("en").Should().HaveCount(2);
+    }
+
+    [Fact]
     public async Task Open_ByNonProducer_IsForbidden()
     {
         var result = await Open(_lettererId, _lettererId);
