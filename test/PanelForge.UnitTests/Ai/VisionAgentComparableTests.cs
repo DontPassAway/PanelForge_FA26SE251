@@ -48,6 +48,45 @@ public sealed class VisionAgentComparableTests
     }
 
     [Fact]
+    public async Task NoDeviationItems_AreDropped_RealOnesKept()
+    {
+        // TASK-412: model liệt kê cả mục khớp
+        var r = await Run("""
+            {"score":0.0,"summaryReason":"Tóc sai màu","deviations":[
+              {"aspect":"hair","description":"Màu tóc sai (xanh dương thay vì hồng)","regionHint":"đầu","major":true},
+              {"aspect":"outfit","description":"Không có sai lệch về trang phục","regionHint":""},
+              {"aspect":"accessory","description":"không sai lệch","regionHint":""},
+              {"aspect":"face","description":"Khớp với thiết kế","regionHint":""}]}
+            """);
+
+        r.Deviations.Should().ContainSingle().Which.Aspect.Should().Be("hair");
+    }
+
+    [Fact]
+    public async Task MajorDeviation_CapsScoreBelowDefaultThreshold()
+    {
+        // Đo thật: áo tím thay xanh lá nhưng model vẫn cho 0.8 (trên ngưỡng 0.75)
+        var r = await Run("""
+            {"score":0.8,"summaryReason":"Áo tím","deviations":[
+              {"aspect":"outfit","description":"Áo màu tím thay vì xanh lá","regionHint":"thân","major":true}]}
+            """);
+
+        r.Score.Should().Be(0.6m);
+        r.Deviations.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task MinorOrUnflaggedDeviation_KeepsModelScore(bool? major)
+    {
+        var flag = major is null ? "" : $",\"major\":{major.Value.ToString().ToLowerInvariant()}";
+        var r = await Run($$"""{"score":0.82,"summaryReason":"Lệch nhẹ","deviations":[{"aspect":"outfit","description":"Thiếu một khuy áo","regionHint":"ngực"{{flag}}}]}""");
+
+        r.Score.Should().Be(0.82m);
+    }
+
+    [Fact]
     public async Task GeminiModel_KeepsJsonMode()
     {
         var chat = new FixedChat("""{"score":0.8,"deviations":[],"summaryReason":"Khớp"}""");

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using PanelForge.AI.Contracts;
 using PanelForge.AI.Gateway;
@@ -5,7 +6,9 @@ using PanelForge.AI.Validators;
 
 namespace PanelForge.AI.Agents;
 
-public sealed record VisionOutput(decimal? Score, List<VisionDeviation>? Deviations, string? SummaryReason, bool? Comparable = null);
+public sealed record VisionOutputDeviation(string? Aspect, string? Description, string? RegionHint, bool? Major = null);
+
+public sealed record VisionOutput(decimal? Score, List<VisionOutputDeviation>? Deviations, string? SummaryReason, bool? Comparable = null);
 
 /// <summary>
 /// So artwork panel với character sheet (một lần gọi model vision qua cùng LlmGateway: timeout/retry/circuit breaker/giãn cách).
@@ -16,6 +19,15 @@ public sealed class VisionAgent(IChatClient chat)
     public static readonly PromptInfo Prompt = PromptLibrary.Load("vision_compare");
     // Nhân vật: hair/face/outfit/accessory; địa điểm và đạo cụ: shape/color/detail. Ngoài danh sách → "general".
     private static readonly string[] Aspects = ["hair", "face", "outfit", "accessory", "shape", "color", "detail"];
+
+    // TASK-412: model hay liệt kê cả mục khớp ("Không có sai lệch về phụ kiện") → không phải độ lệch
+    private static readonly Regex NoDeviation = new(
+        @"^\s*(không\s+(có\s+)?(sai\s*lệch|lệch|khác\s*biệt|vấn\s*đề)|khớp\b|no\s+(deviation|difference)|matches?\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // TASK-412: model nêu lệch đặc trưng mà vẫn chấm trên ngưỡng (đo: áo tím thay xanh lá vẫn 0.8) → kéo điểm xuống.
+    // ponytail: trần cố định 0.6, dưới ngưỡng mặc định 0.75; ngưỡng series nào đặt thấp hơn 0.6 thì cần trần theo ngưỡng.
+    internal const decimal MajorDeviationCap = 0.6m;
 
     public async Task<VisionCompareResponse> RunAsync(VisionCompareRequest req, CancellationToken ct)
     {
@@ -63,10 +75,16 @@ public sealed class VisionAgent(IChatClient chat)
         if (output?.Score is not { } score || score is < 0 or > 1)
             return Fail("INVALID_OUTPUT", output is null ? $"Kết quả vision không đọc được: {error}" : "Kết quả vision thiếu score 0..1.", inTok, outTok);
 
-        var deviations = (output.Deviations ?? [])
-            .Where(d => !string.IsNullOrWhiteSpace(d.Description))
-            .Select(d => d with { Aspect = Aspects.Contains(d.Aspect?.ToLowerInvariant()) ? d.Aspect!.ToLowerInvariant() : "general" })
+        var kept = (output.Deviations ?? [])
+            .Where(d => !string.IsNullOrWhiteSpace(d.Description) && !NoDeviation.IsMatch(d.Description))
             .Take(10).ToList();
+        var deviations = kept
+            .Select(d => new VisionDeviation(
+                Aspects.Contains(d.Aspect?.ToLowerInvariant()) ? d.Aspect!.ToLowerInvariant() : "general",
+                d.Description!.Trim(), d.RegionHint))
+            .ToList();
+        if (kept.Any(d => d.Major == true) && score > MajorDeviationCap)
+            score = MajorDeviationCap;
         return new VisionCompareResponse(true, Math.Round(score, 2), deviations, output.SummaryReason?.Trim(), req.Model,
             inTok, outTok, started, DateTime.UtcNow, null, null);
     }
