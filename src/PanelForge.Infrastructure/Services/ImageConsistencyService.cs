@@ -192,8 +192,13 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             return Skipped(panel.Id, targetThreshold,
                 $"Nhân vật '{targets[0].Name}' chưa có ảnh character sheet (ReferenceImageUrl) để đối chiếu.", revisionRef);
 
-        // Kết quả chính là nhân vật điểm thấp nhất; từng nhân vật nằm trong Characters
-        return results.OrderBy(r => r.Score).First() with { Characters = results };
+        // Kết quả chính là đối tượng điểm thấp nhất trong số chấm được; từng đối tượng nằm trong Characters.
+        // Không đối tượng nào so được (TASK-408) thì cả panel là "chưa kiểm được".
+        var evaluated = results.Where(r => !r.Skipped).ToList();
+        if (evaluated.Count == 0)
+            return Skipped(panel.Id, targetThreshold, string.Join(" ", results.Select(r => r.SummaryReason)), revisionRef)
+                with { Characters = results };
+        return evaluated.OrderBy(r => r.Score).First() with { Characters = results };
     }
 
     public async Task<ImageConsistencyResultDto> CompareImagesAsync(
@@ -234,6 +239,13 @@ public sealed class ImageConsistencyService : IImageConsistencyService
                 : response.ErrorCode is "AI_UNAVAILABLE" or "PROVIDER_UNAVAILABLE" ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
             Model: model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
             ErrorMessage: response.ErrorMessage, DurationMs: durationMs, UserId: input.UserId, Provider: provider), cancellationToken);
+
+        // TASK-408: AI đọc được ảnh nhưng không có gì để so → "chưa kiểm được", không tạo hay mở lại finding lệch
+        if (response.Succeeded && !response.Comparable)
+            return new ImageConsistencyResultDto(input.PanelId, input.CharacterId, input.CharacterName, input.CharacterVersion,
+                0m, threshold, false, $"Chưa kiểm được '{input.CharacterName}': {response.SummaryReason}",
+                Array.Empty<ImageConsistencyDeviationDto>(), RevisionRef: input.RevisionRef,
+                AssetReferenceId: input.AssetReferenceId, Skipped: true);
 
         // Không đoán điểm khi AI lỗi / trả kết quả không đọc được: báo lỗi thay vì "đạt" giả
         if (!response.Succeeded || response.Score is not { } score)

@@ -5,7 +5,7 @@ using PanelForge.AI.Validators;
 
 namespace PanelForge.AI.Agents;
 
-public sealed record VisionOutput(decimal? Score, List<VisionDeviation>? Deviations, string? SummaryReason);
+public sealed record VisionOutput(decimal? Score, List<VisionDeviation>? Deviations, string? SummaryReason, bool? Comparable = null);
 
 /// <summary>
 /// So artwork panel với character sheet (một lần gọi model vision qua cùng LlmGateway: timeout/retry/circuit breaker/giãn cách).
@@ -48,6 +48,17 @@ public sealed class VisionAgent(IChatClient chat)
         var inTok = response.Usage?.InputTokenCount;
         var outTok = response.Usage?.OutputTokenCount;
         var output = OutputParser.Parse<VisionOutput>(response.Text, out var error);
+
+        // TASK-408: hai ảnh không có gì để so (thiết kế trừu tượng, artwork người que...) thì không chấm điểm lệch
+        if (output?.Comparable == false)
+        {
+            var reason = string.IsNullOrWhiteSpace(output.SummaryReason)
+                ? "Model không so được thiết kế với artwork này."
+                : output.SummaryReason.Trim();
+            return new VisionCompareResponse(true, null, [], reason, req.Model, inTok, outTok, started, DateTime.UtcNow,
+                null, null, Comparable: false);
+        }
+
         if (output?.Score is not { } score || score is < 0 or > 1)
             return Fail("INVALID_OUTPUT", output is null ? $"Kết quả vision không đọc được: {error}" : "Kết quả vision thiếu score 0..1.", inTok, outTok);
 

@@ -129,6 +129,45 @@ public class ImageConsistencyServiceTests
     }
 
     [Fact]
+    public async Task NotComparable_IsSkippedWithReason_NoFinding_ButUsageRecorded()
+    {
+        // TASK-408: sheet trừu tượng / artwork người que → "chưa kiểm được", không phải "lệch 0%"
+        var reply = Reply(null) with
+        {
+            Succeeded = true, Comparable = false, ErrorCode = null, ErrorMessage = null,
+            SummaryReason = "Ảnh 1 là hình trừu tượng, không phải thiết kế nhân vật."
+        };
+        var fixture = new TestFixture(reply);
+
+        var result = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        result.Skipped.Should().BeTrue();
+        result.Passed.Should().BeFalse();
+        result.SummaryReason.Should().Contain("Chưa kiểm được").And.Contain("hình trừu tượng");
+        result.Characters.Should().ContainSingle(c => c.Skipped);
+        fixture.Db.ConsistencyFindings.Should().BeEmpty();
+        fixture.UsageServiceMock.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Status == AiUsageStatus.Succeeded),
+            It.IsAny<CancellationToken>()), Times.Once, "model đã chạy nên vẫn tính quota");
+    }
+
+    [Fact]
+    public async Task NotComparable_LeavesEarlierFindingUntouched()
+    {
+        var fixture = new TestFixture(Reply(0.4m, "Lệch tóc"));
+        var first = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+        var findingId = first.FindingId!.Value;
+
+        fixture.AiClientMock.Setup(c => c.CompareImagesAsync(It.IsAny<VisionCompareRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Reply(null) with { Succeeded = true, Comparable = false, ErrorCode = null, ErrorMessage = null, SummaryReason = "Người que" });
+        var second = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        second.Skipped.Should().BeTrue();
+        var finding = await fixture.Db.ConsistencyFindings.SingleAsync();
+        finding.Id.Should().Be(findingId);
+        finding.Status.Should().Be(ConsistencyFindingStatus.Open, "không so được thì không đủ căn cứ để đóng lỗi cũ");
+    }
+
+    [Fact]
     public async Task ScoreAboveThreshold_PassesWithoutFinding_UsingWorkspaceKeyThroughAiService()
     {
         var fixture = new TestFixture(Reply(0.92m, "Rất nhất quán"));
