@@ -16,6 +16,8 @@ public class SeriesLocalization : BaseEntity
     public string LanguageCode { get; private set; } = default!;
     public string Title { get; private set; } = default!;
     public string? Synopsis { get; private set; }
+    /// <summary>SHA-256 ảnh bìa riêng của ngôn ngữ (cùng kho asset với bìa gốc); null = dùng bìa gốc.</summary>
+    public string? CoverImageSha256 { get; private set; }
 
     public Series Series { get; private set; } = default!;
 
@@ -28,6 +30,12 @@ public class SeriesLocalization : BaseEntity
         var loc = new SeriesLocalization { SeriesId = seriesId, LanguageCode = lang };
         loc.Update(title, synopsis);
         return loc;
+    }
+
+    public void SetCover(string? sha256)
+    {
+        CoverImageSha256 = sha256;
+        UpdatedAt = DateTime.UtcNow;
     }
 
     public void Update(string title, string? synopsis)

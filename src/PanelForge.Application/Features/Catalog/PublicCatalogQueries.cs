@@ -164,14 +164,14 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
             .ToLookup(x => x.SeriesId, x => x.LanguageCode);
 
         var localizedText = language is null
-            ? new Dictionary<Guid, (string Title, string? Synopsis)>()
+            ? new Dictionary<Guid, (string Title, string? Synopsis, string? CoverSha)>()
             : await PanelForge.Application.Features.Publisher.Localization.EditionLocalization
                 .SeriesTextAsync(_dbContext, seriesIds, language, ct);
 
         var items = rows
             .Select(r =>
             {
-                var text = localizedText.TryGetValue(r.Dto.Id, out var t) ? t : ((string Title, string? Synopsis)?)null;
+                var text = localizedText.TryGetValue(r.Dto.Id, out var t) ? t : ((string Title, string? Synopsis, string? CoverSha)?)null;
                 var original = ContentLanguages.Normalize(r.OriginalLanguage) ?? ContentLanguages.Original;
                 var available = new[] { original }
                     .Concat(translatedLanguages[r.Dto.Id].Where(l => l != original).OrderBy(l => l))
@@ -180,7 +180,9 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
                 {
                     Title = text?.Title ?? r.Dto.Title,
                     Synopsis = text is null ? r.Dto.Synopsis : text.Value.Synopsis,
-                    CoverUrl = GetPublicSeriesCoverQueryHandler.CoverUrl(r.Dto.Id, r.CoverImageSha256),
+                    CoverUrl = text?.CoverSha is { } locCover
+                        ? GetPublicSeriesCoverQueryHandler.LocalizedCoverUrl(r.Dto.Id, language!, locCover)
+                        : GetPublicSeriesCoverQueryHandler.CoverUrl(r.Dto.Id, r.CoverImageSha256),
                     AvailableLanguages = available,
                     OriginalLanguage = original
                 };
@@ -338,7 +340,9 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             seriesText.Title is null ? series.Synopsis : seriesText.Synopsis,
             series.Genre, series.Format, series.ReadingDirection,
             series.StudioName, chapterDtos,
-            GetPublicSeriesCoverQueryHandler.CoverUrl(series.Id, series.CoverImageSha256),
+            seriesText.CoverSha is { } locCover
+                ? GetPublicSeriesCoverQueryHandler.LocalizedCoverUrl(series.Id, language, locCover)
+                : GetPublicSeriesCoverQueryHandler.CoverUrl(series.Id, series.CoverImageSha256),
             series.IsCompleted,
             series.CreatedAt,
             await _dbContext.ChapterViews.CountAsync(v => v.SeriesId == series.Id, ct),

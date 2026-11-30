@@ -111,4 +111,30 @@ public class EditionLocalizedMetadataTests
         (await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(), default)).Value!
             .Items.Single().Title.Should().Be("Lưỡi Kiếm Trăng");
     }
+
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+
+    [Fact]
+    public async Task EditionCover_RequiresMetadataFirst_ThenCatalogUsesLocalizedCover()
+    {
+        var storage = new Mock<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>();
+        var handler = new SetSeriesEditionCoverCommandHandler(_db, storage.Object);
+
+        (await handler.Handle(new SetSeriesEditionCoverCommand(_series.Id, "en", _publisherId, Png), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        await Set("en", "Moon Blade", null);
+        var result = await handler.Handle(new SetSeriesEditionCoverCommand(_series.Id, "en", _publisherId, Png), default);
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.CoverUrl.Should().StartWith($"/api/catalog/series/{_series.Id}/cover?lang=en&v=");
+
+        var en = (await new GetPublicSeriesDetailQueryHandler(_db, Mock.Of<ICurrentUserService>())
+            .Handle(new GetPublicSeriesDetailQuery(_series.Id, "en"), default)).Value!;
+        en.CoverUrl.Should().Be(result.Value.CoverUrl);
+        (await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(), default)).Value!
+            .Items.Single().CoverUrl.Should().BeNull("bản gốc chưa có bìa");
+
+        (await handler.Handle(new SetSeriesEditionCoverCommand(_series.Id, "en", _publisherId, null), default))
+            .Value!.CoverUrl.Should().BeNull();
+    }
 }

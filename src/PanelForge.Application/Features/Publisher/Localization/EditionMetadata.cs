@@ -30,6 +30,7 @@ public sealed record SeriesEditionMetadataDto(
     string OriginalTitle,
     string? OriginalSynopsis,
     DateTime? UpdatedAt,
+    string? CoverUrl,
     IReadOnlyList<EditionChapterTitleDto> Chapters);
 
 /// <param name="ChapterId">Chương thuộc bộ truyện; ấn bản ngôn ngữ phải đã tồn tại.</param>
@@ -45,11 +46,11 @@ public sealed record SetSeriesEditionMetadataRequest(
 public static class EditionLocalization
 {
     /// <summary>Tên / giới thiệu bộ truyện theo ngôn ngữ cho nhiều Series (một truy vấn); thiếu = không có bản địa hóa.</summary>
-    public static async Task<IReadOnlyDictionary<Guid, (string Title, string? Synopsis)>> SeriesTextAsync(
+    public static async Task<IReadOnlyDictionary<Guid, (string Title, string? Synopsis, string? CoverSha)>> SeriesTextAsync(
         IPanelForgeDbContext db, IReadOnlyCollection<Guid> seriesIds, string language, CancellationToken ct) =>
         await db.SeriesLocalizations.AsNoTracking()
             .Where(l => seriesIds.Contains(l.SeriesId) && l.LanguageCode == language && !l.IsDeleted)
-            .ToDictionaryAsync(l => l.SeriesId, l => (l.Title, l.Synopsis), ct);
+            .ToDictionaryAsync(l => l.SeriesId, l => (l.Title, l.Synopsis, l.CoverImageSha256), ct);
 
     /// <summary>Tên chương bản địa hóa của ngôn ngữ cho nhiều chương.</summary>
     public static async Task<IReadOnlyDictionary<Guid, string>> ChapterTitlesAsync(
@@ -94,6 +95,9 @@ public static class EditionLocalization
             loc is null ? series.Synopsis : loc.Synopsis,
             series.Title, series.Synopsis,
             loc?.UpdatedAt ?? loc?.CreatedAt,
+            loc?.CoverImageSha256 is { } sha
+                ? PanelForge.Application.Features.Catalog.GetPublicSeriesCoverQueryHandler.LocalizedCoverUrl(series.Id, language, sha)
+                : null,
             chapters.Select(c => new EditionChapterTitleDto(
                 c.Id, c.ChapterNumber, c.Title, isOriginal ? null : c.Localized)).ToList()));
     }
@@ -229,6 +233,99 @@ public sealed class SetSeriesEditionMetadataCommandHandler
                      + (chapterChanges.Count > 0 ? $", {chapterChanges.Count} tên chương" : "")));
 
         await _db.SaveChangesAsync(ct);
+        return await EditionLocalization.ReadAsync(_db, series.Id, language, ct);
+    }
+
+    private static Result<SeriesEditionMetadataDto> Invalid(string message) =>
+        Result<SeriesEditionMetadataDto>.Failure(message, ResultErrorCodes.Validation);
+}
+
+// ─── Command: bìa riêng theo ngôn ngữ ─────────────────────────────────────────
+
+/// <summary>
+/// GAP-03: Publisher đặt (hoặc xoá với <see cref="Content"/> = null) ảnh bìa riêng cho ấn bản dịch. Cần đặt tên bản dịch
+/// trước (dòng <c>series_localizations</c> đã có). Ảnh lưu theo SHA-256 như bìa gốc, tính vào dung lượng Studio.
+/// </summary>
+public sealed record SetSeriesEditionCoverCommand(Guid SeriesId, string Language, Guid UserId, byte[]? Content)
+    : IRequest<Result<SeriesEditionMetadataDto>>;
+
+public sealed class SetSeriesEditionCoverCommandHandler
+    : IRequestHandler<SetSeriesEditionCoverCommand, Result<SeriesEditionMetadataDto>>
+{
+    public const string AuditAction = "SET_EDITION_COVER";
+
+    private readonly IPanelForgeDbContext _db;
+    private readonly PanelForge.Application.Common.Interfaces.Services.IAssetStorage _storage;
+
+    public SetSeriesEditionCoverCommandHandler(
+        IPanelForgeDbContext db, PanelForge.Application.Common.Interfaces.Services.IAssetStorage storage)
+    {
+        _db = db;
+        _storage = storage;
+    }
+
+    public async Task<Result<SeriesEditionMetadataDto>> Handle(SetSeriesEditionCoverCommand cmd, CancellationToken ct)
+    {
+        var language = ContentLanguages.Normalize(cmd.Language);
+        if (language is null)
+            return Invalid($"Ngôn ngữ '{cmd.Language}' không được hỗ trợ.");
+
+        var series = await _db.Series.AsNoTracking()
+            .Where(s => s.Id == cmd.SeriesId)
+            .Select(s => new { s.Id, s.WorkspaceId })
+            .FirstOrDefaultAsync(ct);
+        if (series is null)
+            return Result<SeriesEditionMetadataDto>.Failure("Không tìm thấy bộ truyện.", ResultErrorCodes.NotFound);
+
+        var loc = await _db.SeriesLocalizations
+            .FirstOrDefaultAsync(l => l.SeriesId == series.Id && l.LanguageCode == language, ct);
+        if (loc is null)
+            return Invalid($"Đặt tên bộ truyện bản '{language}' trước khi thêm bìa riêng.");
+
+        string? sha = null;
+        if (cmd.Content is not null)
+        {
+            if (cmd.Content.Length == 0)
+                return Invalid("File ảnh rỗng.");
+            if (await PanelForge.Application.Features.Quotas.Common.UploadLimits.CheckAsync(
+                    _db, PanelForge.Application.Features.Quotas.Common.UploadKind.CoverImage, cmd.Content.Length, ct) is { } tooLarge)
+                return Result<SeriesEditionMetadataDto>.Failure(tooLarge, ResultErrorCodes.FileTooLarge);
+            var contentType = PanelForge.Application.Features.Assets.Common.AssetRules.DetectImageContentType(cmd.Content);
+            if (contentType is null)
+                return Invalid("Chỉ nhận ảnh PNG, JPEG hoặc WebP.");
+
+            sha = PanelForge.Application.Features.Assets.Common.AssetRules.ComputeSha256(cmd.Content);
+            var key = PanelForge.Application.Features.Series.Commands.SetSeriesCover.SetSeriesCoverCommandHandler.StorageKey(series.Id, sha);
+            if (!await PanelForge.Application.Features.Assets.Common.StorageQuota.TryReserveAsync(
+                    _db, _storage, series.WorkspaceId, key, cmd.Content.Length, ct))
+                return Result<SeriesEditionMetadataDto>.Failure(
+                    PanelForge.Application.Features.Assets.Common.StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+            await _storage.SaveAsync(key, cmd.Content,
+                new PanelForge.Application.Common.Interfaces.Services.AssetObjectInfo(
+                    contentType, new Dictionary<string, string> { ["kind"] = "series-cover", ["lang"] = language }), ct);
+        }
+
+        var before = loc.CoverImageSha256;
+        loc.SetCover(sha);
+        loc.UpdatedBy = cmd.UserId.ToString();
+        _db.AuditLogs.Add(AuditLog.Create(
+            action: AuditAction,
+            entityName: nameof(SeriesLocalization),
+            entityId: loc.Id.ToString(),
+            workspaceId: series.WorkspaceId,
+            userId: cmd.UserId,
+            changesJson: JsonSerializer.Serialize(new { language, from = before, to = sha }),
+            details: sha is null ? $"Xoá bìa bản [{language}]" : $"Đặt bìa bản [{language}]"));
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            return Result<SeriesEditionMetadataDto>.Failure(
+                PanelForge.Application.Features.Assets.Common.StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+        }
         return await EditionLocalization.ReadAsync(_db, series.Id, language, ct);
     }
 

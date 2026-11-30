@@ -81,9 +81,10 @@ public class CatalogController : ControllerBase
     [HttpGet("series/{seriesId:guid}/cover")]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetSeriesCover([FromRoute] Guid seriesId, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetSeriesCover(
+        [FromRoute] Guid seriesId, [FromQuery] string? lang, CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new GetPublicSeriesCoverQuery(seriesId), cancellationToken);
+        var result = await _mediator.Send(new GetPublicSeriesCoverQuery(seriesId, lang), cancellationToken);
         if (!result.IsSuccess) return NotFound(new { error = result.ErrorMessage });
 
         Response.Headers.CacheControl = "public, max-age=86400";

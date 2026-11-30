@@ -17,6 +17,7 @@ internal sealed class SeriesLocalizationConfiguration : IEntityTypeConfiguration
         builder.Property(e => e.Title).HasColumnName("title")
             .HasColumnType($"varchar({SeriesLocalization.MaxTitleLength})").IsRequired();
         builder.Property(e => e.Synopsis).HasColumnName("synopsis").HasColumnType("text");
+        builder.Property(e => e.CoverImageSha256).HasColumnName("cover_image_sha256").HasColumnType("varchar(64)");
 
         builder.HasIndex(e => new { e.SeriesId, e.LanguageCode })
             .IsUnique()

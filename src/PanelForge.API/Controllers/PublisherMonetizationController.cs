@@ -78,6 +78,33 @@ public sealed class PublisherMonetizationController : ControllerBase
         => ToResult(await _mediator.Send(new SetSeriesEditionMetadataCommand(
             seriesId, lang, request.Title, request.Synopsis, request.Chapters, CurrentUserId), ct));
 
+    /// <summary>
+    /// PUT /api/publisher/series/{seriesId}/editions/{lang}/cover (multipart/form-data: file) — GAP-03: bìa riêng của
+    /// ấn bản dịch (PNG/JPEG/WebP). Cần đặt metadata ngôn ngữ trước. Catalog <c>?lang=</c> trả coverUrl bìa này.
+    /// </summary>
+    [HttpPut("series/{seriesId:guid}/editions/{lang}/cover")]
+    [Authorize(Roles = "Publisher")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
+    [ProducesResponseType(typeof(SeriesEditionMetadataDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetEditionCover(
+        [FromRoute] Guid seriesId, [FromRoute] string lang, IFormFile? file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { error = "Thiếu file ảnh bìa." });
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, ct);
+        return ToResult(await _mediator.Send(new SetSeriesEditionCoverCommand(seriesId, lang, CurrentUserId, buffer.ToArray()), ct));
+    }
+
+    /// <summary>DELETE /api/publisher/series/{seriesId}/editions/{lang}/cover — xoá bìa riêng, Reader quay về bìa gốc.</summary>
+    [HttpDelete("series/{seriesId:guid}/editions/{lang}/cover")]
+    [Authorize(Roles = "Publisher")]
+    [ProducesResponseType(typeof(SeriesEditionMetadataDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ClearEditionCover([FromRoute] Guid seriesId, [FromRoute] string lang, CancellationToken ct)
+        => ToResult(await _mediator.Send(new SetSeriesEditionCoverCommand(seriesId, lang, CurrentUserId, null), ct));
+
     /// <summary>GET /api/publisher/chapters/{chapterId}/pages/{pageId}/image?lang= — ảnh xem trước cho Publisher.</summary>
     [HttpGet("chapters/{chapterId:guid}/pages/{pageId:guid}/image")]
     [Authorize(Roles = "Publisher")]
