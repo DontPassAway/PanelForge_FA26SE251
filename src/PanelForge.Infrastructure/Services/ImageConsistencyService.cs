@@ -152,23 +152,11 @@ public sealed class ImageConsistencyService : IImageConsistencyService
                 || (c.Category == BibleEntryCategory.Character && speakerNames.Contains(c.NormalizedName)))
             .OrderBy(c => c.Category).ThenBy(c => c.Name).ToList();
 
+        // TASK-400: không biết panel có ai/cái gì thì là "chưa kiểm được", không phải "đạt" (báo cáo chương đếm riêng)
         if (targets.Count == 0)
-        {
-            // Không có nhân vật nào trong Series Bible để đối chiếu
-            return new ImageConsistencyResultDto(
-                PanelId: panel.Id,
-                CharacterId: null,
-                CharacterName: null,
-                CharacterSheetVersion: null,
-                Score: 1.0m,
-                Threshold: targetThreshold,
-                Passed: true,
-                SummaryReason: "Chương / Panel chưa gắn nhân vật trong Series Bible.",
-                Deviations: Array.Empty<ImageConsistencyDeviationDto>(),
-                RevisionRef: revisionRef,
-                Skipped: true
-            );
-        }
+            return Skipped(panel.Id, targetThreshold,
+                "Panel chưa xác định nhân vật, địa điểm hay đạo cụ nào: gắn mục Series Bible cho dòng kịch bản của panel "
+                + "(hoặc ghi người nói) để kiểm được.", revisionRef);
 
         // Phiên bản hiệu lực tại Panel (BR-15, BIB-11): cùng hàm với sinh ảnh, nên Vision chấm theo đúng ảnh AI đã dùng để vẽ
         var sheets = await BibleImageReader.PickSheetsAsync(_db, panel.Id, chapter.Id, targets, cancellationToken);
@@ -420,7 +408,8 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         _ => "image/png"
     };
 
+    // Passed = false: không gọi AI thì không có gì để coi là đạt; nơi gọi xét Skipped trước
     private static ImageConsistencyResultDto Skipped(Guid panelId, decimal threshold, string reason, string? revisionRef) =>
-        new(panelId, null, null, null, 0m, threshold, true, reason, Array.Empty<ImageConsistencyDeviationDto>(),
+        new(panelId, null, null, null, 0m, threshold, false, reason, Array.Empty<ImageConsistencyDeviationDto>(),
             RevisionRef: revisionRef, Skipped: true);
 }

@@ -168,6 +168,23 @@ public class ImageConsistencyServiceTests
         fixture.VerifyNoAiCall();
     }
 
+    [Fact]
+    public async Task PanelWithNoBibleEntry_IsSkipped_NotPassed_WithoutCallingAi()
+    {
+        // TASK-400: trước đây trả Passed = true, Score = 1.0 dù không so gì cả
+        var fixture = new TestFixture(Reply(0.9m));
+        fixture.Db.ScriptLineBibleLinks.RemoveRange(fixture.Db.ScriptLineBibleLinks);
+        fixture.Db.SaveChanges();
+
+        var result = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        result.Skipped.Should().BeTrue();
+        result.Passed.Should().BeFalse();
+        result.Score.Should().Be(0m);
+        result.SummaryReason.Should().Contain("chưa xác định");
+        fixture.VerifyNoAiCall();
+    }
+
     /// <summary>Hồi quy: sheet tải lên kho Bible có URL /api/series/{id}/bible/assets/{sha} (không chứa id Asset) trước đây bị coi là "chưa có ảnh".</summary>
     [Fact]
     public async Task BibleStoreSheetUrl_IsRead_AndSentToVision()
