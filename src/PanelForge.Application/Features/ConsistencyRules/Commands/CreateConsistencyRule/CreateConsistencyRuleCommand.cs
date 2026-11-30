@@ -36,10 +36,14 @@ public sealed class CreateConsistencyRuleCommandHandler
             .AnyAsync(m => m.WorkspaceId == series.WorkspaceId && m.UserId == cmd.RequestingUserId, ct);
         if (!isMember) return Result<ConsistencyRuleDto>.Failure("Bạn không có quyền truy cập Series này.");
 
+        if (await ConsistencyRuleTypes.ValidateAsync(_dbContext, cmd.SeriesId, cmd.RuleType, cmd.Pattern, cmd.Severity,
+                cmd.ConfigurationJson, ct) is { } invalid)
+            return Result<ConsistencyRuleDto>.Failure(invalid);
+
         ConsistencyRule rule;
         try
         {
-            rule = ConsistencyRule.Create(cmd.SeriesId, cmd.Name, cmd.RuleType,
+            rule = ConsistencyRule.Create(cmd.SeriesId, cmd.Name, ConsistencyRuleTypes.Normalize(cmd.RuleType)!,
                 cmd.Description, cmd.IsEnabled, cmd.Pattern, cmd.Severity, cmd.ConfigurationJson);
         }
         catch (ArgumentException ex)

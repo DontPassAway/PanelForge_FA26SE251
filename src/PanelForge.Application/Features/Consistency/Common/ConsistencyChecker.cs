@@ -177,7 +177,7 @@ public static class ConsistencyChecker
         ruleCode == VisualCharacterDeviation || ruleCode == ImageInconsistency ||
         ruleCode.StartsWith(AiContinuityPrefix, StringComparison.Ordinal);
 
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
+    internal static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
 
     public static List<DetectedFinding> Check(
         decimal chapterNumber, IReadOnlyList<CheckLine> lines, IReadOnlyDictionary<Guid, CheckEntry> entries,
@@ -409,7 +409,7 @@ public static class ConsistencyChecker
         return null;
     }
 
-    private static (Guid CharacterId, int DiesAtChapter, int? RevivesAtChapter)? ParseDeathRule(string json)
+    internal static (Guid CharacterId, int DiesAtChapter, int? RevivesAtChapter)? ParseDeathRule(string json)
     {
         try
         {
@@ -429,7 +429,7 @@ public static class ConsistencyChecker
         return null;
     }
 
-    private static (Guid EntryId, int NotBeforeChapter)? ParsePropRule(string json)
+    internal static (Guid EntryId, int NotBeforeChapter)? ParsePropRule(string json)
     {
         try
         {
@@ -448,7 +448,7 @@ public static class ConsistencyChecker
         return null;
     }
 
-    private static int? MaxChars(string json)
+    internal static int? MaxChars(string json)
     {
         try
         {
