@@ -1,3 +1,5 @@
+using PanelForge.Application.Features.Chapters.Commands.ArchiveChapter;
+using PanelForge.Application.Features.Chapters.Commands.RestoreChapter;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using MediatR;
@@ -109,9 +111,10 @@ public sealed class ChaptersController : ControllerBase
         [FromRoute] Guid seriesId,
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] bool archived = false,
         CancellationToken cancellationToken = default)
     {
-        var query = new GetChaptersBySeriesQuery(seriesId, pageIndex, pageSize);
+        var query = new GetChaptersBySeriesQuery(seriesId, pageIndex, pageSize, archived);
         var result = await _mediator.Send(query, cancellationToken);
         return Ok(result.Value);
     }
@@ -218,7 +221,8 @@ public sealed class ChaptersController : ControllerBase
             TargetReleaseDate: body.TargetReleaseDate,
             IncrementVersion: body.IncrementVersion,
             Outline: body.Outline,
-            ExpectedChapterVersion: body.ExpectedChapterVersion
+            ExpectedChapterVersion: body.ExpectedChapterVersion,
+            ChapterNumber: body.ChapterNumber
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -252,6 +256,32 @@ public sealed class ChaptersController : ControllerBase
             return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
 
         return Ok(new { message = $"Chương {chapterId} đã được xóa thành công." });
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/archive — REL-11: lưu trữ chương đã có dữ liệu (không xoá).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/archive")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ArchiveChapter([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new ArchiveChapterCommand(chapterId, GetCurrentUserId()), cancellationToken);
+        if (result.IsSuccess) return NoContent();
+        return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/restore — REL-11: khôi phục chương đã lưu trữ.</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/restore")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreChapter([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new RestoreChapterCommand(chapterId, GetCurrentUserId()), cancellationToken);
+        if (result.IsSuccess) return NoContent();
+        return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
     }
 
     /// <summary>

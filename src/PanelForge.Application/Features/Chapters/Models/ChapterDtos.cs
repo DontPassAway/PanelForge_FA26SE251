@@ -96,5 +96,6 @@ public sealed record UpdateChapterRequest(
     DateOnly? TargetReleaseDate,
     bool IncrementVersion = false,
     string? Outline = null,
-    long? ExpectedChapterVersion = null
+    long? ExpectedChapterVersion = null,
+    decimal? ChapterNumber = null
 );

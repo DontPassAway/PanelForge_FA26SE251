@@ -1,3 +1,4 @@
+using PanelForge.Domain.Enums;
 using MediatR;
 using PanelForge.Application.Features.Chapters.Commands.SetChapterCover;
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +16,8 @@ public sealed record UpdateChapterCommand(
     DateOnly? TargetReleaseDate,
     bool IncrementVersion,
     string? Outline = null,
-    long? ExpectedChapterVersion = null
+    long? ExpectedChapterVersion = null,
+    decimal? ChapterNumber = null
 ) : IRequest<Result<ChapterDto>>;
 
 public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterCommand, Result<ChapterDto>>
@@ -45,6 +47,20 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             return Result<ChapterDto>.Failure(
                 $"Chương vừa được người khác cập nhật (expected={expected}, actual={chapter.VersionVector}). Tải lại rồi thử lại.",
                 ResultErrorCodes.Conflict);
+
+        // SCR-43 (D9a): số chương (cho phép lẻ như 12.5) chỉ đổi được khi còn PreProduction
+        if (command.ChapterNumber is { } number && number != chapter.ChapterNumber)
+        {
+            if (number <= 0 || number != Math.Round(number, 1))
+                return Result<ChapterDto>.Failure("Số chương phải lớn hơn 0 và tối đa 1 chữ số thập phân.");
+            if (chapter.Status != ChapterStatus.PreProduction)
+                return Result<ChapterDto>.Failure("Chương đã vào sản xuất, không đổi được số chương.", ResultErrorCodes.Conflict);
+            var taken = await _dbContext.Chapters.AnyAsync(
+                c => c.SeriesId == chapter.SeriesId && c.Id != chapter.Id && c.ChapterNumber == number, cancellationToken);
+            if (taken)
+                return Result<ChapterDto>.Failure($"Số chương {number} đã tồn tại trong bộ truyện.", ResultErrorCodes.Conflict);
+            chapter.Renumber(number);
+        }
 
         chapter.UpdateDetails(command.Title, command.TargetReleaseDate, command.Outline);
         chapter.UpdatedBy = command.UserId.ToString();
