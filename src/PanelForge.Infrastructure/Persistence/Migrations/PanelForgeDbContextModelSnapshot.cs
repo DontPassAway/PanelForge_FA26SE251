@@ -5188,6 +5188,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("description");
 
+                    b.Property<int>("DisputeRound")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("dispute_round");
+
                     b.Property<DateTime?>("DueDate")
                         .HasColumnType("timestamptz")
                         .HasColumnName("due_date");
@@ -5199,6 +5205,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
+
+                    b.Property<string>("KeepReason")
+                        .HasColumnType("text")
+                        .HasColumnName("keep_reason");
+
+                    b.Property<DateTime?>("KeptAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("kept_at");
 
                     b.Property<string>("LanguageCode")
                         .HasColumnType("varchar(10)")

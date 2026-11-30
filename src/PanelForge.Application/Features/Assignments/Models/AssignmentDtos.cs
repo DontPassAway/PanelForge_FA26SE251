@@ -260,12 +260,24 @@ public sealed record ChangeRequestDto(
     public Guid? StageTaskId { get; init; }
     public string? ObjectionReason { get; init; }
     public DateTime? ObjectedAt { get; init; }
+    public int DisputeRound { get; init; }
+    public DateTime? KeptAt { get; init; }
+    public string? KeepReason { get; init; }
 
     public static ChangeRequestDto From(ChangeRequest c) => new(
         c.Id, c.WorkItemId, c.ChapterId, c.SubmissionId, c.ResponsibleUserId, c.CreatedByUserId, c.Description,
         c.RegionJson, c.DueDate, c.Status, c.ResolutionNote, c.ResolvedAt, c.ReviewerComment, c.ClosedByUserId,
         c.ClosedAt, c.CreatedAt, c.UpdatedAt, c.AssetReferenceId, c.PanelId, c.SceneId, c.ScriptLineId, c.QuotedText)
-        { GroupId = c.GroupId, Layer = c.Layer, StageTaskId = c.StageTaskId, ObjectionReason = c.ObjectionReason, ObjectedAt = c.ObjectedAt };
+        {
+            GroupId = c.GroupId,
+            Layer = c.Layer,
+            StageTaskId = c.StageTaskId,
+            ObjectionReason = c.ObjectionReason,
+            ObjectedAt = c.ObjectedAt,
+            DisputeRound = c.DisputeRound,
+            KeptAt = c.KeptAt,
+            KeepReason = c.KeepReason
+        };
 }
 
 /// <summary>PUT thay toàn bộ: DependsOnAssignmentId null = bỏ dependency; ReferenceNotes/DueDate null = xoá.</summary>
