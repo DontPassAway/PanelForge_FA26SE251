@@ -10,7 +10,9 @@ public sealed record CheckLine(
     Guid Id, Guid SceneId, int SceneNumber, int LineOrder, string? Dialogue, string? StageDirection,
     Guid? SpeakerId, IReadOnlyList<Guid> LinkedEntryIds,
     Guid? PanelId = null, int? PanelReadingOrder = null, int? PageNumber = null,
-    NarrationMode NarrationMode = NarrationMode.Present);
+    NarrationMode NarrationMode = NarrationMode.Present,
+    /// <summary>Tên người nói Writer ghi (chưa chuẩn hoá); có tên mà không khớp mục Bible nào → SPEAKER_UNKNOWN.</summary>
+    string? SpeakerLabel = null);
 
 public sealed record CheckKnownBy(string? Character, Guid? CharacterId, int FromChapter);
 
@@ -21,7 +23,6 @@ public sealed record CheckEntry
     public Guid Id { get; init; }
     public string Name { get; init; }
     public BibleEntryCategory Category { get; init; }
-    public bool IsActive { get; init; }
     public bool IsCrowd { get; init; }
     public int? FirstEffectiveChapter { get; init; }
     public int? FirstLockedChapter { get; init; }
@@ -34,7 +35,7 @@ public sealed record CheckEntry
     public int? RevealedFromChapter { get; init; }
 
     public CheckEntry(
-        Guid id, string name, BibleEntryCategory category, bool isActive,
+        Guid id, string name, BibleEntryCategory category,
         int? firstEffectiveChapter, int? firstLockedChapter = null,
         string? detailsJson = null, int? diesAtChapter = null, int? revivesAtChapter = null,
         int? availableFromChapter = null, IReadOnlyList<CheckKnownBy>? knownBy = null,
@@ -43,7 +44,6 @@ public sealed record CheckEntry
         Id = id;
         Name = name;
         Category = category;
-        IsActive = isActive;
         IsCrowd = isCrowd;
         FirstEffectiveChapter = firstEffectiveChapter;
         FirstLockedChapter = firstLockedChapter;
@@ -159,7 +159,6 @@ public static class ConsistencyChecker
     public const string SpeakerMissing = "SPEAKER_MISSING";
     public const string SpeakerUnknown = "SPEAKER_UNKNOWN";
     public const string SpeakerNotCharacter = "SPEAKER_NOT_CHARACTER";
-    public const string EntryInactive = "ENTRY_INACTIVE";
     public const string EntryNotYetEffective = "ENTRY_NOT_YET_EFFECTIVE";
     public const string CharacterNotLocked = "CHARACTER_NOT_LOCKED";
     public const string RulePattern = "RULE_PATTERN";
@@ -193,8 +192,17 @@ public static class ConsistencyChecker
             var text = Quote(line);
 
             if (!string.IsNullOrWhiteSpace(line.Dialogue) && line.SpeakerId is null)
-                found.Add(new(SpeakerMissing, ConsistencyFindingSeverity.Warning,
-                    $"{where}: lời thoại chưa có nhân vật nói.", text, line.SceneId, line.Id, null, null));
+            {
+                // Có ghi tên người nói nhưng không khớp mục Bible nào (gõ sai tên, nhân vật chưa thêm vào Bible) khác hẳn
+                // việc chưa ghi người nói: phải sửa tên hoặc thêm nhân vật, nên chặn duyệt như người nói lạ.
+                if (!string.IsNullOrWhiteSpace(line.SpeakerLabel))
+                    found.Add(new(SpeakerUnknown, ConsistencyFindingSeverity.Blocking,
+                        $"{where}: người nói \"{line.SpeakerLabel.Trim()}\" không có trong Series Bible.",
+                        text, line.SceneId, line.Id, null, null));
+                else
+                    found.Add(new(SpeakerMissing, ConsistencyFindingSeverity.Warning,
+                        $"{where}: lời thoại chưa có nhân vật nói.", text, line.SceneId, line.Id, null, null));
+            }
 
             if (line.SpeakerId is { } speakerId)
             {
@@ -231,9 +239,6 @@ public static class ConsistencyChecker
             foreach (var entryId in mentioned.Distinct())
             {
                 if (!entries.TryGetValue(entryId, out var entry)) continue;
-                if (!entry.IsActive)
-                    found.Add(new(EntryInactive, ConsistencyFindingSeverity.Warning,
-                        $"{where}: dùng mục Bible \"{entry.Name}\" đã ngừng sử dụng.", text, line.SceneId, line.Id, entryId, null));
                 if (entry.FirstEffectiveChapter is { } first && first > chapterNumber)
                     found.Add(new(EntryNotYetEffective, ConsistencyFindingSeverity.Blocking,
                         $"{where}: \"{entry.Name}\" chỉ có hiệu lực từ chương {first}, chưa xuất hiện ở chương {chapterNumber}.",

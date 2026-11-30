@@ -76,6 +76,22 @@ public class ConsistencyCheckTests
     }
 
     [Fact]
+    public async Task Check_LabeledSpeakerNotInBible_IsUnknownAndBlocking_NotMissing()
+    {
+        var f = new Fixture();
+        f.Line(1, "Cháu chào bà!", "Bà lão");   // có ghi tên nhưng Bible không có mục "Bà lão"
+        f.Line(2, "Ai đó?");                     // không ghi tên
+
+        var result = await f.Run();
+
+        var byCode = result.Value!.Findings.ToDictionary(x => x.RuleCode);
+        byCode.Keys.Should().BeEquivalentTo([ConsistencyChecker.SpeakerUnknown, ConsistencyChecker.SpeakerMissing]);
+        byCode[ConsistencyChecker.SpeakerUnknown].Severity.Should().Be(ConsistencyFindingSeverity.Blocking);
+        byCode[ConsistencyChecker.SpeakerUnknown].Message.Should().Contain("\"Bà lão\"").And.Contain("không có trong Series Bible");
+        byCode[ConsistencyChecker.SpeakerMissing].Severity.Should().Be(ConsistencyFindingSeverity.Warning);
+    }
+
+    [Fact]
     public async Task Check_CharacterWithoutLockedSheet_IsOneNonBlockingWarningPerChapter()
     {
         var f = new Fixture();
@@ -421,8 +437,8 @@ public class ConsistencyCheckTests
 
         var entries = new Dictionary<Guid, CheckEntry>
         {
-            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, true, 1, diesAtChapter: 2),
-            [propId] = new(propId, "Holy Grail", BibleEntryCategory.Prop, true, 1, availableFromChapter: 5)
+            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, 1, diesAtChapter: 2),
+            [propId] = new(propId, "Holy Grail", BibleEntryCategory.Prop, 1, availableFromChapter: 5)
         };
 
         var lines = new List<CheckLine>
@@ -447,7 +463,7 @@ public class ConsistencyCheckTests
         var speakerId = Guid.NewGuid();
         var entries = new Dictionary<Guid, CheckEntry>
         {
-            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, true, 1, diesAtChapter: 2)
+            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, 1, diesAtChapter: 2)
         };
 
         var lines = new List<CheckLine>
@@ -470,9 +486,9 @@ public class ConsistencyCheckTests
 
         var entries = new Dictionary<Guid, CheckEntry>
         {
-            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, true, 1, diesAtChapter: 2),
-            [propId] = new(propId, "Holy Grail", BibleEntryCategory.Prop, true, 1, availableFromChapter: 5),
-            [secretId] = new(secretId, "Dark Secret", BibleEntryCategory.PlotFact, true, 1, availableFromChapter: 10)
+            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, 1, diesAtChapter: 2),
+            [propId] = new(propId, "Holy Grail", BibleEntryCategory.Prop, 1, availableFromChapter: 5),
+            [secretId] = new(secretId, "Dark Secret", BibleEntryCategory.PlotFact, 1, availableFromChapter: 10)
         };
 
         var dreamLines = new List<CheckLine>
@@ -506,8 +522,8 @@ public class ConsistencyCheckTests
 
         var entries = new Dictionary<Guid, CheckEntry>
         {
-            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, true, 1, diesAtChapter: 2),
-            [secretId] = new(secretId, "Secret Identity", BibleEntryCategory.PlotFact, true, 1, availableFromChapter: 8)
+            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, 1, diesAtChapter: 2),
+            [secretId] = new(secretId, "Secret Identity", BibleEntryCategory.PlotFact, 1, availableFromChapter: 8)
         };
 
         var lieLines = new List<CheckLine>
@@ -530,7 +546,7 @@ public class ConsistencyCheckTests
         var speakerId = Guid.NewGuid();
         var entries = new Dictionary<Guid, CheckEntry>
         {
-            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, true, 1, diesAtChapter: 2)
+            [speakerId] = new(speakerId, "Arthur", BibleEntryCategory.Character, 1, diesAtChapter: 2)
         };
 
         var lines = new List<CheckLine>
