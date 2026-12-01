@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -124,6 +125,23 @@ public class EditionBranchTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         _page.TranslationLayers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PlatformAdmin_CannotOpenEdition_OrChangeAssignee()
+    {
+        var admin = User.Create("admin@test.com", "Admin", role: SystemRole.Admin);
+        _db.Users.Add(admin);
+        _db.SaveChanges();
+
+        (await Open(admin.Id, _lettererId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        _page.TranslationLayers.Should().BeEmpty();
+
+        await Open(_producerId, _lettererId);
+        var reassign = await new AssignEditionCommandHandler(_db).Handle(
+            new AssignEditionCommand(_chapter.Id, "en", _otherLettererId, admin.Id), default);
+        reassign.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        _db.ChapterEditions.Single(e => e.LanguageCode == "en").AssigneeUserId.Should().Be(_lettererId);
     }
 
     [Fact]

@@ -26,7 +26,7 @@ public sealed class AssignEditionCommandHandler : IRequestHandler<AssignEditionC
         if (!loaded.IsSuccess) return Fail(loaded.ErrorMessage!, loaded.ErrorCode);
         var ctx = loaded.Value!;
 
-        if (!await EditionWorkGuard.IsProducerOrAdminAsync(_db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct))
+        if (!await EditionWorkGuard.IsSeriesProducerAsync(_db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct))
             return Fail("Chỉ Producer đổi được người làm ấn bản dịch.", ResultErrorCodes.Forbidden);
         if (!ctx.Edition.IsOpened || ctx.Edition.Status != EditionStatus.Draft)
             return Fail($"Chỉ đổi người làm khi ấn bản '{ctx.Language}' đã mở và đang ở Draft.", ResultErrorCodes.Conflict);

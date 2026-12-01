@@ -150,12 +150,13 @@ internal static class EditionWorkGuard
         || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
             && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active, ct);
 
-    public static async Task<bool> IsProducerOrAdminAsync(
+    /// <summary>
+    /// Chỉ Producer của Series/Studio mở ấn bản và đổi người dịch. Admin nền tảng không có quyền này
+    /// (Admin là bên bán dịch vụ cho Studio, không can thiệp nội dung — Kiên chốt 01/12).
+    /// </summary>
+    public static async Task<bool> IsSeriesProducerAsync(
         IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct)
     {
-        if (await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.Role == SystemRole.Admin, ct))
-            return true;
-
         var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
         if (producerIds.Contains(userId)) return true;
 
