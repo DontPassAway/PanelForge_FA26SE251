@@ -20,6 +20,11 @@ public class Chapter : BaseEntity
     public ChapterStatus Status { get; private set; } = ChapterStatus.PreProduction;
     public DateTime? PublishedAt { get; private set; }
 
+    // REL-11 (D3): lưu trữ thay cho xoá cứng khi chương đã có dữ liệu
+    public DateTime? ArchivedAt { get; private set; }
+    public Guid? ArchivedById { get; private set; }
+    public ChapterStatus? StatusBeforeArchive { get; private set; }
+
     /// <summary>Producer đã nghiệm thu Gate 3 và kích hoạt bàn giao cho Publisher.</summary>
     public bool IsHandedOff { get; private set; } = false;
     public DateTime? HandedOffAt { get; private set; }
@@ -74,6 +79,37 @@ public class Chapter : BaseEntity
         Title = title?.Trim();
         TargetReleaseDate = targetReleaseDate;
         if (outline != null) Outline = string.IsNullOrWhiteSpace(outline) ? null : outline.Trim();
+    }
+
+    /// <summary>SCR-43 (D9a): chỉ đổi số chương khi còn PreProduction; từ InProduction trở đi số chương khoá cứng.</summary>
+    public void Renumber(decimal chapterNumber)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chapterNumber);
+        RequireStatus(ChapterStatus.PreProduction, "đổi số chương");
+        ChapterNumber = chapterNumber;
+    }
+
+    /// <summary>REL-11: ẩn chương khỏi danh sách làm việc; lịch sử, audit và provenance giữ nguyên.</summary>
+    public void Archive(Guid userId, DateTime nowUtc)
+    {
+        if (Status == ChapterStatus.Archived)
+            throw new InvalidOperationException("Chương đã được lưu trữ.");
+        if (Status == ChapterStatus.HandedOffAndPublished)
+            throw new InvalidOperationException("Chương đã phát hành, không lưu trữ được.");
+        StatusBeforeArchive = Status;
+        Status = ChapterStatus.Archived;
+        ArchivedAt = nowUtc;
+        ArchivedById = userId;
+    }
+
+    /// <summary>REL-11: đưa chương về đúng trạng thái trước khi lưu trữ.</summary>
+    public void RestoreFromArchive()
+    {
+        RequireStatus(ChapterStatus.Archived, "khôi phục");
+        Status = StatusBeforeArchive ?? ChapterStatus.PreProduction;
+        StatusBeforeArchive = null;
+        ArchivedAt = null;
+        ArchivedById = null;
     }
 
     /// <summary>Producer/Writer ghi outline chương; chuỗi rỗng = xoá.</summary>

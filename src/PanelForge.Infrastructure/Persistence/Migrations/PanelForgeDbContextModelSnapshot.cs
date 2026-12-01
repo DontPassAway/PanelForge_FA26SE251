@@ -1453,6 +1453,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("archived_at");
+
+                    b.Property<Guid?>("ArchivedById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("archived_by");
+
                     b.Property<decimal>("ChapterNumber")
                         .HasColumnType("numeric(8,2)")
                         .HasColumnName("chapter_number");
@@ -1558,6 +1566,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(30)")
                         .HasDefaultValue("PreProduction")
                         .HasColumnName("status");
+
+                    b.Property<string>("StatusBeforeArchive")
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("status_before_archive");
 
                     b.Property<DateOnly?>("TargetReleaseDate")
                         .HasColumnType("date")

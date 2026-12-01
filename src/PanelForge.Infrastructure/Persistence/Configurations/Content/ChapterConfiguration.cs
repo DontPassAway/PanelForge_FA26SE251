@@ -47,6 +47,18 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
                .HasColumnName("published_at")
                .HasColumnType("timestamptz");
 
+        builder.Property(c => c.ArchivedAt)
+               .HasColumnName("archived_at")
+               .HasColumnType("timestamptz");
+
+        builder.Property(c => c.ArchivedById)
+               .HasColumnName("archived_by");
+
+        builder.Property(c => c.StatusBeforeArchive)
+               .HasColumnName("status_before_archive")
+               .HasColumnType("varchar(30)")
+               .HasConversion(v => v.HasValue ? v.Value.ToString() : null, v => v == null ? null : Enum.Parse<ChapterStatus>(v));
+
         builder.Property(c => c.IsHandedOff)
                .HasColumnName("is_handed_off")
                .HasColumnType("boolean")

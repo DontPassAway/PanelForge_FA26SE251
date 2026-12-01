@@ -1,3 +1,4 @@
+using PanelForge.Domain.Enums;
 using MediatR;
 using PanelForge.Application.Features.Chapters.Commands.SetChapterCover;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,8 @@ namespace PanelForge.Application.Features.Chapters.Queries.GetChaptersBySeries;
 public sealed record GetChaptersBySeriesQuery(
     Guid SeriesId,
     int PageIndex = 1,
-    int PageSize = 20
+    int PageSize = 20,
+    bool Archived = false
 ) : IRequest<Result<PagedResult<ChapterDto>>>;
 
 public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChaptersBySeriesQuery, Result<PagedResult<ChapterDto>>>
@@ -30,7 +32,9 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
 
         var baseQuery = _dbContext.Chapters
             .AsNoTracking()
-            .Where(c => c.SeriesId == query.SeriesId);
+            .Where(c => c.SeriesId == query.SeriesId)
+            // REL-11: chương lưu trữ ẩn khỏi danh sách làm việc; ?archived=true để xem và khôi phục
+            .Where(c => (c.Status == ChapterStatus.Archived) == query.Archived);
 
         var totalCount = await baseQuery.CountAsync(cancellationToken);
 

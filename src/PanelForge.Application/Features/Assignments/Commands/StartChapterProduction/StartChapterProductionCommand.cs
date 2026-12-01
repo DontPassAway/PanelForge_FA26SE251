@@ -79,7 +79,7 @@ public sealed class StartChapterProductionCommandHandler
                     return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
                 if (chapter.Status != ChapterStatus.PreProduction)
                     return Fail(
-                        "Chương đã bắt đầu sản xuất. Vui lòng sử dụng quy trình khóa lại kịch bản (Refreeze).",
+                        "Chương đã bắt đầu sản xuất, kịch bản đã khoá vĩnh viễn (Q32).",
                         ResultErrorCodes.Conflict);
 
                 // Q26: Producer phải chốt đúng bản đang xem. Kiểm trước mọi ghi DB (freeze, lưới, giao lô).

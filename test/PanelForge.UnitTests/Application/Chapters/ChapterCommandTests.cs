@@ -1,3 +1,4 @@
+using PanelForge.Application.Common;
 using FluentAssertions;
 using Moq;
 using PanelForge.Application.Features.Chapters.Commands.CreateChapter;
@@ -150,6 +151,7 @@ public class ChapterCommandTests
         var chaptersDbSet = DbSetMockHelper.CreateDbSetMock(chapterList);
         _dbContextMock.Setup(db => db.Chapters).Returns(chaptersDbSet);
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        SetupEmptyChapterData();
 
         var handler = new DeleteChapterCommandHandler(_dbContextMock.Object);
         var command = new DeleteChapterCommand(chapterId, Guid.NewGuid());
@@ -161,5 +163,31 @@ public class ChapterCommandTests
         result.IsSuccess.Should().BeTrue();
         chapterList.Should().BeEmpty();
         _dbContextMock.Verify(m => m.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private void SetupEmptyChapterData()
+    {
+        _dbContextMock.Setup(db => db.Pages).Returns(DbSetMockHelper.CreateDbSetMock(new List<Page>()));
+        _dbContextMock.Setup(db => db.Scenes).Returns(DbSetMockHelper.CreateDbSetMock(new List<Scene>()));
+        _dbContextMock.Setup(db => db.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptLine>()));
+        _dbContextMock.Setup(db => db.ScriptVersions).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptVersion>()));
+        _dbContextMock.Setup(db => db.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Workflow.Assignment>()));
+    }
+
+    [Fact]
+    public async Task DeleteChapter_WhenChapterHasPages_IsConflict()
+    {
+        var chapter = Chapter.Create(Guid.NewGuid(), 1, "Has data");
+        _dbContextMock.Setup(db => db.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { chapter }));
+        SetupEmptyChapterData();
+        var page = (Page)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Page));
+        typeof(Page).GetProperty("ChapterId")!.SetValue(page, chapter.Id);
+        _dbContextMock.Setup(db => db.Pages).Returns(DbSetMockHelper.CreateDbSetMock(new List<Page> { page }));
+
+        var result = await new DeleteChapterCommandHandler(_dbContextMock.Object)
+            .Handle(new DeleteChapterCommand(chapter.Id, Guid.NewGuid()), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 }
