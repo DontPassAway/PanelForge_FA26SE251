@@ -378,9 +378,9 @@ public sealed class AssignmentsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
-    /// <summary>GET /api/series/{seriesId}/progress — tổng hợp tiến độ Series cho Producer (UC-16): theo stage/panel, khối lượng việc, quá hạn, burndown.</summary>
+    /// <summary>GET /api/series/{seriesId}/progress — tổng hợp tiến độ Series (UC-16): theo stage/panel, khối lượng việc, quá hạn, burndown. Producer và Editor của Series (Editor chỉ xem, Kiên chốt 01/12).</summary>
     [HttpGet("api/series/{seriesId:guid}/progress")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(SeriesProgressDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSeriesProgress(Guid seriesId, CancellationToken ct)
     {
