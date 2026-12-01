@@ -28,13 +28,6 @@ internal static class ScriptLineRules
     public static async Task<string?> ReworkApprovedLetteringAsync(
         IPanelForgeDbContext db, IPageRepository pages, Guid chapterId, ScriptLine line, string reason, CancellationToken ct)
     {
-        // Chương không có trang dịch đã nộp/duyệt và không có Lettering đã duyệt thì không cần nạp trang từ Marten.
-        var hasActiveReviews = await (from r in db.PageTranslationReviews.AsNoTracking()
-                                      join p in db.Pages.AsNoTracking() on r.PageId equals p.Id
-                                      where p.ChapterId == chapterId &&
-                                            (r.Status == PageTranslationStatus.Approved || r.Status == PageTranslationStatus.Submitted)
-                                      select r.Id).AnyAsync(ct);
-
         var gridLetteringQuery = from t in db.StageTasks
                                  join s in db.PipelineStages.AsNoTracking() on t.PipelineStageId equals s.Id
                                  where t.ChapterId == chapterId && t.Status == StageTaskStatus.Approved && !t.IsInputOutdated
@@ -45,7 +38,8 @@ internal static class ScriptLineRules
         var v2Approved = await db.Assignments.AnyAsync(a => a.ChapterId == chapterId && a.Status == AssignmentStatus.Approved
                                                             && a.AssignedRole == WorkspaceRole.Letterer, ct);
 
-        if (!hasActiveReviews && !hasApprovedGridLettering && !v2Approved)
+        // Bản dịch làm độc lập với chữ gốc nên chỉ việc Lettering đã duyệt mới cần mở lại.
+        if (!hasApprovedGridLettering && !v2Approved)
             return null;
 
         var pageIds = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId).Select(p => p.Id).ToListAsync(ct);
@@ -60,17 +54,11 @@ internal static class ScriptLineRules
             if (bound.Count > 0)
             {
                 boundByPage.Add((pageId, bound));
-                // TASK-10.6 AC #5: chữ gốc đổi thì trang dịch đã duyệt phải duyệt lại, kể cả khi chưa có Lettering đã duyệt.
-                await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
-                    db, pageId, "Thoại trên kịch bản đã thay đổi, cần cập nhật lại bản dịch.", ct);
             }
         }
 
         // Lưới V3: ô của công đoạn Letterer đã duyệt (sẽ mở lại ô nằm trên trang có bóng gắn dòng này)
         var gridLettering = hasApprovedGridLettering ? await gridLetteringQuery.ToListAsync(ct) : [];
-        // Không có việc Lettering nào đã duyệt thì khỏi mở lại việc Lettering
-        if (!v2Approved && gridLettering.Count == 0)
-            return null;
 
         var panelIds = new HashSet<Guid>();
         var reopened = new List<Domain.Entities.Workflow.StageTask>();

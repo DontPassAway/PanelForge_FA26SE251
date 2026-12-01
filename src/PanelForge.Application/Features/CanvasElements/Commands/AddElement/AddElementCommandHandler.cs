@@ -108,28 +108,13 @@ public sealed class AddElementCommandHandler
             ? added.ElementId
             : Guid.Empty;
 
-        // 5. Chuẩn bị thay đổi EF trước NẾU element là bóng chữ/thoại
-        var isText = Page.TextElementTypes.Contains(command.ElementType);
-        if (isText)
-        {
-            await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
-                _db, command.PageId, "Bóng thoại gốc mới được thêm vào trang, cần cập nhật lại bản dịch.", cancellationToken);
-        }
-
-        // 6. Persist: Marten APPEND ElementAddedEvent vào stream (không INSERT row elements).
+        // 5. Persist: Marten APPEND ElementAddedEvent vào stream (không INSERT row elements).
         //    Stream đã đổi từ lúc load (request song song) → ConcurrentPageUpdateException, trả lỗi xung đột thay vì 500.
         try
         {
             await _pageRepository.SaveAsync(page, cancellationToken);
         }
         catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message); }
-
-        // 7. Sau khi Marten thành công: lưu EF (retry 1 lần nếu gặp xung đột concurrency xmin)
-        if (isText)
-        {
-            await Chapters.Common.EditionSourceInvalidation.SaveWithRetryAsync(
-                _db, command.PageId, "Bóng thoại gốc mới được thêm vào trang, cần cập nhật lại bản dịch.", cancellationToken);
-        }
 
         return Result<AddElementResponse>.Success(new AddElementResponse(
             ElementId:    elementId,

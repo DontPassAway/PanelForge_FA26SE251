@@ -164,9 +164,10 @@ internal static class EditionWorkGuard
     }
 
     /// <summary>
-    /// Quyết định 14: Điều kiện mở ấn bản (OpenEditionCommand):
-    /// Cho mở khi chương gốc đã ChapterApproved / phát hành HOẶC chương đang sản xuất/hậu kỳ mà
-    /// bước hội hoạ đã xong và được Editor duyệt cho mọi trang.
+    /// Quyết định 14 (Kiên chốt lại 01/12): Điều kiện mở ấn bản (OpenEditionCommand):
+    /// Cho mở khi chương gốc đã ChapterApproved / phát hành HOẶC chương đang sản xuất mà
+    /// công đoạn Pencil (công đoạn vẽ đầu tiên) đã được duyệt cho mọi trang. Bản dịch làm độc lập với
+    /// chữ gốc nên không cần đợi Lettering gốc hay các công đoạn vẽ sau.
     /// Chương Tiền SX -> 409 Conflict.
     /// Chưa đủ duyệt -> 409 Conflict nêu số trang/công đoạn chưa duyệt.
     /// </summary>
@@ -200,14 +201,11 @@ internal static class EditionWorkGuard
         var stages = (await TaskGrid.Common.TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct))
             .Where(s => s.IsEnabled).ToList();
 
-        // Quyết định 14: công đoạn vẽ = stage trước stage Letterer đầu tiên, trừ stage của Writer.
-        var letteringStage = stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Letterer);
-        var artStages = stages.Where(s =>
-            (letteringStage == null || s.StageOrder < letteringStage.StageOrder)
-            && s.AllowedRole != WorkspaceRole.Writer)
-            .ToList();
+        // Quyết định 14: công đoạn Pencil = công đoạn đầu tiên của Artist trong pipeline của series.
+        var pencilStage = stages.Where(s => s.AllowedRole == WorkspaceRole.Artist)
+            .OrderBy(s => s.StageOrder).FirstOrDefault();
 
-        var artStageIds = artStages.Select(s => s.Id).ToHashSet();
+        var artStageIds = pencilStage is null ? [] : new HashSet<Guid> { pencilStage.Id };
         var pageIds = pages.Select(p => p.Id).ToList();
 
         // 1. Kiểm tra StageTasks (V3)
@@ -394,7 +392,7 @@ internal static class EditionWorkGuard
 
     /// <summary>
     /// TASK-10.6: Điểm kiểm tra duy nhất cho điều kiện nộp trang bản dịch.
-    /// Mọi bóng của trang phải có chữ dịch, không bóng nào Stale/IsSourceChanged, không tràn chữ cứng.
+    /// Mọi bóng của trang phải có chữ dịch, không tràn chữ cứng. Lệch chữ gốc không chặn nộp (bản dịch làm độc lập).
     /// Nơi thay thế khi TASK-10.3 TranslationDisposition được triển khai.
     /// </summary>
     public static Result<bool> ValidatePageSubmission(
@@ -410,26 +408,14 @@ internal static class EditionWorkGuard
                 $"Trang {pageNumber} chưa có bóng thoại bản dịch nào.",
                 ResultErrorCodes.Conflict);
 
-        var missingBalloons = new List<string>();
-        var staleBalloons = new List<string>();
-
-        foreach (var e in activeElements)
-        {
-            if (string.IsNullOrWhiteSpace(e.Content))
-                missingBalloons.Add($"Element {e.ElementId}");
-
-            if (IsSourceChanged(pageAgg, e))
-                staleBalloons.Add($"Element {e.ElementId}");
-        }
+        var missingBalloons = activeElements
+            .Where(e => string.IsNullOrWhiteSpace(e.Content))
+            .Select(e => $"Element {e.ElementId}")
+            .ToList();
 
         if (missingBalloons.Count > 0)
             return Result<bool>.Failure(
                 $"Trang {pageNumber} còn {missingBalloons.Count} bóng thoại chưa có bản dịch: {string.Join(", ", missingBalloons)}.",
-                ResultErrorCodes.Conflict);
-
-        if (staleBalloons.Count > 0)
-            return Result<bool>.Failure(
-                $"Trang {pageNumber} có {staleBalloons.Count} bóng thoại bị lệch với bản gốc (Stale / IsSourceChanged): {string.Join(", ", staleBalloons)}.",
                 ResultErrorCodes.Conflict);
 
         var warnings = LayerWarnings(pageAgg, language, direction);

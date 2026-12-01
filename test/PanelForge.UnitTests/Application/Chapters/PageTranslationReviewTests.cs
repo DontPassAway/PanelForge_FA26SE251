@@ -205,12 +205,12 @@ public class PageTranslationReviewTests
     }
 
     [Fact]
-    public async Task SubmitPage_WhenSourceChangedOrStale_ReturnsConflict_409()
+    public async Task SubmitPage_WhenSourceTextChanged_StillSubmits_BecauseTranslationIsIndependent()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
 
-        // Gốc thay đổi nội dung -> bóng dịch bị Stale
+        // Gốc thay đổi nội dung: bản dịch làm độc lập nên vẫn nộp được (Kiên chốt 01/12)
         var sourceBalloonId = _page1.Elements.Keys.First();
         _page1.UpdateElementText(sourceBalloonId, "Xin chào bạn mới", _producerId, null, null, "Xin chào bạn mới");
 
@@ -218,9 +218,7 @@ public class PageTranslationReviewTests
         var result = await handler.Handle(
             new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default);
 
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("Stale");
+        result.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -429,10 +427,10 @@ public class PageTranslationReviewTests
 
     #endregion
 
-    #region AC #5: Source Changed Invalidates Approved
+    #region Bản dịch độc lập: sửa bóng gốc không hạ duyệt trang dịch (Kiên chốt 01/12)
 
     [Fact]
-    public async Task UpdateElementText_WhenPageApproved_InvalidatesApprovedStatus_ReturnsSuccess_200()
+    public async Task UpdateElementText_WhenPageApproved_KeepsTranslationApproved_200()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
@@ -452,13 +450,12 @@ public class PageTranslationReviewTests
 
         updateResult.IsSuccess.Should().BeTrue();
 
-        // Trang Approved bị mất trạng thái Approved -> chuyển sang ReworkRequired
         review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
-        review.Status.Should().Be(PageTranslationStatus.ReworkRequired);
+        review.Status.Should().Be(PageTranslationStatus.Approved);
     }
 
     [Fact]
-    public async Task UpdateElementText_WhenEditionEditorApproved_InvalidatesApprovedAndReturnsEditionToInReview_200()
+    public async Task UpdateElementText_WhenEditionEditorApproved_KeepsPageAndEditionApproved_200()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
@@ -477,12 +474,12 @@ public class PageTranslationReviewTests
 
         res.IsSuccess.Should().BeTrue();
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
-        review.Status.Should().Be(PageTranslationStatus.ReworkRequired);
-        _edition.Status.Should().Be(EditionStatus.InReview);
+        review.Status.Should().Be(PageTranslationStatus.Approved);
+        _edition.Status.Should().Be(EditionStatus.EditorApproved);
     }
 
     [Fact]
-    public async Task RemoveElement_WhenEditionEditorApproved_InvalidatesApprovedAndReturnsEditionToInReview_200()
+    public async Task RemoveElement_WhenEditionEditorApproved_KeepsPageAndEditionApproved_200()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
@@ -501,8 +498,8 @@ public class PageTranslationReviewTests
 
         res.IsSuccess.Should().BeTrue();
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
-        review.Status.Should().Be(PageTranslationStatus.ReworkRequired);
-        _edition.Status.Should().Be(EditionStatus.InReview);
+        review.Status.Should().Be(PageTranslationStatus.Approved);
+        _edition.Status.Should().Be(EditionStatus.EditorApproved);
     }
 
     [Fact]
@@ -680,7 +677,7 @@ public class PageTranslationReviewTests
     }
 
     [Fact]
-    public async Task AddElement_TextElementType_DemotesApprovedReview_NonText_DoesNot()
+    public async Task AddElement_SourceBalloonOrFrame_KeepsTranslationApproved()
     {
         // Setup page1 as Approved
         MarkPageGate2Approved(_page1.Id);
@@ -710,7 +707,7 @@ public class PageTranslationReviewTests
         review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
 
-        // Add text element ("SPEECH_BALLOON") -> review demoted to ReworkRequired (InvalidateApproved)
+        // Thêm bóng gốc: bản dịch làm độc lập nên trang dịch vẫn Approved
         var textCmd = new AddElementCommand(
             PageId: _page1.Id,
             ElementType: "SPEECH_BALLOON",
@@ -723,7 +720,7 @@ public class PageTranslationReviewTests
         textRes.IsSuccess.Should().BeTrue();
 
         review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
-        review.Status.Should().Be(PageTranslationStatus.ReworkRequired);
+        review.Status.Should().Be(PageTranslationStatus.Approved);
     }
 
     [Fact]

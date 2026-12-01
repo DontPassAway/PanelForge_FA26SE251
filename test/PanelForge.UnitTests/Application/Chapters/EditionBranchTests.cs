@@ -217,7 +217,7 @@ public class EditionBranchTests
     }
 
     [Fact]
-    public async Task Open_ArtStagesDetectedByPipelineOrderNotName_AndOtherWorkspaceStagesIgnored()
+    public async Task Open_NeedsOnlyFirstArtistStageApproved_DetectedByOrderNotName_AndOtherWorkspaceStagesIgnored()
     {
         var chap = Chapter.Create(_series.Id, 12, "Tên công đoạn tuỳ ý").InProduction();
         _db.Chapters.Add(chap);
@@ -237,7 +237,8 @@ public class EditionBranchTests
         _db.PipelineDefinitions.Add(foreign);
         _db.PipelineStages.Add(foreignStage);
 
-        var sketch = ApprovedTask(chap.Id, sSketch.Id, page.Id);
+        var sketch = StageTask.Create(_series.Id, chap.Id, sSketch.Id, page.Id);
+        sketch.AssignTo(Guid.NewGuid(), true);
         var shade = StageTask.Create(_series.Id, chap.Id, sShade.Id, page.Id);
         shade.AssignTo(Guid.NewGuid(), true);
         _db.StageTasks.AddRange(sketch, shade);
@@ -246,29 +247,18 @@ public class EditionBranchTests
 
         var blocked = await new OpenEditionCommandHandler(_db, _pages.Object)
             .Handle(new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId), default);
-        blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "\"Đổ bóng\" đứng trước Chữ nên là công đoạn vẽ dù tên không chứa art/ink");
-        blocked.ErrorMessage.Should().Contain("Đổ bóng").And.NotContain("Pencil");
+        blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "\"Phác hoạ nhanh\" là công đoạn Artist đầu tiên nên là Pencil dù tên không chứa pencil");
+        blocked.ErrorMessage.Should().Contain("Phác hoạ nhanh").And.NotContain("Đổ bóng").And.NotContain("Pencil");
 
-        shade.Start(true);
-        shade.Submit(Guid.NewGuid(), isApprovalGate: true);
-        shade.OpenReview(_editorId);
-        shade.Approve();
+        sketch.Start(true);
+        sketch.Submit(Guid.NewGuid(), isApprovalGate: true);
+        sketch.OpenReview(_editorId);
+        sketch.Approve();
         _db.SaveChanges();
 
         var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
             .Handle(new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId), default);
-        opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
-    }
-
-    private StageTask ApprovedTask(Guid chapterId, Guid stageId, Guid pageId)
-    {
-        var task = StageTask.Create(_series.Id, chapterId, stageId, pageId);
-        task.AssignTo(Guid.NewGuid(), true);
-        task.Start(true);
-        task.Submit(Guid.NewGuid(), isApprovalGate: true);
-        task.OpenReview(_editorId);
-        task.Approve();
-        return task;
+        opened.IsSuccess.Should().BeTrue("chỉ cần Pencil đã duyệt, \"Đổ bóng\" chưa xong vẫn mở được: " + opened.ErrorMessage);
     }
 
     [Fact]
