@@ -22,6 +22,11 @@ public class PageTranslationReview : BaseEntity
     public DateTime? ReviewedAt { get; private set; }
     public string? ReviewNote { get; private set; }
 
+    /// <summary>
+    /// Người dịch riêng của trang. Null = trang thuộc người phụ trách chính của ấn bản (<see cref="ChapterEdition.AssigneeUserId"/>).
+    /// </summary>
+    public Guid? AssigneeUserId { get; private set; }
+
     /// <summary>PostgreSQL xmin concurrency token.</summary>
     public uint RowVersion { get; private set; }
 
@@ -30,6 +35,7 @@ public class PageTranslationReview : BaseEntity
     public Page Page { get; private set; } = default!;
     public User? SubmittedByUser { get; private set; }
     public User? ReviewedByUser { get; private set; }
+    public User? AssigneeUser { get; private set; }
 
     private PageTranslationReview() { }
 
@@ -51,6 +57,18 @@ public class PageTranslationReview : BaseEntity
             LanguageCode = normLang,
             Status = status
         };
+    }
+
+    /// <summary>
+    /// Producer chia trang cho người dịch (null = trả về người phụ trách chính). Trang đang chờ duyệt hoặc đã duyệt
+    /// không đổi người: bản nộp/bản duyệt thuộc người đã làm.
+    /// </summary>
+    public void AssignTranslator(Guid? assigneeUserId)
+    {
+        if (Status is PageTranslationStatus.Submitted or PageTranslationStatus.Approved)
+            throw new InvalidOperationException("Trang đang chờ duyệt hoặc đã duyệt, không đổi được người dịch.");
+        AssigneeUserId = assigneeUserId;
+        UpdatedAt = DateTime.UtcNow;
     }
 
     public void MarkInProgress()

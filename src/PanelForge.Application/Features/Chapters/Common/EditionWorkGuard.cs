@@ -48,9 +48,9 @@ internal static class EditionWorkGuard
         return Result<EditionWorkContext>.Success(new EditionWorkContext(chapter, chapter.Series.WorkspaceId, lang, edition));
     }
 
-    /// <summary>Ấn bản đã mở, đang Draft, và <paramref name="userId"/> là người được giao.</summary>
-    public static async Task<Result<EditionWorkContext>> ForWriteAsync(
-        IPanelForgeDbContext db, Guid chapterId, string? languageCode, Guid userId, CancellationToken ct)
+    /// <summary>Ấn bản đã mở và đang ở trạng thái còn sửa được; chưa xét người làm.</summary>
+    public static async Task<Result<EditionWorkContext>> ForEditableEditionAsync(
+        IPanelForgeDbContext db, Guid chapterId, string? languageCode, CancellationToken ct)
     {
         var loaded = await LoadAsync(db, chapterId, languageCode, ct);
         if (!loaded.IsSuccess) return loaded;
@@ -63,11 +63,41 @@ internal static class EditionWorkGuard
             return Result<EditionWorkContext>.Failure(
                 $"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, chỉ sửa được khi ở Draft, InReview hoặc EditorApproved (BR-34).",
                 ResultErrorCodes.Conflict);
-        if (ctx.Edition.AssigneeUserId != userId)
-            return Result<EditionWorkContext>.Failure(
-                "Chỉ người đang được giao ấn bản này mới có quyền chỉnh sửa bản dịch.", ResultErrorCodes.Forbidden);
-
         return loaded;
+    }
+
+    /// <summary>
+    /// Ấn bản sửa được và <paramref name="userId"/> là người dịch của trang <paramref name="pageId"/>
+    /// (người được chia trang, không thì người phụ trách chính của ấn bản).
+    /// </summary>
+    public static async Task<Result<EditionWorkContext>> ForWriteAsync(
+        IPanelForgeDbContext db, Guid chapterId, string? languageCode, Guid pageId, Guid userId, CancellationToken ct)
+    {
+        var loaded = await ForEditableEditionAsync(db, chapterId, languageCode, ct);
+        if (!loaded.IsSuccess) return loaded;
+        if (await PageTranslatorAsync(db, loaded.Value!.Edition, pageId, ct) != userId)
+            return Result<EditionWorkContext>.Failure(
+                "Chỉ người được giao dịch trang này mới có quyền chỉnh sửa bản dịch.", ResultErrorCodes.Forbidden);
+        return loaded;
+    }
+
+    /// <summary>Người dịch của một trang: người được Producer chia trang, không thì người phụ trách chính của ấn bản.</summary>
+    public static async Task<Guid?> PageTranslatorAsync(
+        IPanelForgeDbContext db, ChapterEdition edition, Guid pageId, CancellationToken ct) =>
+        await db.PageTranslationReviews.AsNoTracking()
+            .Where(r => r.EditionId == edition.Id && r.PageId == pageId)
+            .Select(r => r.AssigneeUserId)
+            .FirstOrDefaultAsync(ct)
+        ?? edition.AssigneeUserId;
+
+    /// <summary>Người dịch của từng trang (khoá = id trang) theo cùng quy tắc với <see cref="PageTranslatorAsync"/>.</summary>
+    public static async Task<Dictionary<Guid, Guid?>> PageTranslatorsAsync(
+        IPanelForgeDbContext db, ChapterEdition edition, IReadOnlyCollection<Guid> pageIds, CancellationToken ct)
+    {
+        var assigned = await db.PageTranslationReviews.AsNoTracking()
+            .Where(r => r.EditionId == edition.Id && r.AssigneeUserId != null)
+            .ToDictionaryAsync(r => r.PageId, r => r.AssigneeUserId, ct);
+        return pageIds.ToDictionary(id => id, id => assigned.GetValueOrDefault(id) ?? edition.AssigneeUserId);
     }
 
     /// <summary>BR-20 trên lớp bản dịch: tràn chữ và đè Key Artwork Region của bản gốc (thứ tự đọc giữ theo bản gốc nên không xét).</summary>

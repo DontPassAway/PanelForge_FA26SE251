@@ -4,6 +4,8 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
+using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
@@ -316,6 +318,73 @@ public class EditionBranchTests
         mine.Value!.Text.Should().Be("Hello");
 
         (await Upsert(_lettererId, copyId, "Stale", expected: 1)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    private Task<Result<bool>> AssignPages(Guid by, Guid? assignee, params Guid[] pageIds) =>
+        new AssignEditionPagesCommandHandler(_db).Handle(
+            new AssignEditionPagesCommand(_chapter.Id, "en", pageIds, assignee, by), default);
+
+    [Fact]
+    public async Task AssignPages_MovesPageToOtherLetterer_OnlyNewTranslatorWrites_AndBothNotified()
+    {
+        await Open(_producerId, _lettererId);
+        _db.Notifications.RemoveRange(_db.Notifications);
+        _db.SaveChanges();
+
+        (await AssignPages(_producerId, _otherLettererId, _page.Id)).IsSuccess.Should().BeTrue();
+
+        (await Upsert(_lettererId, _balloonId, "Hi")).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await Upsert(_otherLettererId, _balloonId, "Hi")).IsSuccess.Should().BeTrue();
+        _db.Notifications.Should().ContainSingle(n => n.UserId == _otherLettererId && n.Type == NotificationType.AssignmentAssigned);
+        _db.Notifications.Should().ContainSingle(n => n.UserId == _lettererId && n.Type == NotificationType.AssignmentUnassigned);
+
+        var pages = await new GetEditionPagesQueryHandler(_db, _pages.Object)
+            .Handle(new GetEditionPagesQuery(_chapter.Id, "en", _producerId), default);
+        pages.Value!.Single().AssigneeUserId.Should().Be(_otherLettererId);
+        pages.Value!.Single().IsLeadAssignee.Should().BeFalse();
+
+        var otherTasks = await new GetMyEditionTasksQueryHandler(_db).Handle(new GetMyEditionTasksQuery(_otherLettererId), default);
+        otherTasks.Value!.Single().IsLead.Should().BeFalse();
+        otherTasks.Value!.Single().MyPageNumbers.Should().Equal(1);
+        var leadTasks = await new GetMyEditionTasksQueryHandler(_db).Handle(new GetMyEditionTasksQuery(_lettererId), default);
+        leadTasks.Value!.Single().IsLead.Should().BeTrue();
+        leadTasks.Value!.Single().MyPageNumbers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AssignPages_NullReturnsPageToLead()
+    {
+        await Open(_producerId, _lettererId);
+        await AssignPages(_producerId, _otherLettererId, _page.Id);
+
+        (await AssignPages(_producerId, null, _page.Id)).IsSuccess.Should().BeTrue();
+
+        (await Upsert(_lettererId, _balloonId, "Hi")).IsSuccess.Should().BeTrue();
+        (await Upsert(_otherLettererId, _balloonId, "Hey")).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+    }
+
+    [Fact]
+    public async Task AssignPages_SubmittedPage_IsConflict_AndNothingChanges()
+    {
+        await Open(_producerId, _lettererId);
+        var edition = _db.ChapterEditions.Single(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
+        _db.PageTranslationReviews.Add(PageTranslationReview.Create(
+            edition.Id, _chapter.Id, _page.Id, "en", PageTranslationStatus.Submitted));
+        _db.SaveChanges();
+
+        var result = await AssignPages(_producerId, _otherLettererId, _page.Id);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _db.PageTranslationReviews.Single().AssigneeUserId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AssignPages_ByNonProducer_IsForbidden_AndNonLettererIsRejected()
+    {
+        await Open(_producerId, _lettererId);
+
+        (await AssignPages(_lettererId, _otherLettererId, _page.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await AssignPages(_producerId, _editorId, _page.Id)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     [Fact]

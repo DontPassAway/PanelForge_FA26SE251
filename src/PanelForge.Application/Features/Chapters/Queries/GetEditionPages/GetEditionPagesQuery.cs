@@ -53,6 +53,7 @@ public sealed class GetEditionPagesQueryHandler
                 ResultErrorCodes.Conflict);
 
         var edition = await _db.ChapterEditions.AsNoTracking()
+            .Include(e => e.AssigneeUser)
             .FirstOrDefaultAsync(e => e.ChapterId == q.ChapterId && e.LanguageCode == normLang, ct);
 
         if (edition is null || !edition.IsOpened)
@@ -69,6 +70,7 @@ public sealed class GetEditionPagesQueryHandler
         var reviews = await _db.PageTranslationReviews.AsNoTracking()
             .Include(r => r.SubmittedByUser)
             .Include(r => r.ReviewedByUser)
+            .Include(r => r.AssigneeUser)
             .Where(r => r.EditionId == edition.Id)
             .ToDictionaryAsync(r => r.PageId, ct);
 
@@ -130,7 +132,10 @@ public sealed class GetEditionPagesQueryHandler
                 TotalBalloons: totalCount,
                 IsGate2Approved: isGate2,
                 HasStaleBalloons: hasStale,
-                HasHardOverflow: hasOverflow
+                HasHardOverflow: hasOverflow,
+                AssigneeUserId: review?.AssigneeUserId ?? edition.AssigneeUserId,
+                AssigneeName: review?.AssigneeUserId is not null ? review.AssigneeUser?.FullName : edition.AssigneeUser?.FullName,
+                IsLeadAssignee: review?.AssigneeUserId is null
             ));
         }
 

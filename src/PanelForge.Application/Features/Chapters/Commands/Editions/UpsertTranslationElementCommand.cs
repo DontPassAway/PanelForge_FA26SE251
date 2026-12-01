@@ -43,7 +43,7 @@ public sealed class UpsertTranslationElementCommandHandler
         if (page is null || page.IsDeleted)
             return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
 
-        var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, cmd.UserId, ct);
+        var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, page.Id, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorMessage!, guard.ErrorCode);
         var (chapter, _, lang, edition) = guard.Value!;
 

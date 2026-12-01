@@ -48,7 +48,8 @@ public sealed class ReviewEditionCommandHandler
                 ResultErrorCodes.Conflict);
 
         // Luật 4 mắt (BR-06): Editor thẩm định phải khác với người dịch
-        if (edition.TranslatorUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId)
+        if (edition.TranslatorUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId
+            || await _db.PageTranslationReviews.AnyAsync(r => r.EditionId == edition.Id && r.AssigneeUserId == cmd.UserId, ct))
             return Result<ChapterEditionDto>.Failure(
                 "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch.",
                 ResultErrorCodes.Forbidden);
