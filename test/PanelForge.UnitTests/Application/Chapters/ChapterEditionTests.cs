@@ -132,13 +132,15 @@ public class ChapterEditionTests
     {
         var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
         edition.SubmitTranslation(_lettererId);
+        _db.PageTranslationReviews.Add(PageTranslationReview.Create(
+            edition.Id, _chapter.Id, _page.Id, "en", PageTranslationStatus.Submitted));
         _db.SaveChanges();
 
         var handler = new ReviewEditionCommandHandler(_db);
         var result = await handler.Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.Approve), default);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.Status.Should().Be(EditionStatus.EditorApproved);
+        result.Value.Status.Should().Be(EditionStatus.EditorApproved, "mọi trang đã nộp đều được duyệt");
     }
 
     [Fact]
@@ -199,6 +201,8 @@ public class ChapterEditionTests
         var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
         edition.SubmitTranslation(_lettererId);
         edition.ReviewApprove();
+        _db.PageTranslationReviews.Add(PageTranslationReview.Create(
+            edition.Id, _chapter.Id, _page.Id, "en", PageTranslationStatus.Approved));
         _db.SaveChanges();
 
         var handler = new ApproveEditionCommandHandler(_db, _pages.Object);

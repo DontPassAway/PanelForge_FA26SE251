@@ -148,6 +148,20 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                .HasColumnName("objected_at")
                .HasColumnType("timestamptz");
 
+        builder.Property(c => c.DisputeRound)
+               .HasColumnName("dispute_round")
+               .HasColumnType("integer")
+               .HasDefaultValue(0)
+               .IsRequired();
+
+        builder.Property(c => c.KeptAt)
+               .HasColumnName("kept_at")
+               .HasColumnType("timestamptz");
+
+        builder.Property(c => c.KeepReason)
+               .HasColumnName("keep_reason")
+               .HasColumnType("text");
+
         builder.Property(c => c.CreatedAt)
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")

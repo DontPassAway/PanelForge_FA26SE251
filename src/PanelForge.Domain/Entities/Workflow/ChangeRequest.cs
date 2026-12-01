@@ -50,6 +50,12 @@ public class ChangeRequest : BaseEntity
     public DateTime? ClosedAt { get; private set; }
     public string? ObjectionReason { get; private set; }
     public DateTime? ObjectedAt { get; private set; }
+    /// <summary>Số vòng tranh luận (tăng mỗi lần người làm phản đối).</summary>
+    public int DisputeRound { get; private set; }
+    /// <summary>Thời điểm Editor/Producer bác phản đối, giữ nguyên yêu cầu sửa.</summary>
+    public DateTime? KeptAt { get; private set; }
+    /// <summary>Lý do giữ yêu cầu sau khi bị phản đối.</summary>
+    public string? KeepReason { get; private set; }
 
     private ChangeRequest() { }
 
@@ -156,6 +162,23 @@ public class ChangeRequest : BaseEntity
 
         ObjectionReason = reason.Trim();
         ObjectedAt = DateTime.UtcNow;
+        DisputeRound++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Bác bỏ phản đối, giữ nguyên yêu cầu sửa (CR vẫn Open, xoá trạng thái phản đối hiện tại nhưng lưu lịch sử KeptAt, KeepReason và DisputeRound).</summary>
+    public void KeepAfterObjection(Guid byUserId, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (Status != ChangeRequestStatus.Open)
+            throw new InvalidOperationException($"Chỉ có thể giữ yêu cầu khi yêu cầu sửa đang mở (Open), hiện là {Status}.");
+        if (ObjectedAt is null && string.IsNullOrWhiteSpace(ObjectionReason))
+            throw new InvalidOperationException("Yêu cầu sửa hiện không ở trạng thái bị phản đối.");
+
+        KeepReason = reason.Trim();
+        KeptAt = DateTime.UtcNow;
+        ObjectionReason = null;
+        ObjectedAt = null;
         UpdatedAt = DateTime.UtcNow;
     }
 

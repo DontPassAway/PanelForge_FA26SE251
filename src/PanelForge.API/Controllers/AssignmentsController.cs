@@ -1,5 +1,6 @@
 using PanelForge.Application.Features.Assignments.Commands.ReturnWorkFromReview;
 using PanelForge.Application.Features.Assignments.Commands.ObjectChangeRequest;
+using PanelForge.Application.Features.Assignments.Commands.KeepChangeRequest;
 using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -368,6 +369,19 @@ public sealed class AssignmentsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
+    /// <summary>POST .../change-requests/{changeRequestId}/keep — người tạo hoặc Producer bác phản đối, giữ nguyên yêu cầu sửa (CR vẫn Open, lý do bắt buộc).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/change-requests/{changeRequestId:guid}/keep")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ChangeRequestDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> KeepChangeRequest(
+        Guid chapterId, Guid changeRequestId, [FromBody] KeepChangeRequestRequest body, CancellationToken ct)
+    {
+        var reason = body.Reason ?? body.Comment ?? string.Empty;
+        var result = await _mediator.Send(
+            new KeepChangeRequestCommand(chapterId, changeRequestId, GetCurrentUserId(), reason), ct);
+        return result.IsSuccess ? Ok(result.Value) : Error(result);
+    }
+
     /// <summary>GET /api/chapters/{chapterId}/stage-progress?pageId= — tiến độ theo Panel × Stage của Chapter (mọi thành viên).</summary>
     [HttpGet("api/chapters/{chapterId:guid}/stage-progress")]
     [RequireWorkspaceRole]
@@ -412,3 +426,5 @@ public sealed record TransferAssignmentScopeRequest(
 public sealed record ResolveImpactReviewRequest(ImpactReviewDecision Decision, string? Reason);
 
 public sealed record ObjectChangeRequestRequest(string? Reason, string? Comment = null);
+
+public sealed record KeepChangeRequestRequest(string? Reason, string? Comment = null);

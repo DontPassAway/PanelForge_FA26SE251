@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -65,6 +66,11 @@ public sealed class UpdateElementTextCommandHandler
             return Fail("Content không được rỗng khi element không gắn ScriptLine.");
         }
 
+        // 1. Kiểm tra nghiệp vụ + chuẩn bị thay đổi EF trước
+        await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
+            _db, cmd.PageId, "Nội dung bóng gốc đã thay đổi, cần dịch và kiểm tra lại.", ct);
+
+        // 2. Ghi Marten
         try
         {
             page.UpdateElementText(cmd.ElementId, content, cmd.UserId, lineId, speakerId, sourceText);
@@ -74,6 +80,10 @@ public sealed class UpdateElementTextCommandHandler
         {
             return Fail(ex.Message);
         }
+
+        // 3. Sau khi Marten lưu thành công: lưu EF (retry 1 lần nếu gặp xung đột concurrency xmin)
+        await Chapters.Common.EditionSourceInvalidation.SaveWithRetryAsync(
+            _db, cmd.PageId, "Nội dung bóng gốc đã thay đổi, cần dịch và kiểm tra lại.", ct);
 
         return Result<UpdateElementTextResponse>.Success(
             new UpdateElementTextResponse(cmd.ElementId, content?.Trim(), lineId, speakerId,
