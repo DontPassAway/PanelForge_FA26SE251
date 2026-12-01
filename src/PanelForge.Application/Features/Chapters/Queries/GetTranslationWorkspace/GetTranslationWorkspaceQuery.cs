@@ -120,6 +120,6 @@ public sealed class GetTranslationWorkspaceQueryHandler
         }
 
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(
-            ChapterEditionMapping.ToDto(edition), chapter.Series.OriginalLanguage, canEdit, pages));
+            ChapterEditionMapping.ToDto(edition, originalLanguage: chapter.Series.OriginalLanguage), chapter.Series.OriginalLanguage, canEdit, pages));
     }
 }

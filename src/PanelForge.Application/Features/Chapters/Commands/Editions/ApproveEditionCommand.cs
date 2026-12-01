@@ -93,6 +93,6 @@ public sealed class ApproveEditionCommandHandler
 
         var approver = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == cmd.UserId, ct);
         return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
-            edition, edition.TranslatorUser?.FullName, approver?.FullName));
+            edition, edition.TranslatorUser?.FullName, approver?.FullName, originalLanguage: chapter.Series.OriginalLanguage));
     }
 }

@@ -63,7 +63,8 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
             .Select(e => ChapterEditionMapping.ToDto(
                 e,
                 e.TranslatorUser?.FullName,
-                e.ApprovedById.HasValue ? approverNames.GetValueOrDefault(e.ApprovedById.Value) : null))
+                e.ApprovedById.HasValue ? approverNames.GetValueOrDefault(e.ApprovedById.Value) : null,
+                originalLanguage: series?.OriginalLanguage ?? ContentLanguages.Original))
             .ToList();
 
         return Result<IReadOnlyList<ChapterEditionDto>>.Success(dtos);

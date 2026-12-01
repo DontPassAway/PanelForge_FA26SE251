@@ -75,6 +75,7 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
 
         var assigneeName = await _db.Users.AsNoTracking().Where(u => u.Id == cmd.AssigneeUserId)
             .Select(u => u.FullName).FirstOrDefaultAsync(ct);
-        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(ctx.Edition, assigneeName: assigneeName));
+        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
+            ctx.Edition, assigneeName: assigneeName, originalLanguage: ctx.Chapter.Series.OriginalLanguage));
     }
 }

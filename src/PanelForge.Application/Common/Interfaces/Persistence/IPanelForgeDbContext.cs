@@ -37,6 +37,7 @@ public interface IPanelForgeDbContext
     DbSet<ChapterSnapshot> ChapterSnapshots { get; }
     DbSet<ChapterEdition> ChapterEditions { get; }
     DbSet<PageTranslationReview> PageTranslationReviews { get; }
+    DbSet<SeriesLocalization> SeriesLocalizations { get; }
 
     // Master Data
     DbSet<ElementTypeMasterData> ElementTypes { get; }

@@ -101,6 +101,7 @@ public sealed class SubmitEditionTranslationCommandHandler
         await _db.SaveChangesAsync(ct);
 
         var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == cmd.UserId, ct);
-        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(edition, user?.FullName));
+        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
+            edition, user?.FullName, originalLanguage: chapter.Series.OriginalLanguage));
     }
 }

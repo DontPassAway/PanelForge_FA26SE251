@@ -52,6 +52,22 @@ public class ChapterEdition : BaseEntity
 
     public bool IsOpened => OpenedAt.HasValue;
 
+    public const int MaxLocalizedTitleLength = 200;
+
+    /// <summary>GAP-03: tên chương ở ngôn ngữ của ấn bản; null = dùng <c>Chapter.Title</c>.</summary>
+    public string? LocalizedTitle { get; private set; }
+
+    /// <summary>GAP-03: Publisher đặt tên chương bản địa hóa; rỗng = bỏ, quay về tên gốc. Không đổi trạng thái ấn bản.</summary>
+    public void SetLocalizedTitle(string? title)
+    {
+        var t = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        if (t is not null && t.Length > MaxLocalizedTitleLength)
+            throw new ArgumentOutOfRangeException(nameof(title), $"Tên chương tối đa {MaxLocalizedTitleLength} ký tự.");
+        LocalizedTitle = t;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public Chapter Chapter { get; private set; } = default!;
     public ChapterSnapshot? CurrentSnapshot { get; private set; }
     public User? TranslatorUser { get; private set; }
@@ -169,12 +185,32 @@ public class ChapterEdition : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    public void Publish()
+    /// <summary>
+    /// Phát hành ấn bản. <paramref name="publishAt"/> trong tương lai = hẹn giờ (GAP-01): ấn bản ở Published nhưng
+    /// Reader chỉ thấy từ <see cref="PublishedAt"/> — cùng quy ước với <c>Chapter.PublishedAt</c>.
+    /// </summary>
+    public void Publish(DateTime? publishAt = null)
     {
+        var now = DateTime.UtcNow;
         Status = EditionStatus.Published;
-        PublishedAt = DateTime.UtcNow;
+        PublishedAt = publishAt?.ToUniversalTime() ?? now;
         Version++;
-        UpdatedAt = DateTime.UtcNow;
+        UpdatedAt = now;
+    }
+
+    /// <summary>Ấn bản đã hẹn giờ nhưng chưa tới giờ lên Catalog.</summary>
+    public bool IsScheduledAt(DateTime utcNow) =>
+        Status == EditionStatus.Published && PublishedAt.HasValue && PublishedAt.Value > utcNow;
+
+    /// <summary>GAP-01: hủy hẹn giờ của ấn bản chưa lên Catalog → quay về Approved, chờ Publisher phát hành lại.</summary>
+    public void Unschedule(DateTime utcNow)
+    {
+        if (!IsScheduledAt(utcNow))
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' không có lịch phát hành nào chưa tới giờ để hủy.");
+        Status = EditionStatus.Approved;
+        PublishedAt = null;
+        Version++;
+        UpdatedAt = utcNow;
     }
 
     public void Reopen()

@@ -101,8 +101,9 @@ public sealed class PublisherController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/publisher/revenue
+    /// GET /api/publisher/revenue?workspaceId&amp;search&amp;language
     /// Dashboard BR-32: Doanh thu &amp; lượt đọc theo bộ truyện (Publisher &amp; Admin chỉ đọc).
+    /// GAP-06: <c>language</c> lọc theo ấn bản ngôn ngữ; luôn trả <c>byLanguage</c>.
     /// </summary>
     [HttpGet("revenue")]
     [Authorize(Roles = "Publisher,Admin")]
@@ -110,10 +111,13 @@ public sealed class PublisherController : ControllerBase
     public async Task<IActionResult> GetRevenue(
         [FromQuery] Guid? workspaceId,
         [FromQuery] string? search,
+        [FromQuery] string? language = null,
         CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetPublisherRevenueQuery(workspaceId, search), ct);
-        return Ok(result.Value);
+        var result = await _mediator.Send(new GetPublisherRevenueQuery(workspaceId, search, language), ct);
+        return result.IsSuccess
+            ? Ok(result.Value)
+            : BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
     }
 
     /// <summary>
