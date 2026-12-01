@@ -124,7 +124,9 @@ public sealed class GetSeriesActiveTasksQueryHandler
             var isOverdue = WorkerHoldingStatuses.Contains(t.Status) && dueDate.HasValue && dueDate.Value < nowUtc;
             var openCrs = openCrCounts.GetValueOrDefault(t.Id, 0);
             var chapterList = tasksByChapter.GetValueOrDefault(t.ChapterId, Array.Empty<StageTask>());
-            var awaiting = TaskGridRules.AwaitingSiblingBranch(t, stages, chapterList);
+            var awaiting = t.Status is StageTaskStatus.Submitted or StageTaskStatus.UnderReview
+                ? TaskGridRules.AwaitingSiblingBranch(t, stages, chapterList)
+                : null;
 
             return new SeriesActiveTaskDto(
                 t.Id,

@@ -24,6 +24,7 @@ public class SeriesActiveTasksTests
     private readonly PipelineDefinition _pipeline;
     private readonly PipelineStage _stagePencil;
     private readonly PipelineStage _stageInk;
+    private readonly PipelineStage _stageLettering;
     private readonly Guid _artist = Guid.NewGuid();
     private readonly Guid _editor = Guid.NewGuid();
 
@@ -35,6 +36,9 @@ public class SeriesActiveTasksTests
         _pipeline = PipelineDefinition.Create(studio.Id, "Pipeline", seriesId: _series.Id);
         _stagePencil = PipelineStage.Create(_pipeline.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
         _stageInk = PipelineStage.Create(_pipeline.Id, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        _stageLettering = PipelineStage.Create(_pipeline.Id, "Lettering", "lettering", 3, allowedRole: WorkspaceRole.Letterer);
+        _stagePencil.SetTrack("A");
+        _stageLettering.SetTrack("B");
 
         _chapterInProd = Chapter.Create(_series.Id, 1, "Chương 1");
         // Đưa chương 1 sang InProduction
@@ -46,7 +50,7 @@ public class SeriesActiveTasksTests
         _db.StudioWorkspaces.Add(studio);
         _db.Series.Add(_series);
         _db.PipelineDefinitions.Add(_pipeline);
-        _db.PipelineStages.AddRange(_stagePencil, _stageInk);
+        _db.PipelineStages.AddRange(_stagePencil, _stageInk, _stageLettering);
         _db.Chapters.AddRange(_chapterInProd, _chapterPreProd);
         _db.SaveChanges();
     }
@@ -112,6 +116,7 @@ public class SeriesActiveTasksTests
         t1.IsOverdue.Should().BeTrue("ô đang làm trễ hạn thì isOverdue phải true");
         t1.DueDate.Should().NotBeNull();
         t1.PageNumber.Should().Be(1);
+        t1.AwaitingStageName.Should().BeNull("ô InProgress có nhánh anh em chưa nộp thì AwaitingStageName == null");
 
         // Kiểm tra task 2: UnderReview có CR
         var t2 = tasks.First(t => t.TaskId == taskUnderReviewWithCr.Id);

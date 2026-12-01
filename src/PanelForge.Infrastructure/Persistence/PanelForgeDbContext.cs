@@ -47,6 +47,10 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<UserRememberedDevice> UserRememberedDevices => Set<UserRememberedDevice>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<WorkspaceAiConfig> WorkspaceAiConfigs => Set<WorkspaceAiConfig>();
+    public DbSet<StudioResourcePool> StudioResourcePools => Set<StudioResourcePool>();
+    public DbSet<QuotaPolicy> QuotaPolicies => Set<QuotaPolicy>();
+    public DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests => Set<QuotaIncreaseRequest>();
+    public DbSet<UploadLimitPolicy> UploadLimitPolicies => Set<UploadLimitPolicy>();
     public DbSet<AiProviderCredential> AiProviderCredentials => Set<AiProviderCredential>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AiUsageRecord> AiUsageRecords => Set<AiUsageRecord>();
@@ -57,6 +61,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ContentRevision> ContentRevisions => Set<ContentRevision>();
     public DbSet<ChapterSnapshot> ChapterSnapshots => Set<ChapterSnapshot>();
     public DbSet<ChapterEdition> ChapterEditions => Set<ChapterEdition>();
+    public DbSet<PageTranslationReview> PageTranslationReviews => Set<PageTranslationReview>();
 
     // Master Data
     public DbSet<ElementTypeMasterData> ElementTypes => Set<ElementTypeMasterData>();
@@ -103,6 +108,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ScriptLine> ScriptLines => Set<ScriptLine>();
     public DbSet<ScriptComment> ScriptComments => Set<ScriptComment>();
     public DbSet<ScriptVersion> ScriptVersions => Set<ScriptVersion>();
+    public DbSet<SubmittedScriptManifest> SubmittedScriptManifests => Set<SubmittedScriptManifest>();
     public DbSet<ChapterScriptWorkingCopy> ChapterScriptWorkingCopies => Set<ChapterScriptWorkingCopy>();
     public DbSet<Page> Pages => Set<Page>();
     public DbSet<Panel> Panels => Set<Panel>();
@@ -112,6 +118,10 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     // Payments & Monetization
     public DbSet<ReaderWallet> ReaderWallets => Set<ReaderWallet>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
+    public DbSet<StudioPackagePrice> StudioPackagePrices => Set<StudioPackagePrice>();
+    public DbSet<StudioPlan> StudioPlans => Set<StudioPlan>();
+    public DbSet<StudioResourcePrice> StudioResourcePrices => Set<StudioResourcePrice>();
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
     public DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings => Set<PanelForge.Domain.Entities.Content.SeriesRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews => Set<PanelForge.Domain.Entities.Content.ChapterView>();
@@ -266,6 +276,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         // ReassignPanel: bố cục trang đổi làm khung cũ bị thay (PageLayoutReplacer). Tạm giữ, xem ghi chú ở AssetReference.ReassignPanel.
         [typeof(AssetReference)] = [nameof(AssetReference.PanelId)],
         [typeof(ChapterSnapshot)] = [],
+        // D2: manifest lúc gửi duyệt kịch bản, chỉ insert
+        [typeof(SubmittedScriptManifest)] = [],
         [typeof(AuditLog)] = [],
         [typeof(BibleRevisionEvent)] = [],
         [typeof(ConsistencyFindingEvent)] = [],

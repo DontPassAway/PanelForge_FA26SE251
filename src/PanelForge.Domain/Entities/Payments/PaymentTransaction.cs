@@ -15,6 +15,8 @@ public class PaymentTransaction : BaseEntity
     public Guid? WorkspaceId { get; private set; }
     public Guid? SeriesId { get; private set; }
     public Guid? ChapterId { get; private set; }
+    /// <summary>Gói Studio đã mua (D13); chỉ có ở giao dịch <see cref="Enums.PaymentTransactionType.StudioPackage"/>.</summary>
+    public Guid? StudioPlanId { get; private set; }
 
     /// <summary>Ngôn ngữ bản phát hành được mua (giao dịch mở chương/trang); null với nạp Ví / VIP.</summary>
     public string? Language { get; private set; }
@@ -37,6 +39,12 @@ public class PaymentTransaction : BaseEntity
     public Guid? ConfirmedByUserId { get; private set; }
     public string? RejectionReason { get; private set; }
 
+    /// <summary>
+    /// OPS-12: mã giao dịch ngân hàng đã duyệt đơn này (vd <c>sepay:123456</c>); null khi duyệt tay hoặc trừ Ví.
+    /// Khoá duy nhất: một lần chuyển khoản không thể duyệt hai đơn.
+    /// </summary>
+    public string? ProviderReference { get; private set; }
+
     public User User { get; private set; } = default!;
     public StudioWorkspace? Workspace { get; private set; }
     public Series? Series { get; private set; }
@@ -57,7 +65,8 @@ public class PaymentTransaction : BaseEntity
         Guid? workspaceId = null,
         Guid? seriesId = null,
         Guid? chapterId = null,
-        string? language = null)
+        string? language = null,
+        Guid? studioPlanId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(orderCode);
         // qrImageUrl được phép rỗng: giao dịch trừ thẳng từ số dư Ví (mở chương / VIP) không có mã VietQR.
@@ -80,12 +89,13 @@ public class PaymentTransaction : BaseEntity
             WorkspaceId = workspaceId,
             SeriesId = seriesId,
             ChapterId = chapterId,
-            Language = language
+            Language = language,
+            StudioPlanId = studioPlanId
         };
     }
 
     /// <param name="confirmedByUserId">null khi hệ thống tự duyệt (webhook SePay).</param>
-    public void Approve(Guid? confirmedByUserId, DateTime? confirmedAt = null)
+    public void Approve(Guid? confirmedByUserId, DateTime? confirmedAt = null, string? providerReference = null)
     {
         if (Status != PaymentTransactionStatus.Pending)
             throw new InvalidOperationException($"Chỉ có thể duyệt giao dịch ở trạng thái Pending, hiện là {Status}.");
@@ -94,6 +104,7 @@ public class PaymentTransaction : BaseEntity
         ConfirmedByUserId = confirmedByUserId;
         ConfirmedAt = confirmedAt ?? DateTime.UtcNow;
         RejectionReason = null;
+        ProviderReference = string.IsNullOrWhiteSpace(providerReference) ? null : providerReference.Trim();
     }
 
     public void Reject(Guid confirmedByUserId, string? reason = null)

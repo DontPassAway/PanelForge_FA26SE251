@@ -26,7 +26,7 @@ public sealed class AssignEditionCommandHandler : IRequestHandler<AssignEditionC
         if (!loaded.IsSuccess) return Fail(loaded.ErrorMessage!, loaded.ErrorCode);
         var ctx = loaded.Value!;
 
-        if (!await EditionWorkGuard.IsProducerAsync(_db, ctx.WorkspaceId, cmd.UserId, ct))
+        if (!await EditionWorkGuard.IsProducerOrAdminAsync(_db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct))
             return Fail("Chỉ Producer đổi được người làm ấn bản dịch.", ResultErrorCodes.Forbidden);
         if (!ctx.Edition.IsOpened || ctx.Edition.Status != EditionStatus.Draft)
             return Fail($"Chỉ đổi người làm khi ấn bản '{ctx.Language}' đã mở và đang ở Draft.", ResultErrorCodes.Conflict);
@@ -35,8 +35,13 @@ public sealed class AssignEditionCommandHandler : IRequestHandler<AssignEditionC
 
         if (ctx.Edition.AssigneeUserId != cmd.AssigneeUserId)
         {
+            var oldAssigneeId = ctx.Edition.AssigneeUserId;
             ctx.Edition.Reassign(cmd.AssigneeUserId);
             _db.Notifications.Add(EditionWorkGuard.AssignedNotification(ctx, cmd.AssigneeUserId));
+            if (oldAssigneeId.HasValue && oldAssigneeId.Value != Guid.Empty && oldAssigneeId.Value != cmd.AssigneeUserId)
+            {
+                _db.Notifications.Add(EditionWorkGuard.UnassignedNotification(ctx, oldAssigneeId.Value));
+            }
             await _db.SaveChangesAsync(ct);
         }
 

@@ -75,16 +75,23 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
         var review = ChapterReview.Create(chapter.Id, ChapterReviewAction.ProducerApproved, cmd.UserId, chapter.VersionVector);
         _db.ChapterReviews.Add(review);
 
-        var systemPublisherIds = await _db.Users.AsNoTracking()
-            .Where(u => u.Role == SystemRole.Publisher && u.IsActive && u.Id != cmd.UserId) // User không lưu IsDeleted (Ignore trong UserConfiguration)
-            .Select(u => u.Id)
+        var lotAssigneeIds = await _db.StageTaskLots.AsNoTracking()
+            .Where(lot => lot.ChapterId == chapter.Id && lot.AssigneeUserId != cmd.UserId)
+            .Select(lot => lot.AssigneeUserId)
             .ToListAsync(ct);
-        var workspacePublisherIds = await ChapterReviewRules.MemberIdsAsync(_db, workspaceId, WorkspaceRole.Publisher, cmd.UserId, ct);
-        var allPublishers = systemPublisherIds.Union(workspacePublisherIds).Distinct();
 
-        foreach (var publisherId in allPublishers)
+        var assignmentAssigneeIds = await _db.Assignments.AsNoTracking()
+            .Where(a => a.ChapterId == chapter.Id && a.AssigneeUserId != cmd.UserId)
+            .Select(a => a.AssigneeUserId)
+            .ToListAsync(ct);
+
+        var crewMemberIds = lotAssigneeIds.Union(assignmentAssigneeIds).Distinct().ToList();
+
+        foreach (var memberId in crewMemberIds)
+        {
             _db.Notifications.Add(ChapterReviewRules.Notify(
-                publisherId, NotificationType.ChapterReadyForPublication, "Có chương chờ duyệt xuất bản", chapter));
+                memberId, NotificationType.AssignmentApproved, $"Chương {chapter.ChapterNumber} đã được duyệt", chapter));
+        }
 
         await _db.SaveChangesAsync(ct);
         return Result<ChapterReviewDto>.Success(ChapterReviewDto.From(review));

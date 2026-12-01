@@ -56,6 +56,7 @@ public class ChapterEdition : BaseEntity
     public ChapterSnapshot? CurrentSnapshot { get; private set; }
     public User? TranslatorUser { get; private set; }
     public User? AssigneeUser { get; private set; }
+    public ICollection<PageTranslationReview> PageReviews { get; private set; } = [];
 
     private ChapterEdition() { }
 
@@ -126,6 +127,26 @@ public class ChapterEdition : BaseEntity
     public void ReviewApprove()
     {
         Status = EditionStatus.EditorApproved;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Hạ ấn bản từ EditorApproved về InReview khi nguồn/bản dịch trên trang Approved bị thay đổi.</summary>
+    public void InvalidateEditorApproval()
+    {
+        if (Status != EditionStatus.EditorApproved)
+            return;
+        Status = EditionStatus.InReview;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Hạ ấn bản từ InReview về Draft khi không còn trang nào ở trạng thái Submitted.</summary>
+    public void RecallToDraft()
+    {
+        if (Status != EditionStatus.InReview)
+            return;
+        Status = EditionStatus.Draft;
         Version++;
         UpdatedAt = DateTime.UtcNow;
     }

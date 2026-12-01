@@ -34,7 +34,7 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
         if (!loaded.IsSuccess) return Fail(loaded.ErrorMessage!, loaded.ErrorCode);
         var ctx = loaded.Value!;
 
-        if (!await EditionWorkGuard.IsProducerAsync(_db, ctx.WorkspaceId, cmd.UserId, ct))
+        if (!await EditionWorkGuard.IsProducerOrAdminAsync(_db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct))
             return Fail("Chỉ Producer mở được ấn bản dịch.", ResultErrorCodes.Forbidden);
         if (ctx.Edition.IsOpened)
             return Fail($"Ấn bản '{ctx.Language}' đã được mở.", ResultErrorCodes.Conflict);
@@ -42,6 +42,9 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
             return Fail($"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, không mở được.", ResultErrorCodes.Conflict);
         if (await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, cmd.AssigneeUserId, ct) is { } assigneeError)
             return Fail(assigneeError, ResultErrorCodes.Validation);
+
+        var canOpen = await EditionWorkGuard.ValidateCanOpenEditionAsync(_db, ctx.Chapter, ct);
+        if (!canOpen.IsSuccess) return Fail(canOpen.ErrorMessage!, canOpen.ErrorCode);
 
         // Bản gốc mà ấn bản rẽ nhánh: snapshot của ấn bản gốc (tạo khi Producer duyệt khóa chương)
         var original = ctx.Chapter.Series.OriginalLanguage;

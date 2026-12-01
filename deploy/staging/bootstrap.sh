@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Cài BE PanelForge trên VM Ubuntu 24.04 (Azure x64 hoặc Oracle Ampere A1 ARM): 2 môi trường main (chính thức) + dev (test).
+# Cài BE PanelForge trên VM Ubuntu 24.04 (Azure x64 hoặc Oracle Ampere A1 ARM): 2 môi trường main (chính thức, nhánh main)
+# + dev (test, nhánh DEV_BRANCH trong .env, mặc định deploy).
 # Chạy bằng root; chạy lại được, cũng là cách cập nhật cấu hình server khi file trong deploy/staging đổi.
 # Dùng: bash bootstrap.sh [ref chứa deploy/staging, mặc định main]
 set -euxo pipefail
@@ -33,7 +34,7 @@ apt-get install -y -q docker.io docker-compose-v2 docker-buildx git curl openssl
 systemctl enable --now docker
 for u in ubuntu azureuser; do usermod -aG docker "$u" 2>/dev/null || true; done # user SSH mặc định của Oracle / Azure
 
-# 4) Mã nguồn: mỗi môi trường một bản clone theo nhánh cùng tên.
+# 4) Mã nguồn: mỗi môi trường một bản clone; deploy.sh tự checkout nhánh môi trường đó theo dõi.
 mkdir -p "$APP"
 systemctl stop panelforge-deploy.timer panelforge-deploy.service 2>/dev/null || true
 # Bản cài 1 môi trường trước đây (project panelforge-stg, ./src): dừng nó, dùng lại bản clone làm src-main.
@@ -59,6 +60,8 @@ chmod 755 "$APP/deploy.sh"
 add_env() { grep -q "^$1=" "$APP/.env" || echo "$1=$2" >> "$APP/.env"; }
 add_env MAIN_SITE ":80"
 add_env DEV_SITE ":8443"
+# Nhánh bản test theo dõi (đổi được, chạy deploy.sh --force sau khi đổi).
+add_env DEV_BRANCH "deploy"
 for env in MAIN DEV; do
   add_env "${env}_POSTGRES_PASSWORD" "$(openssl rand -hex 24)"
   add_env "${env}_JWT_SECRET" "$(openssl rand -hex 48)"
@@ -69,10 +72,10 @@ add_env SMTP_SENDER_EMAIL ""
 add_env SMTP_APP_PASSWORD ""
 add_env FIREBASE_PROJECT_ID ""
 
-# 6) Tự deploy: timer kiểm tra nhánh main và dev mỗi 2 phút.
+# 6) Tự deploy: timer kiểm tra nhánh main và DEV_BRANCH mỗi 2 phút.
 cat > /etc/systemd/system/panelforge-deploy.service <<EOF
 [Unit]
-Description=PanelForge deploy (main + dev)
+Description=PanelForge deploy (main + ban test)
 After=docker.service network-online.target
 Wants=network-online.target
 
@@ -83,7 +86,7 @@ TimeoutStartSec=60min
 EOF
 cat > /etc/systemd/system/panelforge-deploy.timer <<EOF
 [Unit]
-Description=Kiem tra nhanh main va dev moi 2 phut
+Description=Kiem tra nhanh main va DEV_BRANCH moi 2 phut
 
 [Timer]
 OnBootSec=2min

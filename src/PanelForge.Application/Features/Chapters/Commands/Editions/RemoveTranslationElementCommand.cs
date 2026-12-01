@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
@@ -28,18 +29,39 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
 
         var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, cmd.UserId, ct);
         if (!guard.IsSuccess) return Result<bool>.Failure(guard.ErrorMessage!, guard.ErrorCode);
-        var lang = guard.Value!.Language;
+        var (chapter, _, lang, edition) = guard.Value!;
+
+        var review = await _db.PageTranslationReviews
+            .FirstOrDefaultAsync(r => r.EditionId == edition.Id && r.PageId == page.Id, ct);
+        if (review?.Status == Domain.Enums.PageTranslationStatus.Submitted)
+            return Result<bool>.Failure("Trang đã nộp và đang chờ thẩm định. Phải rút lại (Recall) trước khi chỉnh sửa.", ResultErrorCodes.Conflict);
+
+        // Tạo lớp dịch lười nếu chưa có
+        page = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
 
         try
         {
             page.EnsureTranslationElementVersion(lang, cmd.ElementId, cmd.ExpectedVersion);
             page.RemoveTranslationElement(lang, cmd.ElementId, cmd.UserId);
             await _pages.SaveAsync(page, ct);
-            return Result<bool>.Success(true);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
         {
             return Result<bool>.Failure(ex.Message, ResultErrorCodes.Conflict);
         }
+
+        // Sau khi kiểm version và ghi Marten thành công: nếu trang đã duyệt thì mới hạ Approved và lưu EF
+        if (review?.Status == Domain.Enums.PageTranslationStatus.Approved)
+        {
+            review.DemoteToInProgress("Người dịch chỉnh sửa lại bản dịch trên trang đã duyệt.");
+            if (edition.Status == Domain.Enums.EditionStatus.EditorApproved)
+            {
+                edition.InvalidateEditorApproval();
+            }
+            await EditionWorkGuard.NotifyPageDemotedAsync(_db, chapter, chapter.Series.WorkspaceId, page.PageNumber, lang, cmd.UserId, ct);
+            await _db.SaveChangesAsync(ct);
+        }
+
+        return Result<bool>.Success(true);
     }
 }

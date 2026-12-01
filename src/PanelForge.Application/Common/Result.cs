@@ -36,9 +36,15 @@ public static class ResultErrorCodes
     public const string Conflict = "CONFLICT";
     /// <summary>AUD-BE-10: giá ấn bản thay đổi so với giá kỳ vọng client gửi lên → HTTP 409.</summary>
     public const string PriceChanged = "PRICE_CHANGED";
+    /// <summary>D11: tài khoản đã có quyền tạo Studio, không mua lại gói mở Studio → HTTP 409.</summary>
+    public const string AlreadyOwned = "ALREADY_OWNED";
     public const string HashMismatch = "HASH_MISMATCH";
     /// <summary>Q26: Producer bấm bắt đầu sản xuất trên bản kịch bản cũ, Writer đã nộp bản mới → HTTP 409.</summary>
     public const string ScriptVersionOutdated = "SCRIPT_VERSION_OUTDATED";
+    /// <summary>D2: Gate 1 khi chuỗi kế thừa Series Bible đổi sau lúc Writer gửi duyệt → HTTP 409, Writer gửi duyệt lại.</summary>
+    public const string ScriptManifestOutdated = "SCRIPT_MANIFEST_OUTDATED";
+    /// <summary>D9c: gửi duyệt khi còn bản nháp tự lưu chưa Lưu thành phiên bản → HTTP 409.</summary>
+    public const string UnsavedScriptDraft = "UNSAVED_SCRIPT_DRAFT";
     public const string BibleGateBlocked = "BIBLE_GATE_BLOCKED";
     public const string ActiveArtworkOnRemovedPage = "ACTIVE_ARTWORK_ON_REMOVED_PAGE";
     public const string CannotDeleteActiveProductionPage = "CANNOT_DELETE_ACTIVE_PRODUCTION_PAGE";
@@ -57,4 +63,8 @@ public static class ResultErrorCodes
     public const string AiInvalidOutput = "AI_INVALID_OUTPUT";
     public const string AiDisabled = "AI_DISABLED";
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
+    /// <summary>File rỗng hoặc vượt giới hạn kích thước Admin đặt (<c>upload_limit_policies</c>) → HTTP 413.</summary>
+    public const string FileTooLarge = "FILE_TOO_LARGE";
+    /// <summary>D12: kho tài nguyên của Producer không đủ để chia cho Studio (tạo mới / tăng hạn mức) → HTTP 409.</summary>
+    public const string InsufficientStudioResources = "INSUFFICIENT_STUDIO_RESOURCES";
 }

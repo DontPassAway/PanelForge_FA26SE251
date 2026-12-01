@@ -82,15 +82,36 @@ public class ChapterPublishFlowTests
         new ReopenChapterCommandHandler(_db).Handle(new ReopenChapterCommand(_chapter.Id, userId, comment), default);
 
     [Fact]
-    public async Task Approve_ShouldMoveToApproved_RecordHistory_AndNotifyPublisher()
+    public async Task Approve_ShouldMoveToApproved_RecordHistory_AndNotifyCrew_NotPublisher()
     {
+        var artistId = Guid.NewGuid();
+        var assignment = Assignment.Create(
+            _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(),
+            artistId, WorkspaceRole.Artist, "Vẽ trang 1");
+        assignment.StartWork();
+        assignment.SubmitForReview();
+        assignment.MarkApproved();
+        _db.Assignments.Add(assignment);
+        await _db.SaveChangesAsync();
+
         var result = await Approve();
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Action.Should().Be(ChapterReviewAction.ProducerApproved);
         _chapter.Status.Should().Be(ChapterStatus.ChapterApproved);
+
+        // Publisher should NOT receive notification at approval
+        _db.Notifications.Should().NotContain(n => n.Type == NotificationType.ChapterReadyForPublication);
+
+        // Production crew should receive AssignmentApproved notification
         _db.Notifications.Should().ContainSingle(n =>
-            n.UserId == _publisherId && n.Type == NotificationType.ChapterReadyForPublication && n.ChapterId == _chapter.Id);
+            n.UserId == artistId && n.Type == NotificationType.AssignmentApproved && n.ChapterId == _chapter.Id);
+
+        // Publisher receives notification only after HandOff
+        var handOffResult = await HandOff();
+        handOffResult.IsSuccess.Should().BeTrue();
+        _db.Notifications.Should().ContainSingle(n =>
+            n.UserId == _publisherId && n.Type == NotificationType.ChapterHandedOff && n.ChapterId == _chapter.Id);
     }
 
     [Fact]

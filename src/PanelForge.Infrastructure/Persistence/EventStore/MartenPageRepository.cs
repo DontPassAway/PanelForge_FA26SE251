@@ -84,16 +84,11 @@ public sealed class MartenPageRepository : IPageRepository
     {
         if (pageIds.Count == 0) return new Dictionary<Guid, long>();
 
-        var result = pageIds.ToDictionary(id => id, _ => -1L);
-        var tasks = pageIds.Select(async id =>
+        var result = new Dictionary<Guid, long>();
+        foreach (var id in pageIds)
         {
             var state = await _session.Events.FetchStreamStateAsync(id, ct);
-            return (id, version: state?.Version ?? -1L);
-        });
-        var states = await Task.WhenAll(tasks);
-        foreach (var s in states)
-        {
-            result[s.id] = s.version;
+            result[id] = state?.Version ?? -1L;
         }
         return result;
     }

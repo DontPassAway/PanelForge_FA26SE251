@@ -1490,6 +1490,14 @@ public class TaskGridHandlerTests
         // 5. Region null hợp lệ
         var nullRegionRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Sửa màu", null)]), default);
         nullRegionRes.IsSuccess.Should().BeTrue();
+
+        // 6. Chỉ có comment mà không có mục/khung -> 400
+        var commentOnlyRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, comment: "Cần vẽ lại"), default);
+        commentOnlyRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        // 7. PanelIds không có comment -> 400
+        var panelWithoutCommentRes = await handler.Handle(new(f.Chapter.Id, color.Id, f.EditorId, comment: "", PanelIds: [panel.Id]), default);
+        panelWithoutCommentRes.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     [Fact]

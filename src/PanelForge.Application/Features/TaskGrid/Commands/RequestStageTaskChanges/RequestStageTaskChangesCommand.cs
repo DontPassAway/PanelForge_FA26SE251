@@ -70,35 +70,15 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         }
         else if ((items is null || items.Count == 0) && cmd.PanelIds is { Count: > 0 } pids)
         {
+            if (string.IsNullOrWhiteSpace(cmd.Comment))
+                return Fail("Trả về phải kèm nhận xét (BR-06).", ResultErrorCodes.Validation);
+
             items = pids.Select(pid => new StageTaskChangeItemRequest(
                 pid,
                 ChangeRequestLayer.Artwork,
-                cmd.Comment ?? "Yêu cầu sửa",
+                cmd.Comment.Trim(),
                 null,
                 null)).ToList();
-        }
-        else if ((items is null || items.Count == 0) && !string.IsNullOrWhiteSpace(cmd.Comment))
-        {
-            var taskPageId = await _db.StageTasks.AsNoTracking()
-                .Where(t => t.Id == cmd.TaskId)
-                .Select(t => t.PageId)
-                .FirstOrDefaultAsync(ct);
-            if (taskPageId.HasValue)
-            {
-                var allPanels = await _db.Panels.AsNoTracking()
-                    .Where(p => p.PageId == taskPageId.Value)
-                    .Select(p => p.Id)
-                    .ToListAsync(ct);
-                if (allPanels.Count > 0)
-                {
-                    items = allPanels.Select(pid => new StageTaskChangeItemRequest(
-                        pid,
-                        ChangeRequestLayer.Artwork,
-                        cmd.Comment.Trim(),
-                        null,
-                        null)).ToList();
-                }
-            }
         }
 
         if (items is null || items.Count == 0)
@@ -180,7 +160,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                 regionJson = item.RegionJson;
             }
 
-            _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(
+            _db.ChangeRequests?.Add(ChangeRequest.CreateForStageTask(
                 target.Id,
                 chapter.Id,
                 responsible.Value,

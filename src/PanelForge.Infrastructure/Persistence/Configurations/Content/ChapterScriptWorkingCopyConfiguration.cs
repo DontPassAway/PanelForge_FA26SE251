@@ -14,7 +14,8 @@ internal sealed class ChapterScriptWorkingCopyConfiguration : IEntityTypeConfigu
         builder.HasKey(w => w.ChapterId);
         builder.Property(w => w.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").ValueGeneratedNever();
         builder.Property(w => w.WriterUserId).HasColumnName("writer_user_id").HasColumnType("uuid").IsRequired();
-        builder.Property(w => w.BaseVersionId).HasColumnName("base_version_id").HasColumnType("uuid").IsRequired();
+        // null = chương chưa có phiên bản nào (Writer gõ trước lần Lưu đầu tiên)
+        builder.Property(w => w.BaseVersionId).HasColumnName("base_version_id").HasColumnType("uuid");
         builder.Property(w => w.ContentJson).HasColumnName("content_json").HasColumnType("jsonb").IsRequired();
         builder.Property(w => w.ContentHash).HasColumnName("content_hash").HasColumnType("varchar(64)").IsRequired();
         builder.Property(w => w.LineCount).HasColumnName("line_count").HasColumnType("integer").HasDefaultValue(0).IsRequired();

@@ -69,6 +69,14 @@ public enum NotificationType
     ChangeRequestObjected = 32,
     /// <summary>Cảnh báo mềm gửi Producer khi ô việc hoặc concept Bible bước vào vòng trả sửa thứ 3 trở lên (BR-40).</summary>
     ReworkLoopWarning = 33,
+    /// <summary>Gửi mọi Admin khi Producer xin tăng hạn mức Studio (OPS-21).</summary>
+    QuotaIncreaseRequested = 34,
+    /// <summary>Gửi Producer đã xin khi Admin duyệt tăng hạn mức (OPS-21).</summary>
+    QuotaIncreaseApproved = 35,
+    /// <summary>Gửi Producer đã xin khi Admin từ chối tăng hạn mức, kèm lý do (OPS-21).</summary>
+    QuotaIncreaseRejected = 36,
+    /// <summary>Gửi Producer và Editor của Series khi Letterer sửa bản dịch trên trang đã duyệt khiến trang bị hạ duyệt.</summary>
+    PageTranslationDemoted = 37,
     /// <summary>Gửi Writer + Editor của series khi một mục Bible đổi làm chương đang làm có lỗi kịch bản mới hoặc lỗi ảnh cần kiểm lại.</summary>
-    BibleChangeAffectsChapters = 34
+    BibleChangeAffectsChapters = 38
 }

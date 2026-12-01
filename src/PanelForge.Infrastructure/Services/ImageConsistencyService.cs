@@ -232,6 +232,11 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException("Workspace chưa có API key Gemini hợp lệ (Admin cần nhập/nhập lại key).");
 
+        // OPS-24: một lần so ảnh là một lượt gọi AI của Studio (giới hạn tháng/phút)
+        var started = await _usageService.TryStartRequestAsync(input.WorkspaceId, 0, cancellationToken);
+        if (!started.IsAvailable)
+            throw new InvalidOperationException(started.Message);
+
         // Tiền tố loại đối tượng: prompt vision_compare.md dùng để chọn tiêu chí chấm (nhân vật / địa điểm / đạo cụ)
         var subject = input.Category switch
         {

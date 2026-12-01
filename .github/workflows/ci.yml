@@ -2,7 +2,7 @@ name: PanelForge CI/CD Pipeline
 
 on:
   push:
-    branches: [ "main", "dev", "trungkien" ]
+    branches: [ "main", "dev", "deploy", "trungkien" ]
   pull_request:
     branches: [ "main", "dev" ]
 
