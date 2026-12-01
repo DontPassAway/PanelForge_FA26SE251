@@ -408,6 +408,6 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
     private const int MaxSupersedeReasonLength = 400;
 
     private static bool IsVersionUniqueViolation(DbUpdateException ex)
-        => ex.InnerException?.Message.Contains("ix_bible_entry_revisions_bible_entry_id_stage_version", StringComparison.OrdinalIgnoreCase) == true
-           || ex.InnerException?.Message.Contains("ix_bible_entry_revisions_bible_entry_id_version", StringComparison.OrdinalIgnoreCase) == true;
+        => DbErrors.IsUniqueViolation(ex, "ix_bible_entry_revisions_bible_entry_id_stage_version")
+           || DbErrors.IsUniqueViolation(ex, "ix_bible_entry_revisions_bible_entry_id_version");
 }
