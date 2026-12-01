@@ -8,21 +8,43 @@ using Xunit;
 namespace PanelForge.UnitTests.API;
 
 /// <summary>
-/// Tiến độ Series (UC-16): Editor của Series được xem (chỉ đọc) cùng Producer — Kiên chốt 01/12.
-/// Các vai sản xuất khác không xem khối lượng việc của cả nhóm.
+/// Bảng phân công của Series (tiến độ UC-16, ô việc đang hoạt động AG-16): mọi vai trong Series
+/// đều xem được (chỉ đọc) — Kiên chốt 01/12. Phân công vẫn chỉ Producer.
 /// </summary>
 public class SeriesProgressEndpointPermissionTests
 {
-    [Fact]
-    public void GetSeriesProgress_AllowsProducerAndEditor_Only()
+    private static readonly WorkspaceRole[] AllSeriesRoles =
     {
-        var method = typeof(AssignmentsController).GetMethod(nameof(AssignmentsController.GetSeriesProgress));
+        WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Editor,
+    };
+
+    private static WorkspaceRole[] GetAllowedRoles(Type controller, string methodName)
+    {
+        var method = controller.GetMethod(methodName);
         method.Should().NotBeNull();
         var attr = method!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
         attr.Should().NotBeNull();
-        var roles = attr!.Arguments is { Length: > 0 } && attr.Arguments[0] is WorkspaceRole[] r ? r : Array.Empty<WorkspaceRole>();
+        return attr!.Arguments is { Length: > 0 } && attr.Arguments[0] is WorkspaceRole[] r ? r : Array.Empty<WorkspaceRole>();
+    }
 
-        roles.Should().BeEquivalentTo(new[] { WorkspaceRole.Producer, WorkspaceRole.Editor });
-        roles.Should().NotContain(new[] { WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer });
+    [Fact]
+    public void GetSeriesProgress_AllowsEverySeriesRole()
+    {
+        GetAllowedRoles(typeof(AssignmentsController), nameof(AssignmentsController.GetSeriesProgress))
+            .Should().BeEquivalentTo(AllSeriesRoles);
+    }
+
+    [Fact]
+    public void SeriesActiveTasks_AllowsEverySeriesRole()
+    {
+        GetAllowedRoles(typeof(TaskGridController), nameof(TaskGridController.ActiveTasks))
+            .Should().BeEquivalentTo(AllSeriesRoles);
+    }
+
+    [Fact]
+    public void AssignmentPlanTemplate_StaysProducerOnly()
+    {
+        GetAllowedRoles(typeof(AssignmentsController), nameof(AssignmentsController.PlanTemplate))
+            .Should().BeEquivalentTo(new[] { WorkspaceRole.Producer });
     }
 }
