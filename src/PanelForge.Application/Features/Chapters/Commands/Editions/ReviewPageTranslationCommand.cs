@@ -54,7 +54,7 @@ public sealed class ReviewPageTranslationCommandHandler
                 ResultErrorCodes.Conflict);
 
         // AC #3: Editor không tự duyệt trang mình nộp (403)
-        if (review.SubmittedByUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId)
+        if (review.SubmittedByUserId == cmd.UserId || (review.AssigneeUserId ?? edition.AssigneeUserId) == cmd.UserId)
             return Result<PageTranslationReviewDto>.Failure(
                 "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch/nộp.",
                 ResultErrorCodes.Forbidden);

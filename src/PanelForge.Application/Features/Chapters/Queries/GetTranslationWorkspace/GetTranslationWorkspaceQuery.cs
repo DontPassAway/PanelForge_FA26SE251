@@ -45,10 +45,15 @@ public sealed class GetTranslationWorkspaceQueryHandler
                           .FirstOrDefaultAsync(e => e.ChapterId == q.ChapterId && e.LanguageCode == lang, ct)
                       ?? ChapterEdition.Create(q.ChapterId, lang); // chưa có hàng: trả trạng thái "chưa mở", không lưu
 
-        var canEdit = (await EditionWorkGuard.ForWriteAsync(_db, q.ChapterId, lang, q.UserId, ct)).IsSuccess;
-
         var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId)
             .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
+
+        // Sửa được một trang khi ấn bản còn sửa được và người gọi là người dịch của trang đó (người được chia trang hoặc phụ trách chính).
+        var editable = (await EditionWorkGuard.ForEditableEditionAsync(_db, q.ChapterId, lang, ct)) is { IsSuccess: true } guard
+            ? (await EditionWorkGuard.PageTranslatorsAsync(_db, guard.Value!.Edition, pageRows, ct))
+                .Where(kv => kv.Value == q.UserId).Select(kv => kv.Key).ToHashSet()
+            : new HashSet<Guid>();
+        var canEdit = editable.Count > 0;
 
         var pageAggs = await _pages.GetManyAsync(pageRows, ct);
 
@@ -110,7 +115,8 @@ public sealed class GetTranslationWorkspaceQueryHandler
                     e.Rotation, e.ZIndex, e.RenderedText ?? e.Content, e.Style, e.ScriptLineId, e.SpeakerId)).ToList(),
                 layerDtos,
                 EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
-                uncoveredSourceIds));
+                uncoveredSourceIds,
+                editable.Contains(page.Id)));
         }
 
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(

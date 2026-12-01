@@ -70,6 +70,10 @@ internal sealed class PageTranslationReviewConfiguration : IEntityTypeConfigurat
                .HasColumnName("review_note")
                .HasColumnType("text");
 
+        builder.Property(r => r.AssigneeUserId)
+               .HasColumnName("assignee_user_id")
+               .HasColumnType("uuid");
+
         builder.Property(r => r.CreatedAt)
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")
@@ -111,6 +115,9 @@ internal sealed class PageTranslationReviewConfiguration : IEntityTypeConfigurat
         builder.HasIndex(r => r.PageId)
                .HasDatabaseName("ix_page_translation_reviews_page_id");
 
+        builder.HasIndex(r => r.AssigneeUserId)
+               .HasDatabaseName("ix_page_translation_reviews_assignee_user_id");
+
         builder.HasOne(r => r.Edition)
                .WithMany(e => e.PageReviews)
                .HasForeignKey(r => r.EditionId)
@@ -129,6 +136,11 @@ internal sealed class PageTranslationReviewConfiguration : IEntityTypeConfigurat
         builder.HasOne(r => r.ReviewedByUser)
                .WithMany()
                .HasForeignKey(r => r.ReviewedByUserId)
+               .OnDelete(DeleteBehavior.SetNull);
+
+        builder.HasOne(r => r.AssigneeUser)
+               .WithMany()
+               .HasForeignKey(r => r.AssigneeUserId)
                .OnDelete(DeleteBehavior.SetNull);
     }
 }

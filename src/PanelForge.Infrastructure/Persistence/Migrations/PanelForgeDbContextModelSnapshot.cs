@@ -2589,6 +2589,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<Guid?>("AssigneeUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assignee_user_id");
+
                     b.Property<Guid>("ChapterId")
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
@@ -2670,6 +2674,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnName("updated_by");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AssigneeUserId")
+                        .HasDatabaseName("ix_page_translation_reviews_assignee_user_id");
 
                     b.HasIndex("ChapterId")
                         .HasDatabaseName("ix_page_translation_reviews_chapter_id");
@@ -7827,6 +7834,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.PageTranslationReview", b =>
                 {
+                    b.HasOne("PanelForge.Domain.Entities.Identity.User", "AssigneeUser")
+                        .WithMany()
+                        .HasForeignKey("AssigneeUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PanelForge.Domain.Entities.Content.ChapterEdition", "Edition")
                         .WithMany("PageReviews")
                         .HasForeignKey("EditionId")
@@ -7848,6 +7860,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("SubmittedByUserId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AssigneeUser");
 
                     b.Navigation("Edition");
 

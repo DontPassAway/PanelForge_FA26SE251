@@ -39,6 +39,9 @@ public sealed record OpenEditionRequest(Guid AssigneeUserId);
 /// <summary>Producer đổi người làm ấn bản dịch (khi đang Draft).</summary>
 public sealed record AssignEditionRequest(Guid AssigneeUserId);
 
+/// <summary>Producer chia trang cho người dịch; AssigneeUserId null = trả trang về người phụ trách chính.</summary>
+public sealed record AssignEditionPagesRequest(IReadOnlyList<Guid> PageIds, Guid? AssigneeUserId);
+
 /// <summary>Bóng chữ trên lớp bản dịch. <see cref="SourceElementId"/> null = bóng thêm mới ở bản dịch.</summary>
 public sealed record TranslationElementDto(
     Guid ElementId, Guid? SourceElementId, string ElementType,
@@ -56,7 +59,8 @@ public sealed record TranslationWorkspacePageDto(
     IReadOnlyList<TranslationSourceElementDto> SourceElements,
     IReadOnlyList<TranslationElementDto> Elements,
     IReadOnlyList<PanelForge.Application.Features.CanvasElements.Common.ElementWarningDto> Warnings,
-    IReadOnlyList<Guid> UntranslatedSourceElementIds);
+    IReadOnlyList<Guid> UntranslatedSourceElementIds,
+    bool CanEdit = false);
 
 /// <summary>Dữ liệu cho màn dịch tối giản / màn thẩm định: ấn bản + từng trang (bóng gốc, lớp bản dịch, cảnh báo).</summary>
 public sealed record TranslationWorkspaceDto(
@@ -72,7 +76,8 @@ public sealed record UpsertTranslationElementRequest(
 public sealed record EditionTaskDto(
     Guid EditionId, Guid ChapterId, decimal ChapterNumber, string? ChapterTitle,
     Guid SeriesId, string SeriesTitle, Guid WorkspaceId, string LanguageCode, string OriginalLanguage,
-    EditionStatus Status, DateTime? OpenedAt, bool IsSourceOutdated, string? LastReviewComment, int PageCount);
+    EditionStatus Status, DateTime? OpenedAt, bool IsSourceOutdated, string? LastReviewComment, int PageCount,
+    bool IsLead = true, IReadOnlyList<int>? MyPageNumbers = null);
 
 public sealed record SubmitEditionTranslationRequest();
 
@@ -166,7 +171,10 @@ public sealed record PageTranslationStatusDto(
     int TotalBalloons,
     bool IsGate2Approved,
     bool HasStaleBalloons,
-    bool HasHardOverflow
+    bool HasHardOverflow,
+    Guid? AssigneeUserId = null,
+    string? AssigneeName = null,
+    bool IsLeadAssignee = true
 );
 
 public static class PageTranslationReviewMapping

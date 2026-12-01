@@ -133,6 +133,17 @@ public sealed class ChapterEditionsController : ControllerBase
         ToActionResult(await _mediator.Send(new GetEditionPagesQuery(chapterId, lang, GetCurrentUserId()), ct));
 
     /// <summary>
+    /// PUT /api/chapters/{chapterId}/editions/{lang}/pages/assignee — Producer chia trang cho nhiều Letterer
+    /// (assigneeUserId null = trả về người phụ trách chính). Trang đang chờ duyệt / đã duyệt không đổi được (409).
+    /// </summary>
+    [HttpPut("api/chapters/{chapterId:guid}/editions/{lang}/pages/assignee")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> AssignEditionPages(
+        Guid chapterId, string lang, [FromBody] AssignEditionPagesRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new AssignEditionPagesCommand(
+            chapterId, lang, req.PageIds ?? [], req.AssigneeUserId, GetCurrentUserId()), ct));
+
+    /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/pages/{pageId}/submit
     /// Letterer nộp bản dịch của một trang sau khi hoàn tất (Gate 2b cuốn chiếu, TASK-10.6).
     /// </summary>

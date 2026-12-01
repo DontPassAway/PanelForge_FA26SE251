@@ -42,9 +42,9 @@ public sealed class RecallPageTranslationCommandHandler
         if (review is null)
             return Result<PageTranslationReviewDto>.Failure("Trang này chưa từng được nộp bản dịch.", ResultErrorCodes.NotFound);
 
-        // Quyết định 15: Chỉ người đang được giao ấn bản mới có quyền rút lại trang
-        if (edition.AssigneeUserId != cmd.UserId)
-            return Result<PageTranslationReviewDto>.Failure("Chỉ người đang được giao ấn bản mới có quyền rút lại trang bản dịch.", ResultErrorCodes.Forbidden);
+        // Quyết định 15: Chỉ người đang được giao dịch trang mới có quyền rút lại trang
+        if ((review.AssigneeUserId ?? edition.AssigneeUserId) != cmd.UserId)
+            return Result<PageTranslationReviewDto>.Failure("Chỉ người được giao dịch trang này mới có quyền rút lại trang.", ResultErrorCodes.Forbidden);
 
         try
         {

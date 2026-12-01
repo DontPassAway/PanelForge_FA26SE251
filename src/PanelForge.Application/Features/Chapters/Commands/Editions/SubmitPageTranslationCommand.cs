@@ -52,10 +52,10 @@ public sealed class SubmitPageTranslationCommandHandler
                 $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, không thể nộp bản dịch.",
                 ResultErrorCodes.Conflict);
 
-        // Quyết định 4 + 11: Chỉ Letterer được giao ấn bản mới nộp trang
-        if (edition.AssigneeUserId != cmd.UserId)
+        // Quyết định 4 + 11: Chỉ Letterer được giao dịch trang này mới nộp trang
+        if (await EditionWorkGuard.PageTranslatorAsync(_db, edition, cmd.PageId, ct) != cmd.UserId)
             return Result<PageTranslationReviewDto>.Failure(
-                "Chỉ người được giao ấn bản này mới có quyền nộp bản dịch từng trang.",
+                "Chỉ người được giao dịch trang này mới có quyền nộp trang.",
                 ResultErrorCodes.Forbidden);
 
         var role = await SeriesRoles.RoleOfAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct);

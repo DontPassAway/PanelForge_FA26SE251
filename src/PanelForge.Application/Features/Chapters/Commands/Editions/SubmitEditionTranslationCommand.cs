@@ -45,11 +45,14 @@ public sealed class SubmitEditionTranslationCommandHandler
                 "Chương gốc phải được Producer duyệt khóa (ChapterApproved) thì mới nộp cả ấn bản dịch (BR-34).",
                 ResultErrorCodes.Conflict);
 
-        // Ấn bản đã mở, đang Draft; chỉ người được giao (hoặc Producer) nộp
-        var guard = await EditionWorkGuard.ForWriteAsync(_db, cmd.ChapterId, cmd.LanguageCode, cmd.UserId, ct);
+        // Ấn bản đã mở, đang Draft; nộp cả ấn bản chỉ dành cho người phụ trách chính
+        var guard = await EditionWorkGuard.ForEditableEditionAsync(_db, cmd.ChapterId, cmd.LanguageCode, ct);
         if (!guard.IsSuccess)
             return Result<ChapterEditionDto>.Failure(guard.ErrorMessage!, guard.ErrorCode);
         var (_, _, normLang, edition) = guard.Value!;
+        if (edition.AssigneeUserId != cmd.UserId)
+            return Result<ChapterEditionDto>.Failure(
+                "Chỉ người phụ trách chính của ấn bản mới nộp được cả ấn bản.", ResultErrorCodes.Forbidden);
 
         if (edition.Status != EditionStatus.Draft)
         {
