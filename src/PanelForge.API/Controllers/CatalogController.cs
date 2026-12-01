@@ -1,9 +1,13 @@
+using System.Text.Json;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using PanelForge.API.Common;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Models;
 using PanelForge.Application.Features.Catalog;
+using PanelForge.Application.Features.Readership;
 using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.StudioPlans.Queries.GetStudioPlans;
 
@@ -99,6 +103,35 @@ public class CatalogController : ControllerBase
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
         var result = await _mediator.Send(new RecordChapterViewCommand(chapterId, ip, lang), cancellationToken);
         return result.IsSuccess ? NoContent() : Failure(result.ErrorCode, result.ErrorMessage);
+    }
+
+    /// <summary>
+    /// POST /api/catalog/chapters/{chapterId}/read-heartbeat — beacon đọc (RDR-02, BR-32): trang đang xem, thời gian đọc
+    /// lũy kế của phiên, đã tới trang cuối, nền tảng, ngôn ngữ. Chỉ xếp vào bộ đệm, ghi DB theo lô; 202 kể cả khi bị bỏ.
+    /// Web gửi bằng <c>navigator.sendBeacon</c> nên chấp nhận cả text/plain chứa JSON.
+    /// </summary>
+    [HttpPost("chapters/{chapterId:guid}/read-heartbeat")]
+    [EnableRateLimiting(ReadHeartbeatRateLimit.Policy)]
+    [Consumes("application/json", "text/plain")]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ReadHeartbeat([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        ReadHeartbeatRequest? request;
+        try
+        {
+            request = await JsonSerializer.DeserializeAsync<ReadHeartbeatRequest>(
+                Request.Body, JsonSerializerOptions.Web, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return BadRequest(new { error = "Beacon không phải JSON hợp lệ." });
+        }
+        if (request is null) return BadRequest(new { error = "Thiếu nội dung beacon." });
+
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var result = await _mediator.Send(new RecordReadHeartbeatCommand(chapterId, request, ip), cancellationToken);
+        return result.IsSuccess ? Accepted() : BadRequest(new { error = result.ErrorMessage });
     }
 
     /// <summary>GET /api/catalog/chapters/{chapterId}/cover — ảnh bìa chương đã phát hành (404 nếu chưa có bìa hoặc chưa phát hành).</summary>
