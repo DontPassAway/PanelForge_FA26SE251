@@ -63,13 +63,16 @@ public sealed class SubmitEditionTranslationCommandHandler
 
         // Mọi bóng trên lớp bản dịch phải có chữ, và không còn tràn chữ chưa xác nhận (BR-20)
         var pages = await _db.Pages.Where(p => p.ChapterId == cmd.ChapterId).OrderBy(p => p.PageNumber).ToListAsync(ct);
+        var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, cmd.ChapterId, ct);
 
         foreach (var p in pages)
         {
             var pageAgg = await _pages.GetAsync(p.Id, ct);
-            if (pageAgg is null) continue;
+            if (pageAgg is null)
+                return Result<ChapterEditionDto>.Failure($"Không đọc được dữ liệu trang {p.PageNumber}.", ResultErrorCodes.Conflict);
 
-            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, p.PageNumber);
+            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
+                p.PageNumber, dialoguePages.Contains(p.Id));
             if (!validation.IsSuccess)
             {
                 return Result<ChapterEditionDto>.Failure($"Chưa đủ bản dịch: {validation.ErrorMessage}", validation.ErrorCode);

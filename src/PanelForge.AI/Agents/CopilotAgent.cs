@@ -17,6 +17,7 @@ public sealed class CopilotAgent
     {
         [CopilotTasks.WriterRewrite] = PromptLibrary.Load("copilot_writer_rewrite"),
         [CopilotTasks.LettererShorten] = PromptLibrary.Load("copilot_letterer_shorten"),
+        [CopilotTasks.LettererTranslate] = PromptLibrary.Load("copilot_letterer_translate"),
         [CopilotTasks.PublisherMetadata] = PromptLibrary.Load("copilot_publisher_metadata"),
         [CopilotTasks.BibleStubDraft] = PromptLibrary.Load("copilot_bible_stub"),
         [CopilotTasks.ImpactRipple] = PromptLibrary.Load("copilot_impact_ripple"),
@@ -44,6 +45,11 @@ public sealed class CopilotAgent
 
         var sb = new StringBuilder();
         sb.AppendLine($"[[agent:copilot]] [[task:{req.Task}]]");
+        if (req.Translation is { } translation)
+        {
+            sb.AppendLine($"sourceLanguage={translation.SourceLanguage} | targetLanguage={translation.TargetLanguage}");
+            sb.AppendLine($"scene=\"{Flat(translation.SceneHeading)}\" | summary=\"{Flat(translation.SceneSummary)}\"");
+        }
         sb.AppendLine("## Bible liên quan (dữ liệu)");
         foreach (var b in req.Bible)
             sb.AppendLine($"- code={b.Code} | category={b.Category} | {Flat(b.EvidenceText)}");

@@ -1,7 +1,10 @@
 using FluentAssertions;
 using Moq;
+using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 using PanelForge.Application.Features.CanvasElements.Commands.RemoveElement;
 using PanelForge.Application.Features.CanvasElements.Commands.UpdateElementText;
@@ -14,6 +17,7 @@ using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Application.Features.ScriptLines.Common;
 using PanelForge.Domain.Common;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
@@ -115,6 +119,89 @@ public class PageTranslationReviewTests
     }
 
     #region AC #1: Rolling Gate 2
+
+    [Theory]
+    [InlineData("Gemini", "gemini-test")]
+    [InlineData("OpenAI", "gpt-test")]
+    public async Task SuggestTranslation_UsesStudioCredentialAndSceneContextWithoutWritingBalloons(string provider, string model)
+    {
+        var scene = Scene.Create(_chapter.Id, 1, "Trước ga", "Hai người đang tìm vé.");
+        var line = ScriptLine.Create(scene.Id, 2, "Vé đâu rồi?", speakerLabel: "Mai");
+        _db.AddRange(scene, line, ScriptLine.Create(scene.Id, 1, "Tàu tới rồi."));
+        _page1.AddElement("SPEECH_BALLOON", 150, 150, 200, 100, 2, _lettererId,
+            content: line.Text, scriptLineId: line.Id);
+        var source = _page1.Elements.Values.Single(e => e.ScriptLineId == line.Id);
+        var credential = AiProviderCredential.Create("Studio text", provider, null, "encrypted", model, null);
+        var config = WorkspaceAiConfig.Create(_series.WorkspaceId);
+        config.UseProviderCredential(credential.Id);
+        _db.AddRange(credential, config);
+        await _db.SaveChangesAsync();
+
+        var protector = new Mock<IAiKeyProtector>();
+        protector.Setup(p => p.Unprotect("encrypted")).Returns("test-key");
+        var usage = new Mock<IAiUsageService>();
+        usage.Setup(u => u.CheckAvailabilityAsync(_series.WorkspaceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AiAvailability.Available());
+        usage.Setup(u => u.TryStartRequestAsync(_series.WorkspaceId, It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AiAvailability.Available());
+        usage.Setup(u => u.RecordAsync(It.IsAny<AiUsageEntry>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AiUsageRecord.Create(_series.WorkspaceId, CopilotTasks.LettererTranslate, provider, AiUsageStatus.Succeeded));
+
+        var ai = new Mock<IAiClient>();
+        var now = DateTime.UtcNow;
+        ai.Setup(c => c.RunCopilotAsync(It.IsAny<CopilotRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<CopilotRequest, CancellationToken>((request, _) =>
+            {
+                request.Provider.Should().Be(provider);
+                request.Model.Should().Be(model);
+                request.ApiKey.Should().Be("test-key");
+                request.Translation.Should().Be(new TranslationContext("vi", "en", "Trước ga", "Hai người đang tìm vé."));
+                request.Line!.SpeakerLabel.Should().Be("Mai");
+                request.Line.Neighbors.Should().ContainSingle().Which.Should().Contain("Tàu tới rồi.");
+            })
+            .ReturnsAsync(new CopilotResponse(true, "Where's the ticket?", null, "1", "translate",
+                50, 8, 0, now, now, null, null));
+        var handler = new SuggestTranslationCommandHandler(_db, _pages.Object, usage.Object, protector.Object, ai.Object, new AiAgentSettings());
+        var command = new SuggestTranslationCommand(_chapter.Id, "en", _page1.Id, source.ElementId, _lettererId);
+
+        (await handler.Handle(command with { UserId = _otherLettererId }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var result = await handler.Handle(command, default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.Text.Should().Be("Where's the ticket?");
+        _pages.Verify(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
+        ai.Verify(c => c.RunCopilotAsync(It.IsAny<CopilotRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SubmitEmptyPage_OnlyBlocksWhenScriptHasDialogue(bool hasDialogue)
+    {
+        var scene = Scene.Create(_chapter.Id, 1);
+        var panel = Panel.Create(_page1.Id, 1, 1, sceneId: scene.Id);
+        var line = hasDialogue
+            ? ScriptLine.Create(scene.Id, 1, dialogueText: "Ai đó?")
+            : ScriptLine.Create(scene.Id, 1, stageDirection: "Cửa mở.");
+        line.AssignToPanel(panel.Id);
+        _db.AddRange(scene, panel, line);
+        await _db.SaveChangesAsync();
+
+        _page1.RemoveElement(_page1.Elements.Values.Single().ElementId, "test", _lettererId);
+        _page1.RemoveTranslationElement("en", _page1.ActiveTranslationLayer("en").Single().ElementId, _lettererId);
+        var handler = new SubmitPageTranslationCommandHandler(_db, _pages.Object);
+
+        var result = await handler.Handle(
+            new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default);
+
+        result.IsSuccess.Should().Be(!hasDialogue, result.ErrorMessage);
+        if (hasDialogue)
+        {
+            result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            result.ErrorMessage.Should().Contain("chưa đặt bóng thoại gốc");
+            _db.PageTranslationReviews.Should().BeEmpty();
+        }
+    }
 
     [Fact]
     public async Task SubmitPage_WhenPageWithoutTasksOrGate2_ReturnsSuccess_200()

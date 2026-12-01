@@ -94,7 +94,25 @@ public class AiProviderValidatorTests
     public async Task OtherProviders_AreRejected_WithoutCallingNetwork()
     {
         var handler = new Handler(HttpStatusCode.OK);
-        (await Create(handler).ValidateCredentialsAsync("OpenAI", "sk-1234567890")).IsSuccess.Should().BeFalse();
+        (await Create(handler).ValidateCredentialsAsync("Unknown", "unused-token")).IsSuccess.Should().BeFalse();
         handler.Key.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    public async Task OpenAiProbe_UsesBearerAuthentication(HttpStatusCode status, bool success)
+    {
+        var http = new HttpClient(new StubHandler(request =>
+        {
+            request.RequestUri!.AbsoluteUri.Should().Be("https://api.openai.com/v1/models");
+            request.Headers.Authorization!.Scheme.Should().Be("Bearer");
+            request.Headers.Authorization.Parameter.Should().Be("test-token");
+            return new HttpResponseMessage(status);
+        }));
+        var validator = new AiProviderValidator(Mock.Of<IHttpClientFactory>(f => f.CreateClient(It.IsAny<string>()) == http));
+
+        (await validator.ProbeAsync("OpenAI", null, "test-token")).IsSuccess.Should().Be(success);
     }
 }

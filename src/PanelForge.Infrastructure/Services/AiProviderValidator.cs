@@ -2,10 +2,11 @@ using System.Net;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiConfig.Models;
+using PanelForge.Domain.Entities.Ai;
 
 namespace PanelForge.Infrastructure.Services;
 
-/// <summary>Kiểm tra API key với Google khi Admin lưu cấu hình (UC-02). Hệ thống hiện chỉ chạy Gemini.</summary>
+/// <summary>Kiểm tra API key trực tiếp với nhà cung cấp trước khi Admin lưu cấu hình.</summary>
 public class AiProviderValidator : IAiProviderValidator
 {
     public const string HttpClientName = "gemini-key-check";
@@ -18,7 +19,9 @@ public class AiProviderValidator : IAiProviderValidator
 
     public Task<Result<bool>> ValidateCredentialsAsync(
         string provider, string apiKey, CancellationToken cancellationToken = default) =>
-        CheckGeminiAsync(provider, apiKey, allowRateLimited: true, cancellationToken);
+        string.Equals(provider, AiProviderCredential.OpenAi, StringComparison.OrdinalIgnoreCase)
+            ? CheckOpenAiAsync(apiKey, allowRateLimited: true, cancellationToken)
+            : CheckGeminiAsync(provider, apiKey, allowRateLimited: true, cancellationToken);
 
     public Task<Result<bool>> ValidateCloudflareAsync(
         string accountId, string apiToken, CancellationToken cancellationToken = default) =>
@@ -26,9 +29,35 @@ public class AiProviderValidator : IAiProviderValidator
 
     public Task<Result<bool>> ProbeAsync(
         string providerType, string? accountId, string apiKey, CancellationToken cancellationToken = default) =>
-        string.Equals(providerType, PanelForge.Domain.Entities.Ai.AiProviderCredential.Cloudflare, StringComparison.OrdinalIgnoreCase)
-            ? CheckCloudflareAsync(accountId ?? "", apiKey, allowRateLimited: false, cancellationToken)
-            : CheckGeminiAsync(providerType, apiKey, allowRateLimited: false, cancellationToken);
+        providerType switch
+        {
+            var p when string.Equals(p, AiProviderCredential.Cloudflare, StringComparison.OrdinalIgnoreCase)
+                => CheckCloudflareAsync(accountId ?? "", apiKey, allowRateLimited: false, cancellationToken),
+            var p when string.Equals(p, AiProviderCredential.OpenAi, StringComparison.OrdinalIgnoreCase)
+                => CheckOpenAiAsync(apiKey, allowRateLimited: false, cancellationToken),
+            _ => CheckGeminiAsync(providerType, apiKey, allowRateLimited: false, cancellationToken)
+        };
+
+    private async Task<Result<bool>> CheckOpenAiAsync(string apiKey, bool allowRateLimited, CancellationToken ct)
+    {
+        var key = apiKey.Trim();
+        if (!IsValidHeaderToken(key))
+            return Result<bool>.Failure("API key OpenAI không hợp lệ.");
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.openai.com/v1/models");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+        try
+        {
+            using var response = await _httpFactory.CreateClient(HttpClientName).SendAsync(request, ct);
+            return response.IsSuccessStatusCode || (allowRateLimited && response.StatusCode == HttpStatusCode.TooManyRequests)
+                ? Result<bool>.Success(true)
+                : Result<bool>.Failure($"OpenAI không xác nhận được API key (HTTP {(int)response.StatusCode}).");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && (ex is HttpRequestException or TaskCanceledException))
+        {
+            return Result<bool>.Failure("Không kết nối được OpenAI để kiểm tra API key.");
+        }
+    }
 
     private static bool IsValidHeaderToken(string token) =>
         token.Length > 0 && !token.StartsWith("••••", StringComparison.Ordinal) && token.All(c => c is >= '!' and <= '~');

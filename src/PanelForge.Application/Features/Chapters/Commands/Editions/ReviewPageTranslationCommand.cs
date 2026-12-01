@@ -69,7 +69,9 @@ public sealed class ReviewPageTranslationCommandHandler
             if (pageAgg is null)
                 return Result<PageTranslationReviewDto>.Failure($"Không tìm thấy dữ liệu trang {cmd.PageId}.", ResultErrorCodes.NotFound);
 
-            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, page.PageNumber);
+            var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, cmd.ChapterId, ct);
+            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
+                page.PageNumber, dialoguePages.Contains(page.Id));
             if (!validation.IsSuccess)
                 return Result<PageTranslationReviewDto>.Failure(
                     $"Không thể duyệt trang khi còn lỗi: {validation.ErrorMessage}",

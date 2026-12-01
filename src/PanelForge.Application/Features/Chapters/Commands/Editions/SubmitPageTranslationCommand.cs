@@ -76,11 +76,17 @@ public sealed class SubmitPageTranslationCommandHandler
                 "Không đọc được dữ liệu trang.",
                 ResultErrorCodes.NotFound);
 
+        var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, chapter.Id, ct);
+        if (EditionWorkGuard.IsMissingDialogueBalloons(pageAgg, dialoguePages.Contains(page.Id)))
+            return Result<PageTranslationReviewDto>.Failure(
+                $"Kịch bản trang {page.PageNumber} có thoại nhưng chưa đặt bóng thoại gốc.", ResultErrorCodes.Conflict);
+
         // Quyết định 13: Mọi trang của ấn bản đã mở đều dịch được (rẽ nhánh lười lớp dịch nếu chưa có)
         pageAgg = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, cmd.UserId, ct);
 
         // AC #2: Kiểm tra bóng thoại đầy đủ, không Stale, không tràn chữ cứng
-        var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, page.PageNumber);
+        var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
+            page.PageNumber, dialoguePages.Contains(page.Id));
         if (!validation.IsSuccess)
             return Result<PageTranslationReviewDto>.Failure(validation.ErrorMessage!, validation.ErrorCode);
 

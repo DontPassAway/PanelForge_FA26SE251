@@ -77,11 +77,13 @@ public static class AiCredentials
     public static string? Validate(string? name, string? providerType, string? accountId, string? textModel, string? imageModel)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 100) return "Tên không được trống (tối đa 100 ký tự).";
-        if (!AiProviderCredential.IsKnownProvider(providerType)) return "ProviderType phải là 'Gemini' hoặc 'Cloudflare'.";
+        if (!AiProviderCredential.IsKnownProvider(providerType)) return "ProviderType phải là Gemini, Cloudflare hoặc OpenAI.";
         if (providerType == AiProviderCredential.Cloudflare && string.IsNullOrWhiteSpace(accountId))
             return "Cloudflare cần Account ID (xem trên dash.cloudflare.com).";
         if (accountId?.Trim().Length > 100) return "Account ID tối đa 100 ký tự.";
         if (string.IsNullOrWhiteSpace(textModel) || textModel.Trim().Length > 200) return "Model văn bản không được trống (tối đa 200 ký tự).";
+        if (providerType == AiProviderCredential.OpenAi && !string.IsNullOrWhiteSpace(imageModel))
+            return "OpenAI hiện chỉ hỗ trợ model văn bản.";
         if (imageModel?.Trim().Length > 200) return "Model ảnh tối đa 200 ký tự.";
         return null;
     }
@@ -103,7 +105,7 @@ public static class AiCredentials
         string apiKey, CancellationToken ct) =>
         providerType == AiProviderCredential.Cloudflare
             ? validator.ValidateCloudflareAsync(accountId!.Trim(), apiKey.Trim(), ct)
-            : validator.ValidateCredentialsAsync(AiProviderCredential.Gemini, apiKey.Trim(), ct);
+            : validator.ValidateCredentialsAsync(providerType, apiKey.Trim(), ct);
 
     public static AiProviderCredentialDto ToDto(AiProviderCredential c, IAiKeyProtector protector, int workspaceCount)
     {

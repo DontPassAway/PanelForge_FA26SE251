@@ -19,7 +19,7 @@ public sealed record AiProviderCredentialDto(
     bool IsDefaultImage = false,
     bool KeyDecryptable = true);
 
-/// <summary>ProviderType: "Gemini" | "Cloudflare" (Cloudflare bắt buộc AccountId).</summary>
+/// <summary>ProviderType: "Gemini", "Cloudflare" (cần AccountId) hoặc "OpenAI" (văn bản).</summary>
 public sealed record CreateAiProviderCredentialRequest(
     string Name, string ProviderType, string? AccountId, string ApiKey, string TextModel, string? ImageModel)
 {

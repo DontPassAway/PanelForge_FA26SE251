@@ -174,7 +174,8 @@ public sealed record PageTranslationStatusDto(
     bool HasHardOverflow,
     Guid? AssigneeUserId = null,
     string? AssigneeName = null,
-    bool IsLeadAssignee = true
+    bool IsLeadAssignee = true,
+    bool HasMissingDialogueBalloons = false
 );
 
 public static class PageTranslationReviewMapping

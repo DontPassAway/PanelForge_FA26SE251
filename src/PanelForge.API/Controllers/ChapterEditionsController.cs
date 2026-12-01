@@ -153,6 +153,13 @@ public sealed class ChapterEditionsController : ControllerBase
         Guid chapterId, string lang, Guid pageId, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(new SubmitPageTranslationCommand(chapterId, lang, pageId, GetCurrentUserId()), ct));
 
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/suggestions/{sourceElementId:guid}")]
+    [RequireWorkspaceRole(WorkspaceRole.Letterer)]
+    public async Task<IActionResult> SuggestTranslation(
+        Guid chapterId, string lang, Guid pageId, Guid sourceElementId, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(
+            new SuggestTranslationCommand(chapterId, lang, pageId, sourceElementId, GetCurrentUserId()), ct));
+
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/pages/{pageId}/recall
     /// Letterer rút lại trang đã nộp để chỉnh sửa thêm (khi còn ở trạng thái Submitted, TASK-10.6).

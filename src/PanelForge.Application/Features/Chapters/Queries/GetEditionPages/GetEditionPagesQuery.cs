@@ -77,6 +77,7 @@ public sealed class GetEditionPagesQueryHandler
         // N+1 fix: nạp batch Gate 2 và Page aggregates một lần cho toàn chương
         var gate2Map = await EditionWorkGuard.BatchCheckPageGate2Async(_db, chapter, pageIds, ct);
         var pageAggs = await _pages.GetManyAsync(pageIds, ct);
+        var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, chapter.Id, ct);
 
         var result = new List<PageTranslationStatusDto>();
 
@@ -135,7 +136,9 @@ public sealed class GetEditionPagesQueryHandler
                 HasHardOverflow: hasOverflow,
                 AssigneeUserId: review?.AssigneeUserId ?? edition.AssigneeUserId,
                 AssigneeName: review?.AssigneeUserId is not null ? review.AssigneeUser?.FullName : edition.AssigneeUser?.FullName,
-                IsLeadAssignee: review?.AssigneeUserId is null
+                IsLeadAssignee: review?.AssigneeUserId is null,
+                HasMissingDialogueBalloons: pageAgg is not null
+                    && EditionWorkGuard.IsMissingDialogueBalloons(pageAgg, dialoguePages.Contains(p.Id))
             ));
         }
 

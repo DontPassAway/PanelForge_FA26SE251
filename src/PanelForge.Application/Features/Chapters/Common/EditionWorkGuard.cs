@@ -420,14 +420,47 @@ internal static class EditionWorkGuard
         return false;
     }
 
-    /// <summary>
-    /// TASK-10.6: Điểm kiểm tra duy nhất cho điều kiện nộp trang bản dịch.
-    /// Mọi bóng của trang phải có chữ dịch, không tràn chữ cứng. Lệch chữ gốc không chặn nộp (bản dịch làm độc lập).
-    /// Nơi thay thế khi TASK-10.3 TranslationDisposition được triển khai.
-    /// </summary>
-    public static Result<bool> ValidatePageSubmission(
-        Page pageAgg, string language, ReadingDirection direction, int pageNumber)
+    /// <summary>Ánh xạ thoại qua Panel. Dòng chưa neo chỉ dùng Scene khi xác định được đúng một trang.</summary>
+    public static async Task<HashSet<Guid>> PagesWithScriptDialogueAsync(
+        IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
     {
+        var lines = await db.ScriptLines.AsNoTracking()
+            .Where(l => l.Scene.ChapterId == chapterId
+                && (l.Kind == ScriptLineKind.Dialogue || l.Kind == ScriptLineKind.Thought))
+            .Select(l => new { l.SceneId, l.PanelId, PageId = l.Panel == null ? (Guid?)null : l.Panel.PageId })
+            .ToListAsync(ct);
+        var pageIds = lines.Where(l => l.PageId.HasValue).Select(l => l.PageId!.Value).ToHashSet();
+        var unplacedSceneIds = lines.Where(l => l.PanelId == null).Select(l => l.SceneId).ToHashSet();
+        if (unplacedSceneIds.Count == 0) return pageIds;
+
+        var chapterPages = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId)
+            .Select(p => p.Id).ToListAsync(ct);
+        var scenePages = (await db.Panels.AsNoTracking()
+                .Where(p => p.SceneId.HasValue && unplacedSceneIds.Contains(p.SceneId.Value) && chapterPages.Contains(p.PageId))
+                .Select(p => new { SceneId = p.SceneId!.Value, p.PageId }).Distinct().ToListAsync(ct))
+            .ToLookup(p => p.SceneId, p => p.PageId);
+        foreach (var sceneId in unplacedSceneIds)
+        {
+            var candidates = scenePages[sceneId].ToList();
+            if (candidates.Count == 1) pageIds.Add(candidates[0]);
+            else if (chapterPages.Count == 1) pageIds.Add(chapterPages[0]);
+        }
+        return pageIds;
+    }
+
+    public static bool IsMissingDialogueBalloons(Page page, bool hasScriptDialogue) =>
+        hasScriptDialogue && !page.Elements.Values.Any(e => !e.IsRemoved
+            && (e.ElementType is "SPEECH_BALLOON" or "THOUGHT_BALLOON")
+            && !string.IsNullOrWhiteSpace(e.RenderedText ?? e.Content));
+
+    /// <summary>Chặn trang thiếu bóng thoại gốc, bóng dịch chưa có chữ hoặc tràn chữ cứng.</summary>
+    public static Result<bool> ValidatePageSubmission(
+        Page pageAgg, string language, ReadingDirection direction, int pageNumber, bool hasScriptDialogue)
+    {
+        if (IsMissingDialogueBalloons(pageAgg, hasScriptDialogue))
+            return Result<bool>.Failure(
+                $"Kịch bản trang {pageNumber} có thoại nhưng chưa đặt bóng thoại gốc.", ResultErrorCodes.Conflict);
+
         var activeElements = pageAgg.ActiveTranslationLayer(language);
         var originalTextElements = pageAgg.Elements.Values
             .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
