@@ -367,8 +367,8 @@ public class TaskGridHandlerTests
         color.Should().OnlyContain(c => c.Status == StageTaskStatus.Approved);
         f.Submissions.Where(s => color.Select(c => c.Id).Contains(s.StageTaskId) && s.Status == SubmissionStatus.Approved)
             .Should().HaveCount(2);
-        f.Notifications.Where(n => n.Type == NotificationType.AssignmentApproved && n.Message!.StartsWith("Color"))
-            .Should().ContainSingle().Which.Message.Should().Be("Color (2 ô)");
+        f.Notifications.Where(n => n.Type == NotificationType.AssignmentApproved && n.Message!.Contains("Color"))
+            .Should().ContainSingle().Which.Message.Should().Be("2 trang Color đã duyệt");
     }
 
     [Fact]
