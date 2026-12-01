@@ -214,7 +214,7 @@ public class ChapterEditionTests
     }
 
     [Fact]
-    public async Task Publish_WhenApproved_SetsPublished()
+    public async Task Publish_WhenApproved_RequiresChapterHandover()
     {
         var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
         // Mark chapter approved
@@ -224,6 +224,13 @@ public class ChapterEditionTests
         _db.SaveChanges();
 
         var handler = new PublishEditionCommandHandler(_db);
+        var blocked = await handler.Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId), default);
+        blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        blocked.ErrorMessage.Should().Contain("bàn giao");
+        edition.Status.Should().Be(EditionStatus.Approved);
+
+        _chapter.HandOff(_producerId);
+        await _db.SaveChangesAsync();
         var result = await handler.Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId), default);
 
         result.IsSuccess.Should().BeTrue();

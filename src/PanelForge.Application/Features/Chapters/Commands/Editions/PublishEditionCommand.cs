@@ -9,7 +9,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
-/// BR-34: Producer phát hành ấn bản ngôn ngữ đã được nghiệm thu (Approved).
+/// BR-34: Publisher phát hành ấn bản đã được nghiệm thu sau khi Producer bàn giao chương.
 /// </summary>
 public sealed record PublishEditionCommand(
     Guid ChapterId,
@@ -52,6 +52,11 @@ public sealed class PublishEditionCommandHandler
         if (normLang == ContentLanguages.Normalize(originalLanguage) && chapter.Status == ChapterStatus.ChapterApproved)
             return Result<ChapterEditionDto>.Failure(
                 $"Ấn bản ngôn ngữ gốc '{normLang}' được phát hành cùng chương: Publisher dùng \"Phát hành chương\" để chương lên Catalog.",
+                ResultErrorCodes.Conflict);
+
+        if (!chapter.IsHandedOff && chapter.Status != ChapterStatus.HandedOffAndPublished)
+            return Result<ChapterEditionDto>.Failure(
+                "Producer phải bàn giao chương trước khi Publisher phát hành ấn bản.",
                 ResultErrorCodes.Conflict);
 
         var edition = await _db.ChapterEditions
