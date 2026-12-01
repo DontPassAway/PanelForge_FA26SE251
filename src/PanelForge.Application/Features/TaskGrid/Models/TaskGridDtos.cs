@@ -14,7 +14,7 @@ public sealed record TaskGridDto(
 /// <param name="PrerequisiteStageIds">Công đoạn tiền đề trực tiếp theo nhánh (BR-19).</param>
 public sealed record TaskGridStageDto(
     Guid Id, string Name, int StageOrder, string? Track, WorkspaceRole? AllowedRole, bool IsApprovalGate,
-    WorkflowEntityType Granularity, bool IsEnabled, IReadOnlyList<Guid> PrerequisiteStageIds);
+    WorkflowEntityType Granularity, bool IsEnabled, IReadOnlyList<Guid> PrerequisiteStageIds, string? Slug = null);
 
 public sealed record TaskGridPageDto(Guid Id, int PageNumber);
 

@@ -55,7 +55,7 @@ internal static class TaskGridRules
         var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
         if (stage is null) return null;
 
-        foreach (var sibling in StageDependencies.SiblingBranchEnds(stage, stages))
+        foreach (var sibling in RequiredReviewSiblings(stage, stages))
         {
             var cells = chapterTasks.Where(t => t.PipelineStageId == sibling.Id && t.Status != StageTaskStatus.Cancelled
                                                 && (task.PageId is null || t.PageId == task.PageId || t.PageId == null)).ToList();
@@ -65,6 +65,13 @@ internal static class TaskGridRules
         }
         return null;
     }
+
+    /// <summary>Editor có thể duyệt Letter đã nộp trên nền Pencil; Ink và Color được kiểm theo bài nộp của chúng.</summary>
+    private static IEnumerable<PipelineStage> RequiredReviewSiblings(PipelineStage stage, IReadOnlyList<PipelineStage> stages) =>
+        StageDependencies.SiblingBranchEnds(stage, stages).Where(sibling =>
+            stage.AllowedRole != WorkspaceRole.Letterer || sibling.AllowedRole != WorkspaceRole.Artist ||
+            !(string.Equals(sibling.Slug, "ink", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sibling.Slug, "color", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// Ô hạ nguồn (bắc cầu theo BR-19) của <paramref name="task"/>, chưa huỷ: cùng trang, hoặc một bên là ô cấp Chương.
@@ -228,7 +235,7 @@ internal static class TaskGridRules
     {
         var ids = new List<Guid> { task.Id };
         if (stages.FirstOrDefault(s => s.Id == task.PipelineStageId) is not { } stage || task.PageId is null) return ids;
-        var siblings = StageDependencies.SiblingBranchEnds(stage, stages).Select(s => s.Id).ToHashSet();
+        var siblings = RequiredReviewSiblings(stage, stages).Select(s => s.Id).ToHashSet();
         ids.AddRange(chapterTasks.Where(t => siblings.Contains(t.PipelineStageId) && t.PageId == task.PageId &&
                                              t.Status != StageTaskStatus.Cancelled).Select(t => t.Id));
         return ids;

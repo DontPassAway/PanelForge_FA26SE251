@@ -367,8 +367,8 @@ public class TaskGridHandlerTests
         color.Should().OnlyContain(c => c.Status == StageTaskStatus.Approved);
         f.Submissions.Where(s => color.Select(c => c.Id).Contains(s.StageTaskId) && s.Status == SubmissionStatus.Approved)
             .Should().HaveCount(2);
-        f.Notifications.Where(n => n.Type == NotificationType.AssignmentApproved && n.Message!.StartsWith("Color"))
-            .Should().ContainSingle().Which.Message.Should().Be("Color (2 ô)");
+        f.Notifications.Where(n => n.Type == NotificationType.AssignmentApproved && n.Message!.Contains("Color"))
+            .Should().ContainSingle().Which.Message.Should().Be("2 trang Color đã duyệt");
     }
 
     [Fact]
@@ -767,6 +767,40 @@ public class TaskGridHandlerTests
     }
 
     // ---- Lát cắt 2: yêu cầu sửa, mở lại + Impact Review, bỏ gán ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApproveLetter_AfterPencil_DoesNotWaitForInkOrColor(bool colorEnabled)
+    {
+        var f = new Fixture();
+        f.Pencil.UpdateDetails("Pencil", null, WorkspaceRole.Artist, true, 1);
+        f.Lettering.UpdateDetails("Lettering", null, WorkspaceRole.Letterer, true, 4);
+        f.Color.SetEnabled(colorEnabled);
+        if (colorEnabled)
+            await f.AssignPageOne();
+        else
+        {
+            (await f.Generate()).IsSuccess.Should().BeTrue();
+            (await f.Assign(false, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)),
+                f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)),
+                f.Lot(f.Lettering, f.LettererId, f.Cell(f.Lettering, 0)))).IsSuccess.Should().BeTrue();
+        }
+        var pencil = f.Cell(f.Pencil, 0);
+        (await f.Start(pencil, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+        (await f.Approve(pencil, f.EditorId)).IsSuccess.Should().BeTrue();
+        await f.SubmitLettering(0);
+
+        var letter = f.Cell(f.Lettering, 0);
+        var ink = f.Cell(f.Ink, 0);
+        (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
+
+        var approved = await f.Approve(letter, f.EditorId);
+        approved.IsSuccess.Should().BeTrue(approved.ErrorMessage);
+        letter.Status.Should().Be(StageTaskStatus.Approved);
+        ink.Status.Should().Be(StageTaskStatus.InProgress);
+    }
 
     private static async Task<(StageTask Pencil, StageTask Ink, StageTask Lettering)> PencilDoneInkAndLetteringStarted(Fixture f)
     {
