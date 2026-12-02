@@ -11,7 +11,12 @@ namespace PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
 
 /// <summary>Việc của tôi ở một Studio: lô được giao (Task Grid) và hàng chờ duyệt của các Series tôi làm Editor.</summary>
 public sealed record MyWorkStudioDto(
-    Guid WorkspaceId, string WorkspaceName, IReadOnlyList<MyTaskLotDto> Lots, IReadOnlyList<TaskGridReviewItemDto> ReviewQueue);
+    Guid WorkspaceId, string WorkspaceName, IReadOnlyList<MyTaskLotDto> Lots,
+    IReadOnlyList<TaskGridReviewItemDto> ReviewQueue, IReadOnlyList<MyScriptChapterDto>? ScriptChapters = null);
+
+public sealed record MyScriptChapterDto(
+    Guid SeriesId, string SeriesTitle, Guid ChapterId, decimal ChapterNumber,
+    string? ChapterTitle, DateOnly? DueDate, ScriptStatus Status);
 
 /// <summary>
 /// UIQ-11q: màn "Việc của tôi" xuyên Studio cho Writer/Artist/Letterer/Editor. Gộp lô chưa đóng (bỏ lô Completed) ở mọi
@@ -41,6 +46,22 @@ public sealed class GetMyWorkQueryHandler : IRequestHandler<GetMyWorkQuery, Resu
             .Where(sm => sm.UserId == q.UserId && !sm.IsDeleted && sm.Role == WorkspaceRole.Editor)
             .Select(sm => sm.SeriesId)
             .ToListAsync(ct);
+        var studioIds = studios.Select(s => s.Id).ToList();
+        var writerSeries = _db.SeriesMembers.AsNoTracking()
+            .Where(m => m.UserId == q.UserId && !m.IsDeleted && m.Role == WorkspaceRole.Writer)
+            .Select(m => m.SeriesId);
+        var scriptChapters = await (
+            from series in _db.Series.AsNoTracking()
+            join chapter in _db.Chapters.AsNoTracking() on series.Id equals chapter.SeriesId
+            where studioIds.Contains(series.WorkspaceId) && writerSeries.Contains(series.Id)
+                && !chapter.IsScriptFrozen && chapter.ScriptStatus != ScriptStatus.Frozen
+            select new
+            {
+                series.WorkspaceId,
+                Work = new MyScriptChapterDto(series.Id, series.Title, chapter.Id, chapter.ChapterNumber,
+                    chapter.Title, chapter.TargetReleaseDate, chapter.ScriptStatus)
+            }).ToListAsync(ct);
+        var scriptByStudio = scriptChapters.ToLookup(x => x.WorkspaceId, x => x.Work);
 
         var lotsHandler = new GetMyTaskLotsQueryHandler(_db);
         var queueHandler = new GetTaskGridReviewQueueQueryHandler(_db);
@@ -61,8 +82,11 @@ public sealed class GetMyWorkQueryHandler : IRequestHandler<GetMyWorkQuery, Resu
                 if (items.IsSuccess) queue.AddRange(items.Value!);
             }
 
-            if (lots.Value!.Count > 0 || queue.Count > 0)
-                result.Add(new MyWorkStudioDto(studio.Id, studio.Name, lots.Value!, queue));
+            var openLots = lots.Value!.Where(l => l.Tasks.Any(t =>
+                t.Status is not (StageTaskStatus.Approved or StageTaskStatus.Cancelled))).ToList();
+            var scripts = scriptByStudio[studio.Id].ToList();
+            if (openLots.Count > 0 || queue.Count > 0 || scripts.Count > 0)
+                result.Add(new MyWorkStudioDto(studio.Id, studio.Name, openLots, queue, scripts));
         }
 
         return Result<IReadOnlyList<MyWorkStudioDto>>.Success(result);
