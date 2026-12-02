@@ -5501,6 +5501,21 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("platform_email_templates", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Platform.TranslationProviderFlag", b =>
+                {
+                    b.Property<int>("Provider")
+                        .HasColumnType("integer")
+                        .HasColumnName("provider");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.HasKey("Provider");
+
+                    b.ToTable("translation_provider_flags", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Preview.PageComment", b =>
                 {
                     b.Property<Guid>("Id")

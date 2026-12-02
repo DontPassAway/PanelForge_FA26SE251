@@ -36,7 +36,7 @@ internal abstract class StructuredTranslationProvider(IHttpClientFactory factory
         }
     };
 
-    public override bool IsEnabled => base.IsEnabled && !string.IsNullOrWhiteSpace(Settings.Model);
+    public override bool IsConfigured => base.IsConfigured && !string.IsNullOrWhiteSpace(Settings.Model);
     public override long ReserveUnits(TranslationBatch batch, long characters) =>
         Meter == QuotaResourceType.TranslationCharacters ? characters :
             JsonSerializer.SerializeToUtf8Bytes(batch, Json).Length + Encoding.UTF8.GetByteCount(Instructions)
@@ -100,7 +100,7 @@ internal sealed class OpenAiTranslationProvider(IHttpClientFactory factory, IOpt
     : StructuredTranslationProvider(factory, options.Value.OpenAI)
 {
     public override TranslationProvider Provider => TranslationProvider.OpenAI;
-    public override bool IsEnabled => base.IsEnabled
+    public override bool IsConfigured => base.IsConfigured
         && Settings.Meter is QuotaResourceType.TranslationCharacters or QuotaResourceType.TranslationTokens;
     public override QuotaResourceType Meter => Settings.Meter ?? throw new InvalidOperationException("OpenAI meter is unset.");
 

@@ -11,10 +11,11 @@ public sealed record TranslationProviderHealth(
 public sealed class TranslationProviderHealthCheck(
     IEnumerable<ITranslationProvider> providers, ILogger<TranslationProviderHealthCheck> logger)
 {
-    public async Task<TranslationProviderHealth> CheckAsync(TranslationProvider id, CancellationToken ct)
+    public async Task<TranslationProviderHealth> CheckAsync(TranslationProvider id, CancellationToken ct, bool includeDisabled = false)
     {
         var provider = providers.FirstOrDefault(p => p.Provider == id);
-        if (provider is not { IsEnabled: true }) return new(id, false, false, 0);
+        if (provider is null || !(includeDisabled ? provider.IsConfigured : provider.IsEnabled))
+            return new(id, false, false, 0);
 
         var sample = new TranslationBatch(ContentLanguages.Vietnamese, ContentLanguages.English,
             [new(Guid.NewGuid(), "Xin chào.")]);

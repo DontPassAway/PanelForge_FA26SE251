@@ -79,7 +79,7 @@ public sealed class GetAdminWorkspaceDetailQueryHandler(IPanelForgeDbContext db,
             .Where(a => a.WorkspaceId == ws.Id)
             .OrderByDescending(a => a.TimestampUtc)
             .Take(Math.Clamp(q.ActivityLimit, 1, 100))
-            .Select(AuditLogFiltering.ToDto)
+            .Select(AuditLogFiltering.ToAdminDto)
             .ToListAsync(ct);
 
         return Result<AdminWorkspaceDetailDto>.Success(new AdminWorkspaceDetailDto(

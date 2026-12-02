@@ -10,6 +10,7 @@ using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
 using PanelForge.Application.Features.Series.TranslationConfig;
 using PanelForge.Application.Features.Translation;
 using PanelForge.Application.Features.Workspaces.Models;
+using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceUsage;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workspaces;
@@ -98,6 +99,24 @@ public sealed class TranslationGovernancePostgresTests
                 new TranslationProviderUsageDto(TranslationProvider.OpenAI, QuotaResourceType.TranslationTokens, 0, 8)
             });
             resources.TranslationTokens.Should().Be(new TranslationMeterDto(9, 8, 25, 8, false));
+            var producerUsage = (await new GetWorkspaceUsageQueryHandler(db).Handle(new(workspace.Id), default)).Value!;
+            producerUsage.TranslationTokens.Should().Be(resources.TranslationTokens);
+            producerUsage.TranslationCharacters.Should().Be(resources.TranslationCharacters);
+            producerUsage.TranslationProviderUsage.Should().BeEquivalentTo(resources.TranslationProviderUsage!);
+            var adminUsage = System.Text.Json.JsonSerializer.Serialize(resources.TranslationProviderUsage);
+            adminUsage.Should().NotContain("Text").And.NotContain("ApiKey");
+
+            var provider = new Mock<ITranslationProvider>();
+            provider.SetupGet(p => p.Provider).Returns(TranslationProvider.Azure);
+            provider.SetupGet(p => p.IsConfigured).Returns(true);
+            provider.SetupGet(p => p.HasSecret).Returns(true);
+            provider.SetupGet(p => p.Meter).Returns(QuotaResourceType.TranslationCharacters);
+            var availability = new TranslationProviderAvailability(db, [provider.Object]);
+            (await availability.ListAsync(default)).Single().Available.Should().BeFalse();
+            (await availability.SetEnabledAsync(TranslationProvider.Azure, true, default)).Value!.Available.Should().BeTrue();
+            var reloaded = new TranslationProviderAvailability(parallelDb, [provider.Object]);
+            (await reloaded.ListAsync(default)).Single().Available.Should().BeTrue();
+            (await reloaded.SetEnabledAsync(TranslationProvider.Azure, false, default)).Value!.Available.Should().BeFalse();
 
             clock.Now = new DateTimeOffset(TranslationPeriod.Next(clock.Now.UtcDateTime));
             var nextMonth = first with { RequestId = Guid.NewGuid(), Units = 20 };

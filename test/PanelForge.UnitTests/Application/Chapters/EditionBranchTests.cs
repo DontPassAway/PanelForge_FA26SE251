@@ -170,13 +170,23 @@ public class EditionBranchTests
         _db.ChapterEditions.Single(e => e.LanguageCode == "en").AssigneeUserId.Should().Be(_lettererId);
     }
 
-    [Fact]
-    public async Task Open_AssigneeWithoutLettererRole_IsRejected()
+    [Theory]
+    [InlineData(WorkspaceRole.Writer)]
+    [InlineData(WorkspaceRole.Artist)]
+    public async Task OpenAndReassign_AssigneeWithoutLettererRole_IsRejected(WorkspaceRole role)
     {
-        var result = await Open(_producerId, _editorId);
+        var assignee = Guid.NewGuid();
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, assignee, WorkspaceRole.Member));
+        _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, assignee, role));
+        await _db.SaveChangesAsync();
+        var result = await Open(_producerId, assignee);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
         result.ErrorMessage.Should().Contain("Letterer");
+        (await Open(_producerId, _lettererId)).IsSuccess.Should().BeTrue();
+        var reassigned = await new AssignEditionCommandHandler(_db).Handle(
+            new AssignEditionCommand(_chapter.Id, "en", assignee, _producerId), default);
+        reassigned.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     [Theory]

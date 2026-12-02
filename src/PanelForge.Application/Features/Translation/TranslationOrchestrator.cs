@@ -11,7 +11,8 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Translation;
 
 public sealed class TranslationOrchestrator(
-    IPanelForgeDbContext db, ITranslationUsageLedger ledger, IEnumerable<ITranslationProvider> providers)
+    IPanelForgeDbContext db, ITranslationUsageLedger ledger, IEnumerable<ITranslationProvider> providers,
+    TranslationProviderAvailability? availability = null)
 {
     public async Task<Result<TranslatedBatch>> TranslateAsync(TranslateBatchRequest request, CancellationToken ct)
     {
@@ -31,6 +32,8 @@ public sealed class TranslationOrchestrator(
 
         var characters = batch.Elements.Sum(e => (long)e.Text.EnumerateRunes().Count());
         var order = new[] { settings.PrimaryProvider, settings.AutoFallback ? settings.FallbackProvider : null };
+        var active = availability is null ? null
+            : (await availability.ListAsync(ct)).Where(x => x.Available).Select(x => x.Provider).ToHashSet();
         var attempt = 0;
         var quotaExceeded = false;
         var calledProvider = false;
@@ -38,7 +41,7 @@ public sealed class TranslationOrchestrator(
 
         foreach (var id in order)
         {
-            var provider = providers.FirstOrDefault(p => p.Provider == id && p.IsEnabled);
+            var provider = providers.FirstOrDefault(p => p.Provider == id && (active?.Contains(p.Provider) ?? p.IsEnabled));
             if (provider is null) continue;
             var units = provider.ReserveUnits(batch, characters);
             var timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);

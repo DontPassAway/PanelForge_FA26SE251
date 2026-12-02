@@ -138,6 +138,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
 
     public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
     public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
+    public DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags =>
+        Set<PanelForge.Domain.Entities.Platform.TranslationProviderFlag>();
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

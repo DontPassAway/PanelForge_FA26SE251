@@ -73,6 +73,7 @@ public class ImageQuotaTests
         var workspace = StudioWorkspace.Create("Studio", Guid.NewGuid());
         var config = WorkspaceAiConfig.Create(workspace.Id);
         var db = new Mock<IPanelForgeDbContext>();
+        db.Setup(d => d.TranslationUsageEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<TranslationUsageEntry>()));
         db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
         db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig> { config }));
         db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiProviderCredential>()));
@@ -101,6 +102,7 @@ public class ImageQuotaTests
         GetWorkspaceUsageQueryHandler Handler(List<WorkspaceAiConfig> configs)
         {
             var db = new Mock<IPanelForgeDbContext>();
+            db.Setup(d => d.TranslationUsageEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<TranslationUsageEntry>()));
             db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
             db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(configs));
             db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));

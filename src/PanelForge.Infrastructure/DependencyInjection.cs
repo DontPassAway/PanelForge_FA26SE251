@@ -107,6 +107,7 @@ public static class DependencyInjection
         services.AddScoped<ITranslationProvider, OpenAiTranslationProvider>();
         services.AddScoped<TranslationOrchestrator>();
         services.AddScoped<TranslationProviderHealthCheck>();
+        services.AddScoped<TranslationProviderAvailability>();
         services.AddSingleton<ITranslationSuggestionTokens, TranslationSuggestionTokens>();
 
         // ── Auth infrastructure ────────────────────────────────────────────────
