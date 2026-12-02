@@ -9,6 +9,7 @@ using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterEditions;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPageArt;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
+using PanelForge.Application.Features.Chapters.Queries.GetEditionReadiness;
 using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Application.Features.Translation;
@@ -137,6 +138,15 @@ public sealed class ChapterEditionsController : ControllerBase
     [RequireWorkspaceRole]
     public async Task<IActionResult> GetEditionPages(Guid chapterId, string lang, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(new GetEditionPagesQuery(chapterId, lang, GetCurrentUserId()), ct));
+
+    /// <summary>
+    /// GET /api/chapters/{chapterId}/editions/readiness — trang nào đã đủ điều kiện dịch (BR-34),
+    /// dùng chung cho mọi ngôn ngữ, kể cả khi chưa mở ấn bản.
+    /// </summary>
+    [HttpGet("api/chapters/{chapterId:guid}/editions/readiness")]
+    [RequireWorkspaceRole]
+    public async Task<IActionResult> GetEditionReadiness(Guid chapterId, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new GetEditionReadinessQuery(chapterId), ct));
 
     /// <summary>
     /// PUT /api/chapters/{chapterId}/editions/{lang}/pages/assignee — Producer chia trang cho nhiều Letterer
