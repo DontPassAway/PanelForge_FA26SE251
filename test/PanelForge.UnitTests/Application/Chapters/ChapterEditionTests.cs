@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Commands.ApproveChapter;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Publisher.Monetization;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -246,6 +247,25 @@ public class ChapterEditionTests
         _chapter.HandOff(_producerId);
         _db.SaveChanges();
         return edition;
+    }
+
+    [Fact]
+    public async Task PublishWithInvalidPreview_ReportsPerLanguageBlocker()
+    {
+        var edition = await ApprovedEnEditionAsync();
+        edition.SetMonetization(true, 5000m, 1, _producerId);
+        await _db.SaveChangesAsync();
+
+        var manage = (await new GetChapterManageQueryHandler(_db).Handle(new(_chapter.Id), default)).Value!;
+        var english = manage.Languages.Single(l => l.Language == "en");
+        english.IsMonetizationConfigured.Should().BeTrue();
+        english.IsPricingConfigured.Should().BeFalse();
+        english.PublishBlockers.Should().Equal("InvalidPreview");
+
+        var result = await new PublishEditionCommandHandler(_db).Handle(new(_chapter.Id, "en", _producerId), default);
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("xem trước");
+        edition.Status.Should().Be(EditionStatus.Approved);
     }
 
     [Fact]

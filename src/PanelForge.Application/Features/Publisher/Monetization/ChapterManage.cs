@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Catalog;
+using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -34,7 +35,9 @@ public sealed record ChapterLanguageStatusDto(
     decimal PriceVnd,
     int FreePreviewPages,
     bool IsOriginal = false,
-    DateTime? ScheduledPublishAt = null);
+    DateTime? ScheduledPublishAt = null,
+    bool IsPricingConfigured = false,
+    IReadOnlyList<string>? PublishBlockers = null);
 
 /// <param name="ImageUrls">Ảnh xem trước cho Publisher theo ngôn ngữ (null nếu trang chưa có artwork).</param>
 public sealed record ManagedPageDto(
@@ -87,7 +90,7 @@ public static class ChapterManageReader
             .Where(c => c.Id == chapterId)
             .Select(c => new
             {
-                c.Id, c.SeriesId, c.ChapterNumber, c.Title, c.Series.OriginalLanguage,
+                c.Id, c.SeriesId, c.ChapterNumber, c.Title, c.Series.OriginalLanguage, c.Status, c.IsHandedOff,
                 IsPublished = c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now
             })
             .FirstOrDefaultAsync(ct);
@@ -113,14 +116,29 @@ public static class ChapterManageReader
             var ed = editions.FirstOrDefault(e => e.LanguageCode == lang);
             var translated = ed is not null && ed.Status != EditionStatus.Draft ? pageCount : 0;
             var scheduled = ed is not null && ed.IsScheduledAt(now);
+            var isOriginal = lang == originalLanguage;
+            var pricingIssue = EditionMonetizationGate.PricingIssue(ed, pageCount);
+            var blockers = new List<string>();
+            if (ed?.Status != EditionStatus.Published)
+            {
+                if (!chapter.IsHandedOff && chapter.Status != ChapterStatus.HandedOffAndPublished)
+                    blockers.Add("RequiresHandoff");
+                var approved = isOriginal
+                    ? chapter.Status is ChapterStatus.ChapterApproved or ChapterStatus.HandedOffAndPublished
+                    : ed?.Status == EditionStatus.Approved;
+                if (!approved) blockers.Add("RequiresApproval");
+                if (pricingIssue is not null) blockers.Add(pricingIssue);
+            }
             return new ChapterLanguageStatusDto(
                 lang, translated, ed?.Status == EditionStatus.Published && !scheduled, ed?.Status.ToString(),
                 ed?.IsMonetizationConfigured ?? false,
                 ed?.IsPaid ?? false,
                 ed?.PriceVnd ?? 0m,
                 ed?.FreePreviewPages ?? 0,
-                IsOriginal: lang == originalLanguage,
-                ScheduledPublishAt: scheduled ? ed!.PublishedAt : null);
+                IsOriginal: isOriginal,
+                ScheduledPublishAt: scheduled ? ed!.PublishedAt : null,
+                IsPricingConfigured: pricingIssue is null,
+                PublishBlockers: blockers);
         }).ToList();
 
         var pages = orderedPages.Select(p => new ManagedPageDto(
