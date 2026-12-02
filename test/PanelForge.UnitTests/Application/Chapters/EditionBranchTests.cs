@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
+using PanelForge.Application.Features.Chapters.Queries.GetEditionReadiness;
 using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Domain.Entities.Content;
@@ -258,6 +259,48 @@ public class EditionBranchTests
         var edited = await writer.Handle(edit, default);
         edited.IsSuccess.Should().Be(pencilApprovedByEditor, edited.ErrorMessage);
         page.Elements.Should().BeEmpty("bóng dịch riêng không sửa Original");
+    }
+
+    [Fact]
+    public async Task Readiness_CountsPencilAutoApprovedBeforeGate_AndNamesAwaitedStage()
+    {
+        var chapter = Chapter.Create(_series.Id, 12, "Pencil tự duyệt").InProduction();
+        var page1 = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
+        var page2 = Page.CreateNew(chapter.Id, 2, default, 1200, 1800, 300);
+        _db.Chapters.Add(chapter);
+        _db.Pages.AddRange(page1, page2);
+        var pipeline = PipelineDefinition.Create(Guid.NewGuid(), "Quy trình", seriesId: _series.Id);
+        var pencilStage = pipeline.AddStage("Phác hoạ", "sketch", 1, "#3B82F6", WorkspaceRole.Artist);
+        var letterStage = pipeline.AddStage("Đặt chữ", "letter", 2, "#EC4899", WorkspaceRole.Letterer);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.PipelineStages.AddRange(pencilStage, letterStage);
+        _series.SetPipelineDefinition(pipeline.Id);
+
+        StageTask Task(Guid stageId, Guid pageId)
+        {
+            var t = StageTask.Create(_series.Id, chapter.Id, stageId, pageId);
+            t.AssignTo(Guid.NewGuid(), true);
+            t.Start(true);
+            return t;
+        }
+        // Series cũ tắt cổng Pencil: nộp là tự duyệt, không có người duyệt.
+        var pencil1 = Task(pencilStage.Id, page1.Id);
+        pencil1.Submit(Guid.NewGuid(), isApprovalGate: false);
+        var pencil2 = Task(pencilStage.Id, page2.Id);
+        pencil2.Submit(Guid.NewGuid(), isApprovalGate: false);
+        var letter1 = Task(letterStage.Id, page1.Id);
+        letter1.Submit(Guid.NewGuid(), isApprovalGate: true);
+        var letter2 = Task(letterStage.Id, page2.Id);
+        _db.StageTasks.AddRange(pencil1, pencil2, letter1, letter2);
+        await _db.SaveChangesAsync();
+
+        var result = await new GetEditionReadinessQueryHandler(_db)
+            .Handle(new GetEditionReadinessQuery(chapter.Id), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.Pages.Select(p => (p.PageNumber, p.LockReason, p.AwaitingStageName)).Should().Equal(
+            (1, (string?)null, (string?)null),
+            (2, "waitingForOriginalLetter", "Đặt chữ"));
     }
 
     [Fact]

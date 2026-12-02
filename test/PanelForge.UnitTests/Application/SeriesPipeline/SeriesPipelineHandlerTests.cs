@@ -121,6 +121,24 @@ public class SeriesPipelineHandlerTests
         outgoing.RequiredRole.Should().Be(WorkspaceRole.Producer);
     }
 
+    /// <summary>BR-34: bản dịch và các bước sau chờ Editor duyệt Pencil, nên Producer không tắt được cổng duyệt Pencil.</summary>
+    [Fact]
+    public async Task Update_PencilStage_KeepsApprovalGate()
+    {
+        await using (var db = NewDb())
+        {
+            var result = await new UpdatePipelineStageCommandHandler(db).Handle(new UpdatePipelineStageCommand(
+                _seriesId, _stageIds[1], "Phác thảo", null, WorkspaceRole.Artist, false, null), default);
+            result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+            result.Value!.Stages.Single(s => s.Id == _stageIds[1]).IsApprovalGate.Should().BeTrue();
+        }
+
+        await using var verify = NewDb();
+        (await verify.PipelineStages.SingleAsync(s => s.Id == _stageIds[1])).IsApprovalGate.Should().BeTrue();
+        var rejects = await verify.StageTransitions.Where(t => t.FromStageId == _stageIds[1] && t.IsBackwardTransition).ToListAsync();
+        rejects.Select(t => t.ToStageId).Should().Equal(_stageIds[0]);
+    }
+
     /// <summary>
     /// Tắt stage: ô đã duyệt của chương cũ không chặn, và ô chưa giao bị huỷ (nếu không cổng duyệt chương kẹt vì đếm chúng).
     /// </summary>

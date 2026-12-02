@@ -223,7 +223,7 @@ internal static class EditionWorkGuard
 
         var letteringIds = stages.Where(s => s.AllowedRole == WorkspaceRole.Letterer).Select(s => s.Id).ToHashSet();
         var approvedPencils = tasks.Where(t => t.PipelineStageId == pencil.Id && !t.IsInputOutdated
-            && t.Status == StageTaskStatus.Approved && t.ReviewerUserId.HasValue).ToList();
+            && t.Status == StageTaskStatus.Approved).ToList();
         if (approvedPencils.Count == 0) return locks;
         var editors = (await SeriesRoles.UserIdsWithRoleAsync(db, chapter.Series.WorkspaceId,
             chapter.SeriesId, WorkspaceRole.Editor, ct)).ToHashSet();
@@ -231,7 +231,9 @@ internal static class EditionWorkGuard
             && t.Status is (StageTaskStatus.Submitted or StageTaskStatus.UnderReview or StageTaskStatus.Approved))
             .Select(t => t.PageId!.Value).ToHashSet();
 
-        foreach (var task in approvedPencils.Where(t => editors.Contains(t.ReviewerUserId!.Value)))
+        // Pencil nay luôn có cổng Editor. Pencil tự duyệt khi series còn tắt cổng (không có người duyệt) vẫn tính là đã duyệt
+        // (Kiên chốt 03/12), Pencil có người duyệt thì người đó phải là Editor.
+        foreach (var task in approvedPencils.Where(t => t.ReviewerUserId is not { } reviewer || editors.Contains(reviewer)))
         {
             var pageId = task.PageId!.Value;
             locks[pageId] = submittedLetters.Contains(pageId) ? null : "waitingForOriginalLetter";

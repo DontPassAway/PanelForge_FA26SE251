@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.SeriesPipeline.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.Application.Features.SeriesPipeline.Common;
 
@@ -49,7 +50,8 @@ public sealed class UpdatePipelineStageCommandHandler : IRequestHandler<UpdatePi
 
         try
         {
-            stage.UpdateDetails(cmd.Name, cmd.ColorCode, cmd.AllowedRole, cmd.IsApprovalGate, cmd.EstimatedDurationDays);
+            stage.UpdateDetails(cmd.Name, cmd.ColorCode, cmd.AllowedRole,
+                cmd.IsApprovalGate || PipelineStage.IsPencilSlug(stage.Slug), cmd.EstimatedDurationDays);
             if (cmd.IsEnabled is { } enabled) stage.SetEnabled(enabled);
             if (cmd.Track is not null) stage.SetTrack(cmd.Track);
         }
