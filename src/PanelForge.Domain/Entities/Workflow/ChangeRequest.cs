@@ -194,6 +194,25 @@ public class ChangeRequest : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>
+    /// Lưới V3: ô đổi người thì yêu cầu còn mở đi theo ô sang người mới (ASG-08). Yêu cầu người cũ đã báo sửa (Resolved) nhưng
+    /// chưa nộp về lại Open để người mới rà soát, nếu không người mới không thấy mà Editor vẫn không duyệt được (guard 5a).
+    /// </summary>
+    public void TransferStageTaskTo(Guid responsibleUserId)
+    {
+        if (StageTaskId is null) throw new InvalidOperationException("Chỉ chuyển yêu cầu sửa của ô lưới.");
+        if (IsClosed) throw new InvalidOperationException("Yêu cầu sửa đã đóng, không chuyển giao.");
+        if (responsibleUserId == ResponsibleUserId) return;
+        ResponsibleUserId = responsibleUserId;
+        if (Status == ChangeRequestStatus.Resolved)
+        {
+            Status = ChangeRequestStatus.Open;
+            ReviewerComment = "Chuyển người phụ trách — cần rà soát lại yêu cầu sửa.";
+            ResolvedAt = null;
+        }
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void ReassignPanel(Guid? panelId) => PanelId = panelId;
 
     /// <summary>Còn mở thì chặn nộp lại / duyệt: Open và Resolved (chưa xác minh) đều chưa đóng.</summary>

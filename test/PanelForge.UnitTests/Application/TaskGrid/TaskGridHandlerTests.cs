@@ -884,6 +884,40 @@ public class TaskGridHandlerTests
         updated.Value.Brief.Should().Be("Vẽ gấp");
     }
 
+    /// <summary>ASG-08: đổi người ô Cần sửa giữ trạng thái và panel cần sửa; yêu cầu sửa còn mở đi theo sang người mới,
+    /// yêu cầu người cũ đã báo sửa về lại Open; yêu cầu đã đóng ở lại.</summary>
+    [Fact]
+    public async Task Reassign_ReworkCell_KeepsFlaggedPanels_AndMovesOpenChangeRequestsToNewHolder()
+    {
+        var f = new Fixture();
+        var color = (await f.SubmitColorBothPages())[0];
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        (await RequestChanges(f, color,
+            new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Màu da lệch"),
+            new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Thiếu bóng"))).IsSuccess.Should().BeTrue();
+        color.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        var flagged = color.FlaggedPanelIds.ToList();
+        flagged.Should().NotBeEmpty();
+        f.ChangeRequests[0].Resolve("Đã chỉnh màu");
+        var closed = ChangeRequest.CreateForStageTask(color.Id, f.Chapter.Id, f.ArtistId, f.EditorId, "Cũ", panelId: panel.Id);
+        closed.Resolve(null);
+        closed.Verify(f.EditorId);
+        f.ChangeRequests.Add(closed);
+
+        var helper = Guid.NewGuid();
+        f.AddMember(helper, WorkspaceRole.Artist);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var moved = await new AssignStageTaskLotsCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, f.ProducerId,
+            [new(f.Color.Id, helper, [color.Id])], false, true, true, new Dictionary<Guid, uint> { [color.Id] = color.RowVersion }), default);
+
+        moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
+        color.Status.Should().Be(StageTaskStatus.ReworkRequired, "người mới nhận đúng việc sửa");
+        color.FlaggedPanelIds.Should().BeEquivalentTo(flagged);
+        f.ChangeRequests.Where(c => c != closed).Should().OnlyContain(c => c.ResponsibleUserId == helper && c.Status == ChangeRequestStatus.Open);
+        closed.ResponsibleUserId.Should().Be(f.ArtistId, "yêu cầu đã đóng giữ lịch sử người cũ");
+        (await f.Start(color, helper)).IsSuccess.Should().BeTrue();
+    }
+
     /// <summary>Lát cắt 3: rút bài khi chưa ai duyệt, khoá duyệt chống Editor dẫm nhau, lưới trả nhận xét lần sửa gần nhất.</summary>
     [Fact]
     public async Task Withdraw_ClaimReview_AndGridShowsLastDecisionComment()

@@ -122,6 +122,17 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
             foreach (var task in lotTasks) task.AssignTo(lot.Id, TaskGridRules.PrerequisitesApproved(task, allStages, chapterTasks));
             _db.Notifications.Add(TaskGridNotifications.Assigned(lot, lotTasks.Count, stages[lot.PipelineStageId].Name));
         }
+        if (oldLotIds.Count > 0)
+        {
+            // ASG-08: yêu cầu sửa còn mở đi theo ô sang người mới, để người mới thấy và đóng được.
+            var holderByTask = lots.SelectMany(x => x.Tasks.Select(t => (t.Id, x.Lot.AssigneeUserId))).ToDictionary(x => x.Id, x => x.AssigneeUserId);
+            var taskIds = holderByTask.Keys.ToList();
+            var openRequests = await _db.ChangeRequests
+                .Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value)
+                    && c.Status != ChangeRequestStatus.Verified && c.Status != ChangeRequestStatus.Rejected)
+                .ToListAsync(ct);
+            foreach (var request in openRequests) request.TransferStageTaskTo(holderByTask[request.StageTaskId!.Value]);
+        }
         // Người nhận phải có trong SeriesMembers, nếu không vào trang/chương sẽ bị RequireWorkspaceRole chặn 403 (như V2).
         foreach (var (lot, _) in lots.DistinctBy(x => (x.Lot.AssigneeUserId, x.Lot.AssignedRole)))
             await AssignmentRules.EnsureSeriesMemberAsync(_db, chapter.SeriesId, lot.AssigneeUserId, lot.AssignedRole, ct);

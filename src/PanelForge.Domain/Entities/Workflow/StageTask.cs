@@ -25,7 +25,7 @@ public class StageTask : BaseEntity
     /// <summary>
     /// Panel của trang cần xem/sửa lại ở lần gắn cờ hiện tại (đầu vào lỗi thời do kịch bản đổi, hoặc mở lại / yêu cầu sửa từ
     /// góp ý ghim trên Panel — Q27). Rỗng = cả trang. Ô vẫn là một việc cấp trang; danh sách chỉ khoanh phạm vi cho người làm,
-    /// Panel ngoài danh sách giữ nguyên ảnh đã duyệt. Xoá khi nộp lại, Impact Review giữ nguyên, giao lại, bỏ gán hoặc huỷ.
+    /// Panel ngoài danh sách giữ nguyên ảnh đã duyệt. Xoá khi nộp lại, Impact Review giữ nguyên, bỏ gán hoặc huỷ; giao lại thì giữ cho người mới.
     /// </summary>
     public List<Guid> FlaggedPanelIds { get; private set; } = [];
     public Guid? ReviewerUserId { get; private set; }
@@ -55,7 +55,10 @@ public class StageTask : BaseEntity
     private bool HasStarted => Status is StageTaskStatus.InProgress or StageTaskStatus.Submitted
         or StageTaskStatus.UnderReview or StageTaskStatus.Approved or StageTaskStatus.ReworkRequired;
 
-    /// <summary>Giao vào lô (lần đầu hoặc Transfer sang lô của người khác). Người mới chưa bắt đầu nên ô về Assigned.</summary>
+    /// <summary>
+    /// Giao vào lô (lần đầu hoặc Transfer sang lô của người khác). Người mới chưa bắt đầu nên ô về Assigned, trừ ô đang
+    /// Cần sửa: giữ ReworkRequired để người mới biết đây là việc sửa (ASG-08). Panel cần sửa đi theo ô sang người mới.
+    /// </summary>
     /// <param name="prerequisitesApproved">Mọi tiền đề trực tiếp đã duyệt: ô sẵn sàng ngay nên ghi <see cref="ReadyAt"/>.</param>
     public void AssignTo(Guid lotId, bool prerequisitesApproved = false)
     {
@@ -65,9 +68,8 @@ public class StageTask : BaseEntity
             throw Invalid("giao việc");
 
         LotId = lotId;
-        Status = StageTaskStatus.Assigned;
+        if (Status != StageTaskStatus.ReworkRequired) Status = StageTaskStatus.Assigned;
         ClearOutdated();
-        FlaggedPanelIds = [];
         ReadyAt = prerequisitesApproved ? DateTime.UtcNow : null;
         Touch();
     }
