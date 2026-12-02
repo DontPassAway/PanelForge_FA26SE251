@@ -12,8 +12,9 @@ namespace PanelForge.Application.Features.TaskGrid.Queries.GetSeriesActiveTasks;
 /// <summary>
 /// AG-16: Lấy danh sách các ô việc đang hoạt động của series ở các chương InProduction.
 /// Trả các ô có trạng thái Assigned (khi ReadyAt != null), InProgress, Submitted, UnderReview, ReworkRequired.
+/// <paramref name="IncludeApproved"/>: thêm ô đã duyệt của các chương đó, cho làn "Hoàn thành" trên bảng việc của vai sáng tác.
 /// </summary>
-public sealed record GetSeriesActiveTasksQuery(Guid SeriesId)
+public sealed record GetSeriesActiveTasksQuery(Guid SeriesId, bool IncludeApproved = false)
     : IRequest<Result<IReadOnlyList<SeriesActiveTaskDto>>>;
 
 public sealed class GetSeriesActiveTasksQueryHandler
@@ -52,7 +53,7 @@ public sealed class GetSeriesActiveTasksQueryHandler
             where t.SeriesId == q.SeriesId
                 && c.Status == ChapterStatus.InProduction
                 && st.IsEnabled
-                && ActiveStatuses.Contains(t.Status)
+                && (ActiveStatuses.Contains(t.Status) || (q.IncludeApproved && t.Status == StageTaskStatus.Approved))
                 && (t.Status != StageTaskStatus.Assigned || t.ReadyAt != null)
             select new
             {
