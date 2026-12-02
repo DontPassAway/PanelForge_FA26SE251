@@ -122,7 +122,10 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 locks[page.Id]));
         }
 
+        var strategy = await _db.SeriesTranslationConfigs.AsNoTracking()
+            .Where(c => c.SeriesId == chapter.SeriesId).Select(c => c.Strategy).SingleOrDefaultAsync(ct);
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(
-            ChapterEditionMapping.ToDto(edition, originalLanguage: chapter.Series.OriginalLanguage), chapter.Series.OriginalLanguage, canEdit, pages));
+            ChapterEditionMapping.ToDto(edition, originalLanguage: chapter.Series.OriginalLanguage),
+            chapter.Series.OriginalLanguage, canEdit, pages, strategy));
     }
 }

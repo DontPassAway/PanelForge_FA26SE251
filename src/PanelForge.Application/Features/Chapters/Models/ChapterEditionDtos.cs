@@ -83,7 +83,7 @@ public sealed record TranslationWorkspacePageDto(
 /// <summary>Dữ liệu cho màn dịch tối giản / màn thẩm định: ấn bản + từng trang (bóng gốc, lớp bản dịch, cảnh báo).</summary>
 public sealed record TranslationWorkspaceDto(
     ChapterEditionDto Edition, string OriginalLanguage, bool CanEdit,
-    IReadOnlyList<TranslationWorkspacePageDto> Pages);
+    IReadOnlyList<TranslationWorkspacePageDto> Pages, TranslationStrategy Strategy = TranslationStrategy.Manual);
 
 /// <summary>Body thêm/sửa bóng trên lớp bản dịch (gửi đủ trạng thái). ExpectedVersion: BR-11 khi sửa bóng có sẵn.</summary>
 public sealed record UpsertTranslationElementRequest(
