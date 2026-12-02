@@ -12,7 +12,7 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
 /// TASK-10.6: Letterer được giao ấn bản nộp bản dịch của một trang để Editor thẩm định cuốn chiếu.
-/// Điều kiện: Trang đã qua Gate 2 ở bản gốc, mọi bóng có chữ dịch, không bóng Stale, không tràn chữ cứng.
+/// Điều kiện: Editor đã duyệt Pencil và Letterer Original đã nộp trang. Bóng cần có disposition hợp lệ và không tràn chữ cứng.
 /// </summary>
 public sealed record SubmitPageTranslationCommand(
     Guid ChapterId,
