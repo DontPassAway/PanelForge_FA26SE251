@@ -36,6 +36,9 @@ public class Series : BaseEntity
     /// <summary>Cho phép một người vừa vẽ Concept vừa khoá Canon (nới lỏng BR-06 cho solo-creator, mặc định false).</summary>
     public bool AllowSoloCreatorReview { get; private set; }
 
+    /// <summary>ASG-10: mode chia việc mặc định ở Gate 1; null = chưa chọn (FE dùng Theo trang). Từng chương được đổi.</summary>
+    public ProductionSplitMode? DefaultSplitMode { get; private set; }
+
     /// <summary>Ngôn ngữ kịch bản gốc (BR-34, mặc định 'vi').</summary>
     public string OriginalLanguage { get; private set; } = ContentLanguages.Original;
 
@@ -84,6 +87,13 @@ public class Series : BaseEntity
     {
         if (IsCompleted == isCompleted) return;
         IsCompleted = isCompleted;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetDefaultSplitMode(ProductionSplitMode mode)
+    {
+        if (DefaultSplitMode == mode) return;
+        DefaultSplitMode = mode;
         UpdatedAt = DateTime.UtcNow;
     }
 

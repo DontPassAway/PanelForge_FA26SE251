@@ -61,7 +61,9 @@ public sealed record SeriesDetailDto(
     string? AgeRating = null,
     bool AllowSoloCreatorReview = false,
     /// <summary>Spec D10: vai trò của người gọi trong Series (Producer của Studio = Producer; chưa gán = null).</summary>
-    WorkspaceRole? CurrentUserRole = null
+    WorkspaceRole? CurrentUserRole = null,
+    /// <summary>ASG-10: mode chia việc mặc định ở Gate 1 (null = chưa chọn).</summary>
+    ProductionSplitMode? DefaultSplitMode = null
 );
 
 public sealed record UpdateSeriesLanguagesRequest(

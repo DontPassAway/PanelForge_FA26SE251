@@ -140,6 +140,15 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
                .HasColumnName("target_release_date")
                .HasColumnType("date");
 
+        builder.Property(c => c.SplitMode)
+               .HasColumnName("split_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion<string>();
+
+        builder.Property(c => c.SplitPlanJson)
+               .HasColumnName("split_plan")
+               .HasColumnType("jsonb");
+
         builder.Property(c => c.VersionVector)
                .HasColumnName("version_vector")
                .HasColumnType("bigint")

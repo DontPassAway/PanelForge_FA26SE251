@@ -25,7 +25,9 @@ public sealed record StartChapterProductionRequest(
     IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null,
     bool FirstStageOnly = false,
     Guid? ExpectedSubmittedVersionId = null,
-    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null);
+    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null,
+    ProductionSplitMode? SplitMode = null,
+    bool SaveSplitModeAsSeriesDefault = false);
 
 /// <summary>Chi tiết đính kèm 409 <c>SCRIPT_VERSION_OUTDATED</c> để FE mở bản mới cho Producer xem lại.</summary>
 /// <param name="CurrentSubmittedVersionId">Bản nộp hiện tại của chương (null nếu chưa nộp bản nào).</param>

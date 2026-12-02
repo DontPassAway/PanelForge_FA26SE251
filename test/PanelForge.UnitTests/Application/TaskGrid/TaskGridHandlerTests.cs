@@ -324,6 +324,69 @@ public class TaskGridHandlerTests
             .Which.Message.Should().Contain("2 ô Ink để trống").And.Contain("Lettering");
     }
 
+    // ── ASG-10: R1 theo kế hoạch chia việc của chương ──
+
+    private static void SetPlan(Fixture f, params ProductionStageAssignmentRequest[] plan) =>
+        f.Chapter.SetSplitPlan(ProductionSplitMode.Combined, ChapterSplitPlan.Write(plan));
+
+    [Fact]
+    public async Task R1_FollowsChapterSplitPlan_WithPlannedDueDates_OverStudioMode()
+    {
+        var f = new Fixture();
+        var second = Guid.NewGuid();
+        f.AddMember(second, WorkspaceRole.Artist);
+        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
+        var due = DateTime.UtcNow.Date.AddDays(9);
+        SetPlan(f,
+            new ProductionStageAssignmentRequest(f.Pencil.Id, f.ArtistId, 1, 2),
+            new ProductionStageAssignmentRequest(f.Ink.Id, second, 1, 1, due),
+            new ProductionStageAssignmentRequest(f.Ink.Id, f.ArtistId, 2, 2, due),
+            new ProductionStageAssignmentRequest(f.Lettering.Id, f.ArtistId, 1, 2)); // A6: Artist nhận Letter khi Producer chọn
+
+        await f.FinishPencilOnly();
+
+        var ink1 = f.LotOf(f.Cell(f.Ink, 0));
+        ink1.AssigneeUserId.Should().Be(second, "kế hoạch đi trước Giữ người làm trang");
+        ink1.DueDate.Should().Be(due);
+        ink1.AutoAssignReason.Should().Contain("kế hoạch");
+        f.LotOf(f.Cell(f.Ink, 1)).AssigneeUserId.Should().Be(f.ArtistId);
+        f.LotOf(f.Cell(f.Lettering, 0)).AssigneeUserId.Should().Be(f.ArtistId, "kế hoạch giao Letter cho Artist dù có Letterer");
+    }
+
+    [Fact]
+    public async Task R1_PlannedPersonLeftSeries_FallsBackToStudioMode()
+    {
+        var f = new Fixture();
+        var second = Guid.NewGuid();
+        f.AddMember(second, WorkspaceRole.Artist);
+        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
+        SetPlan(f, new ProductionStageAssignmentRequest(f.Ink.Id, second, 1, 2));
+
+        await f.FinishPencilOnly(() => f.RemoveMember(second));
+
+        var lot = f.LotOf(f.Cell(f.Ink, 0));
+        lot.AssigneeUserId.Should().Be(f.ArtistId);
+        lot.AutoAssignReason.Should().Contain("Giữ người đã làm trang");
+    }
+
+    [Fact]
+    public async Task R1_KeepStageHolder_GivesRestOfStageToCurrentHolder()
+    {
+        var f = new Fixture();
+        var inker = Guid.NewGuid();
+        f.AddMember(inker, WorkspaceRole.Artist);
+        f.EnableAutoNextStage(AutoAssignMode.KeepStageHolder);
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        // Mode Theo công đoạn: Ink trang 1 đã giao cho người chuyên đi nét
+        (await f.Assign(false, f.Lot(f.Ink, inker, f.Cell(f.Ink, 0)))).IsSuccess.Should().BeTrue();
+
+        await f.FinishPencilOnly();
+
+        var lot = f.LotOf(f.Cell(f.Ink, 1));
+        lot.AssigneeUserId.Should().Be(inker, "không phải người vẽ Pencil trang 2");
+        lot.AutoAssignReason.Should().Contain("công đoạn này");
+    }
+
     // ── Assign Automation Bước 2 (R2) và Bước 3 (N3) ──
 
     [Fact]

@@ -4,6 +4,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 using PanelForge.Application.Features.Chapters.Common;
@@ -27,7 +28,9 @@ public sealed record StartChapterProductionCommand(
     IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null,
     bool FirstStageOnly = false,
     Guid? ExpectedSubmittedVersionId = null,
-    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null)
+    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null,
+    ProductionSplitMode? SplitMode = null,
+    bool SaveSplitModeAsSeriesDefault = false)
     : IRequest<Result<StartChapterProductionResultDto>>;
 
 /// <summary>
@@ -256,6 +259,14 @@ public sealed class StartChapterProductionCommandHandler
                     lots.AddRange(assigned.Value!.Lots);
                 }
 
+                if (byStage)
+                {
+                    // ASG-10: lưu cả công đoạn chưa giao (Chỉ giao công đoạn đầu) để R1 giao theo kế hoạch khi đến lượt.
+                    chapter.SetSplitPlan(cmd.SplitMode ?? ProductionSplitMode.ByPage, ChapterSplitPlan.Write(cmd.StageAssignments!));
+                    if (cmd.SaveSplitModeAsSeriesDefault && cmd.SplitMode is { } mode)
+                        (await _db.Series.FirstAsync(s => s.Id == chapter.SeriesId, tct)).SetDefaultSplitMode(mode);
+                }
+
                 _db.AuditLogs.Add(AuditLog.Create(
                     "START_CHAPTER_PRODUCTION",
                     nameof(Chapter),
@@ -266,7 +277,8 @@ public sealed class StartChapterProductionCommandHandler
                     {
                         ChapterStatus = ChapterStatus.InProduction.ToString(),
                         LotCount = lots.Count,
-                        TaskCount = lots.Sum(l => l.TaskCount)
+                        TaskCount = lots.Sum(l => l.TaskCount),
+                        SplitMode = byStage ? (cmd.SplitMode ?? ProductionSplitMode.ByPage).ToString() : null
                     }),
                     details: "Gate 1: froze script, generated the task grid and assigned production page ranges."));
 

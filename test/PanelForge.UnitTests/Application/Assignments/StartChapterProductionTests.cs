@@ -2,6 +2,7 @@ using FluentAssertions;
 using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
@@ -478,5 +479,33 @@ public sealed class StartChapterProductionTests
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         result.ErrorMessage.Should().Contain("Pencil");
         f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+    }
+
+    [Fact]
+    public async Task StageAssignments_SaveWholePlanOnChapter_AndOptionallySeriesDefault()
+    {
+        var f = new Fixture();
+        var (pencil, ink, _, _) = AddInkAndLetterer(f);
+
+        // ASG-10: chỉ giao công đoạn đầu nhưng vẫn lưu Ink trong kế hoạch để R1 giao sau.
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], FirstStageOnly: true,
+                StageAssignments: [new(pencil, f.Artist1Id, 1, 4), new(ink, f.Artist2Id, 1, 4)],
+                SplitMode: ProductionSplitMode.ByStage, SaveSplitModeAsSeriesDefault: true),
+            default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.SplitMode.Should().Be(ProductionSplitMode.ByStage);
+        ChapterSplitPlan.Read(f.Chapter.SplitPlanJson).Select(a => (a.PipelineStageId, a.AssigneeId))
+            .Should().BeEquivalentTo([(pencil, f.Artist1Id), (ink, f.Artist2Id)]);
+        f.Db.Series.Single().DefaultSplitMode.Should().Be(ProductionSplitMode.ByStage);
+
+        var g = new Fixture();
+        var (gPencil, _, _, _) = AddInkAndLetterer(g);
+        (await g.Handler.Handle(
+            new StartChapterProductionCommand(g.Chapter.Id, g.ProducerId, [],
+                StageAssignments: [new(gPencil, g.Artist1Id, 1, 4)], SplitMode: ProductionSplitMode.Combined),
+            default)).IsSuccess.Should().BeTrue();
+        g.Db.Series.Single().DefaultSplitMode.Should().BeNull("không tích lưu mặc định");
     }
 }

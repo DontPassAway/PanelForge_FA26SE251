@@ -77,7 +77,8 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             AllowSoloCreatorReview: series.AllowSoloCreatorReview,
             CurrentUserRole: query.UserId is { } uid
                 ? await _authorizationService.GetSeriesMemberRoleAsync(uid, series.Id, cancellationToken)
-                : null
+                : null,
+            DefaultSplitMode: series.DefaultSplitMode
         );
 
         return Result<SeriesDetailDto>.Success(detail);
