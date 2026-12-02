@@ -87,7 +87,8 @@ public class SeriesActiveTasksTests
         taskUnderReviewWithCr.OpenReview(_editor);
         _db.StageTasks.Add(taskUnderReviewWithCr);
 
-        var openCr = ChangeRequest.CreateForStageTask(taskUnderReviewWithCr.Id, _chapterInProd.Id, _artist, _editor, "Nét mực nhạt");
+        var reworkDue = DateTime.UtcNow.AddDays(2);
+        var openCr = ChangeRequest.CreateForStageTask(taskUnderReviewWithCr.Id, _chapterInProd.Id, _artist, _editor, "Nét mực nhạt", dueDate: reworkDue);
         _db.ChangeRequests.Add(openCr);
 
         // 3. Task 3: Assigned nhưng chưa đủ tiền đề (ReadyAt == null) -> KHÔNG được hiện
@@ -123,6 +124,7 @@ public class SeriesActiveTasksTests
         t2.Status.Should().Be(StageTaskStatus.UnderReview);
         t2.IsOverdue.Should().BeFalse("ô đang duyệt không tính trễ hạn vào tay người làm");
         t2.OpenChangeRequests.Should().Be(1, "phải đếm được 1 CR Open của StageTaskId");
+        t2.ReworkDueDate.Should().Be(reworkDue, "ASG-12: thẻ hiện hạn sửa của yêu cầu còn mở");
         t2.ReviewerUserId.Should().Be(_editor);
     }
 

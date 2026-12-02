@@ -85,13 +85,17 @@ public sealed class GetSeriesActiveTasksQueryHandler
             .ToDictionaryAsync(s => s.Id, ct);
 
         var taskIds = rows.Select(r => r.Task.Id).Distinct().ToList();
-        var openChangeRequestTaskIds = await _db.ChangeRequests.AsNoTracking()
+        var openChangeRequests = await _db.ChangeRequests.AsNoTracking()
             .Where(cr => cr.StageTaskId != null && taskIds.Contains(cr.StageTaskId.Value) && cr.Status == ChangeRequestStatus.Open)
-            .Select(cr => cr.StageTaskId!.Value)
+            .Select(cr => new { TaskId = cr.StageTaskId!.Value, cr.DueDate })
             .ToListAsync(ct);
-        var openCrCounts = openChangeRequestTaskIds
-            .GroupBy(id => id)
+        var openCrCounts = openChangeRequests
+            .GroupBy(cr => cr.TaskId)
             .ToDictionary(g => g.Key, g => g.Count());
+        // ASG-12: hạn sửa sớm nhất của các yêu cầu còn mở (người trả sửa chọn)
+        var reworkDue = openChangeRequests.Where(cr => cr.DueDate != null)
+            .GroupBy(cr => cr.TaskId)
+            .ToDictionary(g => g.Key, g => g.Min(cr => cr.DueDate));
 
         var userIds = lots.Values.Select(l => l.AssigneeUserId)
             .Concat(rows.Select(r => r.Task.ReviewerUserId).OfType<Guid>())
@@ -153,7 +157,9 @@ public sealed class GetSeriesActiveTasksQueryHandler
                 reviewerName,
                 openCrs,
                 t.IsInputOutdated,
-                awaiting);
+                awaiting,
+                t.ReworkRound,
+                reworkDue.GetValueOrDefault(t.Id));
         })
         .OrderBy(d => d.ChapterNumber)
         .ThenBy(d => d.PageNumber ?? 0)

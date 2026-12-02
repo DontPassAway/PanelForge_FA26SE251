@@ -199,7 +199,9 @@ public sealed record SeriesActiveTaskDto(
     string? ReviewerName,
     int OpenChangeRequests,
     bool IsInputOutdated,
-    string? AwaitingStageName);
+    string? AwaitingStageName,
+    int ReworkRound = 0,
+    DateTime? ReworkDueDate = null);
 
 /// <summary>ART-06: body xác nhận Check Balloon Fit; PanelId null = mọi khung đang bật cờ của trang.</summary>
 public sealed record AcknowledgeBalloonCheckRequest(Guid? PanelId = null);
