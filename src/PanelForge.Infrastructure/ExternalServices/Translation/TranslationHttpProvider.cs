@@ -32,14 +32,16 @@ internal abstract class TranslationHttpProvider(IHttpClientFactory factory, Tran
     protected TranslationEndpointOptions Settings { get; } = settings;
     public abstract TranslationProvider Provider { get; }
     public abstract QuotaResourceType Meter { get; }
-    public virtual bool IsEnabled => Settings.Enabled && !string.IsNullOrWhiteSpace(Settings.ApiKey);
+    public bool HasSecret => !string.IsNullOrWhiteSpace(Settings.ApiKey);
+    public virtual bool IsConfigured => HasSecret;
+    public bool IsEnabled => Settings.Enabled && IsConfigured;
     public abstract long ReserveUnits(TranslationBatch batch, long characters);
     protected abstract HttpRequestMessage CreateRequest(TranslationBatch batch);
     protected abstract TranslationProviderResult ParseResponse(JsonElement json, TranslationBatch batch);
 
     public async Task<TranslationProviderResult> TranslateAsync(TranslationBatch batch, CancellationToken ct)
     {
-        if (!IsEnabled) return new(TranslationProviderOutcome.Unavailable);
+        if (!IsConfigured) return new(TranslationProviderOutcome.Unavailable);
         try
         {
             using var client = factory.CreateClient(HttpClientName);

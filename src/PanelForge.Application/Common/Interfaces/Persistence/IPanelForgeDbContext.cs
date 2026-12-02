@@ -115,6 +115,7 @@ public interface IPanelForgeDbContext
     Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default);
     DbSet<TranslationUsageEntry> TranslationUsageEntries { get; }
     DbSet<SeriesTranslationConfig> SeriesTranslationConfigs { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

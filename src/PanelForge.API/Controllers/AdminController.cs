@@ -331,7 +331,8 @@ public class AdminController : ControllerBase
         [FromQuery] int pageSize = 30,
         CancellationToken cancellationToken = default)
     {
-        var query = new GetAuditLogsQuery(workspaceId, action, page, pageSize, userId, userEmail, entityName, entityId, from, to);
+        var query = new GetAuditLogsQuery(workspaceId, action, page, pageSize, userId, userEmail, entityName, entityId, from, to,
+            HideContent: true);
         var result = await _mediator.Send(query, cancellationToken);
         if (!result.IsSuccess)
             return BadRequest(new { message = result.ErrorMessage });

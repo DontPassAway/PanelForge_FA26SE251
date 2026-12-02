@@ -18,6 +18,8 @@ public interface ITranslationProvider
     TranslationProvider Provider { get; }
     QuotaResourceType Meter { get; }
     bool IsEnabled { get; }
+    bool HasSecret => IsEnabled;
+    bool IsConfigured => IsEnabled;
     long ReserveUnits(TranslationBatch batch, long characters);
     Task<TranslationProviderResult> TranslateAsync(TranslationBatch batch, CancellationToken ct);
 }

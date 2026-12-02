@@ -2,6 +2,7 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Features.ConsistencyRules.Models;
 using PanelForge.Application.Features.ConsistencyRules.Commands.CreateConsistencyRule;
@@ -20,6 +21,7 @@ using PanelForge.Application.Features.Series.Commands.UpdateSeries;
 using PanelForge.Application.Features.Series.Commands.UpdateSeriesLanguages;
 using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Features.Series.TranslationConfig;
+using PanelForge.Application.Features.Translation;
 using PanelForge.Application.Features.Series.Queries.GetSeriesById;
 using PanelForge.Application.Features.Series.Queries.GetSeriesList;
 using PanelForge.Application.Features.TypographyPresets.Commands.CreateTypographyPreset;
@@ -53,6 +55,21 @@ public sealed class SeriesController : ControllerBase
     }
 
     public sealed record SaveTranslationConfigRequest(TranslationSettings Settings, uint? ExpectedVersion);
+    public sealed record TranslationProbeRequest(TranslationProvider Provider);
+
+    [HttpPost("api/series/{seriesId:guid}/translation-config/test")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [EnableRateLimiting("translation-probe")]
+    public async Task<IActionResult> TestTranslationProvider(
+        Guid seriesId, TranslationProbeRequest request, [FromServices] TranslationProviderAvailability availability,
+        [FromServices] TranslationProviderHealthCheck health, CancellationToken ct)
+    {
+        var series = await _mediator.Send(new GetSeriesTranslationSettingsQuery(seriesId), ct);
+        if (!series.IsSuccess) return NotFound(new { message = series.ErrorMessage });
+        if (!(await availability.ListAsync(ct)).Any(p => p.Provider == request.Provider && p.Available))
+            return BadRequest(new { message = "Nhà cung cấp dịch chưa khả dụng." });
+        return Ok(await health.CheckAsync(request.Provider, ct, includeDisabled: true));
+    }
 
     [HttpPut("api/series/{seriesId:guid}/translation-config")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]

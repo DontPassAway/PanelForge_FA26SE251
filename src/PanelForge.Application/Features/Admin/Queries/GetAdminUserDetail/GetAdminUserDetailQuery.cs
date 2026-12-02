@@ -74,7 +74,7 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             .Where(a => a.UserId == user.Id)
             .OrderByDescending(a => a.TimestampUtc)
             .Take(Math.Clamp(q.ActivityLimit, 1, 100))
-            .Select(AuditLogFiltering.ToDto)
+            .Select(AuditLogFiltering.ToAdminDto)
             .ToListAsync(ct);
 
         return Result<AdminUserDetailDto>.Success(new AdminUserDetailDto(

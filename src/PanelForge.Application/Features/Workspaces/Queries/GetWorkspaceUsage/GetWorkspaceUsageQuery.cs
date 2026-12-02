@@ -2,7 +2,10 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Quotas.Common;
+using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Domain.Entities.Workspaces;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceUsage;
 
@@ -26,7 +29,11 @@ public sealed record WorkspaceUsageDto(
     int? ActiveMemberCount = null,
     int? MaxConcurrentSessionsPerUser = null,
     UsageMeterDto? AiRequests = null,
-    int? RequestsPerMinuteLimit = null);
+    int? RequestsPerMinuteLimit = null,
+    TranslationMeterDto? TranslationCharacters = null,
+    TranslationMeterDto? TranslationTokens = null,
+    DateTime? TranslationNextResetAt = null,
+    IReadOnlyList<TranslationProviderUsageDto>? TranslationProviderUsage = null);
 
 public sealed record GetWorkspaceUsageQuery(Guid WorkspaceId) : IRequest<Result<WorkspaceUsageDto>>;
 
@@ -48,7 +55,8 @@ public sealed class GetWorkspaceUsageQueryHandler : IRequestHandler<GetWorkspace
         var ai = await _db.WorkspaceAiConfigs.AsNoTracking()
             .Where(c => c.WorkspaceId == q.WorkspaceId)
             .Select(c => new { c.MonthlyTokenQuota, c.UsedTokensCurrentMonth, c.IsEnabled, c.MonthlyImageQuota, c.UsedImagesCurrentMonth,
-                c.MonthlyRequestQuota, c.UsedRequestsCurrentMonth, c.RequestsPerMinuteLimit, c.LastResetAt, c.CreatedAt, c.IsPrepaidTokenBudget })
+                c.MonthlyRequestQuota, c.UsedRequestsCurrentMonth, c.RequestsPerMinuteLimit, c.LastResetAt, c.CreatedAt, c.IsPrepaidTokenBudget,
+                c.MonthlyTranslationCharacterQuota, c.MonthlyTranslationTokenQuota })
             .FirstOrDefaultAsync(ct);
         // OPS-22: tháng mới mà chưa gọi AI lần nào thì bộ đếm còn số tháng trước; hiện 0
         var aiCounted = ai is not null && WorkspaceAiConfig.IsCountedThisMonth(ai.LastResetAt, ai.CreatedAt, DateTime.UtcNow);
@@ -75,6 +83,9 @@ public sealed class GetWorkspaceUsageQueryHandler : IRequestHandler<GetWorkspace
             ? workspace.MaxConcurrentSessions.Value * Math.Max(1, memberUserIds.Count)
             : 0;
 
+        var usage = await TranslationUsageLedger.ReadUsageAsync(_db, [q.WorkspaceId], now, ct);
+        var providerUsage = usage[q.WorkspaceId].OrderBy(r => r.Provider).ThenBy(r => r.Meter).ToArray();
+
         return Result<WorkspaceUsageDto>.Success(new WorkspaceUsageDto(
             q.WorkspaceId,
             Meter(workspace.UsedStorageBytes, workspace.StorageQuotaBytes),
@@ -85,7 +96,12 @@ public sealed class GetWorkspaceUsageQueryHandler : IRequestHandler<GetWorkspace
             activeMembersCount,
             workspace.MaxConcurrentSessions,
             ai is null ? null : Meter(aiCounted ? ai.UsedRequestsCurrentMonth : 0, ai.MonthlyRequestQuota),
-            ai?.RequestsPerMinuteLimit));
+            ai?.RequestsPerMinuteLimit,
+            TranslationUsageLedger.Meter(ai?.MonthlyTranslationCharacterQuota,
+                TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationCharacters)),
+            TranslationUsageLedger.Meter(ai?.MonthlyTranslationTokenQuota,
+                TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationTokens)),
+            TranslationPeriod.Next(now), providerUsage));
     }
 
     private static UsageMeterDto Meter(long used, long quota) =>
