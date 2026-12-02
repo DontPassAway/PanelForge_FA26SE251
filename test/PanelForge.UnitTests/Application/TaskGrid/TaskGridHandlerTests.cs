@@ -65,6 +65,7 @@ public class TaskGridHandlerTests
         public readonly List<User> Users = [];
         public readonly List<SeriesMember> SeriesMembers = [];
         public readonly List<AssetReference> Artwork;
+        public readonly List<PanelForge.Domain.Entities.Audit.AuditLog> AuditLogs = [];
         public readonly Mock<IPanelForgeDbContext> Db = new();
         public readonly Mock<IPageRepository> PageRepo = new();
         public readonly List<ScriptVersion> ScriptVersions = [];
@@ -158,6 +159,7 @@ public class TaskGridHandlerTests
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
             Db.Setup(d => d.WorkspaceAutomationSettings).Returns(DbSetMockHelper.CreateDbSetMock(AutomationSettings));
+            Db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(AuditLogs));
         }
 
         public void EnableReviewRouting()
@@ -953,13 +955,20 @@ public class TaskGridHandlerTests
         (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true,
                 new Dictionary<Guid, uint> { [pencil.Id] = pencil.RowVersion + 1 }), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict, "ô đã đổi so với lúc xem");
+        (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "ASG-11: chuyển ô đang làm dở cần lý do");
+        (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen, HandoverReason.Other, " "), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "lý do Khác cần ghi chú");
         pencil.Status.Should().Be(StageTaskStatus.InProgress, "các lần bị từ chối không đổi gì");
-        var moved = await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen), default);
+        var moved = await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen, HandoverReason.Absent, "Nghỉ ốm"), default);
 
         moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
         pencil.Status.Should().Be(StageTaskStatus.Assigned, "người mới bấm Bắt đầu lại");
         pencil.LotId.Should().Be(moved.Value!.Lots.Single().Id);
-        f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentUnassigned);
+        f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentUnassigned
+                                              && n.Message.Contains("Nghỉ ốm"));
+        f.Notifications.Should().Contain(n => n.UserId == helper && n.Title.Contains("bàn giao"));
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "HANDOVER_STAGE_TASKS");
 
         var due = DateTime.UtcNow.AddDays(3);
         var updated = await new UpdateStageTaskLotCommandHandler(f.Db.Object)
@@ -992,7 +1001,8 @@ public class TaskGridHandlerTests
         f.AddMember(helper, WorkspaceRole.Artist);
         f.AddMember(f.ProducerId, WorkspaceRole.Producer);
         var moved = await new AssignStageTaskLotsCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, f.ProducerId,
-            [new(f.Color.Id, helper, [color.Id])], false, true, true, new Dictionary<Guid, uint> { [color.Id] = color.RowVersion }), default);
+            [new(f.Color.Id, helper, [color.Id])], false, true, true, new Dictionary<Guid, uint> { [color.Id] = color.RowVersion },
+            HandoverReason.Quality), default);
 
         moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
         color.Status.Should().Be(StageTaskStatus.ReworkRequired, "người mới nhận đúng việc sửa");
@@ -1000,6 +1010,45 @@ public class TaskGridHandlerTests
         f.ChangeRequests.Where(c => c != closed).Should().OnlyContain(c => c.ResponsibleUserId == helper && c.Status == ChangeRequestStatus.Open);
         closed.ResponsibleUserId.Should().Be(f.ArtistId, "yêu cầu đã đóng giữ lịch sử người cũ");
         (await f.Start(color, helper)).IsSuccess.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// ASG-11: chạy thử trả kết quả từng ô (ô đang sửa cần xác nhận, ô đã nộp khoá kèm lý do); Editor đổi người ở công đoạn có
+    /// cổng duyệt và Producer được báo; "làm lại" thêm phiên bản ảnh mới lấy từ bản đã duyệt của công đoạn trước, bản cũ giữ nguyên.
+    /// </summary>
+    [Fact]
+    public async Task Handover_DryRunReportsPerCell_EditorAtGate_RestartCopiesPreviousStageArt()
+    {
+        var f = new Fixture();
+        var colors = await f.SubmitColorBothPages();
+        var panel = f.Panels.First(p => p.PageId == colors[0].PageId);
+        (await RequestChanges(f, colors[0], new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Lệch màu"))).IsSuccess.Should().BeTrue();
+        var helper = Guid.NewGuid();
+        f.AddMember(helper, WorkspaceRole.Artist);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var handler = new AssignStageTaskLotsCommandHandler(f.Db.Object);
+
+        var dry = await handler.Handle(new(f.Chapter.Id, f.EditorId, [new(f.Color.Id, helper, [colors[0].Id, colors[1].Id])], true, true), default);
+        dry.IsSuccess.Should().BeTrue(dry.ErrorMessage);
+        dry.Value!.Cells.Should().BeEquivalentTo(new[]
+        {
+            new { TaskId = colors[0].Id, Outcome = StageTaskCheckOutcome.NeedsConfirmation },
+            new { TaskId = colors[1].Id, Outcome = StageTaskCheckOutcome.Locked },
+        }, o => o.ExcludingMissingMembers());
+        (await handler.Handle(new(f.Chapter.Id, f.EditorId, [new(f.Pencil.Id, helper, [f.Cell(f.Pencil, 0).Id])], true, true), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Pencil không có cổng duyệt: Editor không đổi người");
+
+        var inkArt = f.Artwork.Single(r => r.PageId == colors[0].PageId && r.PipelineStageId == f.Ink.Id);
+        var moved = await handler.Handle(new(f.Chapter.Id, f.EditorId, [new(f.Color.Id, helper, [colors[0].Id])], false, true, true,
+            new Dictionary<Guid, uint> { [colors[0].Id] = colors[0].RowVersion }, HandoverReason.Quality, null, HandoverTakeover.Restart), default);
+
+        moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
+        f.LotOf(colors[0]).AssigneeUserId.Should().Be(helper);
+        var colorArt = f.Artwork.Where(r => r.PageId == colors[0].PageId && r.PipelineStageId == f.Color.Id).ToList();
+        colorArt.Should().HaveCount(2, "bản dở của người cũ vẫn trong lịch sử");
+        colorArt.MaxBy(r => r.VersionNumber)!.AssetId.Should().Be(inkArt.AssetId);
+        f.Notifications.Should().Contain(n => n.UserId == f.ProducerId && n.Title.Contains("Editor vừa đổi người"));
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "HANDOVER_STAGE_TASKS" && a.ChangesJson!.Contains("\"ByEditor\":true"));
     }
 
     /// <summary>Lát cắt 3: rút bài khi chưa ai duyệt, khoá duyệt chống Editor dẫm nhau, lưới trả nhận xét lần sửa gần nhất.</summary>

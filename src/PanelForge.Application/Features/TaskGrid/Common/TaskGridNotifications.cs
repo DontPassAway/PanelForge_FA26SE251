@@ -33,6 +33,35 @@ internal static class TaskGridNotifications
         userId, NotificationType.AssignmentUnassigned, "Bạn đã được gỡ khỏi việc", $"Producer gỡ bạn khỏi {Cells(taskCount)}.",
         chapterId: chapterId);
 
+    private static string ReasonText(HandoverReason reason) => reason switch
+    {
+        HandoverReason.Absent => "người làm vắng/nghỉ",
+        HandoverReason.Slow => "tiến độ chậm",
+        HandoverReason.Quality => "chất lượng chưa đạt",
+        _ => "lý do khác",
+    };
+
+    /// <summary>ASG-11: người cũ bị chuyển ô đang làm dở sang người khác; quyền ghi mất ngay.</summary>
+    public static Notification HandedOver(Guid userId, Guid chapterId, int taskCount, HandoverReason reason, string? note) =>
+        Notification.Create(userId, NotificationType.AssignmentUnassigned, $"{Cells(taskCount)} của bạn đã được chuyển cho người khác",
+            $"Lý do: {ReasonText(reason)}." + (note is null ? "" : $" Ghi chú: {note}"), chapterId: chapterId);
+
+    /// <summary>ASG-11: người mới nhận ô đang làm dở, kèm cách tiếp nhận và ghi chú bàn giao.</summary>
+    public static Notification TakenOver(StageTaskLot lot, int taskCount, string stageName, HandoverTakeover takeover, string? note)
+    {
+        var how = takeover == HandoverTakeover.Restart
+            ? "Làm lại từ bản đã duyệt của công đoạn trước; bản dở của người trước vẫn trong lịch sử."
+            : "Làm tiếp từ bản người trước đang làm.";
+        return Notification.Create(lot.AssigneeUserId, NotificationType.AssignmentAssigned,
+            $"Bạn nhận bàn giao {Cells(taskCount)} – {stageName}", how + (note is null ? "" : $" Ghi chú: {note}"),
+            chapterId: lot.ChapterId);
+    }
+
+    /// <summary>ASG-11: Editor đổi người ở công đoạn mình duyệt; Producer được báo.</summary>
+    public static Notification HandoverByEditor(Guid producerId, Guid chapterId, decimal chapterNumber, int taskCount) =>
+        Notification.Create(producerId, NotificationType.AssignmentUpdated, $"Chương {chapterNumber}: Editor vừa đổi người {Cells(taskCount)}",
+            "Mở lưới giao việc để xem ai nhận và lý do.", chapterId: chapterId);
+
     /// <summary>R3 leo thang: lô trễ quá số giờ Studio đặt. Nội dung cố định theo lô + hạn để chỉ báo một lần.</summary>
     public static Notification LotEscalated(Guid producerId, StageTaskLot lot, int hours) => Notification.Create(
         producerId, NotificationType.AssignmentOverdue, $"{EscalatedTitlePrefix} {hours} giờ",

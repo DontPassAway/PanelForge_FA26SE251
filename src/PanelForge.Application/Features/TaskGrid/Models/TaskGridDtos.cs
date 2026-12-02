@@ -27,7 +27,8 @@ public sealed record StageTaskDto(
     Guid Id, Guid PipelineStageId, Guid? PageId, StageTaskStatus Status, Guid? LotId, Guid? AssigneeUserId,
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
     string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0,
-    IReadOnlyList<Guid>? FlaggedPanelIds = null)
+    IReadOnlyList<Guid>? FlaggedPanelIds = null, DateTime? LastActivityAt = null, int ArtPanelCount = 0, int PanelCount = 0,
+    int OpenChangeRequestCount = 0)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,
@@ -55,8 +56,24 @@ public sealed record StageTaskLotRequest(
 /// <param name="Reassign">true = cho chuyển cả ô Assigned/InProgress/ReworkRequired (không lỗi thời) sang lô mới. Chỉ Producer.</param>
 /// <param name="ConfirmStartedWork">Bắt buộc true khi đổi người ở ô InProgress/ReworkRequired (người đang làm bị gỡ khỏi ô).</param>
 /// <param name="ExpectedRowVersions">taskId → rowVersion lúc người dùng xem; bắt buộc cho ô InProgress/ReworkRequired khi Reassign.</param>
+/// <param name="Reason">ASG-11: bắt buộc khi chuyển ô đang làm dở; Other cần kèm Note.</param>
+/// <param name="Takeover">ASG-11: Continue = người mới làm tiếp bản đang có; Restart = bắt đầu từ bản đã duyệt của công đoạn trước.</param>
 public sealed record AssignStageTaskLotsRequest(IReadOnlyList<StageTaskLotRequest> Lots, bool DryRun = false, bool Reassign = false,
-    bool ConfirmStartedWork = false, IReadOnlyDictionary<Guid, uint>? ExpectedRowVersions = null);
+    bool ConfirmStartedWork = false, IReadOnlyDictionary<Guid, uint>? ExpectedRowVersions = null,
+    HandoverReason? Reason = null, string? Note = null, HandoverTakeover Takeover = HandoverTakeover.Continue);
+
+/// <summary>ASG-11: kết quả kiểm tra từng ô khi chạy thử đổi người.</summary>
+public enum StageTaskCheckOutcome
+{
+    /// <summary>Chưa bắt đầu: đổi người ngay.</summary>
+    Change,
+    /// <summary>Đang làm dở: chuyển được, cần xác nhận và lý do.</summary>
+    NeedsConfirmation,
+    /// <summary>Đã nộp, đang duyệt, đã duyệt hoặc đầu vào lỗi thời: không chuyển, bỏ qua.</summary>
+    Locked
+}
+
+public sealed record StageTaskCheckDto(Guid TaskId, StageTaskCheckOutcome Outcome, string? Reason = null);
 
 /// <summary>Sửa hạn / brief của lô (Producer). Trường null = giữ nguyên; ClearDueDate = true để bỏ hạn.</summary>
 public sealed record UpdateStageTaskLotRequest(string? Brief, DateTime? DueDate, bool ClearDueDate = false, uint? ExpectedRowVersion = null);
@@ -101,7 +118,9 @@ public sealed record ResolveStageTaskImpactRequest(bool Keep);
 public sealed record ReopenStageTaskResultDto(StageTaskDto Task, IReadOnlyList<Guid> OutdatedTaskIds);
 
 /// <param name="Lots">Lô đã tạo; rỗng khi DryRun.</param>
-public sealed record AssignStageTaskLotsResultDto(bool DryRun, int TaskCount, IReadOnlyList<StageTaskLotDto> Lots);
+/// <param name="Cells">Chỉ trả khi DryRun: kết quả từng ô (ASG-11).</param>
+public sealed record AssignStageTaskLotsResultDto(
+    bool DryRun, int TaskCount, IReadOnlyList<StageTaskLotDto> Lots, IReadOnlyList<StageTaskCheckDto>? Cells = null);
 
 /// <summary>Phương án giao tự động, chưa lưu. Xác nhận bằng POST /lots với TaskIds và AssigneeUserId của từng lô.</summary>
 /// <param name="UnassignedCount">Tổng số ô chưa giao của chương, gồm cả ô ở Skipped và ô của công đoạn đang tắt.</param>

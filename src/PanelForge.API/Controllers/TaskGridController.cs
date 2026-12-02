@@ -67,13 +67,15 @@ public sealed class TaskGridController : ControllerBase
         ToResult(await _mediator.Send(new GetAutoAssignPlanQuery(chapterId), ct));
 
     /// <summary>POST /lots — Producer/Editor giao ô chưa có người theo lô, tất cả hoặc không; dryRun = chỉ kiểm tra.
-    /// reassign = đổi người ô đã giao, chỉ Producer; ô đang làm dở cần confirmStartedWork và expectedRowVersions.</summary>
+    /// reassign = đổi người ô đã giao (Producer; Editor ở công đoạn có cổng duyệt); ô đang làm dở cần confirmStartedWork,
+    /// expectedRowVersions và reason (ASG-11). dryRun trả kết quả từng ô.</summary>
     [HttpPost("lots")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(AssignStageTaskLotsResultDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> AssignLots(Guid chapterId, [FromBody] AssignStageTaskLotsRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new AssignStageTaskLotsCommand(
-            chapterId, CurrentUserId, body.Lots, body.DryRun, body.Reassign, body.ConfirmStartedWork, body.ExpectedRowVersions), ct));
+            chapterId, CurrentUserId, body.Lots, body.DryRun, body.Reassign, body.ConfirmStartedWork, body.ExpectedRowVersions,
+            body.Reason, body.Note, body.Takeover), ct));
 
     /// <summary>POST /tasks/{taskId}/start — người nhận bắt đầu ô.</summary>
     [HttpPost("tasks/{taskId:guid}/start")]

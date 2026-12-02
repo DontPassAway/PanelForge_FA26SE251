@@ -37,6 +37,21 @@ public sealed class GetChapterTaskGridQueryHandler : IRequestHandler<GetChapterT
             s.Slug)).ToList();
 
         var summary = await TaskGridRules.SubmissionSummaryAsync(_db, tasks.Select(t => t.Id).ToList(), ct);
+        // ASG-11: số liệu ô đang làm cho Producer quyết định bàn giao (khung đã có ảnh / tổng khung, hoạt động gần nhất, phiếu sửa mở).
+        var pageIds = pages.Select(p => p.Id).ToList();
+        var panelCount = await _db.Panels.AsNoTracking().Where(p => pageIds.Contains(p.PageId))
+            .GroupBy(p => p.PageId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var art = await _db.AssetReferences.AsNoTracking().Where(r => r.ChapterId == chapter.Id)
+            .GroupBy(r => new { r.PageId, r.PipelineStageId })
+            .Select(g => new { g.Key.PageId, g.Key.PipelineStageId, Panels = g.Where(r => r.PanelId != null).Select(r => r.PanelId).Distinct().Count(),
+                Last = g.Max(r => r.CreatedAt) })
+            .ToListAsync(ct);
+        var taskIds = tasks.Select(t => t.Id).ToList();
+        var openRequests = await _db.ChangeRequests.AsNoTracking()
+            .Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value)
+                        && c.Status != ChangeRequestStatus.Verified && c.Status != ChangeRequestStatus.Rejected)
+            .GroupBy(c => c.StageTaskId!.Value).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         var taskDtos = tasks.Select(t => StageTaskDto.From(
             t,
             t.LotId is { } lotId && assigneeByLot.TryGetValue(lotId, out var assignee) ? assignee : null,
@@ -45,6 +60,14 @@ public sealed class GetChapterTaskGridQueryHandler : IRequestHandler<GetChapterT
             {
                 LastDecisionComment = summary.TryGetValue(t.Id, out var s) ? s.Comment : null,
                 AttemptCount = summary.TryGetValue(t.Id, out var a) ? a.Attempts : 0,
+                PanelCount = t.PageId is { } pid ? panelCount.GetValueOrDefault(pid) : 0,
+                ArtPanelCount = art.FirstOrDefault(x => x.PageId == t.PageId && x.PipelineStageId == t.PipelineStageId)?.Panels ?? 0,
+                OpenChangeRequestCount = openRequests.GetValueOrDefault(t.Id),
+                LastActivityAt = new[]
+                {
+                    t.StartedAt, t.UpdatedAt,
+                    art.FirstOrDefault(x => x.PageId == t.PageId && x.PipelineStageId == t.PipelineStageId)?.Last
+                }.Max(),
             }).ToList();
 
         var now = DateTime.UtcNow;
