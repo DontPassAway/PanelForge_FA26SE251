@@ -18,9 +18,14 @@ public interface IPanelForgeDbContext
     DbSet<User> Users { get; }
     DbSet<StudioWorkspace> StudioWorkspaces { get; }
     DbSet<WorkspaceMember> WorkspaceMembers { get; }
+    DbSet<WorkspaceAutomationSettings> WorkspaceAutomationSettings { get; }
     DbSet<UserRememberedDevice> UserRememberedDevices { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
     DbSet<WorkspaceAiConfig> WorkspaceAiConfigs { get; }
+    DbSet<StudioResourcePool> StudioResourcePools { get; }
+    DbSet<QuotaPolicy> QuotaPolicies { get; }
+    DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests { get; }
+    DbSet<UploadLimitPolicy> UploadLimitPolicies { get; }
     DbSet<AiProviderCredential> AiProviderCredentials { get; }
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<AiUsageRecord> AiUsageRecords { get; }
@@ -31,6 +36,8 @@ public interface IPanelForgeDbContext
     DbSet<ContentRevision> ContentRevisions { get; }
     DbSet<ChapterSnapshot> ChapterSnapshots { get; }
     DbSet<ChapterEdition> ChapterEditions { get; }
+    DbSet<PageTranslationReview> PageTranslationReviews { get; }
+    DbSet<SeriesLocalization> SeriesLocalizations { get; }
 
     // Master Data
     DbSet<ElementTypeMasterData> ElementTypes { get; }
@@ -65,6 +72,7 @@ public interface IPanelForgeDbContext
     DbSet<ExportJob> ExportJobs { get; }
     DbSet<PanelForge.Domain.Entities.Preview.PreviewLinkAccessLog> PreviewLinkAccessLogs { get; }
     DbSet<PanelForge.Domain.Entities.Preview.PreviewFeedback> PreviewFeedback { get; }
+    DbSet<PanelForge.Domain.Entities.Preview.PageComment> PageComments { get; }
     DbSet<Asset> Assets { get; }
     DbSet<AssetReference> AssetReferences { get; }
     DbSet<AssetAccessLog> AssetAccessLogs { get; }
@@ -75,6 +83,8 @@ public interface IPanelForgeDbContext
     DbSet<ScriptLine> ScriptLines { get; }
     DbSet<ScriptComment> ScriptComments { get; }
     DbSet<ScriptVersion> ScriptVersions { get; }
+    DbSet<SubmittedScriptManifest> SubmittedScriptManifests { get; }
+    DbSet<ChapterScriptWorkingCopy> ChapterScriptWorkingCopies { get; }
     DbSet<Page> Pages { get; }
     DbSet<Panel> Panels { get; }
     DbSet<FrameTemplate> FrameTemplates { get; }
@@ -83,9 +93,19 @@ public interface IPanelForgeDbContext
     // Payments & Monetization
     DbSet<ReaderWallet> ReaderWallets { get; }
     DbSet<PaymentTransaction> PaymentTransactions { get; }
+    DbSet<PlatformBankAccount> PlatformBankAccounts { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs { get; }
+    DbSet<StudioPackagePrice> StudioPackagePrices { get; }
+    DbSet<StudioPlan> StudioPlans { get; }
+    DbSet<StudioResourcePrice> StudioResourcePrices { get; }
     DbSet<ChapterEntitlement> ChapterEntitlements { get; }
     DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings { get; }
     DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterReadSession> ChapterReadSessions { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterReadershipMetric> ChapterReadershipMetrics { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterRating> ChapterRatings { get; }
     DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems { get; }
     DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones { get; }
     DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress { get; }

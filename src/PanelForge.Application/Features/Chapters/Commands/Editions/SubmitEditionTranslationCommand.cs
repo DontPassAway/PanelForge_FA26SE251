@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.CanvasElements.Common;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -10,9 +11,9 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
-/// BR-34: Artist/Letterer nộp bản dịch cho ấn bản ngôn ngữ.
-/// Điều kiện: Chương đã qua Gate 3 (ChapterApproved hoặc Published), mọi bóng thoại có chữ dịch,
-/// và không còn cảnh báo tràn chữ chưa xác nhận (BR-20).
+/// BR-34: người được giao nộp ấn bản dịch để Editor thẩm định.
+/// Điều kiện: ấn bản đã được Producer mở, người nộp là người được giao (hoặc Producer), chương gốc đã duyệt khóa,
+/// mọi bóng trên lớp bản dịch có chữ và không còn cảnh báo tràn chữ chưa xác nhận (BR-20).
 /// </summary>
 public sealed record SubmitEditionTranslationCommand(
     Guid ChapterId,
@@ -39,76 +40,68 @@ public sealed class SubmitEditionTranslationCommandHandler
         if (chapter is null)
             return Result<ChapterEditionDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
 
-        // Chương phải đã đạt Gate 3 (ChapterApproved hoặc Published)
         if (chapter.Status != ChapterStatus.ChapterApproved && chapter.Status != ChapterStatus.HandedOffAndPublished)
             return Result<ChapterEditionDto>.Failure(
-                "Chương phải được Producer duyệt khóa (ChapterApproved) trước khi nộp bản dịch ấn bản (BR-34).",
+                "Chương gốc phải được Producer duyệt khóa (ChapterApproved) thì mới nộp cả ấn bản dịch (BR-34).",
                 ResultErrorCodes.Conflict);
 
-        var normLang = ContentLanguages.Normalize(cmd.LanguageCode);
-        if (normLang is null || !chapter.Series.ReleaseLanguages.Contains(normLang) ||
-            normLang.Equals(chapter.Series.OriginalLanguage, StringComparison.OrdinalIgnoreCase))
-        {
+        // Ấn bản đã mở, đang Draft; nộp cả ấn bản chỉ dành cho người phụ trách chính
+        var guard = await EditionWorkGuard.ForEditableEditionAsync(_db, cmd.ChapterId, cmd.LanguageCode, ct);
+        if (!guard.IsSuccess)
+            return Result<ChapterEditionDto>.Failure(guard.ErrorMessage!, guard.ErrorCode);
+        var (_, _, normLang, edition) = guard.Value!;
+        if (edition.AssigneeUserId != cmd.UserId)
             return Result<ChapterEditionDto>.Failure(
-                $"Ngôn ngữ '{cmd.LanguageCode}' không hợp lệ hoặc trùng ngôn ngữ gốc.",
-                ResultErrorCodes.Validation);
-        }
-
-        var edition = await _db.ChapterEditions.FirstOrDefaultAsync(e => e.ChapterId == cmd.ChapterId && e.LanguageCode == normLang, ct);
-        if (edition is null)
-        {
-            edition = ChapterEdition.Create(cmd.ChapterId, normLang, EditionStatus.Draft);
-            _db.ChapterEditions.Add(edition);
-        }
+                "Chỉ người phụ trách chính của ấn bản mới nộp được cả ấn bản.", ResultErrorCodes.Forbidden);
 
         if (edition.Status != EditionStatus.Draft)
+        {
             return Result<ChapterEditionDto>.Failure(
-                $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ có thể nộp khi ở trạng thái Draft (BR-34).",
+                $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ nộp được khi ở Draft.",
                 ResultErrorCodes.Conflict);
+        }
 
-        // Kiểm tra đủ chữ mọi bóng thoại trên tất cả các trang
+        // Mọi bóng trên lớp bản dịch phải có chữ, và không còn tràn chữ chưa xác nhận (BR-20)
         var pages = await _db.Pages.Where(p => p.ChapterId == cmd.ChapterId).OrderBy(p => p.PageNumber).ToListAsync(ct);
-        var missingBalloons = new List<string>();
+        var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, cmd.ChapterId, ct);
 
         foreach (var p in pages)
         {
             var pageAgg = await _pages.GetAsync(p.Id, ct);
-            if (pageAgg is null) continue;
+            if (pageAgg is null)
+                return Result<ChapterEditionDto>.Failure($"Không đọc được dữ liệu trang {p.PageNumber}.", ResultErrorCodes.Conflict);
 
-            var texts = pageAgg.Elements.Values
-                .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
-                .ToList();
-
-            foreach (var e in texts)
+            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
+                p.PageNumber, dialoguePages.Contains(p.Id));
+            if (!validation.IsSuccess)
             {
-                if (e.Texts == null || !e.Texts.TryGetValue(normLang, out var text) || string.IsNullOrWhiteSpace(text))
-                {
-                    missingBalloons.Add($"Trang {p.PageNumber} (Element {e.ElementId})");
-                }
+                return Result<ChapterEditionDto>.Failure($"Chưa đủ bản dịch: {validation.ErrorMessage}", validation.ErrorCode);
             }
-
-            // Kiểm tra BR-20 mức chặn cho ngôn ngữ này (tràn chữ chưa xác nhận)
-            var analysis = await LetteringPageAnalysis.AnalyzeAsync(_db, pageAgg, ct, normLang);
-            var unacked = analysis.Warnings.Where(w => w.Code == LetteringWarningRules.TextOverflow && !w.Acknowledged).ToList();
-            if (unacked.Count > 0)
-            {
-                return Result<ChapterEditionDto>.Failure(
-                    $"Trang {p.PageNumber} còn {unacked.Count} cảnh báo tràn chữ chưa xác nhận kèm lý do cho ngôn ngữ '{normLang}' (BR-20).",
-                    ResultErrorCodes.Conflict);
-            }
-        }
-
-        if (missingBalloons.Count > 0)
-        {
-            return Result<ChapterEditionDto>.Failure(
-                $"Chưa đủ bản dịch cho mọi bóng thoại của chương. Còn thiếu {missingBalloons.Count} bóng thoại: {string.Join(", ", missingBalloons)}.",
-                ResultErrorCodes.Conflict);
         }
 
         edition.SubmitTranslation(cmd.UserId);
+
+        var existingReviews = await _db.PageTranslationReviews
+            .Where(r => r.EditionId == edition.Id)
+            .ToDictionaryAsync(r => r.PageId, ct);
+
+        foreach (var p in pages)
+        {
+            if (!existingReviews.TryGetValue(p.Id, out var review))
+            {
+                review = PageTranslationReview.Create(edition.Id, chapter.Id, p.Id, normLang);
+                _db.PageTranslationReviews.Add(review);
+            }
+            if (review.Status != PageTranslationStatus.Submitted && review.Status != PageTranslationStatus.Approved)
+            {
+                review.Submit(cmd.UserId);
+            }
+        }
+
         await _db.SaveChangesAsync(ct);
 
         var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == cmd.UserId, ct);
-        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(edition, user?.FullName));
+        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
+            edition, user?.FullName, originalLanguage: chapter.Series.OriginalLanguage));
     }
 }

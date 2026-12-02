@@ -1,14 +1,16 @@
 using PanelForge.Domain.Common;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Domain.Entities.Content;
 
 /// <summary>
-/// D12: góp ý theo dòng trên kịch bản của một chương (Editor / Producer), không đổi trạng thái kịch bản và không
-/// đi qua Assignment. Writer đọc rồi tự quyết định có "Hủy gửi duyệt" để sửa hay không; Writer đánh dấu đã xử lý.
+/// D12 / BR-37: góp ý theo dòng trên kịch bản của một chương (Editor / Producer), không đổi trạng thái kịch bản và không
+/// đi qua Assignment. Writer đọc rồi tự quyết định sửa (Fixed) hoặc giữ nguyên (Kept); tác giả có thể rút góp ý (Withdraw).
 /// </summary>
 public class ScriptComment : BaseEntity
 {
     public const int MaxBodyLength = 2000;
+    public const int MaxReplyLength = 500;
 
     public Guid ChapterId { get; private set; }
     public Guid? SceneId { get; private set; }
@@ -20,6 +22,9 @@ public class ScriptComment : BaseEntity
     public Guid AuthorUserId { get; private set; }
     public DateTime? ResolvedAt { get; private set; }
     public Guid? ResolvedById { get; private set; }
+    public ScriptCommentResolution? Resolution { get; private set; }
+    public string? ResolutionReply { get; private set; }
+    public DateTime? WithdrawnAt { get; private set; }
 
     private ScriptComment() { }
 
@@ -44,11 +49,35 @@ public class ScriptComment : BaseEntity
     }
 
     public bool IsResolved => ResolvedAt.HasValue;
+    public bool IsClosed => ResolvedAt.HasValue;
+    public bool IsWithdrawn => WithdrawnAt.HasValue;
 
-    public void Resolve(Guid userId)
+    public void Close(Guid userId, ScriptCommentResolution resolution, string? reply = null)
     {
-        if (IsResolved) return;
+        if (WithdrawnAt.HasValue)
+            throw new InvalidOperationException("Góp ý đã được rút, không thể đóng.");
+        if (ResolvedAt.HasValue)
+            throw new InvalidOperationException("Góp ý đã được đóng trước đó.");
+
+        var trimmedReply = string.IsNullOrWhiteSpace(reply) ? null : reply.Trim();
+        if (trimmedReply?.Length > MaxReplyLength)
+            throw new ArgumentException($"Phản hồi đóng góp ý tối đa {MaxReplyLength} ký tự.", nameof(reply));
+
         ResolvedAt = DateTime.UtcNow;
         ResolvedById = userId;
+        Resolution = resolution;
+        ResolutionReply = trimmedReply;
+    }
+
+    public void Withdraw(Guid userId)
+    {
+        if (userId != AuthorUserId)
+            throw new InvalidOperationException("Chỉ tác giả mới có quyền rút góp ý.");
+        if (ResolvedAt.HasValue)
+            throw new InvalidOperationException("Góp ý đã đóng, không thể rút.");
+        if (WithdrawnAt.HasValue)
+            return;
+
+        WithdrawnAt = DateTime.UtcNow;
     }
 }

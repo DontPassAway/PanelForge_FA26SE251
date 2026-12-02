@@ -40,3 +40,21 @@ public sealed class ConcurrentPageUpdateException : Exception
     public ConcurrentPageUpdateException(Guid pageId, Exception? inner = null)
         : base($"Xung đột phiên bản: Page {pageId} vừa được người khác cập nhật. Vui lòng tải lại và thử lại.", inner) { }
 }
+
+public static class PageRepositoryExtensions
+{
+    /// <summary>
+    /// Nạp nhiều Page aggregate theo thứ tự (một session Marten không chạy lệnh song song).
+    /// Bỏ qua trang không có stream.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<Guid, Page>> GetManyAsync(
+        this IPageRepository pages, IReadOnlyCollection<Guid> pageIds, CancellationToken ct = default)
+    {
+        var result = new Dictionary<Guid, Page>();
+        foreach (var id in pageIds)
+        {
+            if (await pages.GetAsync(id, ct) is { } page) result[id] = page;
+        }
+        return result;
+    }
+}

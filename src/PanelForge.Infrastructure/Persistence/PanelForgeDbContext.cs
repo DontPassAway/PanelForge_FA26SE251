@@ -16,6 +16,7 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.MasterData;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Payments;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.Persistence;
 
@@ -33,9 +34,14 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<User> Users => Set<User>();
     public DbSet<StudioWorkspace> StudioWorkspaces => Set<StudioWorkspace>();
     public DbSet<WorkspaceMember> WorkspaceMembers => Set<WorkspaceMember>();
+    public DbSet<WorkspaceAutomationSettings> WorkspaceAutomationSettings => Set<WorkspaceAutomationSettings>();
     public DbSet<UserRememberedDevice> UserRememberedDevices => Set<UserRememberedDevice>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<WorkspaceAiConfig> WorkspaceAiConfigs => Set<WorkspaceAiConfig>();
+    public DbSet<StudioResourcePool> StudioResourcePools => Set<StudioResourcePool>();
+    public DbSet<QuotaPolicy> QuotaPolicies => Set<QuotaPolicy>();
+    public DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests => Set<QuotaIncreaseRequest>();
+    public DbSet<UploadLimitPolicy> UploadLimitPolicies => Set<UploadLimitPolicy>();
     public DbSet<AiProviderCredential> AiProviderCredentials => Set<AiProviderCredential>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AiUsageRecord> AiUsageRecords => Set<AiUsageRecord>();
@@ -46,6 +52,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ContentRevision> ContentRevisions => Set<ContentRevision>();
     public DbSet<ChapterSnapshot> ChapterSnapshots => Set<ChapterSnapshot>();
     public DbSet<ChapterEdition> ChapterEditions => Set<ChapterEdition>();
+    public DbSet<PageTranslationReview> PageTranslationReviews => Set<PageTranslationReview>();
+    public DbSet<SeriesLocalization> SeriesLocalizations => Set<SeriesLocalization>();
 
     // Master Data
     public DbSet<ElementTypeMasterData> ElementTypes => Set<ElementTypeMasterData>();
@@ -80,6 +88,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ExportJob> ExportJobs => Set<ExportJob>();
     public DbSet<PanelForge.Domain.Entities.Preview.PreviewLinkAccessLog> PreviewLinkAccessLogs => Set<PanelForge.Domain.Entities.Preview.PreviewLinkAccessLog>();
     public DbSet<PanelForge.Domain.Entities.Preview.PreviewFeedback> PreviewFeedback => Set<PanelForge.Domain.Entities.Preview.PreviewFeedback>();
+    public DbSet<PanelForge.Domain.Entities.Preview.PageComment> PageComments => Set<PanelForge.Domain.Entities.Preview.PageComment>();
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<AssetReference> AssetReferences => Set<AssetReference>();
     public DbSet<AssetAccessLog> AssetAccessLogs => Set<AssetAccessLog>();
@@ -90,6 +99,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ScriptLine> ScriptLines => Set<ScriptLine>();
     public DbSet<ScriptComment> ScriptComments => Set<ScriptComment>();
     public DbSet<ScriptVersion> ScriptVersions => Set<ScriptVersion>();
+    public DbSet<SubmittedScriptManifest> SubmittedScriptManifests => Set<SubmittedScriptManifest>();
+    public DbSet<ChapterScriptWorkingCopy> ChapterScriptWorkingCopies => Set<ChapterScriptWorkingCopy>();
     public DbSet<Page> Pages => Set<Page>();
     public DbSet<Panel> Panels => Set<Panel>();
     public DbSet<FrameTemplate> FrameTemplates => Set<FrameTemplate>();
@@ -98,9 +109,19 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     // Payments & Monetization
     public DbSet<ReaderWallet> ReaderWallets => Set<ReaderWallet>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
+    public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings => Set<PanelForge.Domain.Entities.Platform.PlatformEmailSettings>();
+    public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates => Set<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate>();
+    public DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs => Set<PanelForge.Domain.Entities.Platform.EmailDeliveryLog>();
+    public DbSet<StudioPackagePrice> StudioPackagePrices => Set<StudioPackagePrice>();
+    public DbSet<StudioPlan> StudioPlans => Set<StudioPlan>();
+    public DbSet<StudioResourcePrice> StudioResourcePrices => Set<StudioResourcePrice>();
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
     public DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings => Set<PanelForge.Domain.Entities.Content.SeriesRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews => Set<PanelForge.Domain.Entities.Content.ChapterView>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadSession> ChapterReadSessions => Set<PanelForge.Domain.Entities.Content.ChapterReadSession>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadershipMetric> ChapterReadershipMetrics => Set<PanelForge.Domain.Entities.Content.ChapterReadershipMetric>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterRating> ChapterRatings => Set<PanelForge.Domain.Entities.Content.ChapterRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems => Set<PanelForge.Domain.Entities.Content.ReaderLibraryItem>();
     public DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones => Set<PanelForge.Domain.Entities.Content.PageKeepOutZones>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress => Set<PanelForge.Domain.Entities.Content.ReaderReadingProgress>();
@@ -112,6 +133,9 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
+        // Chặn trước mọi bước khác: sau đó soft-delete đổi Deleted→Modified và audit mới được ghi.
+        EnforceAppendOnly();
+
         var now = DateTime.UtcNow;
         var actorId = _currentUser?.UserId?.ToString();
 
@@ -126,7 +150,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
             // RefreshToken: đăng nhập / đăng xuất / thu hồi phiên được ghi bằng sự kiện LOGIN, LOGOUT, SESSIONS_REVOKED
             // ở tầng Application; không audit từng lần xoay vòng token.
             if (entry.Entity is not (AuditLog or AiUsageRecord or AssetAccessLog or Domain.Entities.Preview.PreviewLinkAccessLog
-                    or Notification or RefreshToken)
+                    or Notification or RefreshToken or ChapterScriptWorkingCopy)
                 && !IsTechnicalOnlyUpdate(entry) && !IsAiUsageCounter(entry))
             {
                 var action = entry.State switch
@@ -145,7 +169,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
                 switch (entry.State)
                 {
                     case EntityState.Added:
-                        auditable.CreatedAt = now;
+                        // BibleRevisionEvent băm chính CreatedAt lúc Create (xem EventHash), không ghi đè thời điểm lưu.
+                        if (entry.Entity is not BibleRevisionEvent) auditable.CreatedAt = now;
                         if (string.IsNullOrEmpty(auditable.CreatedBy)) auditable.CreatedBy = actorId;
                         break;
                     case EntityState.Modified:
@@ -200,6 +225,64 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
 
         return await base.SaveChangesAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Các entity lịch sử append-only (Module 4, BR-01) và các cột nghiệp vụ được phép đổi sau khi tạo.
+    /// Cột audit (UpdatedAt/UpdatedBy) do SaveChanges tự gán nên không liệt kê ở đây (xem TechnicalColumns).
+    /// </summary>
+    private static readonly Dictionary<Type, HashSet<string>> AppendOnlyEntities = new()
+    {
+        // MarkSubmitted: gửi duyệt ghi thời điểm và người gửi. Gửi lại nội dung trùng dùng lại bản cũ (CommitAsync) nên cho phép đổi.
+        [typeof(ScriptVersion)] = [nameof(ScriptVersion.SubmittedAt), nameof(ScriptVersion.SubmittedById)],
+        // ReassignPanel: bố cục trang đổi làm khung cũ bị thay (PageLayoutReplacer). Tạm giữ, xem ghi chú ở AssetReference.ReassignPanel.
+        [typeof(AssetReference)] = [nameof(AssetReference.PanelId)],
+        [typeof(ChapterSnapshot)] = [],
+        // D2: manifest lúc gửi duyệt kịch bản, chỉ insert
+        [typeof(SubmittedScriptManifest)] = [],
+        [typeof(AuditLog)] = [],
+        [typeof(BibleRevisionEvent)] = [],
+    };
+
+    // SaveChanges đồng bộ không đi qua SaveChangesAsync: vẫn phải chạy guard, nếu không lịch sử bị sửa được.
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        EnforceAppendOnly();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    /// <summary>
+    /// Chặn xoá (kể cả soft-delete) và sửa cột nghiệp vụ trên lịch sử append-only.
+    /// Ngoại lệ: sự kiện nháp (Created/DraftOverwritten) bị xoá theo nháp Bible chưa có lịch sử duyệt.
+    /// </summary>
+    private void EnforceAppendOnly()
+    {
+        foreach (var entry in ChangeTracker.Entries().ToList())
+        {
+            if (entry.State is not (EntityState.Deleted or EntityState.Modified)) continue;
+            if (!AppendOnlyEntities.TryGetValue(entry.Metadata.ClrType, out var allowed)) continue;
+
+            var entityName = entry.Metadata.ClrType.Name;
+            var id = entry.Property("Id").CurrentValue;
+            if (entry.State == EntityState.Deleted)
+            {
+                if (entry.Entity is BibleRevisionEvent ev && IsDraftEventOfDeletedRevision(ev)) continue;
+                throw new InvalidOperationException($"Không được xoá {entityName} (ID: {id}): lịch sử append-only (BR-01).");
+            }
+
+            foreach (var property in entry.Properties.Where(p => p.IsModified))
+            {
+                var name = property.Metadata.Name;
+                if (allowed.Contains(name) || TechnicalColumns.Contains(name)) continue;
+                throw new InvalidOperationException($"Không được sửa {entityName}.{name} (ID: {id}): lịch sử append-only (BR-01).");
+            }
+        }
+    }
+
+    /// <summary>Sự kiện nháp của revision đang bị xoá (cascade). Revision đã có lịch sử duyệt được handler chặn trước.</summary>
+    private bool IsDraftEventOfDeletedRevision(BibleRevisionEvent ev) =>
+        ev.Type is BibleRevisionEventType.Created or BibleRevisionEventType.DraftOverwritten
+        && ChangeTracker.Entries<BibleEntryRevision>()
+            .Any(r => r.Entity.Id == ev.BibleEntryRevisionId && r.State == EntityState.Deleted);
 
     // Cột kỹ thuật: đổi riêng chúng (chạm UpdatedAt, tăng Version concurrency) không phải thao tác nghiệp vụ.
     private static readonly HashSet<string> TechnicalColumns = ["UpdatedAt", "UpdatedBy", "Version"];

@@ -72,7 +72,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         if (workspaceId is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
 
         // BR-07: vai trò theo task do Backend tra từ membership
-        var role = await _auth.GetMemberRoleAsync(cmd.UserId, workspaceId.Value, ct);
+        var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct);
         var allowed = AiWorkflowPolicy.CopilotRoles(cmd.Task);
         if (role is null || !allowed.Contains(role.Value))
             return Fail($"Chỉ {string.Join("/", allowed)} của Workspace mới được dùng {cmd.Task}.", ResultErrorCodes.Forbidden);
@@ -177,12 +177,13 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         if (apiKey is "")
         {
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail("Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.", ResultErrorCodes.AiUnavailable);
         }
 
         var request = new CopilotRequest(cmd.Task, p.Provider, p.Model, apiKey,
-            new CopilotLine(line?.Id ?? element!.ElementId, speakerId, original, line?.StageDirection, neighbors), bible, maxChars, instruction?.Trim(), AccountId: p.AccountId);
+            new CopilotLine(line?.Id ?? element!.ElementId, speakerId, original, line?.StageDirection, neighbors, line?.SpeakerLabel), bible, maxChars, instruction?.Trim(), AccountId: p.AccountId);
         var response = await _aiClient.RunCopilotAsync(request, ct);
 
         // Backend kiểm lại output bằng cùng luật tất định (không tin AI service tuyệt đối)
@@ -205,6 +206,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         {
             // Lỗi: không ghi đề xuất nào, run Failed giữ lại để truy vết
             run.MarkFailed(response.ErrorCode ?? ResultErrorCodes.AiUnavailable, response.ErrorMessage);
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             if (shorten && response.ErrorCode == "INVALID_OUTPUT")
                 return Fail($"AI chưa rút gọn được xuống {maxChars} ký tự. Hãy thử lại hoặc tăng số ký tự tối đa.", ResultErrorCodes.AiInvalidOutput);
@@ -218,6 +220,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
             chapter.VersionVector, latestScriptRevisionId, run.BibleRevisionIdsJson, null, false);
         _db.AiSuggestions.Add(suggestion);
         run.MarkCompleted();
+        AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
 
         return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));

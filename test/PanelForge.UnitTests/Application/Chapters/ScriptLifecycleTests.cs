@@ -51,8 +51,11 @@ public class ScriptLifecycleTests
         _db.SaveChanges();
 
         _auth.Setup(a => a.GetMemberRoleAsync(_writer, _studio.Id, It.IsAny<CancellationToken>())).ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writer, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_editor, _studio.Id, It.IsAny<CancellationToken>())).ReturnsAsync(WorkspaceRole.Editor);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_editor, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(WorkspaceRole.Editor);
         _auth.Setup(a => a.GetMemberRoleAsync(_producer, _studio.Id, It.IsAny<CancellationToken>())).ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producer, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(WorkspaceRole.Producer);
     }
 
     private ScriptLifecycleCommandHandler Lifecycle => new(_db, _auth.Object, _castGate, _castService);
@@ -217,17 +220,31 @@ public class ScriptLifecycleTests
     }
 
     [Fact]
-    public void Unfreeze_ReturnsScriptToDraft_ChapterStaysInProduction()
+    public async Task FrozenScript_CannotBeReturnedToDraft_ByAnyAction()
     {
-        _chapter.SubmitScript(_writer);
-        _chapter.StartProduction(_producer, "hash");
+        AddLine();
+        await Lifecycle.Handle(new SubmitScriptCommand(_chapter.Id, _writer), default);
+        var freeze = await FreezeHandler.Handle(new FreezeChapterScriptCommand(_chapter.Id, _producer), default);
+        freeze.IsSuccess.Should().BeTrue();
+        _chapter.ScriptStatus.Should().Be(ScriptStatus.Frozen);
 
-        _chapter.UnfreezeScript(_producer);
+        // Domain: RecallScript and SubmitScript are rejected on Frozen
+        FluentActions.Invoking(() => _chapter.RecallScript(_writer))
+            .Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => _chapter.SubmitScript(_writer))
+            .Should().Throw<InvalidOperationException>();
 
-        _chapter.ScriptStatus.Should().Be(ScriptStatus.Draft);
-        _chapter.IsScriptFrozen.Should().BeFalse();
-        _chapter.ScriptContentHash.Should().BeNull();
-        _chapter.Status.Should().Be(ChapterStatus.InProduction);
+        // Application handler: RecallScriptCommand rejected on Frozen
+        var recallResult = await Lifecycle.Handle(new RecallScriptCommand(_chapter.Id, _writer), default);
+        recallResult.IsSuccess.Should().BeFalse();
+        recallResult.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+
+        // Application handler: SubmitScriptCommand rejected on Frozen
+        var submitResult = await Lifecycle.Handle(new SubmitScriptCommand(_chapter.Id, _writer), default);
+        submitResult.IsSuccess.Should().BeFalse();
+        submitResult.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+
+        _chapter.ScriptStatus.Should().Be(ScriptStatus.Frozen);
     }
 
     [Fact]

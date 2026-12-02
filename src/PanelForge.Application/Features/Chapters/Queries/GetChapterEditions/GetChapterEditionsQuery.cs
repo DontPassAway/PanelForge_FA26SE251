@@ -27,7 +27,7 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
         var releaseLangs = series?.ReleaseLanguages ?? [ContentLanguages.Vietnamese, ContentLanguages.English];
 
         var existing = await _db.ChapterEditions
-            .Include(e => e.TranslatorUser)
+            .Include(e => e.TranslatorUser).Include(e => e.AssigneeUser)
             .Where(e => e.ChapterId == q.ChapterId)
             .ToListAsync(ct);
 
@@ -63,7 +63,8 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
             .Select(e => ChapterEditionMapping.ToDto(
                 e,
                 e.TranslatorUser?.FullName,
-                e.ApprovedById.HasValue ? approverNames.GetValueOrDefault(e.ApprovedById.Value) : null))
+                e.ApprovedById.HasValue ? approverNames.GetValueOrDefault(e.ApprovedById.Value) : null,
+                originalLanguage: series?.OriginalLanguage ?? ContentLanguages.Original))
             .ToList();
 
         return Result<IReadOnlyList<ChapterEditionDto>>.Success(dtos);

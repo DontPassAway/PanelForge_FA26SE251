@@ -28,6 +28,7 @@ public sealed record RunThumbnailCommand(Guid SeriesId, Guid PanelId, Guid UserI
 public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCommand, Result<AiSuggestionDto>>
 {
     private const int MaxReferences = 3, MaxReferenceBytes = 4 * 1024 * 1024, MaxPromptChars = 3500;
+    private const long EstimatedImageBytes = 2 * 1024 * 1024;
     private const string Feature = "AiAgents.Thumbnail";
 
     private readonly IPanelForgeDbContext _db;
@@ -61,7 +62,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
 
-        var role = await _auth.GetMemberRoleAsync(cmd.UserId, series.WorkspaceId, ct);
+        var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
         if (role != WorkspaceRole.Artist)
             return Fail("Chỉ Artist của Workspace mới được sinh thumbnail.", ResultErrorCodes.Forbidden);
 
@@ -87,24 +88,11 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         if (promptRevision is null || panelPrompt is null)
             return Fail("Panel chưa có prompt ảnh đã duyệt. Chạy nhiệm vụ 'Prompt ảnh cho panel' và Accept trước.", ResultErrorCodes.Validation);
 
-        // ── Gate: AI bật, quota ảnh + token, model được phép, số job ảnh đồng thời của Series ──
+        // ── Gate: AI bật, CheckAvailabilityAsync (reset tháng + token quota), quota ảnh, số job đồng thời TRƯỚC khi giải mã key ──
         var config = await _db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, ct);
         if (config is null || !config.IsEnabled)
             return Fail("Tính năng AI chưa được bật cho Workspace này.", ResultErrorCodes.AiDisabled);
-        if (!config.HasImageQuotaFor(1))
-            return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}).",
-                ResultErrorCodes.AiQuotaExceeded);
 
-        var (provider, model) = ThumbnailRules.ResolveProvider(_settings);
-        if (provider is null)
-            return Fail($"AiService:ImageProvider '{_settings.ImageProvider}' không được hỗ trợ (Gemini | Cloudflare).", ResultErrorCodes.AiDisabled);
-        // Credential Admin gắn cho Workspace có model ảnh → dùng provider/model/key của nó thay cấu hình hệ thống
-        var cred = await AiCredentials.ResolveImageAsync(_db, _keyProtector, config, _settings.GeminiModel, ct);
-        if (config.ImageProviderCredentialId is not null && (cred.ImageModel is null || string.IsNullOrEmpty(cred.ApiKey)))
-            return Fail("API sinh ảnh của Studio đang tắt, đã xoá hoặc chưa có model ảnh. Admin hãy kiểm tra mục Cấu hình AI.",
-                ResultErrorCodes.AiUnavailable);
-        var useCred = cred.FromCredential && cred.ImageModel is not null;
-        if (useCred) (provider, model) = (cred.Provider, cred.ImageModel!);
         var availability = await _usage.CheckAvailabilityAsync(series.WorkspaceId, ct);
         if (!availability.IsAvailable)
         {
@@ -113,9 +101,21 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
             return Fail(availability.Message ?? "AI không khả dụng.",
                 availability.BlockedReason == AiUsageStatus.QuotaExceeded ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled);
         }
-        var models = JsonSerializer.Deserialize<List<string>>(config.AllowedModelsJson) ?? [];
-        if (!useCred && !models.Contains(model, StringComparer.OrdinalIgnoreCase))
-            return Fail($"Model ảnh '{model}' chưa nằm trong danh sách model được phép của Workspace.", ResultErrorCodes.Validation);
+
+        if (!config.HasImageQuotaFor(1))
+            return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}).",
+                ResultErrorCodes.AiQuotaExceeded);
+
+        // OPS-02: kiểm dung lượng TRƯỚC khi gọi AI (chưa biết cỡ ảnh nên dùng mức ước lượng); giữ chỗ thật khi lưu ảnh bên dưới
+        var hasRoom = await _db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == series.WorkspaceId)
+            .Select(w => w.StorageQuotaBytes == 0 || w.UsedStorageBytes + EstimatedImageBytes <= w.StorageQuotaBytes)
+            .FirstOrDefaultAsync(ct);
+        if (!hasRoom)
+            return Fail("Vượt quota dung lượng của Workspace, không đủ chỗ lưu ảnh AI.", ResultErrorCodes.Conflict);
+
+        var (provider, model) = ThumbnailRules.ResolveProvider(_settings);
+        if (provider is null)
+            return Fail($"AiService:ImageProvider '{_settings.ImageProvider}' không được hỗ trợ (Gemini | Cloudflare).", ResultErrorCodes.AiDisabled);
 
         // ponytail: đếm trên DB nên 2 request song song có thể cùng lọt ở ngưỡng; đủ để chặn lạm dụng.
         var since = DateTime.UtcNow.AddSeconds(-(_settings.ImageTimeoutSeconds + 30));
@@ -125,6 +125,27 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         if (running >= _settings.ImageJobsPerSeries)
             return Fail($"Series đang có {running} ảnh đang sinh (tối đa {_settings.ImageJobsPerSeries}). Chờ xong rồi thử lại.",
                 ResultErrorCodes.AiQuotaExceeded);
+
+        // Chỉ giải mã key SAU khi đã qua toàn bộ cổng bật/tắt + quota + giới hạn job
+        var cred = await AiCredentials.ResolveImageAsync(_db, _keyProtector, config, _settings.GeminiModel, ct);
+        if (config.ImageProviderCredentialId is not null && (cred.ImageModel is null || string.IsNullOrEmpty(cred.ApiKey)))
+            return Fail("API sinh ảnh của Studio đang tắt, đã xoá hoặc chưa có model ảnh. Admin hãy kiểm tra mục Cấu hình AI.",
+                ResultErrorCodes.AiUnavailable);
+        var useCred = cred.FromCredential && cred.ImageModel is not null;
+        if (useCred) (provider, model) = (cred.Provider, cred.ImageModel!);
+
+        var models = JsonSerializer.Deserialize<List<string>>(config.AllowedModelsJson) ?? [];
+        if (!useCred && !models.Contains(model, StringComparer.OrdinalIgnoreCase))
+            return Fail($"Model ảnh '{model}' chưa nằm trong danh sách model được phép của Workspace.", ResultErrorCodes.Validation);
+
+        // OPS-24: đếm lượt gọi AI (tháng/phút) sau cùng, khi mọi cổng khác đã qua; ảnh không giữ chỗ token
+        var started = await _usage.TryStartRequestAsync(series.WorkspaceId, 0, ct);
+        if (!started.IsAvailable)
+        {
+            await _usage.RecordAsync(new AiUsageEntry(series.WorkspaceId, Feature, started.BlockedReason!.Value,
+                ErrorMessage: started.Message, UserId: cmd.UserId), ct);
+            return Fail(started.Message!, ResultErrorCodes.AiQuotaExceeded);
+        }
 
         var prompt = ThumbnailRules.WithStyle(panelPrompt.Prompt, _settings.ThumbnailStylePrefix);
         if (!string.IsNullOrWhiteSpace(cmd.Instruction)) prompt = $"{prompt}\n\nYêu cầu thêm: {cmd.Instruction.Trim()}";
@@ -153,6 +174,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
             if (string.IsNullOrEmpty(apiKey))
             {
                 run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
+                AiRunHelpers.NotifyRequesterOfFinish(_db, run);
                 await _db.SaveChangesAsync(ct);
                 return Fail("Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.", ResultErrorCodes.AiUnavailable);
             }
@@ -205,6 +227,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         if (payload is null)
         {
             run.MarkFailed(response.ErrorCode ?? ResultErrorCodes.AiUnavailable, response.ErrorMessage);
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail(response.ErrorMessage ?? "Không sinh được ảnh.",
                 response.ErrorCode == ResultErrorCodes.AiUnavailable ? ResultErrorCodes.AiUnavailable
@@ -219,6 +242,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
             run.BibleRevisionIdsJson, null, false);
         _db.AiSuggestions.Add(suggestion);
         run.MarkCompleted();
+        AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
 
         return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));

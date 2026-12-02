@@ -24,6 +24,7 @@ using PanelForge.Application.Features.Auth.Commands.RevokeSession;
 using PanelForge.Application.Features.Auth.Commands.SendChangePasswordOtp;
 using PanelForge.Application.Features.Auth.Commands.VerifyEmail;
 using PanelForge.Application.Features.Auth.Commands.VerifyTwoFactor;
+using PanelForge.Application.Features.Auth.Commands.RegenerateRecoveryCodes;
 using PanelForge.Application.Features.Auth.Queries.CheckEmail;
 using PanelForge.Application.Features.Auth.Queries.GetActiveSessions;
 using PanelForge.Application.Features.Auth.Queries.GetLandingContext;
@@ -48,6 +49,7 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("auth")]
     [HttpPost("register")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(
@@ -138,11 +140,16 @@ public class AuthController : ControllerBase
 
         // BR-22: CanCreateStudio đọc từ DB (có thể đã được Admin cấp/thu hồi sau khi token phát hành)
         var canCreateStudio = false;
+        // FE cần biết 2FA đang bật để mở màn quản lý thay vì gọi enable-2fa (bị từ chối khi 2FA đã bật)
+        var twoFactorEnabled = false;
+        var twoFactorRecoveryCodesLeft = 0;
         string? avatarUrl = null;
         if (Guid.TryParse(userId, out var parsedUserId))
         {
             var context = await _mediator.Send(new GetLandingContextQuery(parsedUserId), cancellationToken);
             canCreateStudio = context.IsSuccess && context.Value!.CanCreateStudio;
+            twoFactorEnabled = context.IsSuccess && context.Value!.TwoFactorEnabled;
+            twoFactorRecoveryCodesLeft = context.IsSuccess ? context.Value!.TwoFactorRecoveryCodesLeft : 0;
 
             var profile = await _mediator.Send(new PanelForge.Application.Features.Users.Queries.GetUserProfile.GetUserProfileQuery(parsedUserId, null), cancellationToken);
             if (profile is not null)
@@ -162,6 +169,8 @@ public class AuthController : ControllerBase
             FullName = name,
             Role = role,
             CanCreateStudio = canCreateStudio,
+            TwoFactorEnabled = twoFactorEnabled,
+            TwoFactorRecoveryCodesLeft = twoFactorRecoveryCodesLeft,
             Avatar = avatarUrl,
             AvatarUrl = avatarUrl
         });
@@ -170,6 +179,7 @@ public class AuthController : ControllerBase
     [Authorize]
     [HttpPost("send-change-password-otp")]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> SendChangePasswordOtp(CancellationToken cancellationToken)
     {
         if (GetCurrentUserId() is not { } userId)
@@ -234,6 +244,7 @@ public class AuthController : ControllerBase
     [EnableRateLimiting("auth")]
     [HttpPost("resend-verification")]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> ResendVerification([FromBody] ResendVerificationRequest request, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new ResendVerificationEmailCommand(request.Email), cancellationToken);
@@ -279,6 +290,19 @@ public class AuthController : ControllerBase
 
         Response.Cookies.Delete(RememberDeviceCookie);
         return Ok(new { message = "Đã tắt bảo mật 2FA cho tài khoản của bạn." });
+    }
+
+    [Authorize]
+    [EnableRateLimiting("auth")]
+    [HttpPost("2fa/recovery-codes")]
+    [ProducesResponseType(typeof(RecoveryCodesResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RegenerateRecoveryCodes([FromBody] RegenerateRecoveryCodesRequest request, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new RegenerateRecoveryCodesCommand(userId, request.Code), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     [EnableRateLimiting("auth")]
@@ -415,9 +439,12 @@ public class AuthController : ControllerBase
         => Unauthorized(new { message = "Không xác định được danh tính người dùng." });
 
     // UNAUTHORIZED → 401, lỗi nghiệp vụ khác → 400; body { message } như trước
-    private IActionResult ToError<T>(Result<T> result)
-        => result.ErrorCode == ResultErrorCodes.Unauthorized
-            ? Unauthorized(new { message = result.ErrorMessage })
-            : BadRequest(new { message = result.ErrorMessage });
+    private IActionResult ToError<T>(Result<T> result) => result.ErrorCode switch
+    {
+        ResultErrorCodes.Unauthorized => Unauthorized(new { message = result.ErrorMessage }),
+        ResultErrorCodes.EmailDeliveryFailed => StatusCode(StatusCodes.Status503ServiceUnavailable,
+            new { code = result.ErrorCode, message = result.ErrorMessage }),
+        _ => BadRequest(new { message = result.ErrorMessage }),
+    };
 }
 

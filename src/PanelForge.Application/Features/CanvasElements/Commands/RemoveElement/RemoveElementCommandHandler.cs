@@ -1,9 +1,11 @@
 ﻿using MediatR;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Domain.Entities.Content;
 
 namespace PanelForge.Application.Features.CanvasElements.Commands.RemoveElement;
 
@@ -48,7 +50,7 @@ public sealed class RemoveElementCommandHandler
             return Result<bool>.Failure(ex.Message);
         }
 
-        // 3. Persist ElementRemovedEvent — thao tác APPEND duy nhất, KHÔNG có DELETE SQL
+        // 3. Persist ElementRemovedEvent — thao tác APPEND duy nhất vào Marten
         try
         {
             await _pageRepository.SaveAsync(page, cancellationToken);

@@ -145,5 +145,23 @@ internal sealed class ChapterEditionConfiguration : IEntityTypeConfiguration<Cha
                .WithMany()
                .HasForeignKey(e => e.TranslatorUserId)
                .OnDelete(DeleteBehavior.SetNull);
+
+        // BR-34: ấn bản dịch rẽ nhánh — người mở, người làm, snapshot bản gốc
+        builder.Property(e => e.OpenedAt).HasColumnName("opened_at").HasColumnType("timestamptz");
+        builder.Property(e => e.OpenedById).HasColumnName("opened_by_id").HasColumnType("uuid");
+        builder.Property(e => e.AssigneeUserId).HasColumnName("assignee_user_id").HasColumnType("uuid");
+        builder.Property(e => e.BaseSnapshotId).HasColumnName("base_snapshot_id").HasColumnType("uuid");
+        builder.Property(e => e.IsSourceOutdated).HasColumnName("is_source_outdated").HasDefaultValue(false).IsRequired();
+        builder.Property(e => e.LastReviewComment).HasColumnName("last_review_comment").HasColumnType("text");
+        // GAP-03: tên chương theo ngôn ngữ ấn bản (null = dùng chapters.title)
+        builder.Property(e => e.LocalizedTitle).HasColumnName("localized_title")
+               .HasColumnType($"varchar({ChapterEdition.MaxLocalizedTitleLength})");
+        builder.Ignore(e => e.IsOpened);
+        builder.HasIndex(e => e.AssigneeUserId).HasDatabaseName("ix_chapter_editions_assignee_user_id");
+
+        builder.HasOne(e => e.AssigneeUser)
+               .WithMany()
+               .HasForeignKey(e => e.AssigneeUserId)
+               .OnDelete(DeleteBehavior.SetNull);
     }
 }

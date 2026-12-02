@@ -9,18 +9,22 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
-/// BR-34: Producer phát hành ấn bản ngôn ngữ đã được nghiệm thu (Approved).
+/// BR-34: Publisher phát hành ấn bản đã được nghiệm thu sau khi Producer bàn giao chương.
+/// GAP-01: <paramref name="PublishAt"/> trong tương lai = hẹn giờ riêng cho ấn bản dịch (null = ngay).
 /// </summary>
 public sealed record PublishEditionCommand(
     Guid ChapterId,
     string LanguageCode,
-    Guid UserId
+    Guid UserId,
+    DateTime? PublishAt = null
 ) : IRequest<Result<ChapterEditionDto>>;
 
 public sealed class PublishEditionCommandHandler
     : IRequestHandler<PublishEditionCommand, Result<ChapterEditionDto>>
 {
     private readonly IPanelForgeDbContext _db;
+
+    private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
 
     public PublishEditionCommandHandler(IPanelForgeDbContext db)
     {
@@ -30,6 +34,12 @@ public sealed class PublishEditionCommandHandler
     public async Task<Result<ChapterEditionDto>> Handle(
         PublishEditionCommand cmd, CancellationToken ct)
     {
+        var now = DateTime.UtcNow;
+        var publishAt = cmd.PublishAt?.ToUniversalTime() ?? now;
+        if (publishAt < now - ClockSkew)
+            return Result<ChapterEditionDto>.Failure("Thời điểm phát hành không được ở quá khứ.", ResultErrorCodes.Validation);
+        if (publishAt < now) publishAt = now;
+
         var chapter = await _db.Chapters.FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
             return Result<ChapterEditionDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
@@ -54,6 +64,11 @@ public sealed class PublishEditionCommandHandler
                 $"Ấn bản ngôn ngữ gốc '{normLang}' được phát hành cùng chương: Publisher dùng \"Phát hành chương\" để chương lên Catalog.",
                 ResultErrorCodes.Conflict);
 
+        if (!chapter.IsHandedOff && chapter.Status != ChapterStatus.HandedOffAndPublished)
+            return Result<ChapterEditionDto>.Failure(
+                "Producer phải bàn giao chương trước khi Publisher phát hành ấn bản.",
+                ResultErrorCodes.Conflict);
+
         var edition = await _db.ChapterEditions
             .Include(e => e.TranslatorUser)
             .FirstOrDefaultAsync(e => e.ChapterId == cmd.ChapterId && e.LanguageCode == normLang, ct);
@@ -70,14 +85,18 @@ public sealed class PublishEditionCommandHandler
         if (EditionMonetizationGate.PublishBlocker(edition, pageCount) is { } blocker)
             return Result<ChapterEditionDto>.Failure(blocker, ResultErrorCodes.Conflict);
 
-        edition.Publish();
+        edition.Publish(publishAt);
 
+        var isScheduled = publishAt > now;
         var review = ChapterReview.Create(
             chapter.Id,
             ChapterReviewAction.PublisherPublished,
             cmd.UserId,
             chapter.VersionVector,
-            $"Phát hành ấn bản dịch [{normLang}]");
+            isScheduled
+                ? $"Hẹn giờ phát hành ấn bản dịch [{normLang}] lúc {publishAt:yyyy-MM-dd HH:mm} UTC"
+                : $"Phát hành ấn bản dịch [{normLang}]",
+            scheduledAt: isScheduled ? publishAt : null);
         _db.ChapterReviews.Add(review);
 
         await _db.SaveChangesAsync(ct);
@@ -87,7 +106,7 @@ public sealed class PublishEditionCommandHandler
             : null;
 
         return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
-            edition, edition.TranslatorUser?.FullName, approver?.FullName));
+            edition, edition.TranslatorUser?.FullName, approver?.FullName, originalLanguage: originalLanguage));
     }
 }
 

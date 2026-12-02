@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -8,6 +9,12 @@ namespace PanelForge.Application.Features.TaskGrid.Common;
 internal static class TaskGridRules
 {
     /// <summary>Công đoạn (đang bật và đã tắt) của pipeline Series, theo thứ tự.</summary>
+    /// <summary>Công đoạn vẽ sau công đoạn vẽ đầu tiên (Ink, Color…): trước nó đã có công đoạn Artist đang bật cùng quy trình.</summary>
+    public static bool IsLaterArtStage(PipelineStage stage, IEnumerable<PipelineStage> stages) =>
+        stage.AllowedRole == WorkspaceRole.Artist && stages.Any(s =>
+            s.IsEnabled && s.AllowedRole == WorkspaceRole.Artist && s.Id != stage.Id &&
+            s.PipelineDefinitionId == stage.PipelineDefinitionId && s.StageOrder < stage.StageOrder);
+
     public static async Task<List<PipelineStage>> LoadStagesAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
     {
         var pipelineIds = await db.PipelineDefinitions.AsNoTracking()
@@ -37,6 +44,34 @@ internal static class TaskGridRules
         }
         return true;
     }
+
+    /// <summary>
+    /// Gate 2 ghép (Module 3 mục 1): ô bước cuối của một nhánh chỉ được duyệt khi bước cuối các nhánh song song của cùng trang
+    /// (hoặc ô cấp Chương của chúng) đã nộp, đang duyệt hoặc đã duyệt, để Editor xem trang có cả tranh lẫn chữ.
+    /// Trả tên công đoạn còn chờ, hoặc null nếu đã đủ.
+    /// </summary>
+    public static string? AwaitingSiblingBranch(StageTask task, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
+    {
+        var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
+        if (stage is null) return null;
+
+        foreach (var sibling in RequiredReviewSiblings(stage, stages))
+        {
+            var cells = chapterTasks.Where(t => t.PipelineStageId == sibling.Id && t.Status != StageTaskStatus.Cancelled
+                                                && (task.PageId is null || t.PageId == task.PageId || t.PageId == null)).ToList();
+            if (cells.Count == 0 || cells.Any(t => t.Status is not (StageTaskStatus.Submitted or StageTaskStatus.UnderReview
+                    or StageTaskStatus.Approved)))
+                return sibling.Name;
+        }
+        return null;
+    }
+
+    /// <summary>Editor có thể duyệt Letter đã nộp trên nền Pencil; Ink và Color được kiểm theo bài nộp của chúng.</summary>
+    private static IEnumerable<PipelineStage> RequiredReviewSiblings(PipelineStage stage, IReadOnlyList<PipelineStage> stages) =>
+        StageDependencies.SiblingBranchEnds(stage, stages).Where(sibling =>
+            stage.AllowedRole != WorkspaceRole.Letterer || sibling.AllowedRole != WorkspaceRole.Artist ||
+            !(string.Equals(sibling.Slug, "ink", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(sibling.Slug, "color", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// Ô hạ nguồn (bắc cầu theo BR-19) của <paramref name="task"/>, chưa huỷ: cùng trang, hoặc một bên là ô cấp Chương.
@@ -101,6 +136,8 @@ internal static class TaskGridRules
     public static async Task ReleaseMemberCellsAsync(
         IPanelForgeDbContext db, Guid userId, Guid workspaceId, Guid ownerId, IReadOnlyCollection<Guid> seriesIds, CancellationToken ct)
     {
+        // N5: làm trước đoạn thoát sớm, vì Editor thường không giữ lô nào
+        await ReleaseReviewerAsync(db, userId, seriesIds, ct);
         var cells = await UnfinishedCellsOf(db, userId, seriesIds)
             .Where(t => t.Status == StageTaskStatus.Assigned || t.Status == StageTaskStatus.InProgress ||
                         t.Status == StageTaskStatus.ReworkRequired)
@@ -110,10 +147,13 @@ internal static class TaskGridRules
         await RefreshLotsAsync(db, lotIds, cells, ct);
         if (cells.Count == 0) return;
 
-        var recipients = (await db.WorkspaceMembers.AsNoTracking()
-                .Where(m => m.WorkspaceId == workspaceId && m.Status == WorkspaceMemberStatus.Active
-                            && (m.Role == WorkspaceRole.Producer || m.Role == WorkspaceRole.Editor))
-                .Select(m => m.UserId).ToListAsync(ct))
+        // D10: Producer của Studio + Editor của các Series liên quan
+        var seriesEditors = await db.SeriesMembers.AsNoTracking()
+            .Where(sm => seriesIds.Contains(sm.SeriesId) && !sm.IsDeleted && sm.Role == WorkspaceRole.Editor
+                         && db.WorkspaceMembers.Any(m => m.WorkspaceId == workspaceId && m.UserId == sm.UserId
+                                                         && m.Status == WorkspaceMemberStatus.Active))
+            .Select(sm => sm.UserId).ToListAsync(ct);
+        var recipients = (await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct)).Concat(seriesEditors)
             .Append(ownerId).Where(id => id != userId).Distinct().ToList();
         var chapterIds = cells.Select(c => c.ChapterId).Distinct().ToList();
         var chapters = await db.Chapters.AsNoTracking().Where(c => chapterIds.Contains(c.Id)).ToListAsync(ct);
@@ -123,7 +163,98 @@ internal static class TaskGridRules
                     recipient, chapter.Id, chapter.ChapterNumber, cells.Count(c => c.ChapterId == chapter.Id)));
     }
 
+    /// <summary>
+    /// N5: người dùng thôi là Editor (rời Studio hoặc đổi vai trò). Bỏ gợi ý người duyệt trên ô Submitted và trả ô
+    /// UnderReview của họ về hàng đợi Submitted để Editor khác nhận.
+    /// </summary>
+    public static async Task ReleaseReviewerAsync(IPanelForgeDbContext db, Guid userId, IReadOnlyCollection<Guid> seriesIds, CancellationToken ct)
+    {
+        var cells = await db.StageTasks
+            .Where(t => t.ReviewerUserId == userId && seriesIds.Contains(t.SeriesId)
+                        && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview))
+            .ToListAsync(ct);
+        foreach (var c in cells)
+        {
+            if (c.Status == StageTaskStatus.UnderReview) c.ReleaseReview();
+            else c.ClearSuggestedReviewer();
+        }
+    }
+
+    /// <summary>
+    /// R2: gợi ý một người duyệt cho mỗi ô vừa nộp (đang Submitted). Ứng viên là Editor Active, không có thì Producer Active
+    /// và Owner; luôn khác người nộp (BR-06; Submit chỉ nhận ô của chính người nộp nên đó cũng là người giữ lô).
+    /// Chọn người đang có ít ô Submitted + UnderReview nhất, tính cả các ô vừa gợi ý trong lần này.
+    /// Trả false khi không có ứng viên (giữ cách báo cũ).
+    /// </summary>
+    public static async Task<bool> SuggestReviewersAsync(
+        IPanelForgeDbContext db, Guid workspaceId, Guid ownerId, Guid submitterId, IReadOnlyList<StageTask> cells, CancellationToken ct)
+    {
+        if (cells.Count == 0) return false;
+        // D10: Editor của Series chứa các ô; chưa có thì Producer của Studio
+        var chapterId = cells[0].ChapterId;
+        var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => c.SeriesId).FirstAsync(ct);
+        var candidates = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Editor, ct))
+            .Where(id => id != submitterId).ToList();
+        if (candidates.Count == 0)
+            candidates = (await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct)).Append(ownerId)
+                .Where(id => id != submitterId && id != Guid.Empty).Distinct().ToList();
+        if (candidates.Count == 0) return false;
+
+        var cellIds = cells.Select(c => c.Id).ToList();
+        var counts = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ReviewerUserId != null && candidates.Contains(t.ReviewerUserId.Value) && !cellIds.Contains(t.Id)
+                        && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview))
+            .GroupBy(t => t.ReviewerUserId!.Value).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var load = candidates.ToDictionary(id => id, id => counts.GetValueOrDefault(id));
+
+        foreach (var cell in cells)
+        {
+            // ponytail: hoà tải thì lấy theo Guid cho ổn định; cần công bằng hơn thì thêm mốc "lần cuối được gợi ý"
+            var pick = load.OrderBy(kv => kv.Value).ThenBy(kv => kv.Key).First().Key;
+            cell.SuggestReviewer(pick);
+            load[pick]++;
+        }
+        return true;
+    }
+
     /// <summary>Lần nộp đang chờ quyết định của ô (theo CurrentSubmissionId), hoặc null.</summary>
+    /// <summary>REV-02: nộp lại ô là báo đã sửa mọi phiếu sửa đang mở của ô (Open → Resolved).</summary>
+    public static async Task ResolveOpenChangeRequestsAsync(IPanelForgeDbContext db, IReadOnlyCollection<Guid> taskIds, CancellationToken ct)
+    {
+        var open = await db.ChangeRequests.Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value) &&
+                                                      c.Status == ChangeRequestStatus.Open).ToListAsync(ct);
+        foreach (var cr in open) cr.Resolve("Đã sửa trong lần nộp lại.");
+    }
+
+    /// <summary>
+    /// Ô mà một lần duyệt ô có cổng xác nhận (Gate 2 ghép): chính ô và ô cuối nhánh song song cùng trang, vì phiếu sửa lớp Chữ
+    /// từ lần duyệt trang được gửi sang ô làm chữ.
+    /// </summary>
+    public static List<Guid> ReviewScope(StageTask task, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
+    {
+        var ids = new List<Guid> { task.Id };
+        if (stages.FirstOrDefault(s => s.Id == task.PipelineStageId) is not { } stage || task.PageId is null) return ids;
+        var siblings = RequiredReviewSiblings(stage, stages).Select(s => s.Id).ToHashSet();
+        ids.AddRange(chapterTasks.Where(t => siblings.Contains(t.PipelineStageId) && t.PageId == task.PageId &&
+                                             t.Status != StageTaskStatus.Cancelled).Select(t => t.Id));
+        return ids;
+    }
+
+    /// <summary>Số phiếu sửa còn mở (Editor mở lại phiếu chưa đạt, hoặc ô nhận chưa nộp lại): còn thì chưa duyệt được.</summary>
+    public static Task<int> OpenChangeRequestCountAsync(IPanelForgeDbContext db, IReadOnlyCollection<Guid> taskIds, CancellationToken ct) =>
+        db.ChangeRequests.CountAsync(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value) &&
+                                          c.Status == ChangeRequestStatus.Open, ct);
+
+    /// <summary>REV-02: duyệt là người duyệt xác minh mọi phiếu sửa đã sửa trong phạm vi duyệt (Resolved → Verified).</summary>
+    public static async Task VerifyResolvedChangeRequestsAsync(
+        IPanelForgeDbContext db, IReadOnlyCollection<Guid> taskIds, Guid userId, CancellationToken ct)
+    {
+        var resolved = await db.ChangeRequests.Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value) &&
+                                                          c.Status == ChangeRequestStatus.Resolved).ToListAsync(ct);
+        foreach (var cr in resolved) cr.Verify(userId);
+    }
+
     public static Task<StageTaskSubmission?> PendingSubmissionAsync(IPanelForgeDbContext db, StageTask task, CancellationToken ct) =>
         task.CurrentSubmissionId is { } id
             ? db.StageTaskSubmissions.FirstOrDefaultAsync(s => s.Id == id && s.Status == SubmissionStatus.Pending, ct)

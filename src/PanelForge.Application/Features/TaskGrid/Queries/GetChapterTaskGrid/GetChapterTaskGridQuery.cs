@@ -33,7 +33,8 @@ public sealed class GetChapterTaskGridQueryHandler : IRequestHandler<GetChapterT
 
         var stageDtos = stages.Select(s => new TaskGridStageDto(
             s.Id, s.Name, s.StageOrder, s.Track, s.AllowedRole, s.IsApprovalGate, s.AssignmentGranularity, s.IsEnabled,
-            s.IsEnabled ? StageDependencies.DirectPrerequisites(s, stages).Select(p => p.Id).ToList() : [])).ToList();
+            s.IsEnabled ? StageDependencies.DirectPrerequisites(s, stages).Select(p => p.Id).ToList() : [],
+            s.Slug)).ToList();
 
         var summary = await TaskGridRules.SubmissionSummaryAsync(_db, tasks.Select(t => t.Id).ToList(), ct);
         var taskDtos = tasks.Select(t => StageTaskDto.From(

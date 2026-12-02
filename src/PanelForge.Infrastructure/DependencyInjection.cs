@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 
 using JasperFx;
 using Marten;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Payments.Models;
+using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Infrastructure.ExternalServices;
 using PanelForge.Application.Common.Interfaces.Authentication;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -70,7 +72,9 @@ public static class DependencyInjection
                 typeof(ElementReadingOrderSetEvent),
                 typeof(ElementStyleUpdatedEvent),
                 typeof(ElementRestoredEvent),
-                typeof(PageDeletedEvent)
+                typeof(PageDeletedEvent),
+                typeof(TranslationElementUpsertedEvent),
+                typeof(TranslationElementRemovedEvent)
             });
 
             // Đăng ký PageProjection tường minh (SingleStreamProjection)
@@ -90,6 +94,7 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddSingleton<ITotpService, OtpNetTotpService>();
+        services.AddSingleton<IReadHeartbeatBuffer, ReadHeartbeatBuffer>();
         services.AddSingleton<IExternalIdentityVerifier, FirebaseIdentityVerifier>();
 
         // Google Play Billing: xác thực purchaseToken với Google Play Developer API trước khi cộng Ví.
@@ -114,8 +119,31 @@ public static class DependencyInjection
         services.AddSingleton<IPageLetteringCompositor, PanelForge.Infrastructure.Exports.SkiaPageLetteringCompositor>();
 
         // ── AI Configuration & Security (UC-02, NFR-03) ────────────────────────
-        services.AddDataProtection();
-        services.AddSingleton<IAiKeyProtector, AiKeyProtector>();
+        // TASK-352: khi deploy đặt DataProtection__KeysPath (volume) để khoá giải mã API key AI / link asset
+        // sống qua lần dựng lại container. SetApplicationName cố định discriminator để không phụ thuộc ContentRootPath.
+        var dp = services.AddDataProtection().SetApplicationName("PanelForge");
+        DirectoryInfo? dpKeysDir = null;
+        if (configuration["DataProtection:KeysPath"] is { Length: > 0 } keysPath)
+        {
+            dpKeysDir = new DirectoryInfo(keysPath);
+            dp.PersistKeysToFileSystem(dpKeysDir);
+        }
+        services.AddSingleton<IAiKeyProtector>(sp =>
+        {
+            var env = sp.GetService<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+            IDataProtector? legacy = null;
+            if (env?.ContentRootPath is { Length: > 0 } contentRoot)
+            {
+                var legacyProvider = dpKeysDir is not null
+                    ? DataProtectionProvider.Create(dpKeysDir, b => b.SetApplicationName(contentRoot))
+                    : DataProtectionProvider.Create(contentRoot);
+                legacy = legacyProvider.CreateProtector(AiKeyProtector.Purpose);
+            }
+            return new AiKeyProtector(
+                sp.GetRequiredService<IDataProtectionProvider>(),
+                sp.GetService<Microsoft.Extensions.Logging.ILogger<AiKeyProtector>>(),
+                legacy);
+        });
         services.AddScoped<IAiProviderValidator, AiProviderValidator>();
         services.AddHttpClient(AiProviderValidator.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddScoped<IAiUsageService, AiUsageService>();
@@ -128,6 +156,13 @@ public static class DependencyInjection
         var defaultBank = new DefaultBankSettings();
         configuration.GetSection(DefaultBankSettings.SectionName).Bind(defaultBank);
         services.AddSingleton(defaultBank);
+
+        // ── Hạn mức cấp cho Studio mới (OPS-01, BR-22): server tự đặt, client không gửi ──
+        var workspaceDefaults = new WorkspaceDefaultsSettings();
+        configuration.GetSection(WorkspaceDefaultsSettings.SectionName).Bind(workspaceDefaults);
+        if (workspaceDefaults.StorageQuotaBytes < 0 || workspaceDefaults.MonthlyTokenQuota < 0 || workspaceDefaults.MonthlyImageQuota < 0)
+            throw new InvalidOperationException($"{WorkspaceDefaultsSettings.SectionName}: hạn mức mặc định không được âm.");
+        services.AddSingleton(workspaceDefaults);
 
         // ── AI Multi-Agent: client mỏng sang service PanelForge.AI (cách ly lỗi: timeout + retry + circuit breaker) ──
         var aiSettings = new AiAgentSettings();
@@ -161,6 +196,14 @@ public static class DependencyInjection
             client.BaseAddress = new Uri(aiSettings.ServiceUrl.TrimEnd('/') + "/");
             client.Timeout = TimeSpan.FromSeconds(Math.Clamp(aiSettings.ImageTimeoutSeconds, 15, 200));
         });
+
+        // OPS-32 System Health: gọi /health/ai không retry, timeout ngắn để trang Admin không treo khi AI tắt
+        services.AddHttpClient(SystemHealthProbe.AiHealthHttpClient, client =>
+        {
+            client.BaseAddress = new Uri(aiSettings.ServiceUrl.TrimEnd('/') + "/");
+            client.Timeout = TimeSpan.FromSeconds(4);
+        });
+        services.AddScoped<ISystemHealthProbe, SystemHealthProbe>();
 
         // ── Dịch kịch bản / thoại (LibreTranslate tự lưu trữ) ──
         var translationBaseUrl = configuration["TranslationService:BaseUrl"] ?? "http://localhost:5000";

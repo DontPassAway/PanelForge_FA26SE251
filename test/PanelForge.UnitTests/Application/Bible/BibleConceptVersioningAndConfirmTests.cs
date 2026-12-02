@@ -11,6 +11,8 @@ using PanelForge.Application.Features.Bible.Commands.ReviewBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.SubmitBibleConcept;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Domain.Entities.Bible;
+using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
 using Xunit;
@@ -27,6 +29,7 @@ public class BibleConceptVersioningAndConfirmTests
     private readonly Guid _artistId = Guid.NewGuid();
     private readonly Guid _writerId = Guid.NewGuid();
     private readonly Guid _producerId = Guid.NewGuid();
+    private readonly List<Notification> _notifications = new();
     private readonly SeriesBible _bible;
     private readonly BibleEntry _heroEntry;
     private readonly BibleEntry _stubEntry;
@@ -49,13 +52,21 @@ public class BibleConceptVersioningAndConfirmTests
         _db.Setup(d => d.BibleEntries).Returns(DbSetMockHelper.CreateDbSetMock(entries));
         _db.Setup(d => d.BibleEntryRevisions).Returns(DbSetMockHelper.CreateDbSetMock(revisions));
         _db.Setup(d => d.BibleConceptComments).Returns(DbSetMockHelper.CreateDbSetMock(comments));
+        _db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(_notifications));
+        _db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>
+        {
+            SeriesMember.Create(_seriesId, _editorId, WorkspaceRole.Editor),
+            SeriesMember.Create(_seriesId, _producerId, WorkspaceRole.Producer),
+            SeriesMember.Create(_seriesId, _writerId, WorkspaceRole.Writer),
+            SeriesMember.Create(_seriesId, _artistId, WorkspaceRole.Artist)
+        }));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
     }
 
     [Fact]
     public async Task SubmitConcept_WhenEntryIsStub_ReturnsConflict()
     {
-        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object);
+        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var cmd = new SubmitBibleConceptCommand(_seriesId, _stubEntry.Id, _artistId,
             new SubmitConceptArtRequest(ReferenceImageUrl: "https://r2/sasuke.png"));
 
@@ -75,7 +86,7 @@ public class BibleConceptVersioningAndConfirmTests
 
         _db.Setup(d => d.BibleEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<BibleEntry> { emptyDescEntry }));
 
-        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object);
+        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var cmd = new SubmitBibleConceptCommand(_seriesId, emptyDescEntry.Id, _artistId,
             new SubmitConceptArtRequest(ReferenceImageUrl: "https://r2/empty.png"));
 
@@ -86,14 +97,30 @@ public class BibleConceptVersioningAndConfirmTests
         result.ErrorMessage.Should().Contain("chưa được Writer viết định nghĩa");
     }
 
-    [Fact]
-    public async Task SubmitConcept_IncrementsConceptVersionNumber_AndSetsCurrentConceptEvent()
+    /// <summary>Kho Bible giả: chỉ có các file SHA được liệt kê.</summary>
+    private static IAssetStorage StorageWith(Guid seriesId, params string[] shas)
     {
-        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object);
+        var storage = new Mock<IAssetStorage>();
+        foreach (var sha in shas)
+            storage.Setup(s => s.OpenReadAsync(
+                    PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage
+                        .UploadBibleReferenceImageCommandHandler.StorageKey(seriesId, sha), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new MemoryStream([1]));
+        return storage.Object;
+    }
 
-        // Nộp concept lần đầu (v1)
+    private string BibleAssetUrl(string sha) => $"/api/series/{_seriesId}/bible/assets/{sha}";
+
+    [Fact]
+    public async Task SubmitConcept_IncrementsConceptVersionNumber_AndRecordsServerSideSha()
+    {
+        var sha1 = new string('a', 64);
+        var sha2 = new string('b', 64);
+        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object, StorageWith(_seriesId, sha1, sha2));
+
+        // Nộp concept lần đầu (v1); SHA client gửi bị bỏ qua (Q20)
         var cmd1 = new SubmitBibleConceptCommand(_seriesId, _heroEntry.Id, _artistId,
-            new SubmitConceptArtRequest(ReferenceImageUrl: "https://r2/hero-v1.png", AssetSha256: "sha256-v1"));
+            new SubmitConceptArtRequest(ReferenceImageUrl: BibleAssetUrl(sha1), AssetSha256: "sha-gia-cua-client"));
         var res1 = await handler.Handle(cmd1, CancellationToken.None);
 
         res1.IsSuccess.Should().BeTrue();
@@ -102,19 +129,45 @@ public class BibleConceptVersioningAndConfirmTests
 
         var evt1 = _heroV1.Events.Single(e => e.Type == BibleRevisionEventType.ConceptSubmitted);
         evt1.ConceptVersionNumber.Should().Be(1);
-        evt1.AssetSha256.Should().Be("sha256-v1");
+        evt1.AssetSha256.Should().Be(sha1);
 
-        // Artist nộp đè concept mới (v2) trước khi Editor duyệt
+        // Artist nộp đè concept mới (v2) trước khi Editor duyệt; URL tuyệt đối, chữ hoa, có query vẫn ra đúng SHA
         var cmd2 = new SubmitBibleConceptCommand(_seriesId, _heroEntry.Id, _artistId,
-            new SubmitConceptArtRequest(ReferenceImageUrl: "https://r2/hero-v2.png", AssetSha256: "sha256-v2"));
+            new SubmitConceptArtRequest(ReferenceImageUrl: "http://localhost:5044" + BibleAssetUrl(sha2.ToUpperInvariant()) + "?v=2"));
         var res2 = await handler.Handle(cmd2, CancellationToken.None);
 
         res2.IsSuccess.Should().BeTrue();
         var conceptEvents = _heroV1.Events.Where(e => e.Type == BibleRevisionEventType.ConceptSubmitted).OrderBy(e => e.CreatedAt).ToList();
         conceptEvents.Should().HaveCount(2);
         conceptEvents[1].ConceptVersionNumber.Should().Be(2);
-        conceptEvents[1].AssetSha256.Should().Be("sha256-v2");
+        conceptEvents[1].AssetSha256.Should().Be(sha2);
         _heroV1.CurrentConceptEventId.Should().Be(conceptEvents[1].Id);
+    }
+
+    [Fact]
+    public async Task SubmitConcept_BibleAssetMissingFromStorage_IsRejected_WithoutEvent()
+    {
+        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object, StorageWith(_seriesId));
+
+        var result = await handler.Handle(new SubmitBibleConceptCommand(_seriesId, _heroEntry.Id, _artistId,
+            new SubmitConceptArtRequest(ReferenceImageUrl: BibleAssetUrl(new string('c', 64)))), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        _heroV1.Events.Should().NotContain(e => e.Type == BibleRevisionEventType.ConceptSubmitted);
+        _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SubmitConcept_ExternalImageUrl_HasNoSha_EvenIfClientSendsOne()
+    {
+        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object, StorageWith(_seriesId));
+
+        var result = await handler.Handle(new SubmitBibleConceptCommand(_seriesId, _heroEntry.Id, _artistId,
+            new SubmitConceptArtRequest(ReferenceImageUrl: "https://r2/hero.png", AssetSha256: "sha-gia-cua-client")),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _heroV1.Events.Single(e => e.Type == BibleRevisionEventType.ConceptSubmitted).AssetSha256.Should().BeNull();
     }
 
     [Fact]
@@ -124,7 +177,7 @@ public class BibleConceptVersioningAndConfirmTests
         _heroV1.SubmitConcept(_artistId, "https://r2/hero.png", "Bản hoàn chỉnh", "sha-concept-1");
 
         var handler = new ConfirmBibleEntryRevisionCommandHandler(_db.Object, _inheritanceResolver.Object);
-        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _editorId, _heroV1.CurrentConceptEventId);
+        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _editorId, _heroV1.CurrentConceptEventId!.Value);
 
         var result = await handler.Handle(cmd, CancellationToken.None);
 
@@ -148,26 +201,21 @@ public class BibleConceptVersioningAndConfirmTests
             {
                 Name = _heroEntry.Name,
                 Description = "Mô tả Canon mới",
-                Subtitle = "Bản trưởng thành",
                 DetailsJson = "{\"age\":18}",
-                ReferenceImageUrl = "draft.png",
-                Priority = BiblePriority.StrictCheck,
-                StrictCheck = false
+                ReferenceImageUrl = "draft.png"
             }),
             "hash-v2");
         revision.SubmitConcept(_artistId, "canon-v2.png", "Bản hoàn chỉnh");
 
         var handler = new ConfirmBibleEntryRevisionCommandHandler(_db.Object, _inheritanceResolver.Object);
         var result = await handler.Handle(
-            new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, revision.Id, _editorId, revision.CurrentConceptEventId),
+            new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, revision.Id, _editorId, revision.CurrentConceptEventId!.Value),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         _heroEntry.Name.Should().Be("Naruto");
         _heroEntry.Description.Should().Be("Mô tả Canon mới");
         _heroEntry.ReferenceImageUrl.Should().Be("canon-v2.png");
-        _heroEntry.Priority.Should().Be(BiblePriority.StrictCheck);
-        _heroEntry.StrictCheck.Should().BeFalse();
     }
 
     [Fact]
@@ -199,7 +247,7 @@ public class BibleConceptVersioningAndConfirmTests
         _heroV1.SubmitConcept(_artistId, "https://r2/hero.png", "v1");
 
         var handler = new ConfirmBibleEntryRevisionCommandHandler(_db.Object, _inheritanceResolver.Object);
-        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _artistId, _heroV1.CurrentConceptEventId);
+        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _artistId, _heroV1.CurrentConceptEventId!.Value);
 
         var result = await handler.Handle(cmd, CancellationToken.None);
 
@@ -214,7 +262,7 @@ public class BibleConceptVersioningAndConfirmTests
     {
         // Revision đang ở Draft
         var handler = new ConfirmBibleEntryRevisionCommandHandler(_db.Object, _inheritanceResolver.Object);
-        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _editorId);
+        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _editorId, Guid.NewGuid());
 
         var result = await handler.Handle(cmd, CancellationToken.None);
 
@@ -286,5 +334,91 @@ public class BibleConceptVersioningAndConfirmTests
         result.IsSuccess.Should().BeTrue();
         rootComment.ResolvedAt.Should().NotBeNull();
         rootComment.ResolvedBy.Should().Be(_editorId);
+    }
+
+    [Fact]
+    public async Task ConfirmCanon_WithEmptyConceptEventId_ReturnsValidationError()
+    {
+        _heroV1.SubmitConcept(_artistId, "https://r2/hero.png", "v1");
+        var handler = new ConfirmBibleEntryRevisionCommandHandler(_db.Object, _inheritanceResolver.Object);
+        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _editorId, Guid.Empty);
+
+        var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorMessage.Should().Contain("ConceptEventId là bắt buộc");
+    }
+
+    [Fact]
+    public async Task RequestRework_ByWriter_TransitionsToReworkRequired()
+    {
+        _heroV1.SubmitConcept(_artistId, "https://r2/hero.png", "v1");
+        var handler = new RequestReworkBibleEntryRevisionCommandHandler(_db.Object);
+        var cmd = new RequestReworkBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _writerId, "Writer yêu cầu sửa");
+
+        var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _heroV1.ReviewStatus.Should().Be(BibleRevisionStatus.ReworkRequired);
+    }
+
+    [Fact]
+    public async Task RequestRework_ByArtist_ReturnsForbidden()
+    {
+        _heroV1.SubmitConcept(_artistId, "https://r2/hero.png", "v1");
+        var handler = new RequestReworkBibleEntryRevisionCommandHandler(_db.Object);
+        var cmd = new RequestReworkBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _artistId, "Artist không được tự yêu cầu sửa");
+
+        var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+    }
+
+    [Fact]
+    public async Task SubmitConcept_CreatesNotificationForEditors()
+    {
+        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object, new Mock<IAssetStorage>().Object);
+        var cmd = new SubmitBibleConceptCommand(_seriesId, _heroEntry.Id, _artistId,
+            new SubmitConceptArtRequest(ReferenceImageUrl: "https://r2/hero-new.png", Summary: "Bản vẽ mới"));
+
+        var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _notifications.Should().ContainSingle(n =>
+            n.UserId == _editorId &&
+            n.Type == NotificationType.BibleConceptSubmitted);
+    }
+
+    [Fact]
+    public async Task RequestRework_CreatesNotificationForArtist()
+    {
+        _heroV1.SubmitConcept(_artistId, "https://r2/hero.png", "v1");
+        var handler = new RequestReworkBibleEntryRevisionCommandHandler(_db.Object);
+        var cmd = new RequestReworkBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _editorId, "Màu tóc cần sửa");
+
+        var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _notifications.Should().ContainSingle(n =>
+            n.UserId == _artistId &&
+            n.Type == NotificationType.BibleConceptReworkRequested &&
+            n.Message.Contains("Màu tóc cần sửa"));
+    }
+
+    [Fact]
+    public async Task ConfirmCanon_CreatesNotificationForArtistAndWriters_NotForEditor()
+    {
+        _heroV1.SubmitConcept(_artistId, "https://r2/hero.png", "v1");
+        var handler = new ConfirmBibleEntryRevisionCommandHandler(_db.Object, _inheritanceResolver.Object);
+        var cmd = new ConfirmBibleEntryRevisionCommand(_seriesId, _heroEntry.Id, _heroV1.Id, _editorId, _heroV1.CurrentConceptEventId!.Value);
+
+        var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _notifications.Should().Contain(n => n.UserId == _artistId && n.Type == NotificationType.BibleCanonLocked);
+        _notifications.Should().Contain(n => n.UserId == _writerId && n.Type == NotificationType.BibleCanonLocked);
+        _notifications.Should().NotContain(n => n.UserId == _editorId);
     }
 }

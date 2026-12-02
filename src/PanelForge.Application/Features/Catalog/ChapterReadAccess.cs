@@ -26,16 +26,16 @@ public sealed record EditionTerms(bool IsPaid, decimal PriceVnd, int FreePreview
 /// Quyền đọc ấn bản ngôn ngữ trên các API catalog công khai. Mua ấn bản mở mọi trang của đúng ngôn ngữ đó;
 /// người chưa mua chỉ xem N trang đầu, N = <c>ChapterEdition.FreePreviewPages</c> (BR-33). Ấn bản Free mở toàn bộ.
 /// Được đọc khi: Publisher/Admin hệ thống, thành viên đang hoạt động của Studio sở hữu truyện,
-/// VIP còn hạn, hoặc đã mua (entitlement) <b>đúng ngôn ngữ</b> đang đọc — mua theo từng bản ngôn ngữ.
+/// hoặc đã mua (entitlement) <b>đúng ngôn ngữ</b> đang đọc — mua theo từng bản ngôn ngữ.
 /// Một nguồn duy nhất cho danh sách chương, nội dung chương, ảnh trang và mở khóa để các nơi không lệch nhau.
 /// </summary>
 public static class ChapterReadAccess
 {
     public const string LockedMessage =
-        "Chương truyện trả phí. Vui lòng đăng nhập và mở khóa chương (bằng Ví, VietQR hoặc gói VIP) để đọc.";
+        "Chương truyện trả phí. Vui lòng đăng nhập và mở khóa chương (bằng Ví hoặc VietQR) để đọc.";
 
     public const string LockedPageMessage =
-        "Trang thuộc chương trả phí. Vui lòng mở khóa chương (bằng Ví, VietQR hoặc gói VIP) để xem.";
+        "Trang thuộc chương trả phí. Vui lòng mở khóa chương (bằng Ví hoặc VietQR) để xem.";
 
     public const string LanguageUnavailableMessage = "Bản ngôn ngữ này của chương chưa phát hành.";
 
@@ -57,40 +57,39 @@ public static class ChapterReadAccess
                            && m.Status == WorkspaceMemberStatus.Active, ct);
     }
 
-    public static Task<bool> HasActiveVipAsync(IPanelForgeDbContext db, Guid userId, DateTime now, CancellationToken ct) =>
-        db.ReaderWallets.AsNoTracking()
-            .AnyAsync(w => w.UserId == userId && !w.IsDeleted && w.IsVip
-                           && (w.VipExpiresAt == null || w.VipExpiresAt > now), ct);
 
     // ─── Ngôn ngữ & giá ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// BR-34: Các bản ngôn ngữ đã phát hành của chương dựa trên ChapterEdition Published.
-    /// Luôn có bản gốc (vi/original) nếu chương đã xuất bản.
+    /// BR-34 / D9b: Các bản ngôn ngữ đã phát hành của chương dựa trên ChapterEdition Published.
+    /// Trả rỗng nếu chương chưa phát hành hoặc chưa đến giờ hẹn (PublishedAt &gt; utcNow).
     /// </summary>
     public static async Task<IReadOnlyList<string>> AvailableLanguagesAsync(
-        IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
+        IPanelForgeDbContext db, Guid chapterId, CancellationToken ct, DateTime? utcNow = null)
     {
+        var now = utcNow ?? DateTime.UtcNow;
+        var chapter = await db.Chapters.AsNoTracking()
+            .Where(c => c.Id == chapterId && !c.IsDeleted)
+            .Select(c => new { c.Status, c.PublishedAt, OriginalLanguage = c.Series.OriginalLanguage })
+            .FirstOrDefaultAsync(ct);
+
+        if (chapter is null
+            || chapter.Status != ChapterStatus.HandedOffAndPublished
+            || chapter.PublishedAt is null
+            || chapter.PublishedAt > now)
+        {
+            return [];
+        }
+
         var publishedLangs = await db.ChapterEditions.AsNoTracking()
-            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && !e.IsDeleted)
+            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now) && !e.IsDeleted)
             .Select(e => e.LanguageCode)
             .ToListAsync(ct);
 
         if (publishedLangs.Count == 0)
         {
-            var chapterStatus = await db.Chapters.AsNoTracking()
-                .Where(c => c.Id == chapterId)
-                .Select(c => c.Status)
-                .FirstOrDefaultAsync(ct);
-            if (chapterStatus == ChapterStatus.HandedOffAndPublished)
-            {
-                var origLang = await db.Chapters.AsNoTracking()
-                    .Where(c => c.Id == chapterId)
-                    .Select(c => c.Series.OriginalLanguage)
-                    .FirstOrDefaultAsync(ct) ?? ContentLanguages.Original;
-                return [origLang];
-            }
-            return [ContentLanguages.Original];
+            var origLang = ContentLanguages.Normalize(chapter.OriginalLanguage) ?? ContentLanguages.Original;
+            return [origLang];
         }
 
         return publishedLangs;
@@ -188,7 +187,6 @@ public static class ChapterReadAccess
         if (!isLocked) return true;
         if (!userId.HasValue) return false;
         if (await IsStaffAsync(db, userId, workspaceId, ct)) return true;
-        if (await HasActiveVipAsync(db, userId.Value, DateTime.UtcNow, ct)) return true;
 
         return await db.ChapterEntitlements.AsNoTracking()
             .AnyAsync(e => e.UserId == userId.Value && e.ChapterId == chapterId && e.Language == language && !e.IsDeleted, ct);

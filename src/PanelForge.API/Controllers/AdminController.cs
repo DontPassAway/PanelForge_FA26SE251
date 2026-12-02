@@ -1,18 +1,42 @@
 using MediatR;
+using PanelForge.Application.Features.Quotas.Commands.UpdateUploadLimits;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Admin.Commands.AssignUserRole;
 using PanelForge.Application.Features.Admin.Commands.CreateUserByAdmin;
+using PanelForge.Application.Features.Admin.Commands.ConfirmUserEmailByAdmin;
 using PanelForge.Application.Features.Admin.Commands.DeactivateUser;
+using PanelForge.Application.Features.Admin.Commands.ResendUserVerificationByAdmin;
 using PanelForge.Application.Features.Admin.Commands.ResetUserPasswordByAdmin;
+using PanelForge.Application.Features.Admin.Commands.RestoreEmailSettings;
+using PanelForge.Application.Features.Admin.Commands.SendTestEmail;
+using PanelForge.Application.Features.Admin.Commands.UpdateEmailSettings;
+using PanelForge.Application.Features.Admin.Commands.SendTestEmailTemplate;
+using PanelForge.Application.Features.Admin.Commands.UpdateEmailTemplate;
+using PanelForge.Application.Common.Email;
+using PanelForge.Application.Features.Admin.Queries.GetEmailSettings;
+using PanelForge.Application.Features.Admin.Queries.GetEmailSettingsHistory;
+using PanelForge.Application.Features.Admin.Queries.GetEmailTemplates;
+using PanelForge.Application.Features.Admin.Queries.PreviewEmailTemplate;
+using PanelForge.Application.Features.Admin.Queries.GetEmailDeliveryLogs;
+using PanelForge.Application.Features.Admin.Queries.GetEmailHealth;
 using PanelForge.Application.Features.Admin.Commands.ToggleUserStatus;
 using PanelForge.Application.Features.Admin.Commands.UpdateUserByAdmin;
 using PanelForge.Application.Features.Admin.Commands.UpdateWorkspaceQuota;
 using PanelForge.Application.Features.Admin.Models;
+using PanelForge.Application.Features.StudioPlans.Commands.SaveStudioPlan;
+using PanelForge.Application.Features.StudioPlans.Models;
+using PanelForge.Application.Features.StudioPlans.Queries.GetAdminStudioPlans;
+using PanelForge.Application.Features.StudioResources.Commands.SetStudioResourcePrice;
+using PanelForge.Application.Features.StudioResources.Models;
+using PanelForge.Application.Features.StudioResources.Queries.GetAdminStudioResourcePrice;
 using PanelForge.Application.Features.Admin.Queries.GetAdminUsers;
 using PanelForge.Application.Features.Admin.Queries.GetAdminWorkspaces;
 using PanelForge.Application.Features.Admin.Queries.GetSystemStats;
+using PanelForge.Application.Features.Admin.Queries.GetAdminUserDetail;
+using PanelForge.Application.Features.Admin.Queries.GetAdminWorkspaceDetail;
+using PanelForge.Application.Features.Admin.Queries.GetSystemHealth;
 using PanelForge.Application.Features.Audit.Queries.ExportAuditLogs;
 using PanelForge.Application.Features.Audit.Queries.GetAuditLogs;
 using PanelForge.Application.Features.Users.Commands.GrantStudioPermission;
@@ -43,6 +67,7 @@ using PanelForge.Application.Features.AiConfig.Commands.UpdateAiProviderCredenti
 using PanelForge.Application.Features.AiConfig.Commands.DeleteAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.TestAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.SetWorkspaceAiProvider;
+using PanelForge.Application.Features.AiConfig.Commands.SetDefaultAiProvider;
 using PanelForge.Application.Features.AiConfig.Commands.SetWorkspaceAiImageProvider;
 using PanelForge.Application.Features.AiConfig.Queries.GetAiProviderCredentials;
 using PanelForge.Application.Features.AiConfig.Queries.GetAiProviderModels;
@@ -53,6 +78,17 @@ using PanelForge.Application.Features.AiUsage.Queries.GetAiUsageReport;
 using PanelForge.Application.Features.AiUsage.Queries.GetAiUsageRecords;
 using PanelForge.Application.Features.AiUsage.Queries.ExportAiUsageRecords;
 using PanelForge.Domain.Enums;
+using System.Security.Claims;
+using PanelForge.Application.Features.Quotas.Models;
+using PanelForge.Application.Features.Quotas.Queries.GetQuotaPolicy;
+using PanelForge.Application.Features.Quotas.Commands.UpdateQuotaPolicy;
+using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
+using PanelForge.Application.Features.Quotas.Commands.ApproveQuotaIncreaseRequest;
+using PanelForge.Application.Features.Quotas.Commands.RejectQuotaIncreaseRequest;
+using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
+using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
+using PanelForge.Application.Features.Quotas.Commands.ReconcileStorage;
+using PanelForge.Application.Features.Quotas.Commands.DeleteOrphanFiles;
 using PanelForge.API.Common;
 using PanelForge.Application.Features.AiUsage.Models;
 using PanelForge.Application.Features.Audit.Models;
@@ -187,6 +223,47 @@ public class AdminController : ControllerBase
         return Ok(new { message = $"Đã đặt lại mật khẩu cho tài khoản {result.Value!.Email} thành công." });
     }
 
+    /// <summary>
+    /// POST /api/admin/users/{id}/resend-verification
+    /// Gửi lại mã OTP xác thực email cho tài khoản chưa xác thực (có audit). 409 khi đã xác thực / đang chờ lời mời, 503 khi SMTP lỗi.
+    /// </summary>
+    [HttpPost("users/{id:guid}/resend-verification")]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ResendUserVerification(Guid id, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new ResendUserVerificationByAdminCommand(adminId, id), cancellationToken);
+        if (!result.IsSuccess)
+            return result.ErrorCode == ResultErrorCodes.EmailDeliveryFailed
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode })
+                : ToError(result);
+
+        return Ok(new { message = $"Đã gửi lại mã xác thực tới {result.Value!.Email}." });
+    }
+
+    /// <summary>
+    /// POST /api/admin/users/{id}/confirm-email
+    /// Admin đánh dấu email đã xác thực thủ công, bắt buộc kèm lý do (ghi audit log).
+    /// </summary>
+    [HttpPost("users/{id:guid}/confirm-email")]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ConfirmUserEmail(
+        Guid id,
+        [FromBody] ConfirmEmailByAdminRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new ConfirmUserEmailByAdminCommand(adminId, id, request.Reason), cancellationToken);
+        if (!result.IsSuccess) return ToError(result);
+
+        return Ok(new { message = $"Đã đánh dấu email {result.Value!.Email} là đã xác thực." });
+    }
+
     [HttpGet("system-stats")]
     [ProducesResponseType(typeof(SystemStatsDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSystemStats(CancellationToken cancellationToken)
@@ -195,11 +272,45 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    // NOT_FOUND → 404, lỗi nghiệp vụ khác → 400; body { message } như trước
-    private IActionResult ToError<T>(Result<T> result)
-        => result.ErrorCode == ResultErrorCodes.NotFound
-            ? NotFound(new { message = result.ErrorMessage })
-            : BadRequest(new { message = result.ErrorMessage });
+    /// <summary>
+    /// GET /api/admin/system-health — gọi thử DB, kho file, service AI và đếm việc nền kẹt/lỗi (OPS-32).
+    /// Luôn 200: thành phần hỏng nằm trong body với status Down.
+    /// </summary>
+    [HttpGet("system-health")]
+    [ProducesResponseType(typeof(SystemHealthDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetSystemHealth(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetSystemHealthQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/admin/users/{id} — chi tiết tài khoản: phiên, Studio, Ví, AI tháng này, nhật ký gần đây (OPS-30).</summary>
+    [HttpGet("users/{id:guid}")]
+    [ProducesResponseType(typeof(AdminUserDetailDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetUserDetail(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetAdminUserDetailQuery(id), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/admin/workspaces/{id} — chi tiết Studio: tài nguyên, thành viên, Series, yêu cầu, AI 30 ngày (OPS-31).</summary>
+    [HttpGet("workspaces/{id:guid}")]
+    [ProducesResponseType(typeof(AdminWorkspaceDetailDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetWorkspaceDetail(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetAdminWorkspaceDetailQuery(id), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    // NOT_FOUND → 404, CONFLICT → 409, lỗi nghiệp vụ khác → 400; body { message } như trước
+    private IActionResult ToError<T>(Result<T> result) =>
+        result.ErrorCode switch
+        {
+            ResultErrorCodes.NotFound => NotFound(new { message = result.ErrorMessage }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.InsufficientStudioResources
+                => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
+            _ => BadRequest(new { message = result.ErrorMessage })
+        };
 
     /// <summary>
     /// GET /api/admin/audit-logs
@@ -348,7 +459,7 @@ public class AdminController : ControllerBase
 
     /// <summary>
     /// PUT /api/admin/workspaces/{workspaceId}/ai-config
-    /// Cập nhật AI Provider, Models được phép và hạn ngạch Token Quota theo Workspace bởi Administrator (UC-02).
+    /// Bật/tắt AI, Models được phép và quota theo Workspace (UC-02). API chọn qua ai-provider và ai-image-provider.
     /// </summary>
     [HttpPut("workspaces/{workspaceId:guid}/ai-config")]
     [ProducesResponseType(typeof(WorkspaceAiConfigDto), StatusCodes.Status200OK)]
@@ -359,8 +470,6 @@ public class AdminController : ControllerBase
     {
         var command = new UpdateWorkspaceAiConfigCommand(
             WorkspaceId: workspaceId,
-            Provider: request.Provider,
-            ApiKey: request.ApiKey,
             IsEnabled: request.IsEnabled,
             MonthlyTokenQuota: request.MonthlyTokenQuota,
             AllowedModels: request.AllowedModels,
@@ -392,6 +501,20 @@ public class AdminController : ControllerBase
     {
         var result = await _mediator.Send(new CreateAiProviderCredentialCommand(request), cancellationToken);
         return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// PUT /api/admin/ai-providers/default — TASK-355: API mặc định cho Studio chưa tự chọn API.
+    /// Body { kind: "text"|"image", providerCredentialId } (null = bỏ mặc định). Trả lại danh sách API.
+    /// </summary>
+    [HttpPut("ai-providers/default")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiProviderCredentialDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetDefaultAiProvider([FromBody] SetDefaultAiProviderRequest request, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new SetDefaultAiProviderCommand(request.Kind, request.ProviderCredentialId), cancellationToken);
+        if (!result.IsSuccess) return ToError(result);
+        var list = await _mediator.Send(new GetAiProviderCredentialsQuery(), cancellationToken);
+        return list.IsSuccess ? Ok(list.Value) : ToError(list);
     }
 
     /// <summary>PUT /api/admin/ai-providers/{id} — sửa API AI (ApiKey trống = giữ key cũ).</summary>
@@ -435,7 +558,7 @@ public class AdminController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/admin/workspaces/{workspaceId}/ai-provider — chọn API AI cho Workspace (body providerCredentialId, null = key Gemini riêng).
+    /// PUT /api/admin/workspaces/{workspaceId}/ai-provider — chọn API AI cho Workspace (body providerCredentialId, null = bỏ chọn).
     /// Trả lại cấu hình AI của Workspace.
     /// </summary>
     [HttpPut("workspaces/{workspaceId:guid}/ai-provider")]
@@ -544,6 +667,221 @@ public class AdminController : ControllerBase
             result.Value.Email,
             result.Value.CanCreateStudio
         });
+    }
+
+    // ─── Cấu hình email hệ thống (SMTP) ─────────────────────────────────────────
+
+    /// <summary>GET /api/admin/email-settings — cấu hình SMTP đang dùng, không kèm mật khẩu.</summary>
+    [HttpGet("email-settings")]
+    [ProducesResponseType(typeof(AdminEmailSettingsDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailSettings(CancellationToken cancellationToken)
+        => Ok((await _mediator.Send(new GetEmailSettingsQuery(), cancellationToken)).Value);
+
+    /// <summary>PUT /api/admin/email-settings — lưu cấu hình SMTP (append-only, có audit). Password trống = giữ mật khẩu cũ.</summary>
+    [HttpPut("email-settings")]
+    [ProducesResponseType(typeof(AdminEmailSettingsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> UpdateEmailSettings(
+        [FromBody] UpdateEmailSettingsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new UpdateEmailSettingsCommand(
+            adminId.Value, request.SmtpServer, request.SmtpPort, request.SenderName, request.SenderEmail, request.Password),
+            cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage, code = result.ErrorCode });
+    }
+
+    /// <summary>GET /api/admin/email-settings/history — các phiên bản cấu hình SMTP, mới nhất trước.</summary>
+    [HttpGet("email-settings/history")]
+    [ProducesResponseType(typeof(IReadOnlyList<AdminEmailSettingsVersionDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailSettingsHistory(CancellationToken cancellationToken)
+        => Ok((await _mediator.Send(new GetEmailSettingsHistoryQuery(), cancellationToken)).Value);
+
+    /// <summary>POST /api/admin/email-settings/history/{versionId}/restore — dùng lại phiên bản cũ (thêm bản mới, có audit).</summary>
+    [HttpPost("email-settings/history/{versionId:guid}/restore")]
+    [ProducesResponseType(typeof(AdminEmailSettingsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreEmailSettings(Guid versionId, CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new RestoreEmailSettingsCommand(adminId.Value, versionId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/email-settings/test — gửi email thử tới chính Admin. 503 khi SMTP không gửi được, details = { reason, detail }.</summary>
+    [HttpPost("email-settings/test")]
+    [ProducesResponseType(typeof(SendTestEmailResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> SendTestEmail(CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new SendTestEmailCommand(adminId.Value), cancellationToken);
+        return result.IsSuccess
+            ? Ok(result.Value)
+            : result.ErrorCode == ResultErrorCodes.EmailDeliveryFailed
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails })
+                : ToError(result);
+    }
+
+    /// <summary>GET /api/admin/email-logs — nhật ký gửi email (người nhận, loại thư, thời gian, kết quả, lý do lỗi).</summary>
+    [HttpGet("email-logs")]
+    [ProducesResponseType(typeof(EmailDeliveryLogsPageDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailLogs(
+        [FromQuery] bool? succeeded,
+        [FromQuery] string? mailType,
+        [FromQuery] string? search,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 30,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(new GetEmailDeliveryLogsQuery(succeeded, mailType, search, page, pageSize, from, to), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/admin/email-health — chỉ đọc, cho thẻ cảnh báo trên Tổng quan Admin:
+    /// OK | NOT_CONFIGURED (chưa có SMTP dùng được) | LAST_SEND_FAILED (lần gửi gần nhất lỗi), kèm số thư lỗi 24 giờ.
+    /// </summary>
+    [HttpGet("email-health")]
+    [ProducesResponseType(typeof(AdminEmailHealthDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailHealth(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetEmailHealthQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    // ─── Mẫu email hệ thống ─────────────────────────────────────────────────────
+
+    /// <summary>GET /api/admin/email-templates — mẫu đang dùng của từng loại email, kèm mẫu mặc định và biến dùng được.</summary>
+    [HttpGet("email-templates")]
+    [ProducesResponseType(typeof(IReadOnlyList<AdminEmailTemplateDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailTemplates(CancellationToken cancellationToken)
+        => Ok((await _mediator.Send(new GetEmailTemplatesQuery(), cancellationToken)).Value);
+
+    /// <summary>PUT /api/admin/email-templates/{key} — lưu nội dung một loại email (append-only, có audit).</summary>
+    [HttpPut("email-templates/{key}")]
+    [ProducesResponseType(typeof(AdminEmailTemplateDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateEmailTemplate(
+        string key,
+        [FromBody] EmailTemplateContent request,
+        CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new UpdateEmailTemplateCommand(adminId.Value, key, request), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/email-templates/{key}/preview — dựng email từ nội dung đang soạn với dữ liệu mẫu (không lưu).</summary>
+    [HttpPost("email-templates/{key}/preview")]
+    [ProducesResponseType(typeof(EmailTemplatePreviewDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> PreviewEmailTemplate(
+        string key,
+        [FromBody] EmailTemplateContent request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new PreviewEmailTemplateQuery(key, request), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/email-templates/{key}/test — gửi nội dung đang soạn tới chính Admin. 503 khi SMTP không gửi được.</summary>
+    [HttpPost("email-templates/{key}/test")]
+    [ProducesResponseType(typeof(SendTestEmailResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> SendTestEmailTemplate(
+        string key,
+        [FromBody] EmailTemplateContent request,
+        CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new SendTestEmailTemplateCommand(adminId.Value, key, request), cancellationToken);
+        return result.IsSuccess
+            ? Ok(result.Value)
+            : result.ErrorCode == ResultErrorCodes.EmailDeliveryFailed
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode })
+                : ToError(result);
+    }
+
+    // ─── D13: Danh mục gói Studio ─────────────────────────────────────────────
+
+    /// <summary>GET /api/admin/studio-plans — toàn bộ gói Studio (cả gói đã ẩn) và số lượt mua.</summary>
+    [HttpGet("studio-plans")]
+    [ProducesResponseType(typeof(AdminStudioPlansDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStudioPlans(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetAdminStudioPlansQuery(), cancellationToken);
+        return Ok(result.Value);
+    }
+
+    /// <summary>POST /api/admin/studio-plans — tạo gói Studio mới (có audit).</summary>
+    [HttpPost("studio-plans")]
+    [ProducesResponseType(typeof(AdminStudioPlansDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> CreateStudioPlan([FromBody] SaveStudioPlanRequest request, CancellationToken cancellationToken)
+        => SaveStudioPlan(null, request, cancellationToken);
+
+    /// <summary>PUT /api/admin/studio-plans/{id} — sửa giá, tài nguyên, thứ tự hoặc ẩn/hiện gói (có audit).</summary>
+    [HttpPut("studio-plans/{id:guid}")]
+    [ProducesResponseType(typeof(AdminStudioPlansDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> UpdateStudioPlan(Guid id, [FromBody] SaveStudioPlanRequest request, CancellationToken cancellationToken)
+        => SaveStudioPlan(id, request, cancellationToken);
+
+    private async Task<IActionResult> SaveStudioPlan(Guid? id, SaveStudioPlanRequest request, CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new SaveStudioPlanCommand(adminId.Value, id, request), cancellationToken);
+        if (result.IsSuccess) return Ok(result.Value);
+        return result.ErrorCode == ResultErrorCodes.NotFound
+            ? NotFound(new { message = result.ErrorMessage })
+            : BadRequest(new { message = result.ErrorMessage });
+    }
+
+    // ─── D12: Tài nguyên Studio bán cho Producer ───────────────────────────────
+
+    /// <summary>GET /api/admin/studio-resources/price — đơn giá mỗi GB và mỗi 1 triệu token đang bán.</summary>
+    [HttpGet("studio-resources/price")]
+    [ProducesResponseType(typeof(AdminStudioResourcePriceDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStudioResourcePrice(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetAdminStudioResourcePriceQuery(), cancellationToken);
+        return Ok(result.Value);
+    }
+
+    /// <summary>PUT /api/admin/studio-resources/price — đặt đơn giá tài nguyên Studio (append-only, có audit).</summary>
+    [HttpPut("studio-resources/price")]
+    [ProducesResponseType(typeof(AdminStudioResourcePriceDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SetStudioResourcePrice(
+        [FromBody] SetStudioResourcePriceRequest request,
+        CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(
+            new SetStudioResourcePriceCommand(adminId.Value, request.PricePerGbVnd, request.PricePerMillionTokensVnd),
+            cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
     }
 
     // ─── Element Type Master Data ──────────────────────────────────────────────
@@ -728,4 +1066,134 @@ public class AdminController : ControllerBase
         var result = await _mediator.Send(new UpdateWorkspaceQuotaCommand(id, request.StorageQuotaBytes), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
+    // ─── OPS-20..23: chính sách hạn mức, yêu cầu tăng hạn mức, màn Tài nguyên ───
+
+    /// <summary>GET /api/admin/quota-policy — hạn mức cấp cho Studio mới (OPS-20).</summary>
+    [HttpGet("quota-policy")]
+    [ProducesResponseType(typeof(QuotaPolicyDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetQuotaPolicy(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetQuotaPolicyQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>PUT /api/admin/quota-policy — lưu chính sách mới, chỉ áp cho Studio tạo sau đó (OPS-20).</summary>
+    [HttpPut("quota-policy")]
+    [ProducesResponseType(typeof(QuotaPolicyDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateQuotaPolicy([FromBody] UpdateQuotaPolicyRequest request, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(new UpdateQuotaPolicyCommand(
+            adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
+            request.AiEnabledByDefault, request.WarningThresholdPercent,
+            request.MonthlyRequestQuota, request.RequestsPerMinute), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// PUT /api/admin/upload-limits — giới hạn kích thước một file tải lên cho toàn nền tảng, áp ngay (đọc qua
+    /// <c>GET /api/assets/upload-limits</c>). Mỗi lần lưu là một bản ghi mới.
+    /// </summary>
+    [HttpPut("upload-limits")]
+    [ProducesResponseType(typeof(UploadLimitsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> UpdateUploadLimits([FromBody] UpdateUploadLimitsRequest request, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(new UpdateUploadLimitsCommand(
+            adminId, request.ArtworkMaxBytes, request.ReferenceImageMaxBytes, request.CoverImageMaxBytes), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/admin/quota-requests?status=Pending — yêu cầu tăng hạn mức của mọi Studio (OPS-21).</summary>
+    [HttpGet("quota-requests")]
+    [ProducesResponseType(typeof(IReadOnlyList<QuotaIncreaseRequestDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetQuotaRequests(
+        [FromQuery] QuotaIncreaseRequestStatus? status, [FromQuery] QuotaResourceType? resourceType, [FromQuery] string? search,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new GetQuotaIncreaseRequestsQuery(null, status, ResourceType: resourceType, Search: search), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/quota-requests/{id}/approve — duyệt, cấp mức xin hoặc mức Admin chọn (OPS-21).</summary>
+    [HttpPost("quota-requests/{id:guid}/approve")]
+    [ProducesResponseType(typeof(QuotaIncreaseRequestDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ApproveQuotaRequest(
+        Guid id, [FromBody] ApproveQuotaIncreaseRequestBody request, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(
+            new ApproveQuotaIncreaseRequestCommand(id, adminId, request.GrantedQuota, request.Note), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/quota-requests/{id}/reject — từ chối kèm lý do (OPS-21).</summary>
+    [HttpPost("quota-requests/{id:guid}/reject")]
+    [ProducesResponseType(typeof(QuotaIncreaseRequestDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RejectQuotaRequest(
+        Guid id, [FromBody] RejectQuotaIncreaseRequestBody request, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(new RejectQuotaIncreaseRequestCommand(id, adminId, request.Note), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/admin/resources — mức dùng và mức cấp của mọi Studio (OPS-23).</summary>
+    [HttpGet("resources")]
+    [ProducesResponseType(typeof(AdminResourceOverviewDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetResources(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetAdminResourcesQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// PUT /api/admin/workspaces/{id}/resources — chỉnh cấp phát một Studio (OPS-23); null = giữ, 0 = không giới hạn.
+    /// Bắt buộc lý do; Nhật ký hệ thống ghi giá trị cũ, mới và lý do.
+    /// </summary>
+    [HttpPut("workspaces/{id:guid}/resources")]
+    [ProducesResponseType(typeof(AdminWorkspaceResourceDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateWorkspaceResources(
+        Guid id, [FromBody] UpdateWorkspaceResourcesRequest request, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(new UpdateWorkspaceResourcesCommand(
+            id, adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
+            request.AiEnabled, request.Reason ?? string.Empty,
+            request.MonthlyRequestQuota, request.RequestsPerMinute), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/admin/storage/reconcile?apply=false — đối soát kho file (OPS-22): dung lượng thật của từng Studio từ file còn
+    /// được dùng, kèm danh sách file mồ côi. apply=true ghi lại dung lượng đã tính. Không xoá file nào.
+    /// </summary>
+    [HttpPost("storage/reconcile")]
+    [ProducesResponseType(typeof(StorageReconcileReportDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReconcileStorage([FromQuery] bool apply, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new ReconcileStorageCommand(apply), cancellationToken);
+        // 409 chỉ trả message: lời nhắc "chạy lại" cụ thể hơn câu dịch chung của mã CONFLICT ở FE.
+        if (result.ErrorCode == ResultErrorCodes.Conflict) return Conflict(new { message = result.ErrorMessage });
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/admin/storage/orphans/delete — xoá file mồ côi đã cũ hơn 7 ngày của Studio đang hoạt động (OPS-22).
+    /// Không khôi phục được; FE bắt Admin xác nhận. File không rõ chủ và bản ghi lịch sử không bị đụng.
+    /// </summary>
+    [HttpPost("storage/orphans/delete")]
+    [ProducesResponseType(typeof(DeleteOrphanFilesResultDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DeleteOrphanFiles(CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(new DeleteOrphanFilesCommand(adminId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    private Guid? CurrentUserId()
+        => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var id) ? id : null;
 }

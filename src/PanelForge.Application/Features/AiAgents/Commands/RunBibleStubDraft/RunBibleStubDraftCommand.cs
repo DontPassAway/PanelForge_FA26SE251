@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Enums;
 
@@ -51,7 +52,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
 
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
-        var role = await _auth.GetMemberRoleAsync(cmd.UserId, series.WorkspaceId, ct);
+        var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
         if (role is null || !AiWorkflowPolicy.CopilotRoles(Task).Contains(role.Value))
             return Fail("Chỉ Writer của Workspace mới được xin hồ sơ nháp.", ResultErrorCodes.Forbidden);
 
@@ -68,8 +69,30 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
                               join c in _db.Chapters.AsNoTracking() on s.ChapterId equals c.Id
                               where k.BibleEntryId == entry.Id && c.SeriesId == cmd.SeriesId
                               orderby c.ChapterNumber, s.SceneNumber, l.LineOrder
-                              select new { l.Id, l.DialogueText, l.StageDirection, l.SpeakerLabel, SceneId = s.Id, ChapterId = c.Id })
+                              select new MentionRow(l.Id, l.DialogueText, l.StageDirection, l.SpeakerLabel, s.Id, c.Id,
+                                  c.ChapterNumber, s.SceneNumber, l.LineOrder))
             .Take(MaxEvidenceLines).ToListAsync(ct);
+
+        // Stub Nhân vật thường được tạo tự động từ tên người nói (ChapterCastService, không có thẻ ScriptLineBibleLink):
+        // các dòng nhân vật đó nói cũng là căn cứ, so khớp tên đã chuẩn hoá như lúc tạo stub.
+        if (entry.Category == BibleEntryCategory.Character)
+        {
+            var spoken = await (from l in _db.ScriptLines.AsNoTracking()
+                                join s in _db.Scenes.AsNoTracking() on l.SceneId equals s.Id
+                                join c in _db.Chapters.AsNoTracking() on s.ChapterId equals c.Id
+                                where c.SeriesId == cmd.SeriesId && l.SpeakerLabel != null
+                                select new MentionRow(l.Id, l.DialogueText, l.StageDirection, l.SpeakerLabel, s.Id, c.Id,
+                                    c.ChapterNumber, s.SceneNumber, l.LineOrder))
+                .ToListAsync(ct);
+            var known = mentions.Select(m => m.Id).ToHashSet();
+            mentions = mentions
+                .Concat(spoken.Where(m => !known.Contains(m.Id)
+                    && SpeakerResolver.NormalizeSpeaker(m.SpeakerLabel) == entry.NormalizedName))
+                .OrderBy(m => m.ChapterNumber).ThenBy(m => m.SceneNumber).ThenBy(m => m.LineOrder)
+                .Take(MaxEvidenceLines)
+                .ToList();
+        }
+
         var evidence = mentions
             .Select(m => new BibleStubEvidence(m.Id, string.Join(" ", new[] { m.SpeakerLabel, m.DialogueText, m.StageDirection }
                 .Where(t => !string.IsNullOrWhiteSpace(t)))))
@@ -93,6 +116,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         if (apiKey is "")
         {
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail("Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.", ResultErrorCodes.AiUnavailable);
         }
@@ -113,6 +137,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         if (payload is null)
         {
             run.MarkFailed(response.ErrorCode ?? ResultErrorCodes.AiUnavailable, response.ErrorMessage);
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail(response.ErrorMessage ?? "AI không trả được kết quả.", CopilotGate.FailureCode(response));
         }
@@ -123,7 +148,12 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
             chapter.VersionVector, null, "[]", null, false);
         _db.AiSuggestions.Add(suggestion);
         run.MarkCompleted();
+        AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
         return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
     }
 }
+
+internal sealed record MentionRow(
+    Guid Id, string? DialogueText, string? StageDirection, string? SpeakerLabel, Guid SceneId, Guid ChapterId,
+    decimal ChapterNumber, int SceneNumber, int LineOrder);

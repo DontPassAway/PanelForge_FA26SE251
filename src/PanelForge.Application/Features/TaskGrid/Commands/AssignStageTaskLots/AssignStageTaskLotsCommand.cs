@@ -1,4 +1,5 @@
 using MediatR;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -42,7 +43,9 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
 
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        var tasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id && allTaskIds.Contains(t.Id)).ToListAsync(ct);
+        // N4: cần mọi ô của chương để biết tiền đề đã duyệt chưa (ghi ReadyAt khi giao)
+        var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
+        var tasks = chapterTasks.Where(t => allTaskIds.Contains(t.Id)).ToList();
         if (tasks.Count != allTaskIds.Count) return Fail("Có ô không thuộc chương này.", ResultErrorCodes.NotFound);
 
         if (cmd.Reassign)
@@ -65,9 +68,8 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         var stageIds = cmd.Lots.Select(l => l.PipelineStageId).Distinct().ToList();
         var stages = await _db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
         var assigneeIds = cmd.Lots.Select(l => l.AssigneeUserId).Distinct().ToList();
-        var members = await _db.WorkspaceMembers.AsNoTracking()
-            .Where(m => m.WorkspaceId == workspaceId && assigneeIds.Contains(m.UserId) && m.Status == WorkspaceMemberStatus.Active)
-            .ToDictionaryAsync(m => m.UserId, m => m.Role, ct);
+        // D10: vai trò người nhận lấy theo Series (Producer của Studio vẫn nhận được)
+        var members = await SeriesRoles.AssignableRoleMapAsync(_db, workspaceId, chapter.SeriesId, ct);
 
         var lots = new List<(StageTaskLot Lot, List<StageTask> Tasks)>();
         foreach (var request in cmd.Lots)
@@ -112,11 +114,12 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                 _db.Notifications.Add(TaskGridNotifications.Unassigned(old.AssigneeUserId, chapter.Id,
                     tasks.Count(t => t.LotId == old.Id)));
 
+        var allStages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         foreach (var (lot, lotTasks) in lots)
         {
             lot.CreatedBy = cmd.UserId.ToString();
             _db.StageTaskLots.Add(lot);
-            foreach (var task in lotTasks) task.AssignTo(lot.Id);
+            foreach (var task in lotTasks) task.AssignTo(lot.Id, TaskGridRules.PrerequisitesApproved(task, allStages, chapterTasks));
             _db.Notifications.Add(TaskGridNotifications.Assigned(lot, lotTasks.Count, stages[lot.PipelineStageId].Name));
         }
         // Người nhận phải có trong SeriesMembers, nếu không vào trang/chương sẽ bị RequireWorkspaceRole chặn 403 (như V2).

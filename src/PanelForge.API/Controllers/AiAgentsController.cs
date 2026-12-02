@@ -4,10 +4,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.AiAgents.Commands.RunImpactSuggestion;
 using PanelForge.Application.Features.AiAgents.Commands.RunBibleStubDraft;
 using PanelForge.Application.Features.AiAgents.Commands.ReviewSuggestion;
 using PanelForge.Application.Features.AiAgents.Commands.RunCopilot;
+using PanelForge.Application.Features.AiAgents.Commands.RunNextLine;
 using PanelForge.Application.Features.AiAgents.Commands.RunPublisherMetadata;
 using PanelForge.Application.Features.AiAgents.Commands.RunThumbnail;
 using PanelForge.Application.Features.AiAgents.Commands.RunWorkflow;
@@ -39,10 +39,8 @@ public sealed class AiAgentsController : ControllerBase
     /// POST /api/series/{seriesId}/ai/workflows/run — chạy một nhiệm vụ AI (body.workflowType: FullScene | Script | Storyboard | Artist |
     /// Letterer | Editor | Producer). 202 + runId sau khi lưu run và AI service xác nhận nhận job.
     /// Quyền theo loại nhiệm vụ do Backend xác định (membership + vai trò + assignment + trạng thái khoá); filter chỉ yêu cầu là thành viên.
-    /// Route /workflows/demo/run giữ để tương thích: không gửi workflowType = FullScene (hành vi cũ).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/ai/workflows/run")]
-    [HttpPost("api/series/{seriesId:guid}/ai/workflows/demo/run")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(RunWorkflowResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -53,7 +51,7 @@ public sealed class AiAgentsController : ControllerBase
     {
         var result = await _mediator.Send(new RunWorkflowCommand(
             seriesId, CurrentUserId, body.ChapterId, body.SceneId, body.Brief, body.ReadingDirection,
-            body.ChapterVersion, body.BaseScriptRevisionId, body.WorkflowType, body.PanelIds, body.RevisionOfSuggestionId), ct);
+            body.ChapterVersion, body.BaseScriptRevisionId, body.WorkflowType, body.PanelIds, body.RevisionOfSuggestionId, body.AppendScript), ct);
         return result.IsSuccess
             ? Accepted($"/api/series/{seriesId}/ai/runs/{result.Value!.RunId}", result.Value)
             : ToError(result);
@@ -79,6 +77,25 @@ public sealed class AiAgentsController : ControllerBase
     }
 
     /// <summary>
+    /// TASK-358: POST /api/series/{seriesId}/ai/copilot/next-line — Writer/Producer xin AI viết MỘT dòng mới (thoại / SFX / hành động)
+    /// chèn sau afterLineId. 200 + AiSuggestionDto (kind ScriptLineInsert, Pending); Accept mới chèn dòng vào kịch bản.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai/copilot/next-line")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiSuggestionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> RunNextLine([FromRoute] Guid seriesId, [FromBody] RunNextLineRequest body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new RunNextLineCommand(
+            seriesId, CurrentUserId, body.SceneId, body.AfterLineId, body.Kind, body.Speaker, body.Instruction,
+            body.RevisionOfSuggestionId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
     /// POST /api/series/{seriesId}/ai/copilot/publisher-metadata — chỉ Producer (Publisher không dùng AI) xin gợi ý logline, synopsis, thể loại, teaser, age rating
     /// khi phát hành một Chapter. 200 + AiSuggestionDto (kind SeriesMetadata, Pending); Accept ghi synopsis, genre, logline, teaser, ageRating vào Series.
     /// </summary>
@@ -92,17 +109,6 @@ public sealed class AiAgentsController : ControllerBase
         [FromRoute] Guid seriesId, [FromBody] RunPublisherMetadataRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(new RunPublisherMetadataCommand(seriesId, body.ChapterId, CurrentUserId, body.Instruction), ct);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>POST /api/chapters/{chapterId}/ai/impact/{taskId} — Producer xin gợi ý Keep/Rework cho ô bị ảnh hưởng do sửa kịch bản.</summary>
-    [HttpPost("api/chapters/{chapterId:guid}/ai/impact/{taskId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(AiSuggestionDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> RunImpactSuggestion([FromRoute] Guid chapterId, [FromRoute] Guid taskId, CancellationToken ct)
-    {
-        var result = await _mediator.Send(new RunImpactSuggestionCommand(chapterId, taskId, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -141,9 +147,10 @@ public sealed class AiAgentsController : ControllerBase
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(AiWorkflowAvailabilityResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAvailability(
-        [FromRoute] Guid seriesId, [FromQuery] Guid chapterId, [FromQuery] Guid? sceneId, CancellationToken ct)
+        [FromRoute] Guid seriesId, [FromQuery] Guid chapterId, [FromQuery] Guid? sceneId,
+        [FromQuery] bool appendScript, CancellationToken ct)
     {
-        var result = await _mediator.Send(new GetWorkflowAvailabilityQuery(seriesId, CurrentUserId, chapterId, sceneId), ct);
+        var result = await _mediator.Send(new GetWorkflowAvailabilityQuery(seriesId, CurrentUserId, chapterId, sceneId, appendScript), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -260,6 +267,9 @@ public sealed class AiAgentsController : ControllerBase
     {
         var result = await _mediator.Send(new ReviewSuggestionCommand(
             seriesId, suggestionId, CurrentUserId, decision, body?.Reason, body?.ChapterVersion), ct);
+        if (!result.IsSuccess)
+            HttpContext.RequestServices.GetRequiredService<ILogger<AiAgentsController>>().LogWarning(
+                "Review {Decision} suggestion {SuggestionId} failed: {Code} {Error}", decision, suggestionId, result.ErrorCode, result.ErrorMessage);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

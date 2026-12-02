@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Domain.Events;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Domain.Entities.Content;
 
 namespace PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 
@@ -109,7 +110,10 @@ public sealed class AddElementCommandHandler
 
         // 5. Persist: Marten APPEND ElementAddedEvent vào stream (không INSERT row elements).
         //    Stream đã đổi từ lúc load (request song song) → ConcurrentPageUpdateException, trả lỗi xung đột thay vì 500.
-        try { await _pageRepository.SaveAsync(page, cancellationToken); }
+        try
+        {
+            await _pageRepository.SaveAsync(page, cancellationToken);
+        }
         catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message); }
 
         return Result<AddElementResponse>.Success(new AddElementResponse(

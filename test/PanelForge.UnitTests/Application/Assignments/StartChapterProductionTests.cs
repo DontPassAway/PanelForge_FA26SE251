@@ -3,6 +3,7 @@ using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Assignments.Models;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.ScriptVersions;
@@ -47,6 +48,11 @@ public sealed class StartChapterProductionTests
                 WorkspaceMember.Create(studio.Id, WriterId, WorkspaceRole.Writer),
                 WorkspaceMember.Create(studio.Id, Artist1Id, WorkspaceRole.Artist),
                 WorkspaceMember.Create(studio.Id, Artist2Id, WorkspaceRole.Artist));
+            // Spec D10: vai trò chuyên môn theo Series
+            Db.SeriesMembers.AddRange(
+                SeriesMember.Create(series.Id, WriterId, WorkspaceRole.Writer),
+                SeriesMember.Create(series.Id, Artist1Id, WorkspaceRole.Artist),
+                SeriesMember.Create(series.Id, Artist2Id, WorkspaceRole.Artist));
             for (var pageNumber = 1; pageNumber <= 4; pageNumber++)
                 Db.Pages.Add(Page.CreateNew(Chapter.Id, pageNumber, LayoutFormat.StandardPage, 1200, 1800, 300));
             Db.ScriptLines.Add(ScriptLine.Create(Scene.Id, 1, stageDirection: "Opening action"));
@@ -101,6 +107,36 @@ public sealed class StartChapterProductionTests
     }
 
     [Fact]
+    public async Task FirstStageOnly_AssignsOnlyFirstArtistStage_KeepsExplicitLetterer()
+    {
+        var f = new Fixture();
+        var pipelineId = f.Db.PipelineStages.First().PipelineDefinitionId;
+        f.Db.Add(PipelineStage.Create(pipelineId, "Ink", "ink", 3, allowedRole: WorkspaceRole.Artist));
+        var lettererId = Guid.NewGuid();
+        f.Db.Add(WorkspaceMember.Create(f.Db.WorkspaceMembers.First().WorkspaceId, lettererId, WorkspaceRole.Letterer));
+        f.Db.Add(SeriesMember.Create(f.Chapter.SeriesId, lettererId, WorkspaceRole.Letterer));
+        f.Db.SaveChanges();
+        var stageNames = f.Db.PipelineStages.ToDictionary(s => s.Id, s => s.Name);
+
+        // N2: không Letterer → chỉ Pencil, bỏ nhánh Artist kiêm Lettering và các công đoạn Artist sau
+        var onlyPencil = await f.Handler.Handle(f.Command() with { FirstStageOnly = true }, default);
+        onlyPencil.IsSuccess.Should().BeTrue(onlyPencil.ErrorMessage);
+        onlyPencil.Value!.Lots.Select(l => stageNames[l.PipelineStageId]).Should().OnlyContain(n => n == "Pencil").And.HaveCount(2);
+
+        var g = new Fixture();
+        g.Db.Add(WorkspaceMember.Create(g.Db.WorkspaceMembers.First().WorkspaceId, lettererId, WorkspaceRole.Letterer));
+        g.Db.Add(SeriesMember.Create(g.Chapter.SeriesId, lettererId, WorkspaceRole.Letterer));
+        g.Db.SaveChanges();
+        var names = g.Db.PipelineStages.ToDictionary(s => s.Id, s => s.Name);
+        var withLetterer = await g.Handler.Handle(
+            new StartChapterProductionCommand(g.Chapter.Id, g.ProducerId, [new(g.Artist1Id, 1, 4)], [new(lettererId, 1, 4)], FirstStageOnly: true),
+            default);
+        withLetterer.IsSuccess.Should().BeTrue(withLetterer.ErrorMessage);
+        withLetterer.Value!.Lots.Select(l => (names[l.PipelineStageId], l.AssigneeUserId))
+            .Should().BeEquivalentTo([("Pencil", g.Artist1Id), ("Lettering", lettererId)]);
+    }
+
+    [Fact]
     public async Task ChapterWithGridGeneratedBeforeGate1_StillStartsProduction()
     {
         var f = new Fixture();
@@ -123,7 +159,8 @@ public sealed class StartChapterProductionTests
         var ink = PipelineStage.Create(pipelineId, "Ink", "ink", 3, allowedRole: WorkspaceRole.Artist);
         var lettererId = Guid.NewGuid();
         var workspaceId = f.Db.WorkspaceMembers.First().WorkspaceId;
-        f.Db.AddRange(ink, WorkspaceMember.Create(workspaceId, lettererId, WorkspaceRole.Letterer));
+        f.Db.AddRange(ink, WorkspaceMember.Create(workspaceId, lettererId, WorkspaceRole.Letterer),
+            SeriesMember.Create(f.Chapter.SeriesId, lettererId, WorkspaceRole.Letterer));
         f.Db.SaveChanges();
 
         var result = await f.Handler.Handle(
@@ -222,5 +259,98 @@ public sealed class StartChapterProductionTests
         f.Db.Assignments.Should().BeEmpty();
         f.Db.AuditLogs.Should().BeEmpty();
         f.UnitOfWork.ExecutionCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ExpectedSubmittedVersionMatchesCurrent_ProceedsToStartProduction()
+    {
+        var f = new Fixture();
+
+        var result = await f.Handler.Handle(
+            f.Command() with { ExpectedSubmittedVersionId = f.Chapter.LastSubmittedVersionId }, default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    [Fact]
+    public async Task ExpectedSubmittedVersionOutdated_Returns409WithCurrentVersion_AndFreezesNothing()
+    {
+        var f = new Fixture();
+        var outdatedId = Guid.NewGuid();
+
+        var result = await f.Handler.Handle(
+            f.Command() with { ExpectedSubmittedVersionId = outdatedId }, default);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptVersionOutdated);
+        result.ErrorDetails.Should().BeEquivalentTo(new ScriptVersionOutdatedDto(
+            outdatedId, f.Chapter.LastSubmittedVersionId, 1));
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+        f.Chapter.ScriptStatus.Should().Be(ScriptStatus.InReview);
+        f.Db.StageTaskLots.Should().BeEmpty();
+        f.Db.StageTasks.Should().BeEmpty();
+        f.Db.AuditLogs.Should().BeEmpty();
+        f.UnitOfWork.ExecutionCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task NullExpectedVersion_KeepsLegacyBehaviour_WithoutVersionCheck()
+    {
+        var f = new Fixture();
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    // ── D2: manifest lúc gửi duyệt ──
+
+    /// <summary>Chương dùng Hero bản <paramref name="revisionId"/>; ghi manifest cho bản kịch bản đã gửi.</summary>
+    private static async Task<ChapterBibleBinding> SubmitWithManifest(Fixture f, Guid heroId, Guid revisionId)
+    {
+        var binding = ChapterBibleBinding.Create(f.Chapter.Id, heroId, revisionId, ChapterBibleBindingSource.Speaker);
+        f.Db.ChapterBibleBindings.Add(binding);
+        await f.Db.SaveChangesAsync();
+        var version = f.Db.ScriptVersions.Single(v => v.Id == f.Chapter.LastSubmittedVersionId);
+        f.Db.SubmittedScriptManifests.Add(
+            await SubmittedScriptManifestBuilder.CreateAsync(f.Db, f.Chapter.Id, version, f.WriterId, default));
+        await f.Db.SaveChangesAsync();
+        return binding;
+    }
+
+    [Fact]
+    public async Task BibleUnchangedSinceSubmit_StartsProduction()
+    {
+        var f = new Fixture();
+        await SubmitWithManifest(f, Guid.NewGuid(), Guid.NewGuid());
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    [Fact]
+    public async Task BibleChangedSinceSubmit_Returns409WithChanges_AndFreezesNothing()
+    {
+        var f = new Fixture();
+        var heroId = Guid.NewGuid();
+        var v1 = Guid.NewGuid();
+        var v2 = Guid.NewGuid();
+        var binding = await SubmitWithManifest(f, heroId, v1);
+        binding.UpdateBinding(v2, ChapterBibleBindingSource.Speaker, chosenByWriter: false); // chuỗi kế thừa đổi sau khi gửi
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptManifestOutdated);
+        var details = result.ErrorDetails.Should().BeOfType<ScriptManifestOutdatedDto>().Subject;
+        details.ScriptVersionId.Should().Be(f.Chapter.LastSubmittedVersionId!.Value);
+        details.Changes.Should().ContainSingle(c => c.BibleEntryId == heroId && c.SubmittedRevisionId == v1 && c.CurrentRevisionId == v2);
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+        f.Chapter.ScriptStatus.Should().NotBe(ScriptStatus.Frozen);
+        f.Db.StageTasks.Should().BeEmpty();
     }
 }

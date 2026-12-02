@@ -84,11 +84,19 @@ public class SeriesBibleScenarioTests
         // RBAC setup for roles
         _auth.Setup(a => a.GetMemberRoleAsync(_writerId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_artistId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Artist);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_artistId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Artist);
         _auth.Setup(a => a.GetMemberRoleAsync(_editorId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Editor);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_editorId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Editor);
         _auth.Setup(a => a.GetMemberRoleAsync(_producerId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Producer);
     }
 
@@ -256,8 +264,7 @@ public class SeriesBibleScenarioTests
             BibleEntryId: sasukeStub.Id,
             UserId: _writerId,
             Name: "Sasuke",
-            Description: "Hậu duệ cuối cùng của gia tộc Uchiha",
-            Subtitle: "Thiên tài Làng Lá"
+            Description: "Hậu duệ cuối cùng của gia tộc Uchiha"
         );
 
         var defineResult = await defineHandler.Handle(defineCmd, CancellationToken.None);
@@ -266,7 +273,6 @@ public class SeriesBibleScenarioTests
         // Stub is promoted, v1 overwritten with Draft
         var reloadedSasuke = await _db.BibleEntries.Include(e => e.Revisions).FirstAsync(e => e.Id == sasukeStub.Id);
         reloadedSasuke.IsStub.Should().BeFalse();
-        reloadedSasuke.Code.Should().NotStartWith("STUB_");
         reloadedSasuke.Description.Should().Be("Hậu duệ cuối cùng của gia tộc Uchiha");
         reloadedSasuke.Revisions.Should().HaveCount(1);
         reloadedSasuke.Revisions.First().ReviewStatus.Should().Be(BibleRevisionStatus.Draft);
@@ -297,7 +303,7 @@ public class SeriesBibleScenarioTests
         _db.BibleEntryRevisions.Add(rev);
         await _db.SaveChangesAsync();
 
-        var submitConceptHandler = new SubmitBibleConceptCommandHandler(_db, _sender.Object);
+        var submitConceptHandler = new SubmitBibleConceptCommandHandler(_db, _sender.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var reworkHandler = new RequestReworkBibleEntryRevisionCommandHandler(_db);
         var commentHandler = new CreateBibleConceptCommentCommandHandler(_db);
         var replyHandler = new ReplyBibleConceptCommentCommandHandler(_db);
@@ -462,7 +468,7 @@ public class SeriesBibleScenarioTests
 
         await _db.SaveChangesAsync();
 
-        var addRevHandler = new AddBibleEntryRevisionCommandHandler(_db);
+        var addRevHandler = new AddBibleEntryRevisionCommandHandler(_db, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var cancelHandler = new CancelReplacementRevisionCommandHandler(_db);
         var confirmHandler = new ConfirmBibleEntryRevisionCommandHandler(_db, _resolver);
         var freezeHandler = new FreezeChapterScriptCommandHandler(_db, _castGate);

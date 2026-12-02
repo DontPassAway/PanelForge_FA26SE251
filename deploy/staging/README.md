@@ -1,97 +1,146 @@
-# Staging BE trên Oracle Cloud
+# Deploy BE lên VM (bản test + bản chính thức)
 
-Nhánh `stg` được deploy lên một VM Oracle Always Free (Ampere A1, ARM, Ubuntu 24.04). VM tự build từ mã nguồn, không dùng image GHCR: image do `ci.yml` build chỉ có bản x64.
+Một VM Ubuntu 24.04 chạy **2 môi trường**, mỗi môi trường có API, AI service và **Postgres riêng**:
+
+| Môi trường | Nhánh | Địa chỉ (Azure hiện tại) | DB |
+|---|---|---|---|
+| **Bản chính thức** | `main` | `https://panelforge.koreacentral.cloudapp.azure.com` | volume `pg_main` |
+| **Bản test** | `deploy` (biến `DEV_BRANCH`) | `https://panelforge.koreacentral.cloudapp.azure.com:8443` | volume `pg_dev` |
+
+Quy trình: push code lên nhánh `deploy` → tự lên bản test → test ổn thì promote vào `main` (qua `dev` như nhóm đang làm) → tự lên bản chính thức. Môi trường tên `dev` (container `api-dev`, DB `pg_dev`) chỉ là tên bản test; nhánh nó theo dõi đặt ở `DEV_BRANCH` trong `/opt/panelforge/.env` (mặc định `deploy`). Hai DB tách hẳn: dữ liệu thử trên bản test không lẫn vào bản chính thức.
+
+VM tự build từ mã nguồn, không dùng image GHCR (image do `ci.yml` build chỉ có x64 và có thể private).
 
 ## Luồng CI/CD
 
-1. Push lên `stg` → GitHub Actions (`.github/workflows/ci.yml`) chạy build + test như cũ.
-2. Trên VM, `panelforge-deploy.timer` chạy `deploy.sh` mỗi 2 phút: có commit mới trên `stg` thì `git reset` về commit đó, `docker compose build`, `up -d`, rồi đợi `/swagger/v1/swagger.json` trả 200.
-3. Build lỗi thì giữ bản cũ đang chạy, ghi log, không build lại cho tới commit sau.
+1. Push lên `deploy`/`dev`/`main` → GitHub Actions (`.github/workflows/ci.yml`) chạy build + test như cũ.
+2. Trên VM, `panelforge-deploy.timer` chạy `deploy.sh` mỗi 2 phút. Với từng môi trường: nhánh có commit mới (`main` cho bản chính thức, `DEV_BRANCH` trong `.env` cho bản test, mặc định `deploy`) thì `git reset` về commit đó, gắn tag `:<env>-previous` cho image đang chạy, build lại API + AI, **pg_dump DB** của môi trường đó, `up -d`, rồi đợi `/swagger/v1/swagger.json` trả 200 (tối đa 120 giây).
+3. Build lỗi thì giữ bản cũ đang chạy, ghi log, không build lại cho tới commit sau. pg_dump lỗi thì không chạy bản mới. API bản mới không lên thì tự chạy lại image trước (xem [Backup và rollback](#backup-và-rollback)). Hai môi trường build lần lượt (chung một khoá), không chạy song song.
 
-VM không giữ secret nào của GitHub và GitHub không cần SSH key vào VM: VM tự kéo code từ repo public.
+VM không giữ secret nào của GitHub và GitHub không cần SSH key vào VM.
 
-## Thành phần (`docker-compose.yml`)
+## Thành phần (`docker-compose.yml`, project `panelforge`)
 
 | Service | Vai trò |
 |---|---|
-| `caddy` | Reverse proxy cổng 80/443, tự cấp HTTPS khi `SITE_ADDRESS` là tên miền |
-| `api` | PanelForge.API (Dockerfile ở gốc repo), `ASPNETCORE_ENVIRONMENT=Staging`, không chạy seeder |
-| `ai` | PanelForge.AI (`Dockerfile.ai`) |
-| `postgres` | PostgreSQL 17, volume `pg_data` |
-| `translate` | LibreTranslate, chỉ tải model en/vi |
+| `caddy` | Reverse proxy: `MAIN_SITE` → `api-main`, `DEV_SITE` → `api-dev`; tự cấp HTTPS khi dùng tên miền |
+| `translate` | LibreTranslate (model en/vi), dùng chung |
+| `api-main`, `ai-main`, `postgres-main` | Bản chính thức, mã nguồn `./src-main` |
+| `api-dev`, `ai-dev`, `postgres-dev` | Bản test, mã nguồn `./src-dev` (nhánh `DEV_BRANCH`) |
 
-Volume quan trọng: `pg_data` (DB), `assets` (ảnh upload), `dp_keys` (khoá mã hoá AI key của Studio; mất là phải nhập lại key).
+Volume quan trọng của mỗi môi trường: `pg_*` (DB), `assets_*` (ảnh upload), `dp_*` (khoá mã hoá AI key của Studio; mất là phải nhập lại key).
 
 ## Cài VM mới
 
-Tạo instance Ubuntu 24.04 aarch64, dán vào ô cloud-init (Advanced options → Management → Initialization script):
+**Azure for Students** (đang dùng): Ubuntu Server 24.04 x64, cỡ `Standard_B2ls_v2` (2 vCPU, 4 GB) ở region được phép, ổ OS 64 GB Premium SSD (P6, miễn phí 12 tháng), user `azureuser` + SSH key, inbound ports 22/80/443 và thêm rule **8443** trong Networking. Dán vào ô *Custom data* (tab Advanced):
 
 ```bash
 #!/bin/bash
 exec > /var/log/panelforge-bootstrap.log 2>&1
 set -eux
-git clone --branch stg https://github.com/DontPassAway/PanelForge_FA26SE251.git /opt/panelforge/src
-git -C /opt/panelforge/src fetch origin stg
-git -C /opt/panelforge/src show FETCH_HEAD:deploy/staging/bootstrap.sh > /root/panelforge-bootstrap.sh
-bash /root/panelforge-bootstrap.sh stg
+git clone --branch main https://github.com/DontPassAway/PanelForge_FA26SE251.git /opt/panelforge/src-main
+git -C /opt/panelforge/src-main fetch origin main
+git -C /opt/panelforge/src-main show FETCH_HEAD:deploy/staging/bootstrap.sh > /root/panelforge-bootstrap.sh
+bash /root/panelforge-bootstrap.sh main
 ```
 
-(Trước khi `deploy/staging` vào `stg`, thay `stg` ở hai dòng cuối bằng nhánh đang chứa thư mục này.)
+Tham số của `bootstrap.sh` là ref lấy thư mục `deploy/staging` (dùng nhánh có bản mới nhất của thư mục này). Sau khi tạo VM, đặt *DNS name label* cho Public IP để có tên `<label>.<region>.cloudapp.azure.com`, rồi ghi tên đó vào `.env` (xem dưới).
 
-Trên Oracle, thêm Ingress Rule TCP 80 và 443 từ `0.0.0.0/0` vào Security List của subnet. `bootstrap.sh` mở hai cổng này trong iptables của VM, cài Docker, sinh secret vào `/opt/panelforge/.env` (chmod 600) và bật timer.
-
-## Chạy tạm trên máy cá nhân (khi chưa có VM)
-
-Máy Windows có Docker Desktop chạy được cùng stack này, đưa API ra internet qua Cloudflare quick tunnel (không cần tài khoản, không mở cổng nào trên máy):
-
-```powershell
-mkdir D:\PanelForge\staging; cd D:\PanelForge\staging
-git -c core.autocrlf=false clone --branch stg https://github.com/DontPassAway/PanelForge_FA26SE251.git src
-copy src\deploy\staging\docker-compose.yml, src\deploy\staging\selfhost.yml, src\deploy\staging\Dockerfile.ai, src\deploy\staging\Caddyfile, src\deploy\staging\watch-stg.ps1 .
-# tạo .env cùng các biến như bảng dưới (POSTGRES_PASSWORD, JWT_SECRET, AI_SERVICE_KEY sinh ngẫu nhiên)
-powershell -ExecutionPolicy Bypass -File .\watch-stg.ps1
-```
-
-`watch-stg.ps1` làm việc của `deploy.sh` + timer: mỗi 2 phút kiểm tra `stg`, có commit mới thì build lại, in URL `https://*.trycloudflare.com`. Giới hạn: máy phải bật, URL đổi khi container `tunnel` khởi động lại (`docker compose -f docker-compose.yml -f selfhost.yml logs tunnel` để xem URL hiện tại).
+**Oracle Always Free** (ARM): như trên, user `ubuntu`; `bootstrap.sh` tự mở 80/443/8443 trong iptables của image Oracle, còn Security List của subnet phải thêm Ingress TCP 80, 443, 8443.
 
 ## Vận hành
 
 ```bash
-ssh -i ~/.ssh/panelforge_oracle ubuntu@<IP>
-sudo tail -f /var/log/panelforge-bootstrap.log     # lần cài đầu
-journalctl -fu panelforge-deploy                    # các lần deploy
+ssh -i ~/.ssh/panelforge_oracle azureuser@<IP>
+sudo tail -f /var/log/panelforge-bootstrap.log      # lần cài đầu
+journalctl -fu panelforge-deploy                     # các lần deploy
 cd /opt/panelforge && sudo docker compose ps
-sudo docker compose logs -f --tail 100 api
-sudo ./deploy.sh --force                            # deploy lại ngay
+sudo docker compose logs -f --tail 100 api-dev       # hoặc api-main
+sudo ./deploy.sh --force                             # deploy lại ngay cả 2 môi trường
+sudo ENVS=dev ./deploy.sh --force                    # chỉ bản test
 ```
+
+Cập nhật cấu hình server khi file trong `deploy/staging` đổi: chạy lại `bootstrap.sh <ref>` (giữ nguyên `.env`, DB và volume).
 
 ### Biến trong `/opt/panelforge/.env`
 
 | Biến | Ghi chú |
 |---|---|
-| `SITE_ADDRESS` | `:80` = HTTP theo IP. Đặt tên miền (vd `panelforge-stg.duckdns.org`) để có HTTPS |
-| `POSTGRES_PASSWORD`, `JWT_SECRET`, `AI_SERVICE_KEY` | Sinh tự động, không đổi `POSTGRES_PASSWORD` sau khi DB đã tạo |
-| `SEPAY_WEBHOOK_API_KEY` | Xem `docs/setup/SEPAY_SETUP.md` |
-| `SMTP_SENDER_EMAIL`, `SMTP_APP_PASSWORD` | Gmail App Password, cần để gửi OTP xác thực email |
+| `DEV_BRANCH` | Nhánh bản test theo dõi, mặc định `deploy`. Đổi xong chạy `sudo ENVS=dev ./deploy.sh --force` |
+| `MAIN_SITE`, `DEV_SITE` | Không có tên miền: `:80` và `:8443` (HTTP). Có tên miền: `ten.mien` và `ten.mien:8443` (HTTPS) |
+| `MAIN_*`, `DEV_*` (`POSTGRES_PASSWORD`, `JWT_SECRET`, `AI_SERVICE_KEY`) | Sinh tự động, riêng từng môi trường. Không đổi `*_POSTGRES_PASSWORD` sau khi DB đã tạo |
+| `MAIN_SEPAY_WEBHOOK_API_KEY` | Webhook SePay trỏ về bản chính thức, xem `docs/setup/SEPAY_SETUP.md` |
+| `SMTP_SENDER_EMAIL`, `SMTP_APP_PASSWORD` | Tuỳ chọn: SMTP mặc định khi Admin chưa lưu cấu hình trong app (Gmail App Password, dùng chung 2 môi trường) |
 | `FIREBASE_PROJECT_ID` | Đăng nhập Google; file key chưa được mount |
+| `MAIN_FE_ORIGIN_2` | Origin FE dự phòng (Netlify) được gọi bản chính thức; trống = không có |
+| `R2_*`, `OFFSITE_KEEP_DAYS` | Backup ra ngoài VM, xem mục "Backup ra ngoài VM (R2)" |
 
 Sửa xong: `sudo docker compose up -d` (chỉ đổi biến) hoặc `sudo ./deploy.sh --force`.
 
-### Tạo tài khoản Admin đầu tiên
+### Backup và rollback
 
-Staging không chạy `DevUserSeeder` (mật khẩu mặc định nằm trong repo public). Khi chưa có SMTP:
+API tự chạy migration EF khi khởi động, nên mỗi lần deploy `deploy.sh` sao lưu DB trước khi chạy bản mới:
+
+- **Backup:** `pg_dump -Fc` của `postgres-<env>` vào `/opt/panelforge/backups/<env>-<UTC>.dump` (quyền 600), giữ 10 bản mới nhất mỗi môi trường. Đổi bằng biến `BACKUP_DIR`, `BACKUP_KEEP`. Dump lỗi (hoặc file rỗng) thì môi trường đó **không** deploy, bản đang chạy giữ nguyên.
+- **Rollback image:** trước khi build, image đang chạy được gắn tag `panelforge-api:<env>-previous` và `panelforge-ai:<env>-previous`. Nếu API bản mới không trả lời sau `HEALTH_TIMEOUT` giây (mặc định 120), script đưa hai image đó về tag `:<env>`, `up -d` lại, rồi thoát với mã lỗi. Lần deploy đầu chưa có bản trước nên không rollback được.
+- **DB không tự khôi phục.** Nếu bản mới đã chạy migration làm bản cũ không chạy được, khôi phục tay từ bản dump mà log in ra (`journalctl -u panelforge-deploy`):
 
 ```bash
-curl -X POST http://<IP>/api/auth/register -H 'Content-Type: application/json' \
-  -d '{"email":"<email>","password":"<mật khẩu>","fullName":"<tên>"}'   # có thể báo lỗi gửi mail, tài khoản vẫn được tạo
-cd /opt/panelforge && sudo docker compose exec postgres psql -U panelforge -d panelforge \
-  -c "UPDATE users SET is_email_confirmed = true, role = 'Admin' WHERE email = '<email>';"
+cd /opt/panelforge
+ls -lt backups/                                        # chọn bản dump, ví dụ backups/dev-20261128T140000Z.dump
+sudo docker compose stop api-dev ai-dev                # dừng API để không ghi vào DB khi đang khôi phục
+sudo docker compose exec -T postgres-dev pg_restore -U panelforge -d panelforge --clean --if-exists --no-owner \
+  < backups/dev-20261128T140000Z.dump
+sudo docker compose up -d api-dev ai-dev               # bản test; bản chính thức thay dev bằng main
 ```
 
-Kiểm tra tên bảng/cột bằng `\d users` nếu câu lệnh báo lỗi.
+Sau khi khôi phục, sửa lỗi rồi push commit mới (hoặc `sudo ENVS=dev ./deploy.sh --force`). Bản dump có dữ liệu thật: không copy ra khỏi VM nếu không cần.
+
+### Backup ra ngoài VM (R2)
+
+Bản dump ở trên nằm cùng đĩa với DB nên mất VM là mất cả backup. `backup-offsite.sh` (timer `panelforge-backup`, 02:00 giờ VN) đẩy bản chính thức lên Cloudflare R2: dump DB (`db/`), khoá Data Protection (`dp/`), và chép ảnh mới sang bucket ảnh. Biến trong `.env`: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (trống = bỏ qua), `R2_BACKUP_BUCKET`, `R2_ASSETS_BUCKET`, `OFFSITE_KEEP_DAYS`. Cài đặt, khôi phục và host dự phòng: `deploy/standby/README.md`.
+
+```bash
+sudo systemctl start panelforge-backup.service   # chạy ngay
+journalctl -u panelforge-backup -n 50            # log
+systemctl list-timers panelforge-backup.timer    # lần chạy tới
+```
+
+### Tạo tài khoản Admin đầu tiên (mỗi môi trường làm riêng)
+
+Server không chạy `DevUserSeeder` (mật khẩu mặc định nằm trong repo public). Admin đầu tiên tạo thẳng trong DB
+(mật khẩu băm bằng bcrypt của `pgcrypto`, cùng định dạng Backend dùng), không qua `register` vì đăng ký cần gửi được email OTP:
+
+```bash
+cd /opt/panelforge && sudo docker compose exec postgres-main psql -U panelforge -d panelforge -c "
+  CREATE EXTENSION IF NOT EXISTS pgcrypto;
+  INSERT INTO users (id, email, full_name, password_hash, role, is_email_confirmed, created_at)
+  VALUES (gen_random_uuid(), '<email>', '<tên>', crypt('<mật khẩu>', gen_salt('bf', 11)), 'Admin', true, now());"
+# postgres-dev cho bản test
+```
+
+### Backup DB
+
+```bash
+cd /opt/panelforge
+sudo docker compose exec -T postgres-main pg_dump -U panelforge -Fc panelforge > ~/pg_main_$(date +%F_%H%M).dump   # postgres-dev cho bản test
+# Khôi phục (dừng api-main trước):
+# sudo docker compose exec -T postgres-main pg_restore -U panelforge -d panelforge --clean --if-exists < ~/pg_main_<ngày>.dump
+```
+
+### Cấu hình email hệ thống
+
+Admin đăng nhập → **Cấu hình email** (`/admin?tab=email-settings`): nhập máy chủ SMTP, cổng, email gửi đi và mật khẩu
+(Gmail: `smtp.gmail.com`, `587`, App Password), lưu rồi bấm **Gửi email thử**. Cấu hình lưu trong DB (bảng
+`platform_email_settings`, append-only, mật khẩu mã hoá bằng Data Protection) và được ưu tiên hơn `SMTP_SENDER_EMAIL` /
+`SMTP_APP_PASSWORD` trong `.env`. Khoá Data Protection nằm ở volume `dp_main` / `dp_dev`; xoá volume này thì Admin phải
+nhập lại mật khẩu SMTP. Chưa cấu hình email thì đăng ký tài khoản, gửi lại mã xác thực và OTP đổi mật khẩu báo lỗi
+503 `EMAIL_DELIVERY_FAILED`.
 
 ## Giới hạn đã biết
 
-- OpenCV chỉ có native x64 (`OpenCvSharp4.official.runtime.linux-x64.slim`): tách khung tranh (`SplitArtwork`) lỗi trên VM ARM tới khi thêm `OpenCvSharp4.runtime.linux-arm64`.
-- CORS của API đang cố định `localhost`: FE deploy ở domain khác cần sửa `Program.cs`.
+- VM 4 GB chạy cả 2 môi trường khá sát RAM; thiếu thì nâng cỡ VM (Azure: Size → `B2s_v2` 8 GB) hoặc tạm dừng bản test (`sudo docker compose stop api-dev ai-dev postgres-dev`).
+- OpenCV chỉ có native x64 (`OpenCvSharp4.official.runtime.linux-x64.slim`): tách khung tranh (`SplitArtwork`) lỗi nếu chạy trên VM ARM (Oracle).
+- CORS lấy từ `Cors__AllowedOrigins__*` trong `docker-compose.yml`: bản chính thức `MAIN_FE_ORIGIN` (mặc định `https://panelforge-dx3.pages.dev`) và `MAIN_FE_ORIGIN_2` (FE dự phòng), bản test `DEV_FE_ORIGIN` (mặc định `https://deploy.panelforge-dx3.pages.dev`), `https://dev.panelforge-dx3.pages.dev` và `http://localhost:3000`. FE ở domain khác thì đặt biến tương ứng trong `.env`.
+- **Cookie đăng nhập khác site:** FE chạy ở `*.pages.dev`, API ở `*.cloudapp.azure.com`, là hai site khác nhau. Cookie refresh token vì vậy phải là `SameSite=None; Secure`, và bị chặn trên Safari (ITP) cũng như ở chế độ ẩn danh hoặc khi trình duyệt chặn cookie bên thứ ba: người dùng sẽ bị đăng xuất khi access token hết hạn. Cách sửa lâu dài là dùng chung một tên miền gốc, ví dụ `app.<domain>` cho FE và `api.<domain>` cho API, để cookie là same-site. Việc này chưa đổi code cookie.
 - Oracle thu hồi VM Always Free nhàn rỗi (CPU < 20% suốt 7 ngày) với tài khoản Free Tier.

@@ -22,6 +22,8 @@ namespace PanelForge.Application.Features.Publisher.Monetization;
 /// <param name="IsPaid">Trả phí (true) hay Free (false); chỉ có nghĩa khi đã cấu hình.</param>
 /// <param name="PriceVnd">Giá mở khóa VNĐ (Free = 0).</param>
 /// <param name="FreePreviewPages">N trang đầu người chưa mua được xem (Free = 0).</param>
+/// <param name="IsOriginal">GAP-07: ngôn ngữ gốc của Series (phát hành cùng chương).</param>
+/// <param name="ScheduledPublishAt">GAP-01: giờ hẹn lên Catalog khi ấn bản đã hẹn giờ mà chưa tới giờ (khi đó IsAvailable = false).</param>
 public sealed record ChapterLanguageStatusDto(
     string Language,
     int TranslatedPages,
@@ -30,7 +32,9 @@ public sealed record ChapterLanguageStatusDto(
     bool IsMonetizationConfigured,
     bool IsPaid,
     decimal PriceVnd,
-    int FreePreviewPages);
+    int FreePreviewPages,
+    bool IsOriginal = false,
+    DateTime? ScheduledPublishAt = null);
 
 /// <param name="ImageUrls">Ảnh xem trước cho Publisher theo ngôn ngữ (null nếu trang chưa có artwork).</param>
 public sealed record ManagedPageDto(
@@ -83,7 +87,7 @@ public static class ChapterManageReader
             .Where(c => c.Id == chapterId)
             .Select(c => new
             {
-                c.Id, c.SeriesId, c.ChapterNumber, c.Title,
+                c.Id, c.SeriesId, c.ChapterNumber, c.Title, c.Series.OriginalLanguage,
                 IsPublished = c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now
             })
             .FirstOrDefaultAsync(ct);
@@ -103,16 +107,20 @@ public static class ChapterManageReader
             .ToListAsync(ct);
 
         var pageCount = orderedPages.Count;
+        var originalLanguage = ContentLanguages.Normalize(chapter.OriginalLanguage) ?? ContentLanguages.Original;
         var languages = ContentLanguages.All.Select(lang =>
         {
             var ed = editions.FirstOrDefault(e => e.LanguageCode == lang);
             var translated = ed is not null && ed.Status != EditionStatus.Draft ? pageCount : 0;
+            var scheduled = ed is not null && ed.IsScheduledAt(now);
             return new ChapterLanguageStatusDto(
-                lang, translated, ed?.Status == EditionStatus.Published, ed?.Status.ToString(),
+                lang, translated, ed?.Status == EditionStatus.Published && !scheduled, ed?.Status.ToString(),
                 ed?.IsMonetizationConfigured ?? false,
                 ed?.IsPaid ?? false,
                 ed?.PriceVnd ?? 0m,
-                ed?.FreePreviewPages ?? 0);
+                ed?.FreePreviewPages ?? 0,
+                IsOriginal: lang == originalLanguage,
+                ScheduledPublishAt: scheduled ? ed!.PublishedAt : null);
         }).ToList();
 
         var pages = orderedPages.Select(p => new ManagedPageDto(
@@ -259,6 +267,15 @@ public sealed class GetPublisherPageImageQueryHandler
 
     public async Task<Result<Assets.Models.AssetDownloadDto>> Handle(GetPublisherPageImageQuery q, CancellationToken ct)
     {
+        var isHandedOff = await _db.Chapters.AsNoTracking()
+            .AnyAsync(c => c.Id == q.ChapterId
+                           && c.IsHandedOff
+                           && (c.Status == ChapterStatus.ChapterApproved
+                               || c.Status == ChapterStatus.HandedOffAndPublished), ct);
+        if (!isHandedOff)
+            return Result<Assets.Models.AssetDownloadDto>.Failure(
+                "Không tìm thấy chương đã bàn giao.", ResultErrorCodes.NotFound);
+
         var language = ContentLanguages.Normalize(q.Language);
         var image = language is null
             ? null

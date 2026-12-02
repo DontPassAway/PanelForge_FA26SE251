@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -22,8 +24,74 @@ public sealed record ChapterEditionDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     // D4: Publisher đã chốt Free/Trả phí (Producer chỉ xem cấu hình)
-    bool IsMonetizationConfigured = false
+    bool IsMonetizationConfigured = false,
+    // BR-34: ấn bản dịch rẽ nhánh — false = Producer chưa mở (FE hiện "Chưa mở")
+    bool IsOpened = false,
+    DateTime? OpenedAt = null,
+    Guid? AssigneeUserId = null,
+    string? AssigneeName = null,
+    Guid? BaseSnapshotId = null,
+    bool IsSourceOutdated = false,
+    string? LastReviewComment = null,
+    // GAP-07: ấn bản là ngôn ngữ gốc của Series (phát hành cùng chương), FE khỏi gọi thêm /api/series/{id}
+    bool IsOriginal = false,
+    // GAP-01: đã hẹn giờ nhưng chưa lên Catalog (Status = Published, PublishedAt = null tới giờ hẹn)
+    DateTime? ScheduledPublishAt = null,
+    // GAP-03: tên chương ở ngôn ngữ ấn bản (null = dùng tên gốc)
+    string? LocalizedTitle = null
 );
+
+/// <summary>GAP-01: body hẹn giờ ấn bản dịch. <see cref="PublishAt"/> phải ở tương lai (UTC).</summary>
+public sealed record ScheduleEditionRequest(DateTime PublishAt);
+
+/// <summary>Body tùy chọn của phát hành ấn bản: null/bỏ trống = phát hành ngay; thời điểm tương lai = hẹn giờ.</summary>
+public sealed record PublishEditionRequest(DateTime? PublishAt);
+
+/// <summary>Producer mở ấn bản dịch và giao cho một Letterer, Writer hoặc Artist của Series.</summary>
+public sealed record OpenEditionRequest(Guid AssigneeUserId);
+
+/// <summary>Producer đổi người làm ấn bản dịch (khi đang Draft).</summary>
+public sealed record AssignEditionRequest(Guid AssigneeUserId);
+
+/// <summary>Producer chia trang cho người dịch; AssigneeUserId null = trả trang về người phụ trách chính.</summary>
+public sealed record AssignEditionPagesRequest(IReadOnlyList<Guid> PageIds, Guid? AssigneeUserId);
+
+/// <summary>Bóng chữ trên lớp bản dịch. <see cref="SourceElementId"/> null = bóng thêm mới ở bản dịch.</summary>
+public sealed record TranslationElementDto(
+    Guid ElementId, Guid? SourceElementId, string ElementType,
+    double X, double Y, double Width, double Height, double Rotation, int ZIndex,
+    string? Text, TextStyle? Style, Guid? ScriptLineId, string? SourceText,
+    bool IsSourceChanged, string? OverflowAckReason, int Version);
+
+/// <summary>Bóng chữ của bản gốc (chỉ đọc) để làm bảng dịch.</summary>
+public sealed record TranslationSourceElementDto(
+    Guid ElementId, string ElementType, double X, double Y, double Width, double Height, double Rotation, int ZIndex,
+    string? Text, TextStyle? Style, Guid? ScriptLineId, Guid? SpeakerId);
+
+public sealed record TranslationWorkspacePageDto(
+    Guid PageId, int PageNumber, int WidthPx, int HeightPx,
+    IReadOnlyList<TranslationSourceElementDto> SourceElements,
+    IReadOnlyList<TranslationElementDto> Elements,
+    IReadOnlyList<PanelForge.Application.Features.CanvasElements.Common.ElementWarningDto> Warnings,
+    IReadOnlyList<Guid> UntranslatedSourceElementIds,
+    bool CanEdit = false);
+
+/// <summary>Dữ liệu cho màn dịch tối giản / màn thẩm định: ấn bản + từng trang (bóng gốc, lớp bản dịch, cảnh báo).</summary>
+public sealed record TranslationWorkspaceDto(
+    ChapterEditionDto Edition, string OriginalLanguage, bool CanEdit,
+    IReadOnlyList<TranslationWorkspacePageDto> Pages);
+
+/// <summary>Body thêm/sửa bóng trên lớp bản dịch (gửi đủ trạng thái). ExpectedVersion: BR-11 khi sửa bóng có sẵn.</summary>
+public sealed record UpsertTranslationElementRequest(
+    string ElementType, double X, double Y, double Width, double Height, double Rotation, int ZIndex,
+    string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion = null);
+
+/// <summary>Một ấn bản dịch được giao cho người đang đăng nhập.</summary>
+public sealed record EditionTaskDto(
+    Guid EditionId, Guid ChapterId, decimal ChapterNumber, string? ChapterTitle,
+    Guid SeriesId, string SeriesTitle, Guid WorkspaceId, string LanguageCode, string OriginalLanguage,
+    EditionStatus Status, DateTime? OpenedAt, bool IsSourceOutdated, string? LastReviewComment, int PageCount,
+    bool IsLead = true, IReadOnlyList<int>? MyPageNumbers = null);
 
 public sealed record SubmitEditionTranslationRequest();
 
@@ -44,8 +112,19 @@ public sealed record ReopenEditionRequest(
 
 public static class ChapterEditionMapping
 {
-    public static ChapterEditionDto ToDto(ChapterEdition e, string? translatorName = null, string? approvedByName = null) =>
-        new(
+    /// <summary>Ngôn ngữ gốc của Series chứa chương (mặc định <see cref="ContentLanguages.Original"/>).</summary>
+    public static async Task<string> OriginalLanguageAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct) =>
+        await db.Chapters.AsNoTracking()
+            .Where(c => c.Id == chapterId)
+            .Select(c => c.Series.OriginalLanguage)
+            .FirstOrDefaultAsync(ct) ?? ContentLanguages.Original;
+
+    public static ChapterEditionDto ToDto(
+        ChapterEdition e, string? translatorName = null, string? approvedByName = null, string? assigneeName = null,
+        string? originalLanguage = null, DateTime? utcNow = null)
+    {
+        var scheduled = e.IsScheduledAt(utcNow ?? DateTime.UtcNow);
+        return new(
             Id: e.Id,
             ChapterId: e.ChapterId,
             LanguageCode: e.LanguageCode,
@@ -59,10 +138,91 @@ public static class ChapterEditionMapping
             ApprovedAt: e.ApprovedAt,
             ApprovedById: e.ApprovedById,
             ApprovedByName: approvedByName,
-            PublishedAt: e.PublishedAt,
+            PublishedAt: scheduled ? null : e.PublishedAt,
             Version: e.Version,
             CreatedAt: e.CreatedAt,
             UpdatedAt: e.UpdatedAt,
-            IsMonetizationConfigured: e.IsMonetizationConfigured
+            IsMonetizationConfigured: e.IsMonetizationConfigured,
+            IsOpened: e.IsOpened,
+            OpenedAt: e.OpenedAt,
+            AssigneeUserId: e.AssigneeUserId,
+            AssigneeName: assigneeName ?? e.AssigneeUser?.FullName,
+            BaseSnapshotId: e.BaseSnapshotId,
+            IsSourceOutdated: e.IsSourceOutdated,
+            LastReviewComment: e.LastReviewComment,
+            IsOriginal: originalLanguage is not null && e.LanguageCode == ContentLanguages.Normalize(originalLanguage),
+            ScheduledPublishAt: scheduled ? e.PublishedAt : null,
+            LocalizedTitle: e.LocalizedTitle
+        );
+    }
+}
+
+public enum PageTranslationReviewAction
+{
+    Approve = 1,
+    ReworkRequired = 2
+}
+
+public sealed record ReviewPageTranslationRequest(
+    PageTranslationReviewAction Action,
+    string? Note = null
+);
+
+public sealed record PageTranslationReviewDto(
+    Guid Id,
+    Guid EditionId,
+    Guid ChapterId,
+    Guid PageId,
+    string LanguageCode,
+    PageTranslationStatus Status,
+    Guid? SubmittedByUserId,
+    string? SubmittedByName,
+    DateTime? SubmittedAt,
+    Guid? ReviewedByUserId,
+    string? ReviewedByName,
+    DateTime? ReviewedAt,
+    string? ReviewNote
+);
+
+public sealed record PageTranslationStatusDto(
+    Guid PageId,
+    int PageNumber,
+    PageTranslationStatus Status,
+    Guid? SubmittedByUserId,
+    string? SubmittedByName,
+    DateTime? SubmittedAt,
+    Guid? ReviewedByUserId,
+    string? ReviewedByName,
+    DateTime? ReviewedAt,
+    string? ReviewNote,
+    int TranslatedBalloons,
+    int TotalBalloons,
+    bool IsGate2Approved,
+    bool HasStaleBalloons,
+    bool HasHardOverflow,
+    Guid? AssigneeUserId = null,
+    string? AssigneeName = null,
+    bool IsLeadAssignee = true,
+    bool HasMissingDialogueBalloons = false
+);
+
+public static class PageTranslationReviewMapping
+{
+    public static PageTranslationReviewDto ToDto(
+        PageTranslationReview r, string? submittedByName = null, string? reviewedByName = null) =>
+        new(
+            Id: r.Id,
+            EditionId: r.EditionId,
+            ChapterId: r.ChapterId,
+            PageId: r.PageId,
+            LanguageCode: r.LanguageCode,
+            Status: r.Status,
+            SubmittedByUserId: r.SubmittedByUserId,
+            SubmittedByName: submittedByName ?? r.SubmittedByUser?.FullName,
+            SubmittedAt: r.SubmittedAt,
+            ReviewedByUserId: r.ReviewedByUserId,
+            ReviewedByName: reviewedByName ?? r.ReviewedByUser?.FullName,
+            ReviewedAt: r.ReviewedAt,
+            ReviewNote: r.ReviewNote
         );
 }

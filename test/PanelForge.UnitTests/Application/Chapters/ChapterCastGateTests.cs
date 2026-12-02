@@ -76,9 +76,15 @@ public class ChapterCastGateTests
 
         _auth.Setup(a => a.GetMemberRoleAsync(_writerId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_producerId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Producer);
         _auth.Setup(a => a.GetMemberRoleAsync(_editorId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Editor);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_editorId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Editor);
     }
 
@@ -164,6 +170,57 @@ public class ChapterCastGateTests
         binding2.Should().NotBeNull();
         binding2!.BoundRevisionId.Should().Be(v1.Id);
         binding2.ChosenByWriter.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// D2: gửi duyệt đóng băng manifest (phiên bản kịch bản + bản Bible đã giải). Chuỗi kế thừa đổi sau đó (Ch1 chuyển sang
+    /// Canon v2) thì manifest hiện tại của Ch2 không còn khớp — Gate 1 dựa vào đây để trả 409.
+    /// </summary>
+    [Fact]
+    public async Task SubmitScript_FreezesManifest_AndInheritanceChangeAfterwardIsDetected()
+    {
+        var hero = _bible.AddEntry(BibleEntryCategory.Character, "HERO", "Hero", "Anh hùng");
+        var v1 = hero.AddRevision("v1", "{}", "hash-v1", authorId: _writerId, isInitialVersion: true);
+        v1.SubmitConcept(_writerId, "https://r2/v1.png", null);
+        v1.Lock(_editorId);
+        _db.BibleEntries.Add(hero);
+        _db.BibleEntryRevisions.Add(v1);
+        var ch1 = Chapter.Create(_series.Id, 1, "Chương 1");
+        _db.Chapters.Add(ch1);
+        var b1 = ChapterBibleBinding.Create(ch1.Id, hero.Id, v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: false);
+        _db.ChapterBibleBindings.Add(b1);
+        var ch2 = Chapter.Create(_series.Id, 2, "Chương 2");
+        _db.Chapters.Add(ch2);
+        var scene2 = Scene.Create(ch2.Id, 1, "Cảnh 1");
+        _db.Scenes.Add(scene2);
+        _db.ScriptLines.Add(ScriptLine.Create(scene2.Id, 1, "Tôi trở lại!", speakerLabel: "Hero"));
+        await _db.SaveChangesAsync();
+
+        var submit = await new ScriptLifecycleCommandHandler(_db, _auth.Object, _castGate, _castService)
+            .Handle(new SubmitScriptCommand(ch2.Id, _writerId), default);
+        submit.IsSuccess.Should().BeTrue(submit.ErrorMessage);
+
+        var manifest = await _db.SubmittedScriptManifests.SingleAsync(m => m.ChapterId == ch2.Id);
+        var chapter2 = await _db.Chapters.AsNoTracking().SingleAsync(c => c.Id == ch2.Id);
+        manifest.ScriptVersionId.Should().Be(chapter2.LastSubmittedVersionId!.Value);
+        SubmittedScriptManifestBuilder.Read(manifest).Should()
+            .ContainSingle(i => i.BibleEntryId == hero.Id && i.RevisionId == v1.Id && i.PanelId == null && i.EntryName == "Hero");
+        SubmittedScriptManifestBuilder.Hash(await SubmittedScriptManifestBuilder.ResolveAsync(_db, ch2.Id, default))
+            .Should().Be(manifest.ManifestHash);
+
+        // Sau khi gửi: Ch1 chuyển sang Canon v2 → Ch2 (đang kế thừa) giải ra v2 ở lần tính lại của Gate 1
+        var v2 = hero.AddRevision("v2", "{}", "hash-v2", authorId: _writerId);
+        v2.SubmitConcept(_writerId, "https://r2/v2.png", null);
+        v2.Lock(_editorId);
+        _db.BibleEntryRevisions.Add(v2);
+        b1.UpdateBinding(v2.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: true, _writerId);
+        await _db.SaveChangesAsync();
+        await _castGate.EvaluateStartAsync(ch2.Id, default);
+
+        var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, ch2.Id, default);
+        SubmittedScriptManifestBuilder.Hash(current).Should().NotBe(manifest.ManifestHash);
+        SubmittedScriptManifestBuilder.Diff(SubmittedScriptManifestBuilder.Read(manifest), current).Should()
+            .ContainSingle(c => c.BibleEntryId == hero.Id && c.SubmittedRevisionId == v1.Id && c.CurrentRevisionId == v2.Id);
     }
 
     [Fact]
@@ -376,16 +433,13 @@ public class ChapterCastGateTests
         v2.SubmitConcept(_writerId, "https://r2/t2.png", null);
         v2.Lock(_editorId);
         _db.BibleEntryRevisions.Add(v2);
-
-        // Producer mở lại Ch1
-        ch1.UnfreezeScript(_producerId);
         await _db.SaveChangesAsync();
 
         // Chạy lại ResolveInheritedAsync
         await _resolver.ResolveInheritedAsync(_series.Id, 1, default);
 
         var ch1Binding = await _db.ChapterBibleBindings.SingleAsync(b => b.ChapterId == ch1.Id);
-        ch1Binding.BoundRevisionId.Should().Be(v1.Id, "Chương đã chốt không tự kế thừa lại khi mở lại");
+        ch1Binding.BoundRevisionId.Should().Be(v1.Id, "Chương đã chốt không tự kế thừa lại");
     }
 
     [Fact]
@@ -412,71 +466,6 @@ public class ChapterCastGateTests
 
         var reloaded = await _db.ChapterBibleBindings.SingleAsync(b => b.ChapterId == chapter.Id);
         reloaded.IsCrowdAtBind.Should().BeTrue("is_crowd_at_bind của chương đã chốt được đóng băng, không bị đổi");
-    }
-
-    [Fact]
-    public async Task RefreezeAfterReopen_FlagsImpactedPanelsViaScr01()
-    {
-        var hero = _bible.AddEntry(BibleEntryCategory.Character, "SHIKAMARU", "Shikamaru", "Ninja");
-        var v1 = hero.AddRevision("v1", "{}", "hash-s1", authorId: _writerId, isInitialVersion: true);
-        v1.SubmitConcept(_writerId, "https://r2/s1.png", null);
-        v1.Lock(_editorId);
-        _db.BibleEntries.Add(hero);
-        _db.BibleEntryRevisions.Add(v1);
-
-        var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
-        _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
-
-        var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
-        _db.Pages.Add(page);
-        var panel = Panel.Create(page.Id, 1, 1);
-        _db.Panels.Add(panel);
-
-        var line = ScriptLine.Create(scene.Id, 1, "Thật phiền phức...", speakerLabel: "Shikamaru");
-        line.AssignToPanel(panel.Id);
-        _db.ScriptLines.Add(line);
-
-        // Tạo Assignment & StageProgress cho panel
-        var stageId = Guid.NewGuid();
-        var assignment = Assignment.Create(_series.Id, chapter.Id, WorkflowEntityType.Panel, panel.Id, stageId, _writerId, WorkspaceRole.Artist, "Vẽ panel");
-        _db.Assignments.Add(assignment);
-        var stageProgress = StageProgress.Begin(panel.Id, stageId);
-        _db.StageProgresses.Add(stageProgress);
-        await _db.SaveChangesAsync();
-
-        var submitHandler = new ScriptLifecycleCommandHandler(_db, _auth.Object, _castGate, _castService);
-        await submitHandler.Handle(new SubmitScriptCommand(chapter.Id, _writerId), default);
-
-        var freezeHandler = new FreezeChapterScriptCommandHandler(_db, _castGate);
-        await freezeHandler.Handle(new FreezeChapterScriptCommand(chapter.Id, _producerId), default);
-
-        // Producer mở lại kịch bản
-        chapter.UnfreezeScript(_producerId);
-        await _db.SaveChangesAsync();
-
-        var reopenSince = chapter.ScriptReopenRequestedAt!.Value;
-
-        // Writer sửa dòng kịch bản trên panel
-        line.UpdateContent("Chiến lược mới!", null);
-        typeof(ScriptLine).GetProperty(nameof(ScriptLine.UpdatedAt))?.SetValue(line, reopenSince.AddSeconds(5));
-        await _db.SaveChangesAsync();
-
-        // Writer nộp lại và Producer chốt lại
-        await submitHandler.Handle(new SubmitScriptCommand(chapter.Id, _writerId), default);
-        var refreezeResult = await freezeHandler.Handle(new FreezeChapterScriptCommand(chapter.Id, _producerId), default);
-
-        refreezeResult.IsSuccess.Should().BeTrue();
-
-        // Kiểm tra SCR-01: assignment và stageProgress được gắn cờ tác động
-        var reloadedAssignment = await _db.Assignments.SingleAsync(a => a.Id == assignment.Id);
-        reloadedAssignment.HasScriptImpact.Should().BeTrue();
-        reloadedAssignment.ImpactedScriptLineId.Should().Be(line.Id);
-
-        var reloadedStageProgress = await _db.StageProgresses.SingleAsync(sp => sp.Id == stageProgress.Id);
-        reloadedStageProgress.HasScriptImpact.Should().BeTrue();
-        reloadedStageProgress.ImpactedScriptLineId.Should().Be(line.Id);
     }
 
     [Fact]

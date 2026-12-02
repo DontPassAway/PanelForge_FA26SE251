@@ -28,7 +28,8 @@ public sealed record RunWorkflowCommand(
     Guid? BaseScriptRevisionId,
     AiWorkflowType WorkflowType = AiWorkflowType.FullScene,
     IReadOnlyList<Guid>? PanelIds = null,
-    Guid? RevisionOfSuggestionId = null) : IRequest<Result<RunWorkflowResponse>>;
+    Guid? RevisionOfSuggestionId = null,
+    bool AppendScript = false) : IRequest<Result<RunWorkflowResponse>>;
 
 public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowCommand, Result<RunWorkflowResponse>>
 {
@@ -66,6 +67,8 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         var panelFilter = cmd.PanelIds is { Count: > 0 } ? cmd.PanelIds.ToHashSet() : null;
         if (panelFilter is not null && cmd.WorkflowType != AiWorkflowType.Artist)
             return AiRunHelpers.Fail<RunWorkflowResponse>("panelIds chỉ dùng cho workflow Artist.", ResultErrorCodes.Validation);
+        if (cmd.AppendScript && cmd.WorkflowType != AiWorkflowType.Script)
+            return AiRunHelpers.Fail<RunWorkflowResponse>("appendScript chỉ dùng cho workflow Script.", ResultErrorCodes.Validation);
         if (!Enum.IsDefined(cmd.ReadingDirection))
             return AiRunHelpers.Fail<RunWorkflowResponse>("readingDirection không hợp lệ.", ResultErrorCodes.Validation);
         var type = cmd.WorkflowType;
@@ -77,7 +80,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
             return AiRunHelpers.Fail<RunWorkflowResponse>($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
 
         // Quyền theo vai trò: Backend tự tra từ membership, không tin role/agent do client gửi
-        var role = await _auth.GetMemberRoleAsync(cmd.UserId, workspaceId.Value, ct);
+        var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct);
         var allowedRoles = AiWorkflowPolicy.RunRoles(type);
         if (role is null || !allowedRoles.Contains(role.Value))
             return AiRunHelpers.Fail<RunWorkflowResponse>(
@@ -110,7 +113,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         // Assignment, stage/khoá chương, và context cần có — cùng bộ luật với API availability
         var facts = await AiWorkflowFacts.LoadAsync(_db, _auth, cmd.UserId, workspaceId.Value, chapter, scene, ct);
         // AI tắt xử lý ở nhánh provider bên dưới (Mock/Gemini có thông điệp + ghi usage riêng)
-        var missing = facts.Evaluate(type).Where(m => m.Code != "AI_DISABLED").ToList();
+        var missing = facts.Evaluate(type, cmd.AppendScript).Where(m => m.Code != "AI_DISABLED").ToList();
         if (missing.Count > 0)
             return AiRunHelpers.Fail<RunWorkflowResponse>(
                 string.Join(" ", missing.Select(m => m.Message)),
@@ -155,6 +158,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
                 ResultErrorCodes.Validation);
 
         var snapshot = await AiSnapshotBuilder.BuildAsync(_db, _pages, chapter, scene, type, DateTime.UtcNow, ct, panelFilter);
+        if (snapshot is not null && cmd.AppendScript) snapshot = snapshot with { AppendScript = true };
         if (snapshot is null)
             return AiRunHelpers.Fail<RunWorkflowResponse>("Series chưa có Series Bible.", ResultErrorCodes.NotFound);
         if (panelFilter is not null && snapshot.Artist?.Panels.Count != panelFilter.Count)
@@ -163,10 +167,22 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         if (!WorkflowRules.HasRequiredInput(type.ToString(), snapshot.Inputs))
             return AiRunHelpers.Fail<RunWorkflowResponse>(MissingInputMessage(type), ResultErrorCodes.Conflict);
 
+        // OPS-03/OPS-24: giữ chỗ token và đếm lượt sau cùng, khi mọi cổng khác đã qua, để lượt bị từ chối không tốn gì.
+        // Cả workflow nhiều agent tính là một lượt gọi AI của Studio.
+        var reserved = _settings.WorkflowReservedTokens;
+        var started = await _usage.TryStartRequestAsync(workspaceId.Value, reserved, ct);
+        if (!started.IsAvailable)
+        {
+            await _usage.RecordAsync(new AiUsageEntry(workspaceId.Value, "AiAgents.RunWorkflow", started.BlockedReason!.Value,
+                ErrorMessage: started.Message, UserId: cmd.UserId), ct);
+            return AiRunHelpers.Fail<RunWorkflowResponse>(started.Message!, ResultErrorCodes.AiQuotaExceeded);
+        }
+
         var run = AiWorkflowRun.Create(
             workspaceId.Value, cmd.SeriesId, cmd.ChapterId, scene?.Id, cmd.UserId, provider, model, brief,
             cmd.ReadingDirection, _settings.MaxRevisionRounds, chapter.VersionVector, latestScriptRevisionId,
             AiJson.Serialize(snapshot), AiJson.Serialize(snapshot.Bible.Select(b => b.RevisionId)), type);
+        run.HoldReservation(reserved);
         _db.AiWorkflowRuns.Add(run);
         await _db.SaveChangesAsync(ct);
 
@@ -194,10 +210,12 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         AiWorkflowRun run, Guid workspaceId, Guid userId, string message, CancellationToken ct)
     {
         run.MarkFailed(ResultErrorCodes.AiUnavailable, message);
+        AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
         await _usage.RecordAsync(new AiUsageEntry(
             workspaceId, "AiAgents.RunWorkflow", AiUsageStatus.ProviderUnavailable,
-            Model: run.Model, ErrorMessage: message, UserId: userId), ct);
+            Model: run.Model, ErrorMessage: message, UserId: userId, Provider: run.Provider,
+            ReservedTokens: run.TakeReservation()), ct);
         return AiRunHelpers.Fail<RunWorkflowResponse>(message, ResultErrorCodes.AiUnavailable);
     }
 }

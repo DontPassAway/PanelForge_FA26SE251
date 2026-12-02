@@ -48,45 +48,73 @@ public sealed class ReviewEditionCommandHandler
                 ResultErrorCodes.Conflict);
 
         // Luật 4 mắt (BR-06): Editor thẩm định phải khác với người dịch
-        if (edition.TranslatorUserId.HasValue && edition.TranslatorUserId.Value == cmd.UserId)
+        if (edition.TranslatorUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId
+            || await _db.PageTranslationReviews.AnyAsync(r => r.EditionId == edition.Id && r.AssigneeUserId == cmd.UserId, ct))
             return Result<ChapterEditionDto>.Failure(
                 "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch.",
                 ResultErrorCodes.Forbidden);
 
+        var pageIds = await _db.Pages.Where(p => p.ChapterId == cmd.ChapterId).Select(p => p.Id).ToListAsync(ct);
+        var existingReviews = await _db.PageTranslationReviews
+            .Where(r => r.EditionId == edition.Id)
+            .ToDictionaryAsync(r => r.PageId, ct);
+
         if (cmd.Action == ReviewEditionAction.Approve)
         {
-            edition.ReviewApprove();
+            foreach (var pageId in pageIds)
+            {
+                if (!existingReviews.TryGetValue(pageId, out var review))
+                    continue; // Luồng cũ Approve không đánh Approved trang chưa từng nộp/chưa qua Gate 2 (để nguyên trạng thái)
+
+                if (review.Status == PageTranslationStatus.Submitted)
+                {
+                    review.Review(PageTranslationStatus.Approved, cmd.UserId, "Editor approved whole edition");
+                }
+            }
+
+            // Chỉ gọi edition.ReviewApprove() (lên EditorApproved) khi 100% trang Approved;
+            // còn trang chưa duyệt thì chỉ duyệt các trang Submitted, ấn bản giữ InReview.
+            var allPagesApproved = pageIds.Count > 0 && pageIds.All(pid =>
+                existingReviews.TryGetValue(pid, out var r) && r.Status == PageTranslationStatus.Approved);
+
+            if (allPagesApproved)
+            {
+                edition.ReviewApprove();
+            }
         }
         else if (cmd.Action == ReviewEditionAction.RequestChange)
         {
             if (string.IsNullOrWhiteSpace(cmd.Comment))
                 return Result<ChapterEditionDto>.Failure("Yêu cầu sửa bản dịch bắt buộc phải có nhận xét.", ResultErrorCodes.Validation);
 
-            // Tạo ChangeRequest gắn LanguageCode. change_requests.assignment_id là FK bắt buộc → gắn vào
-            // assignment mới nhất của người dịch trong chương (Artist/Letterer phụ trách chữ).
-            var responsibleUserId = edition.TranslatorUserId ?? cmd.UserId;
+            foreach (var pageId in pageIds)
+            {
+                if (existingReviews.TryGetValue(pageId, out var review) && review.Status == PageTranslationStatus.Submitted)
+                {
+                    review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Comment.Trim());
+                }
+            }
+
+            // Nhận xét luôn lưu trên ấn bản (người được giao thấy ở màn dịch). Ấn bản dịch không gắn việc trên lưới, nên
+            // ChangeRequest (assignment_id bắt buộc) chỉ tạo thêm khi người dịch có Assignment trong chương.
+            var responsibleUserId = edition.AssigneeUserId ?? edition.TranslatorUserId ?? cmd.UserId;
             var assignmentId = await _db.Assignments.AsNoTracking()
                 .Where(a => a.ChapterId == cmd.ChapterId && a.AssigneeUserId == responsibleUserId)
                 .OrderByDescending(a => a.CreatedAt)
                 .Select(a => (Guid?)a.Id)
                 .FirstOrDefaultAsync(ct);
-            if (assignmentId is null)
-                return Result<ChapterEditionDto>.Failure(
-                    "Không tìm thấy phân công của người dịch trong chương để gắn phiếu sửa bản dịch.",
-                    ResultErrorCodes.Conflict);
 
-            edition.ReviewReject();
+            edition.ReviewReject(cmd.Comment);
 
-            var cr = ChangeRequest.Create(
-                assignmentId: assignmentId.Value,
-                chapterId: cmd.ChapterId,
-                submissionId: null,
-                responsibleUserId: responsibleUserId,
-                createdByUserId: cmd.UserId,
-                description: $"[Bản dịch {normLang}] {cmd.Comment.Trim()}",
-                languageCode: normLang
-            );
-            _db.ChangeRequests.Add(cr);
+            if (assignmentId is { } aid)
+                _db.ChangeRequests.Add(ChangeRequest.Create(
+                    assignmentId: aid,
+                    chapterId: cmd.ChapterId,
+                    submissionId: null,
+                    responsibleUserId: responsibleUserId,
+                    createdByUserId: cmd.UserId,
+                    description: $"[Bản dịch {normLang}] {cmd.Comment.Trim()}",
+                    languageCode: normLang));
         }
         else
         {
@@ -94,6 +122,8 @@ public sealed class ReviewEditionCommandHandler
         }
 
         await _db.SaveChangesAsync(ct);
-        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(edition, edition.TranslatorUser?.FullName));
+        var originalLanguage = await ChapterEditionMapping.OriginalLanguageAsync(_db, cmd.ChapterId, ct);
+        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
+            edition, edition.TranslatorUser?.FullName, originalLanguage: originalLanguage));
     }
 }

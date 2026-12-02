@@ -28,27 +28,47 @@ internal static class ScriptLineRules
     public static async Task<string?> ReworkApprovedLetteringAsync(
         IPanelForgeDbContext db, IPageRepository pages, Guid chapterId, ScriptLine line, string reason, CancellationToken ct)
     {
-        // Lưới V3: ô của công đoạn Letterer đã duyệt (sẽ mở lại ô nằm trên trang có bóng gắn dòng này)
-        var gridLettering = await (from t in db.StageTasks
-                                   join s in db.PipelineStages.AsNoTracking() on t.PipelineStageId equals s.Id
-                                   where t.ChapterId == chapterId && t.Status == StageTaskStatus.Approved && !t.IsInputOutdated
-                                         && s.AllowedRole == WorkspaceRole.Letterer
-                                   select t).ToListAsync(ct);
+        var gridLetteringQuery = from t in db.StageTasks
+                                 join s in db.PipelineStages.AsNoTracking() on t.PipelineStageId equals s.Id
+                                 where t.ChapterId == chapterId && t.Status == StageTaskStatus.Approved && !t.IsInputOutdated
+                                       && s.AllowedRole == WorkspaceRole.Letterer
+                                 select t;
+
+        var hasApprovedGridLettering = await gridLetteringQuery.AnyAsync(ct);
         var v2Approved = await db.Assignments.AnyAsync(a => a.ChapterId == chapterId && a.Status == AssignmentStatus.Approved
                                                             && a.AssignedRole == WorkspaceRole.Letterer, ct);
-        // Không có việc Lettering nào đã duyệt thì khỏi dựng lại canvas
-        if (!v2Approved && gridLettering.Count == 0)
+
+        // Bản dịch làm độc lập với chữ gốc nên chỉ việc Lettering đã duyệt mới cần mở lại.
+        if (!hasApprovedGridLettering && !v2Approved)
             return null;
 
         var pageIds = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId).Select(p => p.Id).ToListAsync(ct);
-        var panelIds = new HashSet<Guid>();
+        var boundByPage = new List<(Guid pageId, List<ElementState> bound)>();
+
+        var pageAggs = await pages.GetManyAsync(pageIds, ct);
         foreach (var pageId in pageIds)
         {
-            var page = await pages.GetAsync(pageId, ct);
-            var bound = page?.Elements.Values.Where(e => !e.IsRemoved && e.ScriptLineId == line.Id).ToList() ?? [];
-            if (bound.Count == 0) continue;
+            var bound = pageAggs.TryGetValue(pageId, out var page)
+                ? page.Elements.Values.Where(e => !e.IsRemoved && e.ScriptLineId == line.Id).ToList()
+                : [];
+            if (bound.Count > 0)
+            {
+                boundByPage.Add((pageId, bound));
+            }
+        }
 
-            foreach (var cell in gridLettering.Where(t => t.PageId == pageId)) cell.Reopen("Thoại trên trang đã thay đổi, cần dàn chữ lại.");
+        // Lưới V3: ô của công đoạn Letterer đã duyệt (sẽ mở lại ô nằm trên trang có bóng gắn dòng này)
+        var gridLettering = hasApprovedGridLettering ? await gridLetteringQuery.ToListAsync(ct) : [];
+
+        var panelIds = new HashSet<Guid>();
+        var reopened = new List<Domain.Entities.Workflow.StageTask>();
+        foreach (var (pageId, bound) in boundByPage)
+        {
+            foreach (var cell in gridLettering.Where(t => t.PageId == pageId))
+            {
+                cell.Reopen("Thoại trên trang đã thay đổi, cần dàn chữ lại.");
+                reopened.Add(cell);
+            }
 
             var pagePanels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).Select(p => p.Id).ToListAsync(ct);
             foreach (var element in bound)
@@ -57,6 +77,16 @@ internal static class ScriptLineRules
                 else if (line.PanelId is { } anchor && pagePanels.Contains(anchor)) panelIds.Add(anchor);
                 else panelIds.UnionWith(pagePanels);
             }
+        }
+
+        if (reopened.Count > 0)
+        {
+            // N4: ô hạ nguồn của ô Lettering vừa mở lại không còn đủ tiền đề
+            var stages = await TaskGrid.Common.TaskGridRules.LoadStagesAsync(db, reopened[0].SeriesId, ct);
+            var chapterTasks = await db.StageTasks.Where(t => t.ChapterId == chapterId).ToListAsync(ct);
+            foreach (var cell in reopened)
+                foreach (var downstream in TaskGrid.Common.TaskGridRules.Downstream(cell, stages, chapterTasks))
+                    downstream.ClearReady();
         }
 
         if (!v2Approved) return null;
@@ -92,7 +122,7 @@ internal static class ScriptLineRules
             return Result<(Chapter, Guid)>.Failure($"Chapter {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
 
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
-        var role = await auth.GetMemberRoleAsync(userId, workspaceId, ct);
+        var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct);
         if (role is null)
             return Result<(Chapter, Guid)>.Failure("Bạn không phải thành viên của Workspace này.", ResultErrorCodes.Forbidden);
 
@@ -148,7 +178,7 @@ internal static class ScriptLineRules
         var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => (Guid?)c.SeriesId).FirstOrDefaultAsync(ct);
         if (seriesId is null) return null; // handler tự báo không tồn tại
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
-        if (await auth.GetMemberRoleAsync(userId, workspaceId, ct) != WorkspaceRole.Writer) return null;
+        if (await auth.GetSeriesMemberRoleAsync(userId, seriesId.Value, ct) != WorkspaceRole.Writer) return null;
 
         var authorized = await AuthorizeAsync(db, auth, userId, chapterId, expectedVersion: null, ct);
         return authorized.IsSuccess ? null : (authorized.ErrorMessage!, authorized.ErrorCode);

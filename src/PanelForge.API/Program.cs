@@ -101,7 +101,7 @@ builder.Services.AddAuthentication(options =>
             var request = context.HttpContext.Request;
             var accessToken = request.Query["access_token"];
             var path = request.Path;
-            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/api/hubs"))
             {
                 context.Token = accessToken;
                 return Task.CompletedTask;
@@ -140,6 +140,7 @@ builder.Services.AddHostedService<AssignmentReminderWorker>();
 
 // ── UC-12 / UC-14: chạy bản xuất chương (CBZ, PDF, ảnh trang, webtoon) ────────────────
 builder.Services.AddHostedService<ExportWorker>();
+builder.Services.AddHostedService<PanelForge.API.Common.ReadHeartbeatFlushWorker>();
 
 // ── Swagger ───────────────────────────────────────────────────────────────────
 builder.Services.AddEndpointsApiExplorer();
@@ -179,7 +180,11 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-builder.Services.AddControllers(options => options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>())
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>();
+    options.Filters.Add<PanelForge.API.Hubs.ChapterChangeBroadcastFilter>();
+})
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
@@ -222,10 +227,20 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
+    options.AddPolicy(PanelForge.API.Common.ReadHeartbeatRateLimit.Policy, httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = PanelForge.API.Common.ReadHeartbeatRateLimit.PermitPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 });
 
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IAiStreamPublisher, AiStreamPublisher>();
+builder.Services.Insert(0, ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(
+    new PanelForge.API.Common.Attributes.SocketRemoteIpStartupFilter()));
 
 var app = builder.Build();
 
@@ -241,16 +256,20 @@ using (var scope = app.Services.CreateScope())
         app.Logger.LogWarning("SePay:DefaultBank vẫn là tài khoản giả {AccountNo}. Cấu hình SePay__DefaultBank__* bằng tài khoản thật đã liên kết SePay.",
             DefaultBankSettings.PlaceholderAccountNo);
 
-    if (app.Environment.IsDevelopment())
+    // Seed:Demo=true bật dữ liệu mẫu ở bản test trên server (chạy Staging); bản chính thức không bật.
+    if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Seed:Demo"))
     {
         await DevUserSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<IPasswordHasher>());
         var paymentSeeded = await PaymentDemoSeeder.SeedAsync(db);
         if (paymentSeeded)
             app.Logger.LogInformation("PaymentDemoSeeder: đã seed KomaForge Studio và giao dịch VietQR mẫu.");
-    }
 
-    if (app.Environment.IsDevelopment())
         await DemoPipelineSeeder.EnsureAsync(db);
+        var comics = await DemoComicSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<IPageRepository>(),
+            scope.ServiceProvider.GetRequiredService<IAssetStorage>());
+        if (comics > 0)
+            app.Logger.LogInformation("DemoComicSeeder: đã seed {Count} bộ truyện hoàn thành.", comics);
+    }
 }
 
 app.UseSwagger();
@@ -274,6 +293,8 @@ app.UseAuthorization();
 
 app.MapGet("/", () => Results.Redirect("/swagger"));
 app.MapControllers();
-app.MapHub<AiStreamHub>("/hubs/ai-stream");
+// Nằm dưới /api: cookie pf_access có Path=/api nên mới được gửi kèm, và khớp FE (VITE_API_URL đã có /api).
+app.MapHub<AiStreamHub>("/api/hubs/ai-stream");
+app.MapHub<PanelForge.API.Hubs.ProductionHub>("/api/hubs/production");
 
 app.Run();

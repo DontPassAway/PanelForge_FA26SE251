@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -23,7 +24,9 @@ public sealed record StartChapterProductionCommand(
     Guid ChapterId,
     Guid UserId,
     IReadOnlyList<ProductionPageAssignmentRequest> PageAssignments,
-    IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null)
+    IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null,
+    bool FirstStageOnly = false,
+    Guid? ExpectedSubmittedVersionId = null)
     : IRequest<Result<StartChapterProductionResultDto>>;
 
 /// <summary>
@@ -74,6 +77,28 @@ public sealed class StartChapterProductionCommandHandler
                     .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, tct);
                 if (chapter is null)
                     return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+                if (chapter.Status != ChapterStatus.PreProduction)
+                    return Fail(
+                        "Chương đã bắt đầu sản xuất, kịch bản đã khoá vĩnh viễn (Q32).",
+                        ResultErrorCodes.Conflict);
+
+                // Q26: Producer phải chốt đúng bản đang xem. Kiểm trước mọi ghi DB (freeze, lưới, giao lô).
+                if (cmd.ExpectedSubmittedVersionId is { } expectedVersionId &&
+                    expectedVersionId != chapter.LastSubmittedVersionId)
+                {
+                    var current = chapter.LastSubmittedVersionId is { } currentId
+                        ? await _db.ScriptVersions.AsNoTracking()
+                            .Where(v => v.Id == currentId)
+                            .Select(v => (int?)v.VersionNumber)
+                            .FirstOrDefaultAsync(tct)
+                        : null;
+                    return Fail(
+                        current is { } n
+                            ? $"Writer đã nộp kịch bản mới v{n}. Vui lòng xem lại thay đổi và xác nhận bắt đầu sản xuất lại."
+                            : "Kịch bản đã thay đổi so với bản bạn đang xem. Vui lòng tải lại và xác nhận lại.",
+                        ResultErrorCodes.ScriptVersionOutdated,
+                        new ScriptVersionOutdatedDto(expectedVersionId, chapter.LastSubmittedVersionId, current));
+                }
 
                 // Gate 1 starts with the single authoritative Bible check. Script comments are deliberately not queried.
                 var bibleGate = await _castGate.EvaluateStartAsync(chapter.Id, tct);
@@ -82,6 +107,26 @@ public sealed class StartChapterProductionCommandHandler
                         "Không thể bắt đầu sản xuất do Series Bible chưa sẵn sàng.",
                         ResultErrorCodes.Conflict,
                         bibleGate.Blockers);
+
+                // D2: Bible chương đang dùng (đã tính lại ở trên) phải trùng manifest lúc Writer gửi duyệt bản này.
+                // Lần gửi trước khi có manifest (dữ liệu cũ) thì bỏ qua.
+                if (chapter.LastSubmittedVersionId is { } submittedVersionId &&
+                    await _db.SubmittedScriptManifests.AsNoTracking()
+                        .Where(m => m.ChapterId == chapter.Id && m.ScriptVersionId == submittedVersionId)
+                        .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(tct) is { } manifest)
+                {
+                    var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, chapter.Id, tct);
+                    if (SubmittedScriptManifestBuilder.Hash(current) != manifest.ManifestHash)
+                    {
+                        var changes = SubmittedScriptManifestBuilder.Diff(SubmittedScriptManifestBuilder.Read(manifest), current);
+                        var names = string.Join(", ", changes.Select(c => c.EntryName).Where(n => n.Length > 0).Distinct());
+                        return Fail(
+                            $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
+                            "Writer cần gửi duyệt lại để Editor đọc đúng bản thiết kế đang dùng.",
+                            ResultErrorCodes.ScriptManifestOutdated,
+                            new ScriptManifestOutdatedDto(submittedVersionId, changes));
+                    }
+                }
 
                 var pages = chapter.Pages.OrderBy(p => p.PageNumber).ToList();
                 if (pages.Count == 0)
@@ -106,13 +151,17 @@ public sealed class StartChapterProductionCommandHandler
                 if (hasLetterers && lettererStage is null)
                     return Fail("Pipeline của Series chưa có stage Letterer đang bật.");
 
+                // N2 (Assign Automation): chỉ giao công đoạn Artist đầu tiên, các công đoạn sau để R1 tự giao khi đến lượt.
+                // Bỏ nhánh Artist kiêm Letterer, nhưng Letterer Producer đã chỉ định trên form thì vẫn giao (không mất dữ liệu nhập).
+                if (cmd.FirstStageOnly) artistStages = [firstArtistStage];
+
                 // Strict = ô đã giao người khác thì báo xung đột (Pencil, Letterer được chỉ định); công đoạn còn lại
                 // chỉ nhận ô còn trống để không đè lựa chọn Producer đã làm trên lưới.
                 var ranges = cmd.PageAssignments
                     .SelectMany(r => artistStages.Select(s => (Stage: s, Range: r, Strict: s.Id == firstArtistStage.Id)))
                     .Concat(hasLetterers
                         ? cmd.LettererAssignments!.Select(r => (Stage: lettererStage!, Range: r, Strict: true))
-                        : lettererStage is null
+                        : lettererStage is null || cmd.FirstStageOnly
                             ? []
                             : cmd.PageAssignments.Select(r => (Stage: lettererStage, Range: r, Strict: false)))
                     .ToList();
@@ -123,10 +172,8 @@ public sealed class StartChapterProductionCommandHandler
                     .Select(s => s.WorkspaceId)
                     .SingleAsync(tct);
                 var assigneeIds = ranges.Select(x => x.Range.ArtistId).Distinct().ToList();
-                var roles = await _db.WorkspaceMembers.AsNoTracking()
-                    .Where(m => m.WorkspaceId == workspaceId && assigneeIds.Contains(m.UserId) &&
-                                m.Status == WorkspaceMemberStatus.Active)
-                    .ToDictionaryAsync(m => m.UserId, m => m.Role, tct);
+                // D10: vai trò người nhận lấy theo Series
+                var roles = await SeriesRoles.AssignableRoleMapAsync(_db, workspaceId, chapter.SeriesId, tct);
                 foreach (var (stage, range, _) in ranges)
                 {
                     if (!roles.TryGetValue(range.ArtistId, out var role))

@@ -76,6 +76,12 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
                .HasDefaultValue(SystemRole.User)
                .IsRequired();
 
+        // Q12: toàn nền tảng chỉ có đúng một tài khoản Publisher đang hoạt động
+        builder.HasIndex(u => u.Role)
+               .IsUnique()
+               .HasFilter("role = 'Publisher' AND is_active = true")
+               .HasDatabaseName("ux_users_single_active_publisher");
+
         builder.Property(u => u.IsEmailConfirmed)
                .HasColumnName("is_email_confirmed")
                .HasDefaultValue(false)
@@ -114,6 +120,16 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.TwoFactorSecret)
                .HasColumnName("two_factor_secret")
                .HasColumnType("varchar(255)");
+
+        builder.Property(u => u.TwoFactorLastUsedStep)
+               .HasColumnName("two_factor_last_used_step");
+
+        // 10 hash hex 64 ký tự + dấu ';' (~650 ký tự)
+        builder.Property(u => u.TwoFactorRecoveryCodes)
+               .HasColumnName("two_factor_recovery_codes")
+               .HasColumnType("varchar(1000)");
+
+        builder.Ignore(u => u.TwoFactorRecoveryCodesLeft);
 
         // BR-22: Studio creation permission flag (Admin-granted)
         builder.Property(u => u.CanCreateStudio)

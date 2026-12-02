@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Workspaces.Commands.AddMember;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
 using PanelForge.Application.Features.Workspaces.Commands.RemoveMember;
 using PanelForge.Application.Features.Workspaces.Queries.GetMyWorkspaces;
+using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Identity;
@@ -136,7 +137,7 @@ public class WorkspaceHandlerTests
         _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
 
         var result = await AddMember().Handle(
-            new AddWorkspaceMemberCommand(actorId, workspace.Id, adminUser.Email, WorkspaceRole.Artist), CancellationToken.None);
+            new AddWorkspaceMemberCommand(actorId, workspace.Id, adminUser.Email, WorkspaceRole.Member), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().BeNull(); // → 400
@@ -147,7 +148,7 @@ public class WorkspaceHandlerTests
     public async Task AddMember_WhenActorNotProducer_ShouldReturnForbidden()
     {
         var result = await AddMember().Handle(
-            new AddWorkspaceMemberCommand(Guid.NewGuid(), Guid.NewGuid(), "x@test.com", WorkspaceRole.Artist), CancellationToken.None);
+            new AddWorkspaceMemberCommand(Guid.NewGuid(), Guid.NewGuid(), "x@test.com", WorkspaceRole.Member), CancellationToken.None);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
@@ -165,7 +166,7 @@ public class WorkspaceHandlerTests
         _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
 
         var result = await AddMember().Handle(
-            new AddWorkspaceMemberCommand(actorId, workspace.Id, "New.Artist@Test.com", WorkspaceRole.Artist), CancellationToken.None);
+            new AddWorkspaceMemberCommand(actorId, workspace.Id, "New.Artist@Test.com", WorkspaceRole.Member), CancellationToken.None);
 
         var invited = users.Should().ContainSingle().Subject;
         invited.Email.Should().Be("new.artist@test.com");
@@ -173,11 +174,11 @@ public class WorkspaceHandlerTests
         invited.IsEmailConfirmed.Should().BeFalse();
         invited.PasswordResetToken.Should().MatchRegex("^[0-9]{6}$");
         invited.PasswordResetTokenExpiresAt.Should().BeAfter(DateTime.UtcNow);
-        result.Value!.Role.Should().Be(WorkspaceRole.Artist);
+        result.Value!.Role.Should().Be(WorkspaceRole.Member);
 
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _emailServiceMock.Verify(e => e.SendWorkspaceInvitationAsync(
-            "new.artist@test.com", It.IsAny<string>(), "Test Studio", "Artist",
+            "new.artist@test.com", It.IsAny<string>(), "Test Studio", "Member",
             invited.PasswordResetToken, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -198,9 +199,10 @@ public class WorkspaceHandlerTests
         _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
 
         var result = await AddMember().Handle(
-            new AddWorkspaceMemberCommand(actorId, workspace.Id, existingUser.Email, WorkspaceRole.Writer), CancellationToken.None);
+            new AddWorkspaceMemberCommand(actorId, workspace.Id, existingUser.Email, WorkspaceRole.Member), CancellationToken.None);
 
         result.Value!.UserId.Should().Be(existingUser.Id);
+        result.Value.InvitationEmailSent.Should().BeFalse();
         existingUser.PasswordResetToken.Should().BeNull("user đã có tài khoản không cần OTP kích hoạt");
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -213,8 +215,8 @@ public class WorkspaceHandlerTests
         db.Users.Add(user);
         await db.SaveChangesAsync();
 
-        var result = await new CreateWorkspaceCommandHandler(db)
-            .Handle(new CreateWorkspaceCommand(user.Id, "Studio", 0), CancellationToken.None);
+        var result = await new CreateWorkspaceCommandHandler(db, new WorkspaceDefaultsSettings())
+            .Handle(new CreateWorkspaceCommand(user.Id, "Studio"), CancellationToken.None);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
     }
@@ -228,12 +230,29 @@ public class WorkspaceHandlerTests
         db.Users.Add(user);
         await db.SaveChangesAsync();
 
-        var result = await new CreateWorkspaceCommandHandler(db)
-            .Handle(new CreateWorkspaceCommand(user.Id, "  My Studio ", 0), CancellationToken.None);
+        var result = await new CreateWorkspaceCommandHandler(db, new WorkspaceDefaultsSettings())
+            .Handle(new CreateWorkspaceCommand(user.Id, "  My Studio "), CancellationToken.None);
 
         result.Value!.IsOwner.Should().BeTrue();
         result.Value.CurrentUserRole.Should().Be(WorkspaceRole.Producer);
         db.WorkspaceMembers.Should().ContainSingle(m => m.UserId == user.Id && m.Role == WorkspaceRole.Producer);
+    }
+
+    [Fact]
+    public async Task CreateWorkspace_ShouldTakeStorageQuotaFromServerDefaults_OPS01()
+    {
+        await using var db = InMemoryDb.Create();
+        var user = User.Create("q@test.com", "Q");
+        user.GrantStudioCreation();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+        const long serverQuota = 2L * 1024 * 1024 * 1024;
+
+        var result = await new CreateWorkspaceCommandHandler(db, new WorkspaceDefaultsSettings { StorageQuotaBytes = serverQuota })
+            .Handle(new CreateWorkspaceCommand(user.Id, "Quota Studio"), CancellationToken.None);
+
+        result.Value!.StorageQuotaBytes.Should().Be(serverQuota);
+        db.StudioWorkspaces.Single(w => w.Id == result.Value.Id).StorageQuotaBytes.Should().Be(serverQuota);
     }
 
     [Fact]

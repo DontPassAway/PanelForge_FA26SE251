@@ -4,10 +4,12 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.TaskGrid.Commands.AcknowledgeBalloonCheck;
 using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Commands.ReopenStageTask;
+using PanelForge.Application.Features.TaskGrid.Commands.RollbackToPencil;
 using PanelForge.Application.Features.TaskGrid.Commands.RequestStageTaskChanges;
 using PanelForge.Application.Features.TaskGrid.Commands.ResolveStageTaskImpact;
 using PanelForge.Application.Features.TaskGrid.Commands.StartStageTask;
@@ -16,11 +18,14 @@ using PanelForge.Application.Features.TaskGrid.Commands.WithdrawStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.UpdateStageTaskLot;
 using PanelForge.Application.Features.TaskGrid.Commands.ClaimStageTaskReview;
 using PanelForge.Application.Features.TaskGrid.Commands.SubmitStageTasks;
+using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
 using PanelForge.Application.Features.TaskGrid.Queries.GetChapterTaskGrid;
 using PanelForge.Application.Features.TaskGrid.Queries.GetStageTaskSubmissions;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyTaskLots;
+using PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
+using PanelForge.Application.Features.TaskGrid.Queries.GetSeriesActiveTasks;
 using PanelForge.Application.Features.TaskGrid.Queries.GetTaskGridReviewQueue;
 using PanelForge.Application.Features.TaskGrid.Commands.MigrateAssignmentsToGrid;
 using PanelForge.Domain.Enums;
@@ -91,12 +96,19 @@ public sealed class TaskGridController : ControllerBase
     public async Task<IActionResult> Approve(Guid chapterId, Guid taskId, CancellationToken ct) =>
         ToResult(await _mediator.Send(new ApproveStageTaskCommand(chapterId, taskId, CurrentUserId), ct));
 
+    /// <summary>POST /tasks/approve — Editor/Producer duyệt nhiều ô một lần, tất cả hoặc không (Assign Automation N3).</summary>
+    [HttpPost("tasks/approve")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<StageTaskDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ApproveMany(Guid chapterId, [FromBody] ApproveStageTasksRequest body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ApproveStageTasksCommand(chapterId, body.TaskIds, CurrentUserId), ct));
+
     /// <summary>POST /tasks/{taskId}/request-changes — Editor/Producer trả ô về ReworkRequired (BR-06).</summary>
     [HttpPost("tasks/{taskId:guid}/request-changes")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> RequestChanges(Guid chapterId, Guid taskId, [FromBody] RequestStageTaskChangesRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new RequestStageTaskChangesCommand(chapterId, taskId, CurrentUserId, body.Comment), ct));
+        ToResult(await _mediator.Send(new RequestStageTaskChangesCommand(chapterId, taskId, CurrentUserId, body.Items, body.Comment, body.Changes), ct));
 
     /// <summary>GET /tasks/{taskId}/submissions — lịch sử lần nộp của ô, mới nhất trước.</summary>
     [HttpGet("tasks/{taskId:guid}/submissions")]
@@ -107,10 +119,24 @@ public sealed class TaskGridController : ControllerBase
 
     /// <summary>POST /tasks/{taskId}/reopen — Producer/Editor mở lại ô đã duyệt; ô hạ nguồn đã bắt đầu bị gắn cờ lỗi thời.</summary>
     [HttpPost("tasks/{taskId:guid}/reopen")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)] // REV-09 (Q27): Editor chính, Producer dự phòng
     [ProducesResponseType(typeof(ReopenStageTaskResultDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> Reopen(Guid chapterId, Guid taskId, [FromBody] ReopenStageTaskRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ReopenStageTaskCommand(chapterId, taskId, CurrentUserId, body.Reason), ct));
+        ToResult(await _mediator.Send(new ReopenStageTaskCommand(chapterId, taskId, CurrentUserId, body.Reason, body.PanelIds), ct));
+
+    /// <summary>POST /tasks/{taskId}/rollback-to-pencil — Artist giữ ô Pencil tự quay lại sửa khi trang chưa vào duyệt (BR-27.1).</summary>
+    [HttpPost("tasks/{taskId:guid}/rollback-to-pencil")]
+    [RequireWorkspaceRole(WorkspaceRole.Artist)]
+    [ProducesResponseType(typeof(ReopenStageTaskResultDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RollbackToPencil(Guid chapterId, Guid taskId, [FromBody] ReopenStageTaskRequest body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new RollbackToPencilCommand(chapterId, taskId, CurrentUserId, body.Reason), ct));
+
+    /// <summary>POST /pages/{pageId}/balloon-check/ack — người làm tranh/chữ của trang hoặc Producer gỡ cờ Check Balloon Fit (ART-06).</summary>
+    [HttpPost("pages/{pageId:guid}/balloon-check/ack")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [ProducesResponseType(typeof(BalloonCheckAckDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AcknowledgeBalloonCheck(Guid chapterId, Guid pageId, [FromBody] AcknowledgeBalloonCheckRequest? body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new AcknowledgeBalloonCheckCommand(chapterId, pageId, CurrentUserId, body?.PanelId), ct));
 
     /// <summary>POST /tasks/{taskId}/resolve-impact — Producer/Editor xử lý Impact Review (keep / rework).</summary>
     [HttpPost("tasks/{taskId:guid}/resolve-impact")]
@@ -165,11 +191,23 @@ public sealed class TaskGridController : ControllerBase
         ToResult(await _mediator.Send(new GetMyTaskLotsQuery(workspaceId, CurrentUserId, seriesId, includeCompleted), ct));
 
     /// <summary>GET /api/workspaces/{workspaceId}/task-grid/review-queue — ô chờ duyệt (thay editor/review-queue V2).</summary>
+    /// <summary>UIQ-11q: việc của tôi xuyên mọi Studio (lô được giao + hàng chờ duyệt của Series tôi làm Editor).</summary>
+    [HttpGet("~/api/me/work")]
+    public async Task<IActionResult> MyWork(CancellationToken ct) =>
+        ToResult(await _mediator.Send(new GetMyWorkQuery(CurrentUserId), ct));
+
     [HttpGet("~/api/workspaces/{workspaceId:guid}/task-grid/review-queue")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(IReadOnlyList<TaskGridReviewItemDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ReviewQueue(Guid workspaceId, [FromQuery] Guid? seriesId, CancellationToken ct) =>
         ToResult(await _mediator.Send(new GetTaskGridReviewQueueQuery(workspaceId, seriesId), ct));
+
+    /// <summary>GET /api/series/{seriesId}/task-grid/active — danh sách ô việc đang hoạt động của series (AG-16). Mọi vai trong Series xem được (chỉ đọc, Kiên chốt 01/12).</summary>
+    [HttpGet("~/api/series/{seriesId:guid}/task-grid/active")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(IReadOnlyList<SeriesActiveTaskDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ActiveTasks(Guid seriesId, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new GetSeriesActiveTasksQuery(seriesId), ct));
 
     /// <summary>POST /api/series/{seriesId}/task-grid/migrate-assignments — Producer chuyển Assignment V2 sang lưới (gọi lại an toàn).</summary>
     [HttpPost("~/api/series/{seriesId:guid}/task-grid/migrate-assignments")]

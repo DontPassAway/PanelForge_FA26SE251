@@ -43,9 +43,10 @@ public static class SeriesPipelineFactory
             // Fallback: công đoạn chuẩn manga trắng đen (F-02 & RF-11: không có Color mặc định).
             // D1 / SCR-12: kịch bản không còn là stage pipeline; vòng đời riêng theo ScriptStatus (D12).
             // Nhóm không dùng công đoạn Thumbnail nữa: bắt đầu từ Pencil.
-            pipeline.AddStage("Pencil", "pencil", 1, null, WorkspaceRole.Artist, false, isInitial: true, isTerminal: false);
-            // Gate 2 theo trang: duyệt bước cuối mỗi nhánh (trắng đen: Ink; nhánh chữ: Letter)
-            pipeline.AddStage("Ink", "ink", 2, null, WorkspaceRole.Artist, isApprovalGate: true, isInitial: false, isTerminal: false);
+            // Quyết định 2026-11-29: Editor duyệt Pencil theo trang trước khi sang Ink (giảm rủi ro), rồi duyệt Letter
+            // là trang ghép tranh mực + chữ (bước cuối, vẫn trả sửa được lớp tranh về Ink). Ink không có cổng riêng.
+            pipeline.AddStage("Pencil", "pencil", 1, null, WorkspaceRole.Artist, isApprovalGate: true, isInitial: true, isTerminal: false);
+            pipeline.AddStage("Ink", "ink", 2, null, WorkspaceRole.Artist, isApprovalGate: false, isInitial: false, isTerminal: false);
             pipeline.AddStage("Letter", "letter", 3, null, WorkspaceRole.Letterer, isApprovalGate: true, isInitial: false, isTerminal: false);
             pipeline.AddStage("Review", "review", 4, null, WorkspaceRole.Editor, isApprovalGate: true, isInitial: false, isTerminal: false);
             pipeline.AddStage("Approved", "approved", 5, null, WorkspaceRole.Editor, false, isInitial: false, isTerminal: true);
@@ -62,10 +63,19 @@ public static class SeriesPipelineFactory
             });
 
         // F-02 / RF-11: Manga trắng đen → Color tắt mặc định (template chuẩn vẫn có Color); Webtoon/Comic giữ bật.
+        // Template cũ còn cổng ở Color thì cổng chuyển sang Ink; template hiện tại không có cổng ở nhánh tranh nên không đổi gì.
         // Producer bật lại được trong cấu hình pipeline.
         if (formatUpper.Contains("MANGA"))
-            foreach (var stage in pipeline.Stages.Where(s => string.Equals(s.Slug, "color", StringComparison.OrdinalIgnoreCase)))
+            foreach (var stage in pipeline.Stages.Where(s => s.Slug == "color").ToList())
+            {
                 stage.SetEnabled(false);
+                pipeline.MoveGateOffDisabledStage(stage);
+            }
+
+        // Cổng theo trang (Editor duyệt Pencil và Letter) cộng Gate 3 (Producer chốt chương).
+        // Stage "Review" cấp chương bắt Producer duyệt thêm một lần nên tắt mặc định; Producer bật lại được nếu cần.
+        foreach (var stage in pipeline.Stages.Where(s => s.Slug == "review" && !s.IsInitial && !s.IsTerminal).ToList())
+            stage.SetEnabled(false);
 
         // Sinh transition mặc định
         pipeline.RebuildDefaultTransitions();

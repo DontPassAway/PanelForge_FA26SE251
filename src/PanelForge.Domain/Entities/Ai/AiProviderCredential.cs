@@ -10,6 +10,7 @@ public class AiProviderCredential : BaseEntity
 {
     public const string Gemini = "Gemini";
     public const string Cloudflare = "Cloudflare";
+    public const string OpenAi = "OpenAI";
 
     public string Name { get; private set; } = default!;
     public string ProviderType { get; private set; } = default!;
@@ -21,10 +22,17 @@ public class AiProviderCredential : BaseEntity
     /// <summary>Model sinh ảnh (tuỳ chọn), vd. @cf/black-forest-labs/flux-1-schnell. Null = dùng cấu hình ảnh mặc định của hệ thống.</summary>
     public string? ImageModel { get; private set; }
     public bool IsEnabled { get; private set; } = true;
+    /// <summary>TASK-355: API chữ dùng cho Studio chưa tự chọn API. Tối đa một credential (unique index lọc).</summary>
+    public bool IsDefaultText { get; private set; }
+    /// <summary>TASK-355: API ảnh dùng cho Studio chưa tự chọn API ảnh. Tối đa một credential.</summary>
+    public bool IsDefaultImage { get; private set; }
 
     private AiProviderCredential() { }
 
-    public static bool IsKnownProvider(string? p) => p is Gemini or Cloudflare;
+    public void SetDefaultText(bool value) { IsDefaultText = value; UpdatedAt = DateTime.UtcNow; }
+    public void SetDefaultImage(bool value) { IsDefaultImage = value; UpdatedAt = DateTime.UtcNow; }
+
+    public static bool IsKnownProvider(string? p) => p is Gemini or Cloudflare or OpenAi;
 
     public static AiProviderCredential Create(string name, string providerType, string? accountId, string apiKeyEncrypted,
         string textModel, string? imageModel) => new()

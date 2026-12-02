@@ -79,11 +79,16 @@ public static class MasterDataSeeder
                 .Where(s => s.PipelineTemplateId == existing.Id && (s.Code == "THUMBNAIL" || s.Code == "SCRIPT"))
                 .ToListAsync(ct);
             dbContext.PipelineTemplateStages.RemoveRange(stale);
-            // Gate 2 theo trang: DB seed trước 16/11 chưa bật cổng cho Color/Letter (chỉ ảnh hưởng series tạo mới)
-            foreach (var s in await dbContext.PipelineTemplateStages
-                         .Where(s => s.PipelineTemplateId == existing.Id && (s.Code == "COLOR" || s.Code == "LETTER") && s.GateType == null)
-                         .ToListAsync(ct))
-                s.Update(s.Name, s.Order, s.RequiredRole, "Approval", s.IsRequired, null);
+            // Quyết định 2026-11-29: cổng Editor theo trang là Pencil và Letter; Ink/Color không còn cổng riêng.
+            // Template cũ nhận ra nhờ Pencil chưa có cổng. Chỉ ảnh hưởng series tạo mới, pipeline đã clone giữ nguyên.
+            var templateStages = await dbContext.PipelineTemplateStages
+                .Where(s => s.PipelineTemplateId == existing.Id).ToListAsync(ct);
+            if (templateStages.FirstOrDefault(s => s.Code == "PENCIL") is { GateType: null })
+                foreach (var s in templateStages)
+                {
+                    var gate = s.Code switch { "PENCIL" or "LETTER" => "Approval", "INK" or "COLOR" => null, _ => s.GateType };
+                    if (gate != s.GateType) s.Update(s.Name, s.Order, s.RequiredRole, gate, s.IsRequired, null);
+                }
             return;
         }
 
@@ -103,9 +108,10 @@ public static class MasterDataSeeder
         var stages = new[]
         {
             // D1 / SCR-12: kịch bản không phải stage pipeline (vòng đời riêng ScriptStatus, D12)
-            ("PENCIL",    "Pencil",    1, WorkspaceRole.Artist,   (string?)null,       true,  """{"colorCode":"#3B82F6","estimatedDays":4}"""),
+            // Cổng Editor theo trang: Pencil (trước khi sang Ink) và Letter (trang ghép tranh mực + chữ, bước cuối)
+            ("PENCIL",    "Pencil",    1, WorkspaceRole.Artist,   (string?)"Approval", true,  """{"colorCode":"#3B82F6","estimatedDays":4}"""),
             ("INK",       "Ink",       2, WorkspaceRole.Artist,   null,                true,  """{"colorCode":"#10B981","estimatedDays":3}"""),
-            ("COLOR",     "Color",     3, WorkspaceRole.Artist,   "Approval",               true,  """{"colorCode":"#F59E0B","estimatedDays":3}"""),
+            ("COLOR",     "Color",     3, WorkspaceRole.Artist,   null,                true,  """{"colorCode":"#F59E0B","estimatedDays":3}"""),
             ("LETTER",    "Letter",    4, WorkspaceRole.Letterer, "Approval",               true,  """{"colorCode":"#EC4899","estimatedDays":2}"""),
             ("REVIEW",    "Review",    5, WorkspaceRole.Editor,   "Approval",          true,  """{"colorCode":"#EF4444","estimatedDays":1}"""),
             ("APPROVED",  "Approved",  6, WorkspaceRole.Editor,   null,                false, """{"colorCode":"#059669","estimatedDays":0}"""),

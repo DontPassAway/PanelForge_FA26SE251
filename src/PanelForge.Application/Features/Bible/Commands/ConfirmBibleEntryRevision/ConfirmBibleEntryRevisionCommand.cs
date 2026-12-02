@@ -1,9 +1,13 @@
+using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
+using PanelForge.Domain.Entities.Audit;
+using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
@@ -19,7 +23,7 @@ public sealed record ConfirmBibleEntryRevisionCommand(
     Guid BibleEntryId,
     Guid RevisionId,
     Guid UserId,
-    Guid? ConceptEventId = null
+    Guid ConceptEventId
 ) : IRequest<Result<BibleEntryRevisionDto>>;
 
 public sealed class ConfirmBibleEntryRevisionCommandHandler
@@ -62,6 +66,12 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
                 "Chỉ khoá Canon được mục có thiết kế hình (Nhân vật, Địa điểm, Đạo cụ).", ResultErrorCodes.Validation);
         }
 
+        if (cmd.ConceptEventId == Guid.Empty)
+        {
+            return Result<BibleEntryRevisionDto>.Failure(
+                "ConceptEventId là bắt buộc.", ResultErrorCodes.Validation);
+        }
+
         if (revision.IsLocked)
         {
             return Result<BibleEntryRevisionDto>.Failure("Revision này đã được khoá trước đó.", ResultErrorCodes.Conflict);
@@ -79,15 +89,24 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
             return Result<BibleEntryRevisionDto>.Failure("Revision chưa có phiên bản concept nào để xác nhận.", ResultErrorCodes.Conflict);
         }
 
-        if (cmd.ConceptEventId.HasValue && cmd.ConceptEventId.Value != targetConceptEventId.Value)
+        if (cmd.ConceptEventId != targetConceptEventId.Value)
         {
             return Result<BibleEntryRevisionDto>.Failure(
                 "Phiên bản concept xác nhận không phải phiên bản đang nộp mới nhất; Artist vừa nộp bản mới.", ResultErrorCodes.Conflict);
         }
 
+        var seriesInfo = _dbContext.Series is not null
+            ? await _dbContext.Series.AsNoTracking()
+                .Where(s => s.Id == cmd.SeriesId)
+                .Select(s => new { s.AllowSoloCreatorReview, s.WorkspaceId })
+                .FirstOrDefaultAsync(ct)
+            : null;
+        var allowSoloCreatorReview = seriesInfo?.AllowSoloCreatorReview ?? false;
+
         var currentEvent = revision.Events.FirstOrDefault(e => e.Id == targetConceptEventId.Value);
-        if ((currentEvent?.ActorId.HasValue == true && currentEvent.ActorId.Value == cmd.UserId)
-            || (revision.ArtistUserId.HasValue && revision.ArtistUserId.Value == cmd.UserId))
+        var isSelfApproval = (currentEvent?.ActorId.HasValue == true && currentEvent.ActorId.Value == cmd.UserId)
+            || (revision.ArtistUserId.HasValue && revision.ArtistUserId.Value == cmd.UserId);
+        if (isSelfApproval && !allowSoloCreatorReview)
         {
             return Result<BibleEntryRevisionDto>.Failure(
                 "Bạn đã nộp Concept cho phiên bản này; Canon phải do một Editor khác xác nhận (BR-06).", ResultErrorCodes.Forbidden);
@@ -95,25 +114,42 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
 
         try
         {
-            revision.ConfirmCanon(cmd.UserId, targetConceptEventId.Value);
+            revision.ConfirmCanon(cmd.UserId, targetConceptEventId.Value, allowSoloCreatorReview);
+
+            if (isSelfApproval && allowSoloCreatorReview && _dbContext.AuditLogs is not null)
+            {
+                _dbContext.AuditLogs.Add(AuditLog.Create(
+                    action: "CANON_LOCK_SELF_APPROVED",
+                    entityName: nameof(BibleEntryRevision),
+                    entityId: revision.Id.ToString(),
+                    workspaceId: seriesInfo?.WorkspaceId,
+                    userId: cmd.UserId,
+                    details: JsonSerializer.Serialize(new Dictionary<string, object>
+                    {
+                        ["self-approved"] = true,
+                        ["bibleEntryId"] = entry.Id,
+                        ["revisionId"] = revision.Id,
+                        ["versionNumber"] = revision.VersionNumber
+                    })));
+            }
 
             var snapshot = BibleEntrySnapshot.From(entry, entry.GetDisplayRevision());
             entry.UpdateDetails(
                 snapshot.Description,
-                snapshot.Subtitle,
                 snapshot.DetailsJson,
-                snapshot.ReferenceImageUrl,
-                snapshot.Priority,
-                snapshot.StrictCheck);
+                snapshot.ReferenceImageUrl);
 
             // BIB-13 (Q23, Q24): Nếu đây là bản thay thế, đánh dấu bản cũ là Superseded
-            // và tính lại kế thừa cho các chương chưa Frozen đang kế thừa
             if (revision.SupersedesRevisionId.HasValue)
             {
                 var oldRevision = entry.Revisions.FirstOrDefault(r => r.Id == revision.SupersedesRevisionId.Value);
                 oldRevision?.MarkSuperseded(cmd.UserId, revision.VersionNumber, $"Bị thay bởi v{revision.VersionNumber}");
-                await _inheritanceResolver.ResolveInheritedAsync(cmd.SeriesId, 1, ct);
             }
+
+            // Tính lại kế thừa cho các chương chưa Frozen (binding không do Writer chọn): cả bản thay thế lẫn
+            // revision nội dung mới (Artist nộp lại kèm sửa nội dung) — nếu không, chương vẫn trỏ bản nháp cũ
+            // và Danh sách thực thể báo "chưa khoá" tới khi Gate 1 tự tính lại.
+            await _inheritanceResolver.ResolveInheritedAsync(cmd.SeriesId, 1, ct);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -123,6 +159,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         {
             return Result<BibleEntryRevisionDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
         }
+
+        await BibleNotifications.NotifyCanonLockedAsync(_dbContext, cmd.SeriesId, entry, revision, cmd.UserId, ct);
 
         entry.UpdatedBy = cmd.UserId.ToString();
         await _dbContext.SaveChangesAsync(ct);

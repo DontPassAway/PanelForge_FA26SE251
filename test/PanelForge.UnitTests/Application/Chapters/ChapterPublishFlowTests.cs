@@ -82,15 +82,36 @@ public class ChapterPublishFlowTests
         new ReopenChapterCommandHandler(_db).Handle(new ReopenChapterCommand(_chapter.Id, userId, comment), default);
 
     [Fact]
-    public async Task Approve_ShouldMoveToApproved_RecordHistory_AndNotifyPublisher()
+    public async Task Approve_ShouldMoveToApproved_RecordHistory_AndNotifyCrew_NotPublisher()
     {
+        var artistId = Guid.NewGuid();
+        var assignment = Assignment.Create(
+            _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(),
+            artistId, WorkspaceRole.Artist, "Vẽ trang 1");
+        assignment.StartWork();
+        assignment.SubmitForReview();
+        assignment.MarkApproved();
+        _db.Assignments.Add(assignment);
+        await _db.SaveChangesAsync();
+
         var result = await Approve();
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Action.Should().Be(ChapterReviewAction.ProducerApproved);
         _chapter.Status.Should().Be(ChapterStatus.ChapterApproved);
+
+        // Publisher should NOT receive notification at approval
+        _db.Notifications.Should().NotContain(n => n.Type == NotificationType.ChapterReadyForPublication);
+
+        // Production crew should receive AssignmentApproved notification
         _db.Notifications.Should().ContainSingle(n =>
-            n.UserId == _publisherId && n.Type == NotificationType.ChapterReadyForPublication && n.ChapterId == _chapter.Id);
+            n.UserId == artistId && n.Type == NotificationType.AssignmentApproved && n.ChapterId == _chapter.Id);
+
+        // Publisher receives notification only after HandOff
+        var handOffResult = await HandOff();
+        handOffResult.IsSuccess.Should().BeTrue();
+        _db.Notifications.Should().ContainSingle(n =>
+            n.UserId == _publisherId && n.Type == NotificationType.ChapterHandedOff && n.ChapterId == _chapter.Id);
     }
 
     [Fact]
@@ -475,20 +496,19 @@ public class ChapterPublishFlowTests
         var scheduleAttr = scheduleMethod!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
         scheduleAttr.Should().NotBeNull();
 
-        // 4. WorkspacePaymentsController role rules
+        // 4. WorkspacePaymentsController role rules (BR-33 / Q13: writes are Publisher-only)
         var payCtrlAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
         payCtrlAttr.Should().NotBeNull();
-        payCtrlAttr!.Roles.Should().Be("Publisher,Admin");
 
         var approveMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.ApprovePayment));
         var approveAttr = approveMethod!.GetCustomAttribute<AuthorizeAttribute>();
         approveAttr.Should().NotBeNull();
-        approveAttr!.Roles.Should().Be("Publisher,Admin");
+        approveAttr!.Roles.Should().Be("Publisher");
 
         var rejectMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.RejectPayment));
         var rejectAttr = rejectMethod!.GetCustomAttribute<AuthorizeAttribute>();
         rejectAttr.Should().NotBeNull();
-        rejectAttr!.Roles.Should().Be("Publisher,Admin");
+        rejectAttr!.Roles.Should().Be("Publisher");
     }
 
     [Fact]
@@ -501,5 +521,117 @@ public class ChapterPublishFlowTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         _chapter.Status.Should().Be(ChapterStatus.ChapterApproved);
+    }
+
+    [Fact]
+    public async Task PublishEditionById_OriginalEdition_ShouldPublishSuccessfully()
+    {
+        await Approve();
+        await HandOff();
+        var origEdition = _db.ChapterEditions.Single(e => e.ChapterId == _chapter.Id && e.LanguageCode == "vi");
+        origEdition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _publisherId);
+        await _db.SaveChangesAsync();
+
+        var result = await new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db)
+            .Handle(new(origEdition.Id, _publisherId, PublishAt: null, IsSchedule: false), default);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Action.Should().Be(ChapterReviewAction.PublisherPublished);
+        _chapter.Status.Should().Be(ChapterStatus.HandedOffAndPublished);
+        origEdition.Status.Should().Be(EditionStatus.Published);
+    }
+
+    [Fact]
+    public async Task ScheduleEditionById_OriginalEdition_ShouldScheduleSuccessfully()
+    {
+        await Approve();
+        await HandOff();
+        var origEdition = _db.ChapterEditions.Single(e => e.ChapterId == _chapter.Id && e.LanguageCode == "vi");
+        origEdition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _publisherId);
+        await _db.SaveChangesAsync();
+        var due = DateTime.UtcNow.AddDays(2);
+
+        var result = await new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db)
+            .Handle(new(origEdition.Id, _publisherId, PublishAt: due, IsSchedule: true), default);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.ScheduledAt.Should().BeCloseTo(due, TimeSpan.FromSeconds(1));
+        _chapter.Status.Should().Be(ChapterStatus.HandedOffAndPublished);
+        origEdition.Status.Should().Be(EditionStatus.Published);
+    }
+
+    [Fact]
+    public async Task PublishEditionById_WithoutMonetizationConfigured_ShouldConflict_D4()
+    {
+        await Approve();
+        await HandOff();
+        var origEdition = _db.ChapterEditions.Single(e => e.ChapterId == _chapter.Id && e.LanguageCode == "vi");
+
+        var result = await new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db)
+            .Handle(new(origEdition.Id, _publisherId, PublishAt: null, IsSchedule: false), default);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _chapter.Status.Should().Be(ChapterStatus.ChapterApproved);
+    }
+
+    [Fact]
+    public async Task PublishEditionById_TranslatedEdition_SchedulesIndependently_ThenGoesLiveOnlyAtTime_GAP01()
+    {
+        await Approve();
+        await HandOff();
+        await Publish();
+
+        var snapshot = _db.ChapterSnapshots.Single();
+        var enEdition = ChapterEdition.Create(_chapter.Id, "en");
+        enEdition.Approve(snapshot.Id, _producerId);
+        enEdition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _publisherId);
+        _db.ChapterEditions.Add(enEdition);
+        await _db.SaveChangesAsync();
+
+        var handler = new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db);
+
+        var missingTime = await handler.Handle(
+            new(enEdition.Id, _publisherId, PublishAt: null, IsSchedule: true), default);
+        missingTime.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        enEdition.Status.Should().Be(EditionStatus.Approved);
+
+        var scheduleResult = await handler.Handle(
+            new(enEdition.Id, _publisherId, PublishAt: DateTime.UtcNow.AddDays(1), IsSchedule: true), default);
+        scheduleResult.IsSuccess.Should().BeTrue();
+        enEdition.Status.Should().Be(EditionStatus.Published);
+
+        // Chưa tới giờ hẹn: Reader chỉ thấy bản gốc
+        (await PanelForge.Application.Features.Catalog.ChapterReadAccess.AvailableLanguagesAsync(_db, _chapter.Id, default))
+            .Should().NotContain("en");
+        (await PanelForge.Application.Features.Catalog.ChapterReadAccess.AvailableLanguagesAsync(
+                _db, _chapter.Id, default, DateTime.UtcNow.AddDays(2)))
+            .Should().Contain("en");
+    }
+
+    [Fact]
+    public async Task PublishEditionById_UnknownId_ShouldReturnNotFound()
+    {
+        var result = await new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db)
+            .Handle(new(Guid.NewGuid(), _publisherId, PublishAt: null, IsSchedule: false), default);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+    }
+
+    [Fact]
+    public void EditionPublishAndScheduleEndpoints_MustBePublisherOnly()
+    {
+        var publishAttr = typeof(ChaptersController)
+            .GetMethod(nameof(ChaptersController.PublishEdition))!
+            .GetCustomAttribute<AuthorizeAttribute>();
+        publishAttr.Should().NotBeNull();
+        publishAttr!.Roles.Should().Be("Publisher");
+
+        var scheduleAttr = typeof(ChaptersController)
+            .GetMethod(nameof(ChaptersController.ScheduleEdition))!
+            .GetCustomAttribute<AuthorizeAttribute>();
+        scheduleAttr.Should().NotBeNull();
+        scheduleAttr!.Roles.Should().Be("Publisher");
     }
 }

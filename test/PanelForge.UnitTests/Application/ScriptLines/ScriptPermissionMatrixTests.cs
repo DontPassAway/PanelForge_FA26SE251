@@ -24,7 +24,7 @@ namespace PanelForge.UnitTests.Application.ScriptLines;
 /// - Producer chỉ đọc kịch bản (403 Forbidden); không được sửa, lưu, xoá dòng hay cấu trúc.
 /// - Chỉ Writer mới có quyền sửa/commit kịch bản (khi chưa đóng băng).
 /// - Artist, Letterer, Editor luôn bị từ chối 403 ngay cả khi có thẻ assignment.
-/// - Producer vẫn có quyền Bắt đầu sản xuất (Freeze), Mở lại (Unfreeze), và duyệt cấp chương.
+/// - Producer có quyền Bắt đầu sản xuất (Freeze) và duyệt cấp chương.
 /// </summary>
 public class ScriptPermissionMatrixTests
 {
@@ -65,17 +65,31 @@ public class ScriptPermissionMatrixTests
 
         _auth.Setup(a => a.GetMemberRoleAsync(_producerId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Producer);
         _auth.Setup(a => a.GetMemberRoleAsync(_writerId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_otherWriterId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_otherWriterId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_editorId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Editor);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_editorId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Editor);
         _auth.Setup(a => a.GetMemberRoleAsync(_artistId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Artist);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_artistId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Artist);
         _auth.Setup(a => a.GetMemberRoleAsync(_lettererId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Letterer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_lettererId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Letterer);
         _auth.Setup(a => a.GetMemberRoleAsync(_nonMemberId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WorkspaceRole?)null);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_nonMemberId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((WorkspaceRole?)null);
     }
 
@@ -241,7 +255,7 @@ public class ScriptPermissionMatrixTests
     }
 
     [Fact]
-    public async Task Producer_CanStill_StartProduction_And_ReopenScript()
+    public async Task Producer_CanStartProduction_FreezeScript()
     {
         // 1. Writer nộp kịch bản
         _chapter.SubmitScript(_writerId);
@@ -256,14 +270,6 @@ public class ScriptPermissionMatrixTests
 
         freezeResult.IsSuccess.Should().BeTrue(freezeResult.ErrorMessage);
         _chapter.ScriptStatus.Should().Be(ScriptStatus.Frozen);
-        _chapter.Status.Should().Be(ChapterStatus.InProduction);
-
-        // 3. Producer Mở lại kịch bản (Unfreeze)
-        var unfreezeResult = await new UnfreezeChapterScriptCommandHandler(_db)
-            .Handle(new UnfreezeChapterScriptCommand(_chapter.Id, _producerId, "Cần sửa bổ sung thoại nhân vật"), default);
-
-        unfreezeResult.IsSuccess.Should().BeTrue(unfreezeResult.ErrorMessage);
-        _chapter.ScriptStatus.Should().Be(ScriptStatus.Draft);
         _chapter.Status.Should().Be(ChapterStatus.InProduction);
     }
 }

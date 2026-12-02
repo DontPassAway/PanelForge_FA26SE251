@@ -28,7 +28,9 @@ public sealed record PublicSeriesDto(
     int ViewCount = 0,
     int ViewsLast1Day = 0,
     int ViewsLast7Days = 0,
-    int ViewsLast30Days = 0);
+    int ViewsLast30Days = 0,
+    IReadOnlyList<string>? AvailableLanguages = null,
+    string OriginalLanguage = ContentLanguages.Original);
 
 /// <param name="CoverUrl">Ảnh bìa chương công khai (không cần đăng nhập); null = chương chưa có bìa.</param>
 public sealed record PublicChapterDto(
@@ -65,7 +67,9 @@ public sealed record PublicSeriesDetailDto(
 
 /// <param name="Search">Tìm theo tên Series (không phân biệt hoa thường).</param>
 /// <param name="Genre">Lọc chính xác theo thể loại.</param>
-public sealed record GetPublicCatalogQuery(string? Search = null, string? Genre = null, int PageIndex = 1, int PageSize = 20)
+/// <param name="Language">GAP-05: chỉ trả Series có ít nhất một chương đã lên Catalog ở ngôn ngữ này (null = mọi ngôn ngữ).</param>
+public sealed record GetPublicCatalogQuery(
+    string? Search = null, string? Genre = null, int PageIndex = 1, int PageSize = 20, string? Language = null)
     : IRequest<Result<PagedResult<PublicSeriesDto>>>;
 
 public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCatalogQuery, Result<PagedResult<PublicSeriesDto>>>
@@ -92,6 +96,22 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
         {
             var genre = q.Genre.Trim();
             query = query.Where(s => s.Genre == genre);
+        }
+
+        string? language = null;
+        if (!string.IsNullOrWhiteSpace(q.Language))
+        {
+            language = ContentLanguages.Normalize(q.Language);
+            if (language is null)
+                return Result<PagedResult<PublicSeriesDto>>.Failure(
+                    $"Ngôn ngữ '{q.Language}' không được hỗ trợ.", ResultErrorCodes.Validation);
+
+            // Ấn bản gốc phát hành cùng chương; ấn bản dịch cần Published và đã tới giờ hẹn (GAP-01).
+            query = query.Where(s => s.OriginalLanguage == language
+                || _dbContext.ChapterEditions.Any(e =>
+                    e.Chapter.SeriesId == s.Id && e.LanguageCode == language && !e.IsDeleted
+                    && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now)
+                    && e.Chapter.Status == ChapterStatus.HandedOffAndPublished && e.Chapter.PublishedAt <= now));
         }
 
         var total = await query.CountAsync(ct);
@@ -124,12 +144,49 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
                     _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id),
                     _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id && v.ViewedAt >= day),
                     _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id && v.ViewedAt >= week),
-                    _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id && v.ViewedAt >= month)),
-                s.CoverImageSha256
+                    _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id && v.ViewedAt >= month),
+                    null,
+                    ContentLanguages.Original),
+                s.CoverImageSha256,
+                s.OriginalLanguage
             })
             .ToListAsync(ct);
+
+        // GAP-05: ngôn ngữ đã lên Catalog của từng Series trên trang (gốc trước, rồi các bản dịch).
+        var seriesIds = rows.Select(r => r.Dto.Id).ToList();
+        var translatedLanguages = (await _dbContext.ChapterEditions.AsNoTracking()
+                .Where(e => seriesIds.Contains(e.Chapter.SeriesId) && !e.IsDeleted
+                            && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now)
+                            && e.Chapter.Status == ChapterStatus.HandedOffAndPublished && e.Chapter.PublishedAt <= now)
+                .Select(e => new { e.Chapter.SeriesId, e.LanguageCode })
+                .Distinct()
+                .ToListAsync(ct))
+            .ToLookup(x => x.SeriesId, x => x.LanguageCode);
+
+        var localizedText = language is null
+            ? new Dictionary<Guid, (string Title, string? Synopsis, string? CoverSha)>()
+            : await PanelForge.Application.Features.Publisher.Localization.EditionLocalization
+                .SeriesTextAsync(_dbContext, seriesIds, language, ct);
+
         var items = rows
-            .Select(r => r.Dto with { CoverUrl = GetPublicSeriesCoverQueryHandler.CoverUrl(r.Dto.Id, r.CoverImageSha256) })
+            .Select(r =>
+            {
+                var text = localizedText.TryGetValue(r.Dto.Id, out var t) ? t : ((string Title, string? Synopsis, string? CoverSha)?)null;
+                var original = ContentLanguages.Normalize(r.OriginalLanguage) ?? ContentLanguages.Original;
+                var available = new[] { original }
+                    .Concat(translatedLanguages[r.Dto.Id].Where(l => l != original).OrderBy(l => l))
+                    .ToList();
+                return r.Dto with
+                {
+                    Title = text?.Title ?? r.Dto.Title,
+                    Synopsis = text is null ? r.Dto.Synopsis : text.Value.Synopsis,
+                    CoverUrl = text?.CoverSha is { } locCover
+                        ? GetPublicSeriesCoverQueryHandler.LocalizedCoverUrl(r.Dto.Id, language!, locCover)
+                        : GetPublicSeriesCoverQueryHandler.CoverUrl(r.Dto.Id, r.CoverImageSha256),
+                    AvailableLanguages = available,
+                    OriginalLanguage = original
+                };
+            })
             .ToList();
 
         return Result<PagedResult<PublicSeriesDto>>.Success(new PagedResult<PublicSeriesDto>(
@@ -190,7 +247,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
         if (series is null || series.Chapters.Count == 0)
             return Result<PublicSeriesDetailDto>.Failure("Không tìm thấy Series đã phát hành.", ResultErrorCodes.NotFound);
 
-        // Cùng quy tắc với API đọc chương (ChapterReadAccess): Publisher/Admin/thành viên Studio, VIP còn hạn,
+        // Cùng quy tắc với API đọc chương (ChapterReadAccess): Publisher/Admin/thành viên Studio
         // hoặc đã mua đúng bản ngôn ngữ đang chọn (mua theo từng ngôn ngữ).
         var language = ContentLanguages.Normalize(q.Language) ?? ContentLanguages.Original;
         bool canReadAll = false;
@@ -198,8 +255,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
         var currentUserId = _currentUser.UserId;
         if (currentUserId.HasValue)
         {
-            canReadAll = await ChapterReadAccess.IsStaffAsync(_dbContext, currentUserId, series.WorkspaceId, ct)
-                || await ChapterReadAccess.HasActiveVipAsync(_dbContext, currentUserId.Value, now, ct);
+            canReadAll = await ChapterReadAccess.IsStaffAsync(_dbContext, currentUserId, series.WorkspaceId, ct);
 
             var rows = await _dbContext.ChapterEntitlements
                 .Where(e => e.UserId == currentUserId.Value && !e.IsDeleted)
@@ -216,11 +272,17 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             .Select(g => new { ChapterId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.ChapterId, x => x.Count, ct);
         var publishedEditions = await _dbContext.ChapterEditions.AsNoTracking()
-            .Where(e => chapterIds.Contains(e.ChapterId) && e.Status == EditionStatus.Published && !e.IsDeleted)
+            .Where(e => chapterIds.Contains(e.ChapterId) && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now) && !e.IsDeleted)
             .Select(e => new { e.ChapterId, e.LanguageCode })
             .ToListAsync(ct);
         // BR-33: loại/giá theo từng ấn bản ngôn ngữ.
         var terms = await ChapterReadAccess.EditionTermsAsync(_dbContext, chapterIds, ct);
+
+        // GAP-03: tên / giới thiệu / tên chương theo ngôn ngữ đang chọn (fallback bản gốc).
+        var seriesText = (await PanelForge.Application.Features.Publisher.Localization.EditionLocalization
+            .SeriesTextAsync(_dbContext, [series.Id], language, ct)).GetValueOrDefault(series.Id);
+        var chapterTitles = await PanelForge.Application.Features.Publisher.Localization.EditionLocalization
+            .ChapterTitlesAsync(_dbContext, chapterIds, language, ct);
 
         var chapterDtos = series.Chapters.Select(c =>
         {
@@ -249,7 +311,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             return new PublicChapterDto(
                 Id: c.Id,
                 ChapterNumber: c.ChapterNumber,
-                Title: c.Title,
+                Title: chapterTitles.GetValueOrDefault(c.Id) ?? c.Title,
                 PublishedAt: c.PublishedAt,
                 CoverUrl: GetPublicChapterCoverQueryHandler.CoverUrl(c.Id, c.CoverImageSha256),
                 IsLocked: currentTerms.IsLocked,
@@ -273,9 +335,14 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             : null;
 
         return Result<PublicSeriesDetailDto>.Success(new PublicSeriesDetailDto(
-            series.Id, series.Title, series.Synopsis, series.Genre, series.Format, series.ReadingDirection,
+            series.Id,
+            seriesText.Title ?? series.Title,
+            seriesText.Title is null ? series.Synopsis : seriesText.Synopsis,
+            series.Genre, series.Format, series.ReadingDirection,
             series.StudioName, chapterDtos,
-            GetPublicSeriesCoverQueryHandler.CoverUrl(series.Id, series.CoverImageSha256),
+            seriesText.CoverSha is { } locCover
+                ? GetPublicSeriesCoverQueryHandler.LocalizedCoverUrl(series.Id, language, locCover)
+                : GetPublicSeriesCoverQueryHandler.CoverUrl(series.Id, series.CoverImageSha256),
             series.IsCompleted,
             series.CreatedAt,
             await _dbContext.ChapterViews.CountAsync(v => v.SeriesId == series.Id, ct),

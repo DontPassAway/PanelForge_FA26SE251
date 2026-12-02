@@ -11,7 +11,10 @@ namespace PanelForge.Domain.Entities.Workflow;
 /// </summary>
 public class ChangeRequest : BaseEntity
 {
-    public Guid AssignmentId { get; private set; }
+    /// <summary>Việc V2 nhận yêu cầu; null khi yêu cầu thuộc ô lưới V3 (<see cref="StageTaskId"/>). Đúng một trong hai có giá trị.</summary>
+    public Guid? AssignmentId { get; private set; }
+    /// <summary>Ô lưới V3 (công đoạn × trang) nhận yêu cầu sửa; null với việc V2.</summary>
+    public Guid? StageTaskId { get; private set; }
     public Guid ChapterId { get; private set; }
     public Guid? SubmissionId { get; private set; }
     public Guid ResponsibleUserId { get; private set; }
@@ -45,6 +48,14 @@ public class ChangeRequest : BaseEntity
     public string? ReviewerComment { get; private set; }
     public Guid? ClosedByUserId { get; private set; }
     public DateTime? ClosedAt { get; private set; }
+    public string? ObjectionReason { get; private set; }
+    public DateTime? ObjectedAt { get; private set; }
+    /// <summary>Số vòng tranh luận (tăng mỗi lần người làm phản đối).</summary>
+    public int DisputeRound { get; private set; }
+    /// <summary>Thời điểm Editor/Producer bác phản đối, giữ nguyên yêu cầu sửa.</summary>
+    public DateTime? KeptAt { get; private set; }
+    /// <summary>Lý do giữ yêu cầu sau khi bị phản đối.</summary>
+    public string? KeepReason { get; private set; }
 
     private ChangeRequest() { }
 
@@ -83,6 +94,25 @@ public class ChangeRequest : BaseEntity
         };
     }
 
+    /// <summary>
+    /// Lưới V3 (Module 3 mục 1, REV-01/02): yêu cầu sửa khoanh trên một khung của ô (công đoạn × trang). Người chịu trách nhiệm là
+    /// người giữ ô; các yêu cầu sinh từ cùng một vùng khoanh dùng chung <paramref name="groupId"/>.
+    /// </summary>
+    public static ChangeRequest CreateForStageTask(
+        Guid stageTaskId, Guid chapterId, Guid responsibleUserId, Guid createdByUserId, string description,
+        string? regionJson = null, Guid? panelId = null, Guid? groupId = null,
+        ChangeRequestLayer layer = ChangeRequestLayer.Artwork, Guid? assetReferenceId = null, DateTime? dueDate = null)
+    {
+        var cr = Create(Guid.Empty, chapterId, null, responsibleUserId, createdByUserId, description, regionJson, dueDate,
+            assetReferenceId, panelId, groupId: groupId, layer: layer);
+        cr.AssignmentId = null;
+        cr.StageTaskId = stageTaskId;
+        return cr;
+    }
+
+    /// <summary>Id việc nhận yêu cầu (V2) hoặc ô lưới (V3), dùng làm đích thông báo.</summary>
+    public Guid WorkItemId => AssignmentId ?? StageTaskId ?? Guid.Empty;
+
     public void SetLanguageCode(string? languageCode) => LanguageCode = string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim();
 
     /// <summary>Open → Resolved (người chịu trách nhiệm báo đã sửa).</summary>
@@ -119,6 +149,37 @@ public class ChangeRequest : BaseEntity
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         Require(ChangeRequestStatus.Open, ChangeRequestStatus.Rejected);
         Close(ChangeRequestStatus.Rejected, byUserId, reason.Trim());
+    }
+
+    /// <summary>Ghi nhận phản đối của người chịu trách nhiệm (CR vẫn Open); lý do bắt buộc.</summary>
+    public void Object(Guid byUserId, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (byUserId != ResponsibleUserId)
+            throw new InvalidOperationException("Chỉ người chịu trách nhiệm mới có quyền phản đối yêu cầu sửa.");
+        if (Status != ChangeRequestStatus.Open)
+            throw new InvalidOperationException($"Chỉ phản đối được khi yêu cầu sửa đang mở (Open), hiện là {Status}.");
+
+        ObjectionReason = reason.Trim();
+        ObjectedAt = DateTime.UtcNow;
+        DisputeRound++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Bác bỏ phản đối, giữ nguyên yêu cầu sửa (CR vẫn Open, xoá trạng thái phản đối hiện tại nhưng lưu lịch sử KeptAt, KeepReason và DisputeRound).</summary>
+    public void KeepAfterObjection(Guid byUserId, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (Status != ChangeRequestStatus.Open)
+            throw new InvalidOperationException($"Chỉ có thể giữ yêu cầu khi yêu cầu sửa đang mở (Open), hiện là {Status}.");
+        if (ObjectedAt is null && string.IsNullOrWhiteSpace(ObjectionReason))
+            throw new InvalidOperationException("Yêu cầu sửa hiện không ở trạng thái bị phản đối.");
+
+        KeepReason = reason.Trim();
+        KeptAt = DateTime.UtcNow;
+        ObjectionReason = null;
+        ObjectedAt = null;
+        UpdatedAt = DateTime.UtcNow;
     }
 
     /// <summary>
