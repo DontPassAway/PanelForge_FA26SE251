@@ -53,6 +53,15 @@ internal static class AssignmentRules
     }
 
     /// <summary>BR-12: Chapter đã Approved/Locked/Published thì không giao hay đổi việc.</summary>
+    /// <summary>
+    /// ASG-07 (A10): việc sản xuất chỉ giao sau Gate 1. Chương còn PreProduction (đang viết kịch bản) thì chưa giao được;
+    /// Gate 1 tự chuyển chương sang InProduction trước khi tạo lô.
+    /// </summary>
+    public static string? ProductionNotStartedReason(Chapter chapter) =>
+        chapter.Status == ChapterStatus.PreProduction
+            ? "Chương chưa qua Gate 1 (Bắt đầu sản xuất), chưa giao việc sản xuất được."
+            : null;
+
     public static string? ChapterNotEditableReason(Chapter chapter) =>
         chapter.IsContentEditable
             ? null

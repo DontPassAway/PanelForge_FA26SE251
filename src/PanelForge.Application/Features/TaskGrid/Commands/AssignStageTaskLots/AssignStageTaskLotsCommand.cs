@@ -38,6 +38,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
+        if (AssignmentRules.ProductionNotStartedReason(chapter) is { } notStarted) return Fail(notStarted, ResultErrorCodes.Conflict);
 
         if (!cmd.DryRun) await _db.LockChapterAsync(chapter.Id, ct);
 

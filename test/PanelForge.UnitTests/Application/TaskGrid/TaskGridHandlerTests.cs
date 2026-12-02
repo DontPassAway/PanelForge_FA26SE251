@@ -95,6 +95,9 @@ public class TaskGridHandlerTests
             var workspaceId = Guid.NewGuid();
             var series = Series.Create(workspaceId, "Series", ReadingDirection.RightToLeft);
             Chapter = Chapter.Create(series.Id, 1);
+            // ASG-07: lưới chỉ giao việc sau Gate 1
+            Chapter.SubmitScript(Guid.NewGuid());
+            Chapter.StartProduction(Guid.NewGuid(), null);
             var def = PipelineDefinition.Create(workspaceId, "Pipeline", seriesId: series.Id);
 
             // Pencil → (A: Ink → Color) ∥ (B: Lettering) → Review (cấp Chương)
@@ -574,6 +577,24 @@ public class TaskGridHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.TaskCount.Should().Be(2);
+        f.Lots.Should().BeEmpty();
+        f.Tasks.Should().OnlyContain(t => t.Status == StageTaskStatus.Unassigned);
+    }
+
+    /// <summary>ASG-07 (A10): chương chưa qua Gate 1 thì không giao lô được, kể cả thử trước (dryRun).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AssignLots_BeforeGate1_IsConflict_AndChangesNothing(bool dryRun)
+    {
+        var f = new Fixture();
+        await f.Generate();
+        typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(f.Chapter, ChapterStatus.PreProduction);
+
+        var result = await f.Assign(dryRun, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)));
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Gate 1");
         f.Lots.Should().BeEmpty();
         f.Tasks.Should().OnlyContain(t => t.Status == StageTaskStatus.Unassigned);
     }
