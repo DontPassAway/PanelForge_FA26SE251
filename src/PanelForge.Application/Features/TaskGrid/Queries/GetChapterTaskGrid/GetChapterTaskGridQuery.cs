@@ -50,8 +50,8 @@ public sealed class GetChapterTaskGridQueryHandler : IRequestHandler<GetChapterT
         var openRequests = await _db.ChangeRequests.AsNoTracking()
             .Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value)
                         && c.Status != ChangeRequestStatus.Verified && c.Status != ChangeRequestStatus.Rejected)
-            .GroupBy(c => c.StageTaskId!.Value).Select(g => new { g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            .GroupBy(c => c.StageTaskId!.Value).Select(g => new { g.Key, Count = g.Count(), Due = g.Min(c => c.DueDate) })
+            .ToDictionaryAsync(x => x.Key, ct);
         var taskDtos = tasks.Select(t => StageTaskDto.From(
             t,
             t.LotId is { } lotId && assigneeByLot.TryGetValue(lotId, out var assignee) ? assignee : null,
@@ -62,7 +62,8 @@ public sealed class GetChapterTaskGridQueryHandler : IRequestHandler<GetChapterT
                 AttemptCount = summary.TryGetValue(t.Id, out var a) ? a.Attempts : 0,
                 PanelCount = t.PageId is { } pid ? panelCount.GetValueOrDefault(pid) : 0,
                 ArtPanelCount = art.FirstOrDefault(x => x.PageId == t.PageId && x.PipelineStageId == t.PipelineStageId)?.Panels ?? 0,
-                OpenChangeRequestCount = openRequests.GetValueOrDefault(t.Id),
+                OpenChangeRequestCount = openRequests.TryGetValue(t.Id, out var open) ? open.Count : 0,
+                ReworkDueDate = open?.Due,
                 LastActivityAt = new[]
                 {
                     t.StartedAt, t.UpdatedAt,

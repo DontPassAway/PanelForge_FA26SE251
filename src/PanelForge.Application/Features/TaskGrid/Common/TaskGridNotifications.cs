@@ -126,11 +126,17 @@ internal static class TaskGridNotifications
         $"Hạn {lot.DueDate:yyyy-MM-dd HH:mm} UTC · lô {lot.Id}", chapterId: lot.ChapterId);
 
     /// <summary>Producer xử lý Impact Review: giữ bài (làm tiếp/duyệt tiếp được) hoặc bắt làm lại.</summary>
-    public static Notification ImpactResolved(Guid userId, Guid chapterId, string stageName, bool keep) => Notification.Create(
+    public static Notification ImpactResolved(Guid userId, Guid chapterId, string stageName, bool keep, bool byEditor = false) => Notification.Create(
         userId, NotificationType.AssignmentUpdated,
         keep ? $"Ô {stageName}: giữ nguyên bài, làm tiếp được" : $"Ô {stageName} cần làm lại theo đầu vào mới",
-        keep ? "Producer xác nhận thay đổi đầu vào không ảnh hưởng bài của bạn." : "Đầu vào đã đổi; mở lưới để làm lại ô này.",
+        keep ? $"{(byEditor ? "Editor" : "Producer")} xác nhận thay đổi đầu vào không ảnh hưởng bài của bạn." : "Đầu vào đã đổi; mở lưới để làm lại ô này.",
         chapterId: chapterId);
+
+    /// <summary>ASG-12: Editor quyết định Impact Review ở công đoạn mình duyệt; Producer được báo.</summary>
+    public static Notification ImpactResolvedByEditor(Guid producerId, Guid chapterId, decimal chapterNumber, string stageName, bool keep) =>
+        Notification.Create(producerId, NotificationType.AssignmentUpdated,
+            $"Chương {chapterNumber}: Editor xử lý Impact Review ô {stageName}",
+            keep ? "Editor giữ nguyên bài." : "Editor yêu cầu làm lại theo đầu vào mới.", chapterId: chapterId);
 
     /// <summary>
     /// Sau khi <paramref name="approved"/> được duyệt: ô hạ nguồn trực tiếp đang Assigned và giờ đủ tiền đề → báo người nhận

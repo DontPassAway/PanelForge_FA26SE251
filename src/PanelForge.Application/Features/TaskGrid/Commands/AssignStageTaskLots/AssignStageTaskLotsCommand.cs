@@ -85,14 +85,11 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
 
         if (cmd.Reassign)
         {
-            var isProducer = await _db.StudioWorkspaces.AsNoTracking().AnyAsync(w => w.Id == workspaceId && w.OwnerId == cmd.UserId, ct)
-                || await _db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == cmd.UserId
-                    && m.Status == WorkspaceMemberStatus.Active && m.Role == WorkspaceRole.Producer, ct);
-            if (!isProducer)
+            if (!await TaskGridRules.IsStudioProducerAsync(_db, workspaceId, cmd.UserId, ct))
             {
                 // ASG-11: Editor của Series đổi người ở công đoạn mình duyệt (có cổng duyệt); công đoạn khác thuộc Producer.
-                var isEditor = await SeriesRoles.RoleOfAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct) == WorkspaceRole.Editor;
-                if (!isEditor || stages.Values.Any(s => !s.IsApprovalGate))
+                if (!await TaskGridRules.IsSeriesEditorAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct)
+                    || stages.Values.Any(s => !s.IsApprovalGate))
                     return Fail("Chỉ Producer, hoặc Editor ở công đoạn mình duyệt, được đổi người cho ô đã giao.", ResultErrorCodes.Forbidden);
                 byEditor = true;
             }

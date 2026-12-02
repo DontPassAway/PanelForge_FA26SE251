@@ -1112,6 +1112,9 @@ public class TaskGridHandlerTests
         (await f.Submit(f.ArtistId, ink)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
         var resolve = new ResolveStageTaskImpactCommandHandler(f.Db.Object);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        (await resolve.Handle(new(f.Chapter.Id, ink.Id, f.EditorId, Keep: true), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "ASG-12: Ink không có cổng duyệt nên Editor không quyết");
         (await resolve.Handle(new(f.Chapter.Id, ink.Id, f.ProducerId, Keep: true), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
@@ -1123,6 +1126,48 @@ public class TaskGridHandlerTests
         (await resolve.Handle(new(f.Chapter.Id, lettering.Id, f.ProducerId, Keep: false), default)).IsSuccess.Should().BeTrue();
         lettering.Status.Should().Be(StageTaskStatus.ReworkRequired);
         lettering.IsInputOutdated.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// ASG-12: người trả sửa chọn hạn sửa, lưu trên từng yêu cầu sửa (lưới trả hạn sớm nhất của yêu cầu còn mở); hạn trong quá khứ
+    /// bị từ chối. Editor quyết Impact Review ở công đoạn có cổng duyệt; Producer được báo và nhật ký ghi ai quyết.
+    /// </summary>
+    [Fact]
+    public async Task ReworkDueOnChangeRequests_AndEditorResolvesImpactAtGate()
+    {
+        var f = new Fixture();
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var colors = await f.SubmitColorBothPages();
+        var panel = f.Panels.First(p => p.PageId == colors[1].PageId);
+        var handler = new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object);
+        StageTaskChangeItemRequest[] items = [new(panel.Id, ChangeRequestLayer.Artwork, "Lệch màu")];
+
+        (await handler.Handle(new(f.Chapter.Id, colors[1].Id, f.EditorId, items, ReworkDueDate: DateTime.UtcNow.AddDays(-1)), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        var due = DateTime.UtcNow.AddDays(2);
+        (await handler.Handle(new(f.Chapter.Id, colors[1].Id, f.EditorId, items, ReworkDueDate: due), default)).IsSuccess.Should().BeTrue();
+        f.ChangeRequests.Should().ContainSingle().Which.DueDate.Should().Be(due);
+        f.LotOf(colors[1]).DueDate.Should().NotBe(due, "hạn sửa không đổi hạn lô");
+        var grid = await new GetChapterTaskGridQueryHandler(f.Db.Object).Handle(new(f.Chapter.Id), default);
+        grid.Value!.Tasks.Single(t => t.Id == colors[1].Id).Should().Match<StageTaskDto>(t =>
+            t.ReworkDueDate == due && t.OpenChangeRequestCount == 1 && t.ReworkRound == 1);
+
+        // Mở lại Ink trang 1 → Color trang 1 (đã nộp) mang cờ lỗi thời; Ink làm lại xong thì Editor quyết được
+        var ink = f.Cell(f.Ink, 0);
+        (await new ReopenStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, ink.Id, f.ProducerId, "Nét sai"), default))
+            .IsSuccess.Should().BeTrue();
+        colors[0].IsInputOutdated.Should().BeTrue();
+        await f.Start(ink, f.ArtistId);
+        await f.Submit(f.ArtistId, ink);
+        f.Notifications.Clear();
+
+        var resolved = await new ResolveStageTaskImpactCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, colors[0].Id, f.EditorId, Keep: false), default);
+
+        resolved.IsSuccess.Should().BeTrue(resolved.ErrorMessage);
+        colors[0].Status.Should().Be(StageTaskStatus.ReworkRequired);
+        f.Notifications.Should().Contain(n => n.UserId == f.ProducerId && n.Title.Contains("Editor xử lý Impact Review"));
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "RESOLVE_IMPACT_REVIEW" && a.ChangesJson!.Contains("\"ByEditor\":true"));
     }
 
     // ---- BR-27.1 Self-Rollback Ink → Pencil ----
@@ -1329,6 +1374,7 @@ public class TaskGridHandlerTests
 
         await f.Start(pencil, f.ArtistId);
         await f.Submit(f.ArtistId, pencil);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
         await new ResolveStageTaskImpactCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, ink.Id, f.ProducerId, Keep: true), default);
         await new UnassignStageTasksCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, [ink.Id], f.ProducerId), default);
         f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentUnassigned);

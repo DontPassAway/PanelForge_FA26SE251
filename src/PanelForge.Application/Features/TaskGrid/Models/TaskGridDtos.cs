@@ -28,7 +28,7 @@ public sealed record StageTaskDto(
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
     string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0,
     IReadOnlyList<Guid>? FlaggedPanelIds = null, DateTime? LastActivityAt = null, int ArtPanelCount = 0, int PanelCount = 0,
-    int OpenChangeRequestCount = 0)
+    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,
@@ -97,10 +97,12 @@ public sealed record StageTaskChangeItemRequest(
 /// <summary>
 /// Q35 / BR-39: Trả sửa theo Panel. Items bắt buộc (panelId, layer, comment), comment tổng tùy chọn.
 /// </summary>
+/// <param name="ReworkDueDate">ASG-12: hạn sửa do người trả về chọn (FE gợi ý +2 ngày); lưu trên từng yêu cầu sửa, không đổi hạn lô.</param>
 public sealed record RequestStageTaskChangesRequest(
     IReadOnlyList<StageTaskChangeItemRequest>? Items = null,
     string? Comment = null,
-    IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null);
+    IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null,
+    DateTime? ReworkDueDate = null);
 
 public sealed record StageTaskSubmissionDto(Guid Id, int AttemptNumber, string Status, Guid SubmittedByUserId, DateTime SubmittedAt,
     IReadOnlyList<Guid> ArtworkReferenceIds, Guid? DecidedByUserId, DateTime? DecidedAt, string? DecisionComment,

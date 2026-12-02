@@ -15,6 +15,20 @@ internal static class TaskGridRules
             s.IsEnabled && s.AllowedRole == WorkspaceRole.Artist && s.Id != stage.Id &&
             s.PipelineDefinitionId == stage.PipelineDefinitionId && s.StageOrder < stage.StageOrder);
 
+    /// <summary>Owner của Studio hoặc Producer Active ở cấp Studio (D10).</summary>
+    public static async Task<bool> IsStudioProducerAsync(IPanelForgeDbContext db, Guid workspaceId, Guid userId, CancellationToken ct) =>
+        await db.StudioWorkspaces.AsNoTracking().AnyAsync(w => w.Id == workspaceId && w.OwnerId == userId, ct)
+        || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
+            && m.Status == WorkspaceMemberStatus.Active && m.Role == WorkspaceRole.Producer, ct);
+
+    /// <summary>
+    /// ASG-11/12: Editor của Series điều phối (đổi người, Impact Review) ở công đoạn mình duyệt, tức công đoạn có cổng duyệt.
+    /// Producer điều phối mọi công đoạn.
+    /// </summary>
+    public static async Task<bool> IsSeriesEditorAsync(
+        IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct) =>
+        await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId, userId, ct) == WorkspaceRole.Editor;
+
     public static async Task<List<PipelineStage>> LoadStagesAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
     {
         var pipelineIds = await db.PipelineDefinitions.AsNoTracking()
