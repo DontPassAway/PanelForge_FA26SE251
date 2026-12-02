@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -38,7 +39,8 @@ public sealed record ChapterEditionDto(
     // GAP-01: đã hẹn giờ nhưng chưa lên Catalog (Status = Published, PublishedAt = null tới giờ hẹn)
     DateTime? ScheduledPublishAt = null,
     // GAP-03: tên chương ở ngôn ngữ ấn bản (null = dùng tên gốc)
-    string? LocalizedTitle = null
+    string? LocalizedTitle = null,
+    bool? IsPricingConfigured = null
 );
 
 /// <summary>GAP-01: body hẹn giờ ấn bản dịch. <see cref="PublishAt"/> phải ở tương lai (UTC).</summary>
@@ -128,7 +130,7 @@ public static class ChapterEditionMapping
 
     public static ChapterEditionDto ToDto(
         ChapterEdition e, string? translatorName = null, string? approvedByName = null, string? assigneeName = null,
-        string? originalLanguage = null, DateTime? utcNow = null)
+        string? originalLanguage = null, DateTime? utcNow = null, int? pageCount = null)
     {
         var scheduled = e.IsScheduledAt(utcNow ?? DateTime.UtcNow);
         return new(
@@ -159,7 +161,8 @@ public static class ChapterEditionMapping
             LastReviewComment: e.LastReviewComment,
             IsOriginal: originalLanguage is not null && e.LanguageCode == ContentLanguages.Normalize(originalLanguage),
             ScheduledPublishAt: scheduled ? e.PublishedAt : null,
-            LocalizedTitle: e.LocalizedTitle
+            LocalizedTitle: e.LocalizedTitle,
+            IsPricingConfigured: pageCount is { } pages ? EditionMonetizationGate.PricingIssue(e, pages) is null : null
         );
     }
 }

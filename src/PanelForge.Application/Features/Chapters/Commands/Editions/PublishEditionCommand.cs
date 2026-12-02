@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Publisher.Monetization;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -106,7 +107,7 @@ public sealed class PublishEditionCommandHandler
             : null;
 
         return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
-            edition, edition.TranslatorUser?.FullName, approver?.FullName, originalLanguage: originalLanguage));
+            edition, edition.TranslatorUser?.FullName, approver?.FullName, originalLanguage: originalLanguage, pageCount: pageCount));
     }
 }
 
@@ -115,15 +116,24 @@ public sealed class PublishEditionCommandHandler
 /// </summary>
 public static class EditionMonetizationGate
 {
-    /// <returns>Lý do chặn (tiếng Việt) hoặc null nếu đủ điều kiện.</returns>
-    public static string? PublishBlocker(ChapterEdition edition, int pageCount)
+    public static string? PricingIssue(ChapterEdition? edition, int pageCount)
     {
-        if (!edition.IsMonetizationConfigured)
-            return $"Ấn bản '{edition.LanguageCode}' chưa được Publisher chọn Free hoặc Trả phí (D4).";
-        if (edition.IsPaid && edition.PriceVnd <= 0)
-            return $"Ấn bản '{edition.LanguageCode}' trả phí phải có giá lớn hơn 0 (D4).";
-        if (edition.IsPaid && edition.FreePreviewPages >= pageCount)
-            return $"Ấn bản '{edition.LanguageCode}' trả phí phải xem trước ít hơn tổng số trang ({pageCount}) (D4).";
+        if (edition is null || !edition.IsMonetizationConfigured) return "MissingPricing";
+        if (!edition.IsPaid) return null;
+        if (edition.PriceVnd is < SetEditionMonetizationCommandHandler.MinPriceVnd or > SetEditionMonetizationCommandHandler.MaxPriceVnd
+            || edition.PriceVnd != decimal.Truncate(edition.PriceVnd))
+            return "InvalidPrice";
+        if (edition.FreePreviewPages < 0 || edition.FreePreviewPages >= pageCount)
+            return "InvalidPreview";
         return null;
     }
+
+    /// <returns>Lý do chặn (tiếng Việt) hoặc null nếu đủ điều kiện.</returns>
+    public static string? PublishBlocker(ChapterEdition edition, int pageCount) => PricingIssue(edition, pageCount) switch
+    {
+        "MissingPricing" => $"Ấn bản '{edition.LanguageCode}' chưa được Publisher chọn Free hoặc Trả phí (D4).",
+        "InvalidPrice" => $"Ấn bản '{edition.LanguageCode}' cần giá VNĐ nguyên trong khoảng cho phép (D4).",
+        "InvalidPreview" => $"Ấn bản '{edition.LanguageCode}' trả phí phải xem trước từ 0 đến ít hơn tổng số trang ({pageCount}) (D4).",
+        _ => null
+    };
 }

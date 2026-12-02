@@ -57,6 +57,7 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
                 .ToDictionaryAsync(u => u.Id, u => u.FullName, ct)
             : new Dictionary<Guid, string>();
 
+        var pageCount = await _db.Pages.CountAsync(p => p.ChapterId == chapter.Id, ct);
         var dtos = existing
             .OrderBy(e => e.LanguageCode == (series?.OriginalLanguage ?? ContentLanguages.Original) ? 0 : 1)
             .ThenBy(e => e.LanguageCode)
@@ -64,7 +65,7 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
                 e,
                 e.TranslatorUser?.FullName,
                 e.ApprovedById.HasValue ? approverNames.GetValueOrDefault(e.ApprovedById.Value) : null,
-                originalLanguage: series?.OriginalLanguage ?? ContentLanguages.Original))
+                originalLanguage: series?.OriginalLanguage ?? ContentLanguages.Original, pageCount: pageCount))
             .ToList();
 
         return Result<IReadOnlyList<ChapterEditionDto>>.Success(dtos);
