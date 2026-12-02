@@ -21,7 +21,7 @@ Chi phí Render khi chạy: 2 service `starter` + Postgres `basic-256mb`, tính 
 
 ```bash
 cd /opt/panelforge/src-main && sudo git fetch origin deploy \
-  && sudo git show FETCH_HEAD:deploy/staging/bootstrap.sh > /root/panelforge-bootstrap.sh \
+  && sudo git show FETCH_HEAD:deploy/staging/bootstrap.sh | sudo tee /root/panelforge-bootstrap.sh > /dev/null \
   && sudo bash /root/panelforge-bootstrap.sh deploy
 sudo systemctl start panelforge-backup.service && journalctl -u panelforge-backup -n 30   # chạy thử ngay
 ```
