@@ -80,6 +80,23 @@ public sealed class TranslationOrchestratorTests
         _settlements.Should().AllSatisfy(s => s.Status.Should().Be(TranslationUsageStatus.Failed));
     }
 
+    [Fact]
+    public async Task ProviderTimeout_ReleasesReservationAndSwitchesToFallback()
+    {
+        _primary.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>()))
+            .Returns(async (TranslationBatch _, CancellationToken ct) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return new TranslationProviderResult(TranslationProviderOutcome.Unavailable);
+            });
+        Respond(_fallback, Success());
+
+        var result = await Orchestrator.TranslateAsync(Request, _settings with { TimeoutSeconds = 1, Retries = 0 }, default);
+
+        result.Value!.Provider.Should().Be(TranslationProvider.Azure);
+        _settlements.Should().Equal((1, TranslationUsageStatus.Failed), (2, TranslationUsageStatus.Settled));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

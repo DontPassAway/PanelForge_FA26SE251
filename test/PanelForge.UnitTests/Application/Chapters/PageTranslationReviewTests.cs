@@ -13,16 +13,23 @@ using PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 using PanelForge.Application.Features.CanvasElements.Commands.RemoveElement;
 using PanelForge.Application.Features.CanvasElements.Commands.UpdateElementText;
 using PanelForge.Application.Features.CanvasElements.Common;
+using PanelForge.Application.Features.Catalog;
 using PanelForge.Application.Features.Chapters.Commands.ApproveChapter;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
+using PanelForge.Application.Features.Chapters.Commands.PublishChapter;
 using PanelForge.Application.Features.Chapters.Commands.ReopenChapter;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
+using PanelForge.Application.Features.Publisher.Monetization;
+using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.ScriptLines.Common;
+using PanelForge.Application.Features.Series.TranslationConfig;
+using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -41,7 +48,7 @@ public class PageTranslationReviewTests
 {
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
     private readonly Mock<IPageRepository> _pages = new();
-    private readonly Guid _producerId = Guid.NewGuid();
+    private readonly Guid _producerId;
     private readonly Guid _editorId = Guid.NewGuid();
     private readonly Guid _lettererId = Guid.NewGuid();
     private readonly Guid _otherLettererId = Guid.NewGuid();
@@ -56,6 +63,9 @@ public class PageTranslationReviewTests
 
     public PageTranslationReviewTests()
     {
+        var producer = User.Create("translation-producer@panelforge.local", "Translation Producer");
+        _producerId = producer.Id;
+        _db.Users.Add(producer);
         var studio = StudioWorkspace.Create("Studio Translation", _producerId);
         _db.StudioWorkspaces.Add(studio);
         _db.WorkspaceMembers.AddRange(
@@ -257,6 +267,125 @@ public class PageTranslationReviewTests
             .Returns((TranslationBatch _, long characters) => meter == QuotaResourceType.TranslationTokens ? 500L : characters);
         provider.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
         return provider;
+    }
+
+    [Fact]
+    public async Task TranslationLifecycle_FallbackThroughReviewPricingAndReader()
+    {
+        var adminId = Guid.NewGuid();
+        var publisherId = Guid.NewGuid();
+        var gemini = Provider(TranslationProvider.Gemini, QuotaResourceType.TranslationTokens, new(TranslationProviderOutcome.RateLimited));
+        var azure = Provider(TranslationProvider.Azure, QuotaResourceType.TranslationCharacters, new(TranslationProviderOutcome.Success));
+        gemini.SetupGet(p => p.IsConfigured).Returns(true);
+        azure.SetupGet(p => p.IsConfigured).Returns(true);
+        azure.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((TranslationBatch batch, CancellationToken _) => new TranslationProviderResult(
+                TranslationProviderOutcome.Success,
+                batch.Elements.Select(e => e with { Text = e.Text == "Xin chào" ? "Hello." : "Goodbye." }).ToArray()));
+        ITranslationProvider[] providers = [gemini.Object, azure.Object];
+        var availability = new TranslationProviderAvailability(_db, providers);
+        foreach (var provider in providers)
+            (await availability.SetEnabledAsync(provider.Provider, true, default)).Value!.Available.Should().BeTrue();
+
+        var allocation = await new UpdateWorkspaceResourcesCommandHandler(_db, new WorkspaceDefaultsSettings()).Handle(
+            new(_series.WorkspaceId, adminId, null, null, null, null, "Translation QA",
+                MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 500), default);
+        allocation.IsSuccess.Should().BeTrue(allocation.ErrorMessage);
+
+        // Start with an unopened EN edition. Pencil is approved and original lettering is submitted on both pages.
+        _db.ChapterEditions.Remove(_edition);
+        _db.ChapterEditions.Add(ChapterEdition.Create(_chapter.Id, "en", EditionStatus.Draft));
+        await _db.SaveChangesAsync();
+        var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
+            .Handle(new(_chapter.Id, "en", _lettererId, _producerId), default);
+        opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
+        var settings = await new UpdateSeriesTranslationSettingsHandler(_db, availability).Handle(new(_series.Id,
+            new(TranslationStrategy.Ai, TranslationProvider.Gemini, TranslationProvider.Azure, AutoFallback: true),
+            null), default);
+        settings.IsSuccess.Should().BeTrue(settings.ErrorMessage);
+
+        var tokens = new TranslationSuggestionTokens(new EphemeralDataProtectionProvider());
+        var ledger = new TranslationUsageLedger(_db, new InMemoryUnitOfWork(), TimeProvider.System);
+        var orchestrator = new TranslationOrchestrator(_db, ledger, providers, availability);
+        var suggestion = new AutoTranslateCommandHandler(_db, _pages.Object, orchestrator, tokens);
+        var write = new UpsertTranslationElementCommandHandler(_db, _pages.Object, tokens);
+        var submit = new SubmitPageTranslationCommandHandler(_db, _pages.Object);
+        var review = new ReviewPageTranslationCommandHandler(_db, _pages.Object);
+
+        foreach (var page in new[] { _page1, _page2 })
+        {
+            var source = page.Elements.Values.Single();
+            var target = page.ActiveTranslationLayer("en").Single();
+            var batch = await suggestion.Handle(new(_chapter.Id, "en", page.Id, Guid.NewGuid(),
+                [source.ElementId], _lettererId), default);
+            batch.IsSuccess.Should().BeTrue(batch.ErrorMessage);
+            batch.Value!.Provider.Should().Be(TranslationProvider.Azure);
+            batch.Value.IsFallbackUsed.Should().BeTrue();
+            target.Content.Should().BeNull();
+            var proposed = batch.Value.Elements.Single();
+            var saved = await write.Handle(new(page.Id, "en", target.ElementId, target.ElementType,
+                target.X, target.Y, target.Width, target.Height, target.Rotation, target.ZIndex, proposed.Text,
+                target.Style, null, target.Version, _lettererId, AcceptanceToken: proposed.AcceptanceToken), default);
+            saved.IsSuccess.Should().BeTrue(saved.ErrorMessage);
+            var submission = new SubmitPageTranslationCommand(_chapter.Id, "en", page.Id, _lettererId);
+            (await submit.Handle(submission, default)).IsSuccess.Should().BeTrue();
+            if (page.Id == _page1.Id)
+            {
+                (await review.Handle(new(_chapter.Id, "en", page.Id, _editorId,
+                    PageTranslationReviewAction.ReworkRequired, "Use a shorter greeting"), default)).IsSuccess.Should().BeTrue();
+                var edited = page.ActiveTranslationLayer("en").Single();
+                var corrected = await write.Handle(new(page.Id, "en", edited.ElementId, edited.ElementType,
+                    edited.X, edited.Y, edited.Width, edited.Height, edited.Rotation, edited.ZIndex, "Hi.",
+                    edited.Style, null, edited.Version, _lettererId), default);
+                corrected.IsSuccess.Should().BeTrue(corrected.ErrorMessage);
+                (await submit.Handle(submission, default)).IsSuccess.Should().BeTrue();
+            }
+            (await review.Handle(new(_chapter.Id, "en", page.Id, _editorId, PageTranslationReviewAction.Approve), default))
+                .IsSuccess.Should().BeTrue();
+        }
+
+        var entries = _db.TranslationUsageEntries.ToArray();
+        entries.Where(e => e.Provider == TranslationProvider.Gemini).Should().HaveCount(2)
+            .And.OnlyContain(e => e.Status == TranslationUsageStatus.Failed && e.ChargedUnits == 0);
+        entries.Where(e => e.Provider == TranslationProvider.Azure).Should().HaveCount(2)
+            .And.OnlyContain(e => e.Status == TranslationUsageStatus.Settled && e.ChargedUnits > 0);
+        _page1.Elements.Values.Single().Content.Should().Be("Xin chào");
+
+        MarkPageGate2Approved(_page1.Id);
+        MarkPageGate2Approved(_page2.Id);
+        _chapter.Approve();
+        var original = ChapterEdition.Create(_chapter.Id, "vi", EditionStatus.Approved);
+        original.SetMonetization(false, 0m, 0, publisherId);
+        _db.ChapterEditions.Add(original);
+        await _db.SaveChangesAsync();
+        var approved = await new ApproveEditionCommandHandler(_db, _pages.Object)
+            .Handle(new(_chapter.Id, "en", _producerId), default);
+        approved.IsSuccess.Should().BeTrue(approved.ErrorMessage);
+        _chapter.HandOff(_producerId);
+        await _db.SaveChangesAsync();
+        (await new PublishChapterCommandHandler(_db).Handle(new(_chapter.Id, publisherId, null), default))
+            .IsSuccess.Should().BeTrue();
+
+        var reader = new GetPublicChapterQueryHandler(_db, new FakeCurrentUser());
+        var catalog = new GetPublicCatalogQueryHandler(_db);
+        (await reader.Handle(new(_chapter.Id, "en"), default)).ErrorCode.Should().Be(ResultErrorCodes.EditionNotPublished);
+        (await catalog.Handle(new(Language: "en"), default)).Value!.TotalCount.Should().Be(0);
+        var monetization = await new SetEditionMonetizationCommandHandler(_db)
+            .Handle(new(_chapter.Id, "en", true, 2000m, 1, null, publisherId), default);
+        monetization.IsSuccess.Should().BeTrue(monetization.ErrorMessage);
+        (await new PublishEditionCommandHandler(_db).Handle(new(_chapter.Id, "en", publisherId), default))
+            .IsSuccess.Should().BeTrue();
+        (await catalog.Handle(new(Language: "en"), default)).Value!.TotalCount.Should().Be(1);
+        var chapter = (await reader.Handle(new(_chapter.Id, "en"), default)).Value!;
+        chapter.Language.Should().Be("en");
+        chapter.PriceVnd.Should().Be(2000m);
+        chapter.Pages.Select(p => (p.IsPreview, p.IsUnlocked)).Should().Equal((true, true), (false, false));
+    }
+
+    private sealed class InMemoryUnitOfWork : IUnitOfWork
+    {
+        public Task<TResult> ExecuteInTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> operation,
+            CancellationToken cancellationToken = default) => operation(cancellationToken);
     }
 
     [Theory]
