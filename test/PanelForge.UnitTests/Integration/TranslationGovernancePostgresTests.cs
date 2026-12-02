@@ -118,6 +118,18 @@ public sealed class TranslationGovernancePostgresTests
             (await reloaded.ListAsync(default)).Single().Available.Should().BeTrue();
             (await reloaded.SetEnabledAsync(TranslationProvider.Azure, false, default)).Value!.Available.Should().BeFalse();
 
+            var held = first with { RequestId = Guid.NewGuid(), Units = 20, Lease = TimeSpan.FromMinutes(5) };
+            (await ledger.ReserveAsync(held)).Should().Be(TranslationReservationResult.Exhausted);
+            (await new UnitOfWork(db).ExecuteInTransactionAsync(ct => allocation.Handle(quotas, ct))).IsSuccess.Should().BeTrue();
+            (await ledger.ReserveAsync(held)).Should().Be(TranslationReservationResult.Acquired);
+            (await new UnitOfWork(db).ExecuteInTransactionAsync(ct =>
+                allocation.Handle(quotas with { MonthlyTranslationCharacterQuota = 20 }, ct))).IsSuccess.Should().BeTrue();
+            (await ledger.CompleteAsync(workspace.Id, held.RequestId, 1, TranslationUsageStatus.Settled, 17, 5, 15))
+                .Should().BeTrue();
+            var afterSettle = (await new GetWorkspaceUsageQueryHandler(db).Handle(new(workspace.Id), default)).Value!;
+            afterSettle.TranslationCharacters.Should().Be(new TranslationMeterDto(82, 0, 20, 0, true));
+            afterSettle.TranslationTokens.Should().Be(resources.TranslationTokens);
+
             clock.Now = new DateTimeOffset(TranslationPeriod.Next(clock.Now.UtcDateTime));
             var nextMonth = first with { RequestId = Guid.NewGuid(), Units = 20 };
             (await ledger.ReserveAsync(nextMonth)).Should().Be(TranslationReservationResult.Acquired);

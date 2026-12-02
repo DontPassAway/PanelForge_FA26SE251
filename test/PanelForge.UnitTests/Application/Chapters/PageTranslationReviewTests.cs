@@ -410,6 +410,36 @@ public class PageTranslationReviewTests
         result.ErrorMessage.Should().Contain("tràn chữ cứng");
     }
 
+    [Fact]
+    public async Task SubmitPage_AtBalloonCapacityWithAdvisoryWarning_Succeeds()
+    {
+        var element = _page1.ActiveTranslationLayer("en").Single();
+        var shape = element.Style?.BalloonShape ?? LetteringLimits.DefaultShape(element.ElementType);
+        var limit = LetteringLimits.ForElement(element.Width, element.Height, shape,
+            LetteringLimits.MinFontPx, element.Style?.LineHeight ?? LetteringLimits.LineHeightEm);
+        SetPageTranslation(_page1, new string('a', limit));
+        _page1.AddElement(LetteringWarningRules.KeyRegionType, element.X, element.Y,
+            element.Width, element.Height, 2, _producerId);
+
+        var result = await new SubmitPageTranslationCommandHandler(_db, _pages.Object).Handle(
+            new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task UpsertTranslation_RejectsTranslatedDispositionWithoutText()
+    {
+        var element = _page1.ActiveTranslationLayer("en").Single();
+        var edit = new UpsertTranslationElementCommand(_page1.Id, "en", element.ElementId, element.ElementType,
+            element.X, element.Y, element.Width, element.Height, element.Rotation, element.ZIndex,
+            null, element.Style, null, element.Version, _lettererId, TranslationDisposition.Translated);
+
+        var result = await new UpsertTranslationElementCommandHandler(_db, _pages.Object).Handle(edit, default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
     #endregion
 
     #region AC #3: Editor Review & 4-Eyes Rule
