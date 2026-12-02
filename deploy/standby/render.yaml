@@ -1,0 +1,107 @@
+# Host dự phòng cho bản chính thức trên Render (Blueprint). Chỉ tạo khi VM Azure sập, hoặc tạo thử một lần rồi xoá.
+# Hướng dẫn đầy đủ: deploy/standby/README.md. Biến sync: false phải điền tay trong dashboard Render.
+# Render build image từ repo (nhánh main), không phụ thuộc image GHCR hay CI.
+databases:
+  - name: panelforge-db-standby
+    databaseName: panelforge
+    user: panelforge
+    plan: basic-256mb
+    region: singapore
+    postgresMajorVersion: "17"
+
+services:
+  - type: web
+    name: panelforge-api-standby
+    runtime: docker
+    repo: https://github.com/DontPassAway/PanelForge_FA26SE251
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    region: singapore
+    autoDeploy: false
+    healthCheckPath: /swagger/v1/swagger.json
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Staging
+      - key: ASPNETCORE_FORWARDEDHEADERS_ENABLED
+        value: "true"
+      - key: Logging__LogLevel__Default
+        value: Information
+      - key: Logging__LogLevel__Microsoft.AspNetCore
+        value: Warning
+      - key: Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command
+        value: Warning
+      # Npgsql cần dạng Host=...;Port=...; không nhận URL postgres://. Lấy từ trang DB (Internal), xem README.
+      - key: ConnectionStrings__PostgreSQL
+        sync: false
+      - key: JwtSettings__Issuer
+        value: PanelForge
+      - key: JwtSettings__Audience
+        value: PanelForgeClient
+      - key: JwtSettings__ExpiryMinutes
+        value: "60"
+      - key: JwtSettings__Secret
+        generateValue: true
+      - key: AiService__ServiceKey
+        generateValue: true
+      # http://<Internal Address của panelforge-ai-standby> (tab Connect của service AI), vd http://panelforge-ai-standby:5055
+      - key: AiService__ServiceUrl
+        sync: false
+      # Ảnh đọc thẳng từ bucket mà backup-offsite.sh chép ảnh vào mỗi đêm.
+      - key: AssetStorage__Provider
+        value: R2
+      - key: AssetStorage__R2__AccountId
+        sync: false
+      - key: AssetStorage__R2__Bucket
+        value: panelforge-assets-standby
+      - key: AssetStorage__R2__AccessKeyId
+        sync: false
+      - key: AssetStorage__R2__SecretAccessKey
+        sync: false
+      # Khoá Data Protection của VM, upload thành Secret Files (README bước 3). Thư mục chỉ đọc.
+      - key: DataProtection__KeysPath
+        value: /etc/secrets
+      - key: Cors__AllowedOrigins__0
+        value: https://panelforge-dx3.pages.dev
+      - key: Cors__AllowedOrigins__1
+        sync: false
+      - key: EmailConfiguration__SmtpServer
+        value: smtp.gmail.com
+      - key: EmailConfiguration__SmtpPort
+        value: "587"
+      - key: EmailConfiguration__SenderName
+        value: PanelForge
+      - key: EmailConfiguration__SenderEmail
+        sync: false
+      - key: EmailConfiguration__Password
+        sync: false
+      - key: Firebase__ProjectId
+        sync: false
+      - key: SePay__WebhookApiKey
+        sync: false
+
+  - type: pserv
+    name: panelforge-ai-standby
+    runtime: docker
+    repo: https://github.com/DontPassAway/PanelForge_FA26SE251
+    branch: main
+    # Context là src/: .dockerignore ở gốc repo loại *.md mà AI cần Prompts/*.md.
+    dockerfilePath: ./deploy/staging/Dockerfile.ai
+    dockerContext: ./src
+    plan: starter
+    region: singapore
+    autoDeploy: false
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://+:5055
+      - key: AiService__ServiceKey
+        fromService:
+          type: web
+          name: panelforge-api-standby
+          envVarKey: AiService__ServiceKey
+      # http://<Internal Address của panelforge-api-standby>:8080
+      - key: Backend__BaseUrl
+        sync: false
