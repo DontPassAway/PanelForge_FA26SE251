@@ -19,6 +19,7 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Application.Features.Series.Commands.UpdateSeries;
 using PanelForge.Application.Features.Series.Commands.UpdateSeriesLanguages;
 using PanelForge.Application.Features.Series.Models;
+using PanelForge.Application.Features.Series.TranslationConfig;
 using PanelForge.Application.Features.Series.Queries.GetSeriesById;
 using PanelForge.Application.Features.Series.Queries.GetSeriesList;
 using PanelForge.Application.Features.TypographyPresets.Commands.CreateTypographyPreset;
@@ -41,6 +42,31 @@ public sealed class SeriesController : ControllerBase
     public SeriesController(IMediator mediator)
     {
         _mediator = mediator;
+    }
+
+    [HttpGet("api/series/{seriesId:guid}/translation-config")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> ReadTranslationConfig(Guid seriesId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetSeriesTranslationSettingsQuery(seriesId), ct);
+        return result.IsSuccess ? Ok(result.Value) : NotFound(new { message = result.ErrorMessage });
+    }
+
+    public sealed record SaveTranslationConfigRequest(TranslationSettings Settings, uint? ExpectedVersion);
+
+    [HttpPut("api/series/{seriesId:guid}/translation-config")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> SaveTranslationConfig(Guid seriesId, SaveTranslationConfigRequest request, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new UpdateSeriesTranslationSettingsCommand(seriesId, request.Settings, request.ExpectedVersion), ct);
+        if (result.IsSuccess) return Ok(result.Value);
+        var body = new { message = result.ErrorMessage, code = result.ErrorCode };
+        return result.ErrorCode switch
+        {
+            ResultErrorCodes.Conflict => Conflict(body),
+            ResultErrorCodes.NotFound => NotFound(body),
+            _ => BadRequest(body)
+        };
     }
 
     private Guid GetCurrentUserId()

@@ -1162,7 +1162,8 @@ public class AdminController : ControllerBase
         var result = await _mediator.Send(new UpdateWorkspaceResourcesCommand(
             id, adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
             request.AiEnabled, request.Reason ?? string.Empty,
-            request.MonthlyRequestQuota, request.RequestsPerMinute), cancellationToken);
+            request.MonthlyRequestQuota, request.RequestsPerMinute,
+            request.MonthlyTranslationCharacterQuota, request.MonthlyTranslationTokenQuota), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

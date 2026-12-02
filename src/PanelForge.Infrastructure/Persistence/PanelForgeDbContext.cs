@@ -131,6 +131,14 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM chapters WHERE id = {chapterId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
 
+    public Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default) =>
+        Database.IsRelational()
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR UPDATE", cancellationToken)
+            : Task.CompletedTask;
+
+    public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
+    public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
+
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         // Chặn trước mọi bước khác: sau đó soft-delete đổi Deleted→Modified và audit mới được ghi.

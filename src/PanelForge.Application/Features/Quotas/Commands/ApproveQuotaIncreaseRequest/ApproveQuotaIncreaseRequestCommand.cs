@@ -17,7 +17,7 @@ namespace PanelForge.Application.Features.Quotas.Commands.ApproveQuotaIncreaseRe
 /// Hai Admin duyệt cùng lúc: khoá xmin của yêu cầu → người sau nhận 409.
 /// </summary>
 public sealed record ApproveQuotaIncreaseRequestCommand(Guid RequestId, Guid AdminId, long? GrantedQuota, string? Note)
-    : IRequest<Result<QuotaIncreaseRequestDto>>;
+    : IRequest<Result<QuotaIncreaseRequestDto>>, ITransactionalCommand;
 
 public sealed class ApproveQuotaIncreaseRequestCommandHandler(IPanelForgeDbContext db)
     : IRequestHandler<ApproveQuotaIncreaseRequestCommand, Result<QuotaIncreaseRequestDto>>
@@ -41,6 +41,8 @@ public sealed class ApproveQuotaIncreaseRequestCommandHandler(IPanelForgeDbConte
             return Result<QuotaIncreaseRequestDto>.Failure(ex.Message, ResultErrorCodes.Validation);
         }
 
+        if (request.ResourceType is QuotaResourceType.TranslationCharacters or QuotaResourceType.TranslationTokens)
+            await db.LockWorkspaceAsync(request.WorkspaceId, ct);
         var ai = await WorkspaceQuotas.LoadAiConfigAsync(db, request.WorkspaceId, ct);
         ai = WorkspaceQuotas.Apply(db, request.ResourceType, request.GrantedQuota!.Value, request.Workspace, ai);
         if (request.ResourceType is QuotaResourceType.Storage or QuotaResourceType.AiTokens)

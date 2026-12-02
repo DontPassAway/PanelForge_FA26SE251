@@ -1,4 +1,4 @@
-# BE PanelForge trên 1 VM, 2 môi trường; mỗi môi trường có API, AI, Postgres riêng, dùng chung Caddy + LibreTranslate:
+# BE PanelForge trên 1 VM, 2 môi trường; mỗi môi trường có API, AI, Postgres riêng và dùng chung Caddy:
 #   main = bản chính thức (nhánh main), dev = bản test (nhánh DEV_BRANCH, mặc định deploy). Test ổn trên bản test rồi mới promote vào main.
 # Chạy trong /opt/panelforge; mã nguồn ở ./src-main và ./src-dev. Biến ${...} lấy từ .env (bootstrap.sh sinh, chmod 600).
 name: panelforge
@@ -20,7 +20,6 @@ x-api-env: &api-env
   JwtSettings__Issuer: PanelForge
   JwtSettings__Audience: PanelForgeClient
   JwtSettings__ExpiryMinutes: "60"
-  TranslationService__BaseUrl: http://translate:5000
   AssetStorage__Provider: Local
   AssetStorage__RootPath: /data/assets
   EmailConfiguration__SmtpServer: smtp.gmail.com
@@ -54,14 +53,6 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-
-  translate:
-    image: libretranslate/libretranslate:v1.9.6
-    restart: unless-stopped
-    logging: *logging
-    environment:
-      LT_LOAD_ONLY: en,vi
-    volumes: [lt_models:/home/libretranslate/.local]
 
   # ── Bản chính thức: nhánh main ─────────────────────────────────────────────
   api-main:
@@ -151,7 +142,6 @@ services:
 volumes:
   caddy_data:
   caddy_config:
-  lt_models:
   pg_main:
   assets_main:
   dp_main:

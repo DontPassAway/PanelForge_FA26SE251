@@ -15,6 +15,8 @@ internal static class WorkspaceQuotas
         QuotaResourceType.AiTokens => ai?.MonthlyTokenQuota,
         QuotaResourceType.AiImages => ai?.MonthlyImageQuota,
         QuotaResourceType.AiRequests => ai?.MonthlyRequestQuota,
+        QuotaResourceType.TranslationCharacters => ai?.MonthlyTranslationCharacterQuota,
+        QuotaResourceType.TranslationTokens => ai?.MonthlyTranslationTokenQuota,
         _ => throw new ArgumentOutOfRangeException(nameof(type))
     };
 
@@ -39,6 +41,8 @@ internal static class WorkspaceQuotas
             case QuotaResourceType.AiTokens: ai.SetMonthlyTokenQuota(quota); break;
             case QuotaResourceType.AiImages: ai.SetMonthlyImageQuota(quota); break;
             case QuotaResourceType.AiRequests: ai.SetRequestLimits(quota, null); break;
+            case QuotaResourceType.TranslationCharacters:
+            case QuotaResourceType.TranslationTokens: ai.SetTranslationQuota(type, quota); break;
             default: throw new ArgumentOutOfRangeException(nameof(type));
         }
         return ai;

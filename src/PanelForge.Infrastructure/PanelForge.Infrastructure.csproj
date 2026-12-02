@@ -3,6 +3,7 @@
 	<ItemGroup>
 		<ProjectReference Include="..\PanelForge.Domain\PanelForge.Domain.csproj" />
 		<ProjectReference Include="..\PanelForge.Application\PanelForge.Application.csproj" />
+		<InternalsVisibleTo Include="PanelForge.UnitTests" />
 	</ItemGroup>
 
 	<ItemGroup>

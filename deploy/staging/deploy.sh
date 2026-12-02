@@ -113,7 +113,7 @@ for env in $ENVS; do
   fi
   echo "[$env] Đã backup DB: $dump"
 
-  docker compose up -d --no-build caddy translate "postgres-$env" "ai-$env" "api-$env"
+  docker compose up -d --no-build caddy "postgres-$env" "ai-$env" "api-$env"
 
   if wait_healthy "$env"; then
     echo "[$env] OK: API chạy $branch@${new:0:7}"

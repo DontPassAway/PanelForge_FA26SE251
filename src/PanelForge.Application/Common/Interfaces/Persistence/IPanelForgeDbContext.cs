@@ -112,6 +112,9 @@ public interface IPanelForgeDbContext
 
     /// <summary>SELECT ... FOR UPDATE dòng Chapter; chỉ có tác dụng bên trong IUnitOfWork.ExecuteInTransactionAsync.</summary>
     Task LockChapterAsync(Guid chapterId, CancellationToken cancellationToken = default);
+    Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default);
+    DbSet<TranslationUsageEntry> TranslationUsageEntries { get; }
+    DbSet<SeriesTranslationConfig> SeriesTranslationConfigs { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }
