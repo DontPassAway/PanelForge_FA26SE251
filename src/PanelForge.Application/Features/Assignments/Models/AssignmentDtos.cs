@@ -8,15 +8,24 @@ namespace PanelForge.Application.Features.Assignments.Models;
 
 public sealed record ProductionPageAssignmentRequest(Guid ArtistId, int PageFrom, int PageTo);
 
+/// <summary>ASG-09: một dải trang liền nhau của một công đoạn cấp trang giao cho một người, kèm hạn của lô.</summary>
+public sealed record ProductionStageAssignmentRequest(
+    Guid PipelineStageId, Guid AssigneeId, int PageFrom, int PageTo, DateTime? DueDate = null);
+
 /// <param name="ExpectedSubmittedVersionId">
 /// Q26 (tùy chọn): id bản kịch bản đã nộp mà Producer đang xem. Khác bản nộp hiện tại của chương → 409
 /// <c>SCRIPT_VERSION_OUTDATED</c>, không đóng băng/giao việc gì. Bỏ trống (client cũ) thì giữ hành vi cũ.
 /// </param>
+/// <param name="StageAssignments">
+/// ASG-09: giao theo từng công đoạn (mode Theo trang / Theo công đoạn / Kết hợp đều quy về danh sách này).
+/// Có phần tử thì bỏ qua <paramref name="PageAssignments"/> và <paramref name="LettererAssignments"/>.
+/// </param>
 public sealed record StartChapterProductionRequest(
-    IReadOnlyList<ProductionPageAssignmentRequest> PageAssignments,
+    IReadOnlyList<ProductionPageAssignmentRequest>? PageAssignments = null,
     IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null,
     bool FirstStageOnly = false,
-    Guid? ExpectedSubmittedVersionId = null);
+    Guid? ExpectedSubmittedVersionId = null,
+    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null);
 
 /// <summary>Chi tiết đính kèm 409 <c>SCRIPT_VERSION_OUTDATED</c> để FE mở bản mới cho Producer xem lại.</summary>
 /// <param name="CurrentSubmittedVersionId">Bản nộp hiện tại của chương (null nếu chưa nộp bản nào).</param>

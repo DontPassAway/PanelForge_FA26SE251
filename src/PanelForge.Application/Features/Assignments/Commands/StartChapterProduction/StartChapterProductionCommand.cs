@@ -26,7 +26,8 @@ public sealed record StartChapterProductionCommand(
     IReadOnlyList<ProductionPageAssignmentRequest> PageAssignments,
     IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null,
     bool FirstStageOnly = false,
-    Guid? ExpectedSubmittedVersionId = null)
+    Guid? ExpectedSubmittedVersionId = null,
+    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null)
     : IRequest<Result<StartChapterProductionResultDto>>;
 
 /// <summary>
@@ -62,7 +63,8 @@ public sealed class StartChapterProductionCommandHandler
             object? details = null) =>
             Result<StartChapterProductionResultDto>.Failure(message, code, details);
 
-        if (cmd.PageAssignments is not { Count: > 0 })
+        var byStage = cmd.StageAssignments is { Count: > 0 };
+        if (!byStage && cmd.PageAssignments is not { Count: > 0 })
             return Fail("Phải giao ít nhất một dải trang cho Artist.");
 
         try
@@ -132,9 +134,9 @@ public sealed class StartChapterProductionCommandHandler
                 if (pages.Count == 0)
                     return Fail("Chương chưa có trang để giao việc.");
 
-                if (ValidateRanges(cmd.PageAssignments, pages, "Artist") is { } artistError)
+                if (!byStage && ValidateRanges(cmd.PageAssignments, pages, "Artist") is { } artistError)
                     return Fail(artistError.Message, artistError.Code);
-                if (cmd.LettererAssignments is { Count: > 0 } letterers &&
+                if (!byStage && cmd.LettererAssignments is { Count: > 0 } letterers &&
                     ValidateRanges(letterers, pages, "Letterer") is { } lettererError)
                     return Fail(lettererError.Message, lettererError.Code);
 
@@ -147,24 +149,50 @@ public sealed class StartChapterProductionCommandHandler
                     return Fail("Pipeline của Series chưa có stage Artist đang bật.");
                 var firstArtistStage = artistStages[0];
                 var lettererStage = stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Letterer);
-                var hasLetterers = cmd.LettererAssignments is { Count: > 0 };
+                var hasLetterers = !byStage && cmd.LettererAssignments is { Count: > 0 };
                 if (hasLetterers && lettererStage is null)
                     return Fail("Pipeline của Series chưa có stage Letterer đang bật.");
 
-                // N2 (Assign Automation): chỉ giao công đoạn Artist đầu tiên, các công đoạn sau để R1 tự giao khi đến lượt.
-                // Bỏ nhánh Artist kiêm Letterer, nhưng Letterer Producer đã chỉ định trên form thì vẫn giao (không mất dữ liệu nhập).
-                if (cmd.FirstStageOnly) artistStages = [firstArtistStage];
+                List<(PipelineStage Stage, ProductionPageAssignmentRequest Range, bool Strict, DateTime? DueDate)> ranges;
+                if (byStage)
+                {
+                    // ASG-09: FE đã quy mode Theo trang / Theo công đoạn / Kết hợp về danh sách dải theo từng công đoạn.
+                    // Trang không ai nhận chỉ là cảnh báo ở FE (A5), BE không bắt phủ kín.
+                    var requested = cmd.StageAssignments!.AsEnumerable();
+                    if (cmd.FirstStageOnly)
+                        requested = requested.Where(a => a.PipelineStageId == firstArtistStage.Id);
+                    ranges = [];
+                    foreach (var group in requested.GroupBy(a => a.PipelineStageId))
+                    {
+                        var stage = stages.FirstOrDefault(s => s.Id == group.Key);
+                        if (stage is null || stage.AssignmentGranularity != WorkflowEntityType.Page)
+                            return Fail("Gate 1 chỉ giao được công đoạn theo trang đang bật của Series.");
+                        var stageRanges = group.Select(a => new ProductionPageAssignmentRequest(a.AssigneeId, a.PageFrom, a.PageTo)).ToList();
+                        if (ValidateRanges(stageRanges, pages, stage.Name) is { } stageError)
+                            return Fail(stageError.Message, stageError.Code);
+                        ranges.AddRange(group.Select(a =>
+                            (stage, new ProductionPageAssignmentRequest(a.AssigneeId, a.PageFrom, a.PageTo), true, a.DueDate)));
+                    }
+                    if (ranges.Count == 0)
+                        return Fail("Phải giao ít nhất một dải trang cho công đoạn đầu.");
+                }
+                else
+                {
+                    // N2 (Assign Automation): chỉ giao công đoạn Artist đầu tiên, các công đoạn sau để R1 tự giao khi đến lượt.
+                    // Bỏ nhánh Artist kiêm Letterer, nhưng Letterer Producer đã chỉ định trên form thì vẫn giao (không mất dữ liệu nhập).
+                    if (cmd.FirstStageOnly) artistStages = [firstArtistStage];
 
-                // Strict = ô đã giao người khác thì báo xung đột (Pencil, Letterer được chỉ định); công đoạn còn lại
-                // chỉ nhận ô còn trống để không đè lựa chọn Producer đã làm trên lưới.
-                var ranges = cmd.PageAssignments
-                    .SelectMany(r => artistStages.Select(s => (Stage: s, Range: r, Strict: s.Id == firstArtistStage.Id)))
-                    .Concat(hasLetterers
-                        ? cmd.LettererAssignments!.Select(r => (Stage: lettererStage!, Range: r, Strict: true))
-                        : lettererStage is null || cmd.FirstStageOnly
-                            ? []
-                            : cmd.PageAssignments.Select(r => (Stage: lettererStage, Range: r, Strict: false)))
-                    .ToList();
+                    // Strict = ô đã giao người khác thì báo xung đột (Pencil, Letterer được chỉ định); công đoạn còn lại
+                    // chỉ nhận ô còn trống để không đè lựa chọn Producer đã làm trên lưới.
+                    ranges = cmd.PageAssignments
+                        .SelectMany(r => artistStages.Select(s => (Stage: s, Range: r, Strict: s.Id == firstArtistStage.Id, DueDate: (DateTime?)null)))
+                        .Concat(hasLetterers
+                            ? cmd.LettererAssignments!.Select(r => (Stage: lettererStage!, Range: r, Strict: true, DueDate: (DateTime?)null))
+                            : lettererStage is null || cmd.FirstStageOnly
+                                ? []
+                                : cmd.PageAssignments.Select(r => (Stage: lettererStage, Range: r, Strict: false, DueDate: (DateTime?)null)))
+                        .ToList();
+                }
 
                 // Kiểm tra người nhận trước mọi thay đổi để lỗi không để lại chương nửa chừng.
                 var workspaceId = await _db.Series.AsNoTracking()
@@ -174,7 +202,7 @@ public sealed class StartChapterProductionCommandHandler
                 var assigneeIds = ranges.Select(x => x.Range.ArtistId).Distinct().ToList();
                 // D10: vai trò người nhận lấy theo Series
                 var roles = await SeriesRoles.AssignableRoleMapAsync(_db, workspaceId, chapter.SeriesId, tct);
-                foreach (var (stage, range, _) in ranges)
+                foreach (var (stage, range, _, _) in ranges)
                 {
                     if (!roles.TryGetValue(range.ArtistId, out var role))
                         return Fail($"Người nhận dải trang {range.PageFrom}-{range.PageTo} không phải thành viên đang hoạt động của Workspace.");
@@ -203,7 +231,7 @@ public sealed class StartChapterProductionCommandHandler
                 var pageIdByNumber = pages.ToDictionary(p => p.PageNumber, p => p.Id);
 
                 var lotRequests = new List<StageTaskLotRequest>();
-                foreach (var (stage, range, strict) in ranges)
+                foreach (var (stage, range, strict, dueDate) in ranges)
                 {
                     var rangePageIds = Enumerable.Range(range.PageFrom, range.PageTo - range.PageFrom + 1)
                         .Select(n => pageIdByNumber[n]).ToHashSet();
@@ -215,7 +243,7 @@ public sealed class StartChapterProductionCommandHandler
                     var free = rangeCells.Where(t => t.Status == StageTaskStatus.Unassigned).Select(t => t.Id).ToList();
                     if (free.Count > 0)
                         lotRequests.Add(new StageTaskLotRequest(stage.Id, range.ArtistId, free,
-                            $"Sản xuất trang {range.PageFrom}-{range.PageTo}", null));
+                            $"Sản xuất trang {range.PageFrom}-{range.PageTo}", dueDate));
                 }
 
                 var lots = new List<StageTaskLotDto>();
