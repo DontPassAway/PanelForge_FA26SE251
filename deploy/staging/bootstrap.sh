@@ -73,6 +73,7 @@ add_env SMTP_APP_PASSWORD ""
 add_env FIREBASE_PROJECT_ID ""
 # FE dự phòng (Netlify) gọi bản chính thức: origin thứ hai cho CORS. Trống = chỉ origin Cloudflare.
 add_env MAIN_FE_ORIGIN_2 ""
+add_env DEV_FE_ORIGIN_2 ""
 # Backup ra ngoài VM (backup-offsite.sh): token R2 chỉ có quyền trên 2 bucket dưới. Trống = không backup ra ngoài.
 add_env R2_ACCOUNT_ID ""
 add_env R2_ACCESS_KEY_ID ""

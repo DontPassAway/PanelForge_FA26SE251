@@ -73,6 +73,7 @@ Cập nhật cấu hình server khi file trong `deploy/staging` đổi: chạy l
 | `SMTP_SENDER_EMAIL`, `SMTP_APP_PASSWORD` | Gmail App Password, cần để gửi OTP xác thực email (dùng chung 2 môi trường) |
 | `FIREBASE_PROJECT_ID` | Đăng nhập Google; file key chưa được mount |
 | `MAIN_FE_ORIGIN_2` | Origin FE dự phòng (Netlify) được gọi bản chính thức; trống = không có |
+| `DEV_FE_ORIGIN_2` | Origin FE dự phòng (Netlify, nhánh `deploy`) được gọi bản test; trống = không có |
 | `R2_*`, `OFFSITE_KEEP_DAYS` | Backup ra ngoài VM, xem mục "Backup ra ngoài VM (R2)" |
 
 Sửa xong: `sudo docker compose up -d` (chỉ đổi biến) hoặc `sudo ./deploy.sh --force`.
