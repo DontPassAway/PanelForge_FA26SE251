@@ -47,11 +47,6 @@ public sealed class GetEditionPagesQueryHandler
                 $"Ngôn ngữ '{q.LanguageCode}' không hợp lệ: phải thuộc ReleaseLanguages và khác ngôn ngữ gốc ('{chapter.Series.OriginalLanguage}').",
                 ResultErrorCodes.Validation);
 
-        if (chapter.Status == ChapterStatus.PreProduction)
-            return Result<List<PageTranslationStatusDto>>.Failure(
-                "Chương gốc phải vào giai đoạn sản xuất (InProduction) hoặc đã duyệt thì mới làm ấn bản dịch (BR-34).",
-                ResultErrorCodes.Conflict);
-
         var edition = await _db.ChapterEditions.AsNoTracking()
             .Include(e => e.AssigneeUser)
             .FirstOrDefaultAsync(e => e.ChapterId == q.ChapterId && e.LanguageCode == normLang, ct);
@@ -102,7 +97,7 @@ public sealed class GetEditionPagesQueryHandler
                 totalCount = originalTexts.Count > 0 ? originalTexts.Count : activeLayer.Count;
                 if (activeLayer.Count > 0)
                 {
-                    translatedCount = activeLayer.Count(e => !string.IsNullOrWhiteSpace(e.Content));
+                    translatedCount = activeLayer.Count(e => e.EffectiveDisposition != TranslationDisposition.Pending);
                 }
                 else
                 {

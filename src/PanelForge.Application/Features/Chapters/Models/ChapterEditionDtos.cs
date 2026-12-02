@@ -61,7 +61,10 @@ public sealed record TranslationElementDto(
     Guid ElementId, Guid? SourceElementId, string ElementType,
     double X, double Y, double Width, double Height, double Rotation, int ZIndex,
     string? Text, TextStyle? Style, Guid? ScriptLineId, string? SourceText,
-    bool IsSourceChanged, string? OverflowAckReason, int Version);
+    bool IsSourceChanged, string? OverflowAckReason, int Version,
+    TranslationDisposition Disposition = TranslationDisposition.Pending,
+    string? DispositionReason = null,
+    TranslationProvider? ProviderUsed = null, bool? IsFallbackUsed = null, bool? IsHumanEdited = null);
 
 /// <summary>Bóng chữ của bản gốc (chỉ đọc) để làm bảng dịch.</summary>
 public sealed record TranslationSourceElementDto(
@@ -74,7 +77,8 @@ public sealed record TranslationWorkspacePageDto(
     IReadOnlyList<TranslationElementDto> Elements,
     IReadOnlyList<PanelForge.Application.Features.CanvasElements.Common.ElementWarningDto> Warnings,
     IReadOnlyList<Guid> UntranslatedSourceElementIds,
-    bool CanEdit = false);
+    bool CanEdit = false,
+    string? EditLockReason = null);
 
 /// <summary>Dữ liệu cho màn dịch tối giản / màn thẩm định: ấn bản + từng trang (bóng gốc, lớp bản dịch, cảnh báo).</summary>
 public sealed record TranslationWorkspaceDto(
@@ -84,7 +88,10 @@ public sealed record TranslationWorkspaceDto(
 /// <summary>Body thêm/sửa bóng trên lớp bản dịch (gửi đủ trạng thái). ExpectedVersion: BR-11 khi sửa bóng có sẵn.</summary>
 public sealed record UpsertTranslationElementRequest(
     string ElementType, double X, double Y, double Width, double Height, double Rotation, int ZIndex,
-    string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion = null);
+    string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion = null,
+    TranslationDisposition? Disposition = null, string? DispositionReason = null, string? AcceptanceToken = null);
+
+public sealed record AutoTranslateRequest(Guid PageId, Guid RequestId, IReadOnlyList<Guid>? ElementIds = null);
 
 /// <summary>Một ấn bản dịch được giao cho người đang đăng nhập.</summary>
 public sealed record EditionTaskDto(

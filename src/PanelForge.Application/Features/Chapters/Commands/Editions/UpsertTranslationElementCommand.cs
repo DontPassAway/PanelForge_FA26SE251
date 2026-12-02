@@ -4,7 +4,9 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
@@ -15,7 +17,8 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 public sealed record UpsertTranslationElementCommand(
     Guid PageId, string LanguageCode, Guid? ElementId, string ElementType,
     double X, double Y, double Width, double Height, double Rotation, int ZIndex,
-    string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion, Guid UserId)
+    string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion, Guid UserId,
+    TranslationDisposition? Disposition = null, string? DispositionReason = null, string? AcceptanceToken = null)
     : IRequest<Result<TranslationElementDto>>;
 
 public sealed class UpsertTranslationElementCommandHandler
@@ -25,11 +28,14 @@ public sealed class UpsertTranslationElementCommandHandler
 
     private readonly IPanelForgeDbContext _db;
     private readonly IPageRepository _pages;
+    private readonly ITranslationSuggestionTokens? _suggestionTokens;
 
-    public UpsertTranslationElementCommandHandler(IPanelForgeDbContext db, IPageRepository pages)
+    public UpsertTranslationElementCommandHandler(
+        IPanelForgeDbContext db, IPageRepository pages, ITranslationSuggestionTokens? suggestionTokens = null)
     {
         _db = db;
         _pages = pages;
+        _suggestionTokens = suggestionTokens;
     }
 
     public async Task<Result<TranslationElementDto>> Handle(UpsertTranslationElementCommand cmd, CancellationToken ct)
@@ -74,15 +80,45 @@ public sealed class UpsertTranslationElementCommandHandler
         if (review?.Status == Domain.Enums.PageTranslationStatus.Submitted)
             return Fail("Trang đã nộp và đang chờ thẩm định. Phải rút lại (Recall) trước khi chỉnh sửa.", ResultErrorCodes.Conflict);
 
-        // Tạo lớp dịch lười nếu chưa có (xử lý concurrency reload trong helper)
-        page = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
+        TranslationSuggestionTicket? ticket = null;
+        var text = cmd.Text;
+        var expectedVersion = cmd.ExpectedVersion;
+        if (cmd.AcceptanceToken is { } token)
+        {
+            if (await SeriesRoles.RoleOfAsync(_db, guard.Value!.WorkspaceId, chapter.SeriesId, cmd.UserId, ct) != WorkspaceRole.Letterer)
+                return Fail("Chỉ Letterer được giao trang mới có thể chấp nhận gợi ý.", ResultErrorCodes.Forbidden);
+            ticket = token.Length is > 0 and <= 32_768 ? _suggestionTokens?.Read(token) : null;
+            if (ticket is null)
+                return Fail("Gợi ý đã hết hạn hoặc không hợp lệ. Hãy tạo gợi ý mới.", ResultErrorCodes.Conflict);
+            if (ticket.UserId != cmd.UserId || ticket.EditionId != edition.Id || ticket.PageId != page.Id
+                || cmd.ElementId != (ticket.TargetId ?? ticket.SourceId))
+                return Fail("Gợi ý không thuộc bóng dịch này.", ResultErrorCodes.Conflict);
+
+            var target = page.ActiveTranslationLayer(lang).FirstOrDefault(e => e.SourceElementId == ticket.SourceId);
+            if (!page.Elements.TryGetValue(ticket.SourceId, out var source) || source.IsRemoved
+                || source.Version != ticket.SourceVersion || target?.ElementId != ticket.TargetId
+                || target?.Version != ticket.TargetVersion
+                || (cmd.ExpectedVersion is { } sentVersion && sentVersion != ticket.TargetVersion))
+                return Fail("Bóng gốc hoặc bản dịch đã thay đổi. Hãy tải trang và tạo gợi ý mới.", ResultErrorCodes.Conflict);
+            text = cmd.Text?.Trim() ?? ticket.Text;
+            if (string.IsNullOrWhiteSpace(text) || cmd.Disposition is not (null or TranslationDisposition.Translated))
+                return Fail("Bản dịch đã chấp nhận cần có chữ và trạng thái Đã dịch.", ResultErrorCodes.Validation);
+            expectedVersion = ticket.TargetVersion;
+        }
 
         Guid elementId;
         try
         {
-            if (cmd.ElementId is { } id) page.EnsureTranslationElementVersion(lang, id, cmd.ExpectedVersion);
+            // Khi chấp nhận gợi ý, rẽ nhánh và ghi bản dịch trong cùng một lần append có expected stream version.
+            if (ticket is not null && !page.TranslationLayers.ContainsKey(lang))
+                page.BranchTranslationLayer(lang, cmd.UserId);
+            else if (ticket is null)
+                page = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, page, lang, cmd.UserId, ct);
+            if (cmd.ElementId is { } id) page.EnsureTranslationElementVersion(lang, id, expectedVersion);
             elementId = page.UpsertTranslationElement(lang, cmd.ElementId, cmd.ElementType,
-                cmd.X, cmd.Y, cmd.Width, cmd.Height, cmd.Rotation, cmd.ZIndex, cmd.Text, cmd.Style, cmd.OverflowAckReason, cmd.UserId);
+                cmd.X, cmd.Y, cmd.Width, cmd.Height, cmd.Rotation, cmd.ZIndex, text, cmd.Style, cmd.OverflowAckReason,
+                cmd.UserId, ticket is null ? cmd.Disposition : TranslationDisposition.Translated, cmd.DispositionReason,
+                ticket?.Provider, ticket?.IsFallbackUsed, ticket is null ? null : text != ticket.Text);
             if (page.UncommittedEvents.Count > 0) await _pages.SaveAsync(page, ct);
         }
         catch (ArgumentException ex)

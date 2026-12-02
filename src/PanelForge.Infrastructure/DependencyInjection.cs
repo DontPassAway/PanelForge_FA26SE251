@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Application.Features.Translation;
@@ -106,6 +107,7 @@ public static class DependencyInjection
         services.AddScoped<ITranslationProvider, OpenAiTranslationProvider>();
         services.AddScoped<TranslationOrchestrator>();
         services.AddScoped<TranslationProviderHealthCheck>();
+        services.AddSingleton<ITranslationSuggestionTokens, TranslationSuggestionTokens>();
 
         // ── Auth infrastructure ────────────────────────────────────────────────
         services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));

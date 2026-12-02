@@ -9,8 +9,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
-/// BR-34: Producer mở ấn bản dịch cho chương đã duyệt khóa. Ấn bản rẽ nhánh từ snapshot bản gốc: không mở lại giai đoạn
-/// sản xuất nào, không tạo việc trên lưới; mỗi trang được chép bóng chữ gốc sang lớp bản dịch làm điểm bắt đầu.
+/// BR-34: Producer có thể mở ấn bản trước khi trang sẵn sàng. Lớp dịch mở theo quyền từng trang.
 /// </summary>
 public sealed record OpenEditionCommand(Guid ChapterId, string LanguageCode, Guid AssigneeUserId, Guid UserId)
     : IRequest<Result<ChapterEditionDto>>;
@@ -30,7 +29,7 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
     {
         static Result<ChapterEditionDto> Fail(string msg, string? code) => Result<ChapterEditionDto>.Failure(msg, code);
 
-        var loaded = await EditionWorkGuard.LoadAsync(_db, cmd.ChapterId, cmd.LanguageCode, ct);
+        var loaded = await EditionWorkGuard.LoadAsync(_db, cmd.ChapterId, cmd.LanguageCode, ct, allowPreProduction: true);
         if (!loaded.IsSuccess) return Fail(loaded.ErrorMessage!, loaded.ErrorCode);
         var ctx = loaded.Value!;
 
@@ -43,30 +42,31 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
         if (await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, cmd.AssigneeUserId, ct) is { } assigneeError)
             return Fail(assigneeError, ResultErrorCodes.Validation);
 
-        var canOpen = await EditionWorkGuard.ValidateCanOpenEditionAsync(_db, ctx.Chapter, ct);
-        if (!canOpen.IsSuccess) return Fail(canOpen.ErrorMessage!, canOpen.ErrorCode);
-
         // Bản gốc mà ấn bản rẽ nhánh: snapshot của ấn bản gốc (tạo khi Producer duyệt khóa chương)
         var original = ctx.Chapter.Series.OriginalLanguage;
         var baseSnapshotId = await _db.ChapterEditions.AsNoTracking()
             .Where(e => e.ChapterId == ctx.Chapter.Id && e.LanguageCode == original)
             .Select(e => e.CurrentSnapshotId).FirstOrDefaultAsync(ct);
 
-        // Rẽ nhánh lớp bóng từng trang (Marten). Lớp đã có thì bỏ qua, nên lần lưu EF sau lỗi thì mở lại vẫn an toàn.
-        var pageIds = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == ctx.Chapter.Id)
-            .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
-        try
+        // Giữ cách khởi tạo từ bản gốc đã nghiệm thu. Ấn bản mở sớm rẽ nhánh khi sửa từng trang.
+        if (ctx.Chapter.Status is ChapterStatus.ChapterApproved or ChapterStatus.HandedOffAndPublished)
         {
-            foreach (var pageId in pageIds)
+            var pageIds = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == ctx.Chapter.Id && !p.IsDeleted)
+                .Select(p => p.Id).ToListAsync(ct);
+            var locks = await EditionWorkGuard.PageTranslationLocksAsync(_db, ctx.Chapter, pageIds, ct);
+            try
             {
-                var page = await _pages.GetAsync(pageId, ct);
-                if (page is null || page.BranchTranslationLayer(ctx.Language, cmd.UserId) == 0) continue;
-                await _pages.SaveAsync(page, ct);
+                foreach (var pageId in pageIds.Where(id => locks[id] is null))
+                {
+                    var page = await _pages.GetAsync(pageId, ct);
+                    if (page is not null && page.BranchTranslationLayer(ctx.Language, cmd.UserId) > 0)
+                        await _pages.SaveAsync(page, ct);
+                }
             }
-        }
-        catch (ConcurrentPageUpdateException ex)
-        {
-            return Fail(ex.Message, ResultErrorCodes.Conflict);
+            catch (ConcurrentPageUpdateException ex)
+            {
+                return Fail(ex.Message, ResultErrorCodes.Conflict);
+            }
         }
 
         ctx.Edition.Open(cmd.AssigneeUserId, baseSnapshotId, cmd.UserId);

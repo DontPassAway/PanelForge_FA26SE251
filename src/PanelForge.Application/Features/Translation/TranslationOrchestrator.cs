@@ -76,7 +76,7 @@ public sealed class TranslationOrchestrator(
                     status, characters, Math.Max(0, outcome.Tokens), (int)watch.ElapsedMilliseconds, CancellationToken.None);
                 ct.ThrowIfCancellationRequested();
                 if (completed && status == TranslationUsageStatus.Settled)
-                    return Result<TranslatedBatch>.Success(new(provider.Provider, elements!));
+                    return Result<TranslatedBatch>.Success(new(provider.Provider, elements!, provider.Provider != settings.PrimaryProvider));
 
                 invalidOutput |= outcome.Outcome is TranslationProviderOutcome.InvalidOutput or TranslationProviderOutcome.Success;
                 // A rate limit moves directly to fallback. Only transient transport/server errors retry.
@@ -108,7 +108,8 @@ public sealed class TranslationOrchestrator(
         if (output is null || output.Count != input.Count) return null;
         var byId = new Dictionary<Guid, TranslationText>(output.Count);
         foreach (var element in output)
-            if (element is null || string.IsNullOrWhiteSpace(element.Text) || !byId.TryAdd(element.ElementId, element))
+            if (element is null || string.IsNullOrWhiteSpace(element.Text) || element.Text.Trim().Length > 2_000
+                || !byId.TryAdd(element.ElementId, element))
                 return null;
 
         var ordered = new List<TranslationText>(input.Count);

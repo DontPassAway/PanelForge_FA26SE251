@@ -11,6 +11,7 @@ using PanelForge.Application.Features.Chapters.Queries.GetEditionPageArt;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
 using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
+using PanelForge.Application.Features.Translation;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
@@ -39,6 +40,10 @@ public sealed class ChapterEditionsController : ControllerBase
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            TranslationErrors.SourceUnavailable => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            TranslationErrors.QuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            TranslationErrors.Unavailable or TranslationErrors.InvalidOutput =>
+                StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
         };
 
@@ -57,7 +62,7 @@ public sealed class ChapterEditionsController : ControllerBase
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/open — Producer mở ấn bản dịch (rẽ nhánh từ bản gốc đã duyệt khóa)
-    /// và giao cho một Letterer/Writer/Artist của Series. Không mở lại giai đoạn sản xuất nào.
+    /// và có thể giao cho một Letterer của Series.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/open")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
@@ -121,7 +126,8 @@ public sealed class ChapterEditionsController : ControllerBase
 
     private UpsertTranslationElementCommand ToUpsert(Guid pageId, string lang, Guid? elementId, UpsertTranslationElementRequest r) =>
         new(pageId, lang, elementId, r.ElementType, r.X, r.Y, r.Width, r.Height, r.Rotation, r.ZIndex,
-            r.Text, r.Style, r.OverflowAckReason, r.ExpectedVersion, GetCurrentUserId());
+            r.Text, r.Style, r.OverflowAckReason, r.ExpectedVersion, GetCurrentUserId(), r.Disposition, r.DispositionReason,
+            r.AcceptanceToken);
 
     /// <summary>
     /// GET /api/chapters/{chapterId}/editions/{lang}/pages
@@ -156,9 +162,22 @@ public sealed class ChapterEditionsController : ControllerBase
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/suggestions/{sourceElementId:guid}")]
     [RequireWorkspaceRole(WorkspaceRole.Letterer)]
     public async Task<IActionResult> SuggestTranslation(
-        Guid chapterId, string lang, Guid pageId, Guid sourceElementId, CancellationToken ct) =>
+        Guid chapterId, string lang, Guid pageId, Guid sourceElementId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(
+            new AutoTranslateCommand(chapterId, lang, pageId, Guid.NewGuid(), [sourceElementId], GetCurrentUserId()), ct);
+        if (!result.IsSuccess) return ToActionResult(result);
+        var batch = result.Value!;
+        var suggestion = batch.Elements.Single();
+        return Ok(new { suggestion.Text, batch.Provider, suggestion.SourceText, suggestion.AcceptanceToken, batch.IsFallbackUsed });
+    }
+
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/auto-translate")]
+    [RequireWorkspaceRole(WorkspaceRole.Letterer)]
+    public async Task<IActionResult> AutoTranslate(
+        Guid chapterId, string lang, [FromBody] AutoTranslateRequest request, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(
-            new SuggestTranslationCommand(chapterId, lang, pageId, sourceElementId, GetCurrentUserId()), ct));
+            new AutoTranslateCommand(chapterId, lang, request.PageId, request.RequestId, request.ElementIds, GetCurrentUserId()), ct));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/pages/{pageId}/recall

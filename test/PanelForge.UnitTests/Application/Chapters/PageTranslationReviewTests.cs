@@ -1,4 +1,8 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.DataProtection;
+using PanelForge.Application.Features.Quotas.Common;
+using PanelForge.Application.Features.Translation;
+using PanelForge.Infrastructure.Services;
 using Moq;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
@@ -48,6 +52,7 @@ public class PageTranslationReviewTests
     private readonly Page _page2;
     private readonly ChapterEdition _edition;
     private readonly PipelineStage _stage;
+    private readonly PipelineStage _pencilStage;
 
     public PageTranslationReviewTests()
     {
@@ -86,9 +91,13 @@ public class PageTranslationReviewTests
 
         // Pipeline stage
         var pipeline = PipelineDefinition.Create(studio.Id, "Standard", seriesId: _series.Id);
-        _stage = pipeline.AddStage("Lettering", "lettering", 1, "#6B7280", WorkspaceRole.Letterer, isApprovalGate: true);
+        _pencilStage = pipeline.AddStage("Pencil", "pencil", 1, "#3B82F6", WorkspaceRole.Artist, isApprovalGate: true);
+        _stage = pipeline.AddStage("Lettering", "lettering", 2, "#6B7280", WorkspaceRole.Letterer, isApprovalGate: true);
         _db.PipelineDefinitions.Add(pipeline);
-        _db.PipelineStages.Add(_stage);
+        _db.PipelineStages.AddRange(_pencilStage, _stage);
+        _series.SetPipelineDefinition(pipeline.Id);
+        AddTranslationReadyTasks(_page1.Id);
+        AddTranslationReadyTasks(_page2.Id);
 
         _pages.Setup(p => p.GetAsync(_page1.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_page1);
         _pages.Setup(p => p.GetAsync(_page2.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_page2);
@@ -104,12 +113,37 @@ public class PageTranslationReviewTests
 
     private void MarkPageGate2Approved(Guid pageId)
     {
-        var assignment = Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Page, pageId,
-            _stage.Id, _lettererId, WorkspaceRole.Letterer, "Lettering");
-        assignment.MarkApproved();
-        _db.Assignments.Add(assignment);
+        var letter = _db.StageTasks.Local.FirstOrDefault(t => t.PageId == pageId && t.PipelineStageId == _stage.Id)
+            ?? AddTranslationReadyTasks(pageId);
+        if (letter.Status == StageTaskStatus.Submitted)
+        {
+            letter.OpenReview(_editorId);
+            letter.Approve();
+        }
         _db.SaveChanges();
+    }
+
+    private StageTask AddTranslationReadyTasks(Guid pageId)
+    {
+        StageTask Submit(PipelineStage stage)
+        {
+            var task = StageTask.Create(_series.Id, _chapter.Id, stage.Id, pageId);
+            var role = stage.AllowedRole!.Value;
+            var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stage.Id,
+                role == WorkspaceRole.Letterer ? _lettererId : Guid.NewGuid(),
+                role, _producerId, null, null);
+            _db.StageTaskLots.Add(lot);
+            task.AssignTo(lot.Id, true);
+            task.Start(true);
+            task.Submit(Guid.NewGuid(), isApprovalGate: true);
+            _db.StageTasks.Add(task);
+            return task;
+        }
+
+        var pencil = Submit(_pencilStage);
+        pencil.OpenReview(_editorId);
+        pencil.Approve();
+        return Submit(_stage);
     }
 
     private void SetPageTranslation(Page page, string text)
@@ -118,59 +152,111 @@ public class PageTranslationReviewTests
         page.UpsertTranslationElement("en", el.ElementId, el.ElementType, el.X, el.Y, el.Width, el.Height, el.Rotation, el.ZIndex, text, el.Style, el.OverflowAckReason, _lettererId);
     }
 
+    [Theory]
+    [InlineData(TranslationDisposition.KeepOriginal, "Xin chào")]
+    [InlineData(TranslationDisposition.NotApplicable, null)]
+    public async Task SubmitPage_AcceptsExplicitDispositionWithReason(TranslationDisposition disposition, string? expectedText)
+    {
+        var element = _page1.ActiveTranslationLayer("en").Single();
+        var writer = new UpsertTranslationElementCommandHandler(_db, _pages.Object);
+        var edit = new UpsertTranslationElementCommand(_page1.Id, "en", element.ElementId, element.ElementType,
+            element.X, element.Y, element.Width, element.Height, element.Rotation, element.ZIndex,
+            null, element.Style, null, element.Version, _lettererId, disposition);
+
+        (await writer.Handle(edit, default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        var updated = await writer.Handle(edit with { DispositionReason = "Giữ nhịp của trang" }, default);
+        updated.IsSuccess.Should().BeTrue(updated.ErrorMessage);
+        updated.Value!.Disposition.Should().Be(disposition);
+        updated.Value.DispositionReason.Should().Be("Giữ nhịp của trang");
+        updated.Value.Text.Should().Be(expectedText);
+        _page1.Elements.Values.Single().Content.Should().Be("Xin chào");
+
+        var submitted = await new SubmitPageTranslationCommandHandler(_db, _pages.Object)
+            .Handle(new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default);
+        submitted.IsSuccess.Should().BeTrue(submitted.ErrorMessage);
+    }
+
     #region AC #1: Rolling Gate 2
 
-    [Theory]
-    [InlineData("Gemini", "gemini-test")]
-    [InlineData("OpenAI", "gpt-test")]
-    public async Task SuggestTranslation_UsesStudioCredentialAndSceneContextWithoutWritingBalloons(string provider, string model)
+    [Fact]
+    public async Task AutoTranslate_OnlyAssignedLettererCanSuggestAndAccept()
     {
-        var scene = Scene.Create(_chapter.Id, 1, "Trước ga", "Hai người đang tìm vé.");
-        var line = ScriptLine.Create(scene.Id, 2, "Vé đâu rồi?", speakerLabel: "Mai");
-        _db.AddRange(scene, line, ScriptLine.Create(scene.Id, 1, "Tàu tới rồi."));
-        _page1.AddElement("SPEECH_BALLOON", 150, 150, 200, 100, 2, _lettererId,
-            content: line.Text, scriptLineId: line.Id);
-        var source = _page1.Elements.Values.Single(e => e.ScriptLineId == line.Id);
-        var credential = AiProviderCredential.Create("Studio text", provider, null, "encrypted", model, null);
-        var config = WorkspaceAiConfig.Create(_series.WorkspaceId);
-        config.UseProviderCredential(credential.Id);
-        _db.AddRange(credential, config);
+        var first = _page1.Elements.Values.Single();
+        _page1.AddElement("SPEECH_BALLOON", 150, 150, 200, 100, 2, _lettererId, content: "Vé đâu rồi?");
+        var second = _page1.Elements.Values.Single(e => e.ElementId != first.ElementId);
+        var target = _page1.ActiveTranslationLayer("en").Single();
+        var config = SeriesTranslationConfig.Create(_series.Id);
+        config.Update(new(TranslationStrategy.Ai, TranslationProvider.Gemini, TranslationProvider.Azure, AutoFallback: true));
+        _db.Add(config);
         await _db.SaveChangesAsync();
 
-        var protector = new Mock<IAiKeyProtector>();
-        protector.Setup(p => p.Unprotect("encrypted")).Returns("test-key");
-        var usage = new Mock<IAiUsageService>();
-        usage.Setup(u => u.CheckAvailabilityAsync(_series.WorkspaceId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AiAvailability.Available());
-        usage.Setup(u => u.TryStartRequestAsync(_series.WorkspaceId, It.IsAny<long>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AiAvailability.Available());
-        usage.Setup(u => u.RecordAsync(It.IsAny<AiUsageEntry>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AiUsageRecord.Create(_series.WorkspaceId, CopilotTasks.LettererTranslate, provider, AiUsageStatus.Succeeded));
-
-        var ai = new Mock<IAiClient>();
-        var now = DateTime.UtcNow;
-        ai.Setup(c => c.RunCopilotAsync(It.IsAny<CopilotRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<CopilotRequest, CancellationToken>((request, _) =>
+        var attempts = new List<TranslationReservation>();
+        var ledger = new Mock<ITranslationUsageLedger>();
+        ledger.Setup(l => l.ReserveAsync(It.IsAny<TranslationReservation>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((TranslationReservation reservation, CancellationToken _) =>
             {
-                request.Provider.Should().Be(provider);
-                request.Model.Should().Be(model);
-                request.ApiKey.Should().Be("test-key");
-                request.Translation.Should().Be(new TranslationContext("vi", "en", "Trước ga", "Hai người đang tìm vé."));
-                request.Line!.SpeakerLabel.Should().Be("Mai");
-                request.Line.Neighbors.Should().ContainSingle().Which.Should().Contain("Tàu tới rồi.");
-            })
-            .ReturnsAsync(new CopilotResponse(true, "Where's the ticket?", null, "1", "translate",
-                50, 8, 0, now, now, null, null));
-        var handler = new SuggestTranslationCommandHandler(_db, _pages.Object, usage.Object, protector.Object, ai.Object, new AiAgentSettings());
-        var command = new SuggestTranslationCommand(_chapter.Id, "en", _page1.Id, source.ElementId, _lettererId);
+                attempts.Add(reservation);
+                return TranslationReservationResult.Acquired;
+            });
+        ledger.Setup(l => l.CompleteAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<TranslationUsageStatus>(),
+            It.IsAny<long>(), It.IsAny<long>(), It.IsAny<int>(), CancellationToken.None)).ReturnsAsync(true);
 
-        (await handler.Handle(command with { UserId = _otherLettererId }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        var result = await handler.Handle(command, default);
+        var gemini = Provider(TranslationProvider.Gemini, QuotaResourceType.TranslationTokens, new(TranslationProviderOutcome.RateLimited));
+        var azure = Provider(TranslationProvider.Azure, QuotaResourceType.TranslationCharacters, new(TranslationProviderOutcome.Success,
+            [new(second.ElementId, "Where is the ticket?"), new(first.ElementId, "Hello.")]));
+        var tokens = new TranslationSuggestionTokens(new EphemeralDataProtectionProvider());
+        var translator = new TranslationOrchestrator(_db, ledger.Object, [gemini.Object, azure.Object]);
+        var handler = new AutoTranslateCommandHandler(_db, _pages.Object, translator, tokens);
+        var cmd = new AutoTranslateCommand(_chapter.Id, "en", _page1.Id, Guid.NewGuid(), [first.ElementId, second.ElementId], _lettererId);
 
+        foreach (var denied in new[] { _otherLettererId, _producerId, _writerId })
+            (await handler.Handle(cmd with { UserId = denied }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await handler.Handle(cmd with { ElementIds = [_page2.Elements.Values.Single().ElementId] }, default))
+            .ErrorCode.Should().Be(TranslationErrors.SourceUnavailable);
+        attempts.Should().BeEmpty();
+
+        var result = await handler.Handle(cmd, default);
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.Text.Should().Be("Where's the ticket?");
+        result.Value!.Provider.Should().Be(TranslationProvider.Azure);
+        result.Value.IsFallbackUsed.Should().BeTrue();
+        result.Value.Elements.Select(e => e.ElementId).Should().Equal(first.ElementId, second.ElementId);
+        attempts.Select(r => r.Meter).Should().Equal(QuotaResourceType.TranslationTokens, QuotaResourceType.TranslationCharacters);
         _pages.Verify(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
-        ai.Verify(c => c.RunCopilotAsync(It.IsAny<CopilotRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        target.Content.Should().BeNull();
+
+        var accept = new UpsertTranslationElementCommand(_page1.Id, "en", target.ElementId, target.ElementType,
+            target.X, target.Y, target.Width, target.Height, target.Rotation, target.ZIndex, "Hello.", target.Style,
+            null, target.Version, _lettererId, AcceptanceToken: result.Value.Elements[0].AcceptanceToken);
+        var writer = new UpsertTranslationElementCommandHandler(_db, _pages.Object, tokens);
+        (await writer.Handle(accept with { UserId = _otherLettererId }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await writer.Handle(accept with { AcceptanceToken = "modified" }, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await writer.Handle(accept with { ExpectedVersion = target.Version + 1 }, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _pages.Verify(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        var accepted = await writer.Handle(accept, default);
+        accepted.IsSuccess.Should().BeTrue(accepted.ErrorMessage);
+        accepted.Value!.Text.Should().Be("Hello.");
+        accepted.Value.ProviderUsed.Should().Be(TranslationProvider.Azure);
+        accepted.Value.IsFallbackUsed.Should().BeTrue();
+        accepted.Value.IsHumanEdited.Should().BeFalse();
+        _page1.ActiveTranslationLayer("en").Should().ContainSingle();
+        first.Content.Should().Be("Xin chào");
+        second.Content.Should().Be("Vé đâu rồi?");
+        (await writer.Handle(accept, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _pages.Verify(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private static Mock<ITranslationProvider> Provider(
+        TranslationProvider id, QuotaResourceType meter, TranslationProviderResult result)
+    {
+        var provider = new Mock<ITranslationProvider>();
+        provider.SetupGet(p => p.IsEnabled).Returns(true);
+        provider.SetupGet(p => p.Provider).Returns(id);
+        provider.SetupGet(p => p.Meter).Returns(meter);
+        provider.Setup(p => p.ReserveUnits(It.IsAny<TranslationBatch>(), It.IsAny<long>()))
+            .Returns((TranslationBatch _, long characters) => meter == QuotaResourceType.TranslationTokens ? 500L : characters);
+        provider.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
+        return provider;
     }
 
     [Theory]
@@ -204,9 +290,8 @@ public class PageTranslationReviewTests
     }
 
     [Fact]
-    public async Task SubmitPage_WhenPageWithoutTasksOrGate2_ReturnsSuccess_200()
+    public async Task SubmitPage_WhenOriginalLetterSubmittedBeforeGate2_ReturnsSuccess_200()
     {
-        // Quyết định 13: Trang không gắn việc/chưa qua Gate 2 bản gốc vẫn dịch và nộp được
         SetPageTranslation(_page1, "Hello");
 
         var handler = new SubmitPageTranslationCommandHandler(_db, _pages.Object);
@@ -649,15 +734,15 @@ public class PageTranslationReviewTests
     }
 
     [Fact]
-    public async Task WriteTranslation_WhenPageWithoutTasksOrGate2_CanWrite_200()
+    public async Task WriteTranslation_WhenPageWithoutTasks_ReturnsConflict_409()
     {
-        // Quyết định 13: Page 2 chưa gắn task hay qua Gate 2 vẫn ghi bóng dịch thành công
+        foreach (var task in _db.StageTasks.Where(t => t.PageId == _page2.Id)) task.Cancel();
+        await _db.SaveChangesAsync();
         var upsertHandler = new UpsertTranslationElementCommandHandler(_db, _pages.Object);
         var res = await upsertHandler.Handle(new UpsertTranslationElementCommand(
             _page2.Id, "en", null, "SPEECH_BALLOON", 50, 50, 200, 100, 0, 1, "Dịch", null, null, null, _lettererId), default);
 
-        res.IsSuccess.Should().BeTrue(res.ErrorMessage);
-        res.Value!.Text.Should().Be("Dịch");
+        res.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
     [Fact]
@@ -766,8 +851,7 @@ public class PageTranslationReviewTests
     [Fact]
     public async Task AddElement_SourceBalloonOrFrame_KeepsTranslationApproved()
     {
-        // Setup page1 as Approved
-        MarkPageGate2Approved(_page1.Id);
+        // Duyệt bản dịch khi Original mới nộp, rồi Letterer rút bản Original để sửa.
         SetPageTranslation(_page1, "Hello");
         await new SubmitPageTranslationCommandHandler(_db, _pages.Object).Handle(
             new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default);
@@ -776,6 +860,9 @@ public class PageTranslationReviewTests
 
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
+
+        _db.StageTasks.Local.Single(t => t.PageId == _page1.Id && t.PipelineStageId == _stage.Id).Withdraw();
+        await _db.SaveChangesAsync();
 
         var addHandler = new AddElementCommandHandler(_pages.Object, _db);
 

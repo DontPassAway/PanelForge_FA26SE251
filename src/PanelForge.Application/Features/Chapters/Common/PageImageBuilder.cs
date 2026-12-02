@@ -137,6 +137,7 @@ internal static class PageImageBuilder
         // BR-34: ấn bản dịch rẽ nhánh có lớp bóng riêng → vẽ đúng lớp đó thay cho bóng gốc
         if (!string.IsNullOrEmpty(languageCode) && page.TranslationLayers.ContainsKey(languageCode))
             return compositor.Compose(image, page.WidthPx, page.HeightPx, page.ActiveTranslationLayer(languageCode)
+                .Where(e => e.EffectiveDisposition != TranslationDisposition.NotApplicable)
                 .Select(e => new ExportLetteringElement(e.ElementType, e.X, e.Y, e.Width, e.Height, e.Rotation, e.ZIndex,
                     e.Content ?? "", e.Style))
                 .ToList());

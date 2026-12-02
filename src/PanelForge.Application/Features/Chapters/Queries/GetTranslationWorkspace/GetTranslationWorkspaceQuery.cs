@@ -45,7 +45,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
                           .FirstOrDefaultAsync(e => e.ChapterId == q.ChapterId && e.LanguageCode == lang, ct)
                       ?? ChapterEdition.Create(q.ChapterId, lang); // chưa có hàng: trả trạng thái "chưa mở", không lưu
 
-        var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId)
+        var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId && !p.IsDeleted)
             .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
 
         // Sửa được một trang khi ấn bản còn sửa được và người gọi là người dịch của trang đó (người được chia trang hoặc phụ trách chính).
@@ -53,7 +53,8 @@ public sealed class GetTranslationWorkspaceQueryHandler
             ? (await EditionWorkGuard.PageTranslatorsAsync(_db, guard.Value!.Edition, pageRows, ct))
                 .Where(kv => kv.Value == q.UserId).Select(kv => kv.Key).ToHashSet()
             : new HashSet<Guid>();
-        var canEdit = editable.Count > 0;
+        var locks = await EditionWorkGuard.PageTranslationLocksAsync(_db, chapter, pageRows, ct);
+        var canEdit = editable.Any(id => locks[id] is null);
 
         var pageAggs = await _pages.GetManyAsync(pageRows, ct);
 
@@ -78,7 +79,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
             }
             else
             {
-                // Quyết định 13: Mọi trang của ấn bản đã mở đều dịch được → chiếu "lớp ảo" từ bóng gốc
+                // Chiếu lớp ảo từ bóng gốc trước khi tạo lớp riêng, kể cả khi trang chỉ đọc.
                 // với SourceText = chữ gốc hiện tại, không ghi event Marten.
                 // Lớp ảo dùng khoá tất định: ElementId = SourceElementId (id bóng gốc).
                 layerDtos = sources.Select(e =>
@@ -102,7 +103,8 @@ public sealed class GetTranslationWorkspaceQueryHandler
                         SourceText: sourceText,
                         IsSourceChanged: false,
                         OverflowAckReason: null,
-                        Version: 0
+                        Version: 0,
+                        Disposition: text is null ? TranslationDisposition.Pending : TranslationDisposition.Translated
                     );
                 }).ToList();
 
@@ -116,7 +118,8 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 layerDtos,
                 EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
                 uncoveredSourceIds,
-                editable.Contains(page.Id)));
+                editable.Contains(page.Id) && locks[page.Id] is null,
+                locks[page.Id]));
         }
 
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(

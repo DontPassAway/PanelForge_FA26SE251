@@ -22,7 +22,7 @@ public sealed class AssignEditionCommandHandler : IRequestHandler<AssignEditionC
     {
         static Result<ChapterEditionDto> Fail(string msg, string? code) => Result<ChapterEditionDto>.Failure(msg, code);
 
-        var loaded = await EditionWorkGuard.LoadAsync(_db, cmd.ChapterId, cmd.LanguageCode, ct);
+        var loaded = await EditionWorkGuard.LoadAsync(_db, cmd.ChapterId, cmd.LanguageCode, ct, allowPreProduction: true);
         if (!loaded.IsSuccess) return Fail(loaded.ErrorMessage!, loaded.ErrorCode);
         var ctx = loaded.Value!;
 

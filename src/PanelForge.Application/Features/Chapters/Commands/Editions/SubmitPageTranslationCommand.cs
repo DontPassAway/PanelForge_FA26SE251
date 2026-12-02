@@ -70,6 +70,10 @@ public sealed class SubmitPageTranslationCommandHandler
                 $"Trang {cmd.PageId} không tồn tại trong chương này.",
                 ResultErrorCodes.NotFound);
 
+        var locks = await EditionWorkGuard.PageTranslationLocksAsync(_db, chapter, [page.Id], ct);
+        if (locks[page.Id] is { } reason)
+            return Result<PageTranslationReviewDto>.Failure(EditionWorkGuard.TranslationLockMessage(reason), ResultErrorCodes.Conflict);
+
         var pageAgg = await _pages.GetAsync(cmd.PageId, ct);
         if (pageAgg is null)
             return Result<PageTranslationReviewDto>.Failure(
@@ -81,7 +85,7 @@ public sealed class SubmitPageTranslationCommandHandler
             return Result<PageTranslationReviewDto>.Failure(
                 $"Kịch bản trang {page.PageNumber} có thoại nhưng chưa đặt bóng thoại gốc.", ResultErrorCodes.Conflict);
 
-        // Quyết định 13: Mọi trang của ấn bản đã mở đều dịch được (rẽ nhánh lười lớp dịch nếu chưa có)
+        // Rẽ nhánh lớp dịch nếu trang đủ điều kiện và chưa có lớp riêng.
         pageAgg = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, cmd.UserId, ct);
 
         // AC #2: Kiểm tra bóng thoại đầy đủ, không Stale, không tràn chữ cứng

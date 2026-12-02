@@ -25,7 +25,8 @@ public interface ITranslationProvider
 public sealed record TranslateBatchRequest(
     Guid WorkspaceId, Guid SeriesId, Guid ChapterId, Guid RequestId, TranslationBatch Batch);
 
-public sealed record TranslatedBatch(TranslationProvider Provider, IReadOnlyList<TranslationText> Elements);
+public sealed record TranslatedBatch(
+    TranslationProvider Provider, IReadOnlyList<TranslationText> Elements, bool IsFallbackUsed = false);
 
 public static class TranslationErrors
 {

@@ -335,7 +335,9 @@ public sealed class Page : AggregateRoot
     public Guid UpsertTranslationElement(
         string languageCode, Guid? elementId, string elementType,
         double x, double y, double width, double height, double rotation, int zIndex,
-        string? text, TextStyle? style, string? overflowAckReason, Guid userId)
+        string? text, TextStyle? style, string? overflowAckReason, Guid userId,
+        TranslationDisposition? disposition = null, string? dispositionReason = null,
+        TranslationProvider? providerUsed = null, bool? isFallbackUsed = null, bool? isHumanEdited = null)
     {
         var lang = TranslationLanguageOrThrow(languageCode);
         if (width <= 0 || height <= 0)
@@ -358,7 +360,35 @@ public sealed class Page : AggregateRoot
         }
 
         var newText = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        var sourceId = current?.SourceElementId ?? source?.ElementId;
+        var sourceText = current is not null ? current.SourceText : source?.RenderedText ?? source?.Content;
+        if (providerUsed is not null && sourceId is { } originalId && _elements.TryGetValue(originalId, out var original))
+            sourceText = original.RenderedText ?? original.Content;
+        var preserveDisposition = disposition is null && current is not null && newText == current.Content;
+        var effectiveDisposition = disposition ?? (preserveDisposition ? current!.EffectiveDisposition
+            : newText is null ? TranslationDisposition.Pending : TranslationDisposition.Translated);
+        if (!Enum.IsDefined(effectiveDisposition))
+            throw new ArgumentException("Trạng thái xử lý bản dịch không hợp lệ.", nameof(disposition));
+        var reason = preserveDisposition ? current!.DispositionReason : dispositionReason?.Trim();
+        if (effectiveDisposition is TranslationDisposition.KeepOriginal or TranslationDisposition.NotApplicable)
+        {
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+                throw new ArgumentException("Cần lý do từ 1 đến 500 ký tự khi giữ nguyên hoặc bỏ qua bóng.", nameof(dispositionReason));
+            if (effectiveDisposition == TranslationDisposition.KeepOriginal
+                && (sourceId is null || string.IsNullOrWhiteSpace(sourceText)))
+                throw new ArgumentException("Chỉ giữ nguyên được bóng có chữ gốc.", nameof(disposition));
+            newText = effectiveDisposition == TranslationDisposition.KeepOriginal ? sourceText : null;
+        }
+        else
+        {
+            reason = null;
+            if (effectiveDisposition == TranslationDisposition.Translated && newText is null)
+                throw new ArgumentException("Bóng đã dịch phải có chữ.", nameof(text));
+        }
         var newStyle = style?.Validated();
+        var effectiveProvider = providerUsed ?? current?.ProviderUsed;
+        var effectiveFallback = isFallbackUsed ?? current?.IsFallbackUsed;
+        var humanEdited = isHumanEdited ?? (newText == current?.Content ? current?.IsHumanEdited : true);
         var ack = string.IsNullOrWhiteSpace(overflowAckReason) ? null : overflowAckReason.Trim();
         if (ack is null && current is not null && current.Content == newText && current.Style == newStyle
             && current.Width == width && current.Height == height)
@@ -366,16 +396,18 @@ public sealed class Page : AggregateRoot
 
         if (current is not null && current.X == x && current.Y == y && current.Width == width && current.Height == height
             && current.Rotation == rotation && current.ZIndex == zIndex && current.Content == newText
-            && current.Style == newStyle && current.OverflowAckReason == ack)
+            && current.Style == newStyle && current.OverflowAckReason == ack
+            && current.EffectiveDisposition == effectiveDisposition && current.DispositionReason == reason
+            && current.SourceText == sourceText && current.ProviderUsed == effectiveProvider
+            && current.IsFallbackUsed == effectiveFallback && current.IsHumanEdited == humanEdited)
             return current.ElementId;
 
         var targetId = current?.ElementId ?? Guid.NewGuid();
         RaiseEvent(new TranslationElementUpsertedEvent(
-            Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, targetId, current?.SourceElementId ?? source?.ElementId,
+            Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, targetId, sourceId,
             elementType, zIndex, x, y, width, height, rotation, newText, newStyle,
             current?.PanelId ?? source?.PanelId, current?.ScriptLineId ?? source?.ScriptLineId,
-            current is not null ? current.SourceText : source?.RenderedText ?? source?.Content,
-            ack, userId));
+            sourceText, ack, userId, effectiveDisposition, reason, effectiveProvider, effectiveFallback, humanEdited));
         return targetId;
     }
 
@@ -678,6 +710,11 @@ public sealed class Page : AggregateRoot
             ScriptLineId      = e.ScriptLineId,
             SourceElementId   = e.SourceElementId,
             SourceText        = e.SourceText,
+            Disposition       = e.Disposition,
+            DispositionReason = e.DispositionReason,
+            ProviderUsed      = e.ProviderUsed,
+            IsFallbackUsed    = e.IsFallbackUsed,
+            IsHumanEdited     = e.IsHumanEdited,
             OverflowAckReason = e.OverflowAckReason,
             Version           = version + 1
         };

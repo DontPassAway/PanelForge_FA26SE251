@@ -12,6 +12,9 @@ using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Events;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using PanelForge.Infrastructure.Persistence;
 using PanelForge.UnitTests.Common;
 using Xunit;
@@ -88,6 +91,27 @@ public class EditionBranchTests
         _page.Elements.Should().HaveCount(1, "lớp bản dịch tách khỏi bóng gốc");
     }
 
+    [Theory]
+    [InlineData(null, TranslationDisposition.Pending)]
+    [InlineData("Hello", TranslationDisposition.Translated)]
+    public void Domain_ReplaysEventsWithoutDisposition(string? text, TranslationDisposition expected)
+    {
+        var id = Guid.NewGuid();
+        var originalEvent = new TranslationElementUpsertedEvent(
+            Guid.NewGuid(), DateTimeOffset.UtcNow, _page.Id, "en", id, _balloonId,
+            "SPEECH_BALLOON", 1, 50, 50, 200, 100, 0, text, null, null, null,
+            "Xin chào", null, _lettererId);
+        var json = JsonSerializer.Serialize(originalEvent, new JsonSerializerOptions
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        });
+        json.Should().NotContain("Disposition");
+        _page.Apply(JsonSerializer.Deserialize<TranslationElementUpsertedEvent>(json)!);
+
+        _page.ActiveTranslationLayer("en").Single(e => e.ElementId == id)
+            .EffectiveDisposition.Should().Be(expected);
+    }
+
     [Fact]
     public void Domain_Upsert_KeepsOverflowAckOnlyWhileTextAndBoxUnchanged()
     {
@@ -155,125 +179,75 @@ public class EditionBranchTests
         result.ErrorMessage.Should().Contain("Letterer");
     }
 
-    [Fact]
-    public async Task Open_WhenChapterInProduction_AndAllArtStagesApproved_ReturnsSuccess_200()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Open_AndAssignBeforeAnyPageIsReady(bool inProduction)
     {
-        var chap = Chapter.Create(_series.Id, 10, "Chương Đang Vẽ").InProduction();
-        _db.Chapters.Add(chap);
-        var page = Page.CreateNew(chap.Id, 1, default, 1200, 1800, 300);
-        _db.Pages.Add(page);
-
-        var pipeline = PipelineDefinition.Create(Guid.NewGuid(), "Art Pipeline", seriesId: _series.Id);
-        var sPencil = pipeline.AddStage("Pencil", "pencil", 1, "#3B82F6", WorkspaceRole.Artist);
-        var sLetter = pipeline.AddStage("Letter", "letter", 2, "#EC4899", WorkspaceRole.Letterer);
-        _db.PipelineDefinitions.Add(pipeline);
-        _db.PipelineStages.AddRange(sPencil, sLetter);
-        _series.SetPipelineDefinition(pipeline.Id);
-
-        var task = StageTask.Create(_series.Id, chap.Id, sPencil.Id, page.Id);
-        task.AssignTo(Guid.NewGuid(), true);
-        task.Start(true);
-        task.Submit(Guid.NewGuid(), isApprovalGate: true);
-        task.OpenReview(_editorId);
-        task.Approve();
-        _db.StageTasks.Add(task);
-        _db.SaveChanges();
-
-        _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
-
-        var cmd = new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId);
-        var res = await new OpenEditionCommandHandler(_db, _pages.Object).Handle(cmd, default);
-
-        res.IsSuccess.Should().BeTrue(res.ErrorMessage);
-        res.Value!.IsOpened.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Open_WhenChapterInProduction_AndArtStageNotApproved_ReturnsConflict_409()
-    {
-        var chap = Chapter.Create(_series.Id, 11, "Chương Vẽ Dở").InProduction();
-        _db.Chapters.Add(chap);
-        var page = Page.CreateNew(chap.Id, 1, default, 1200, 1800, 300);
-        _db.Pages.Add(page);
-
-        var pipeline = PipelineDefinition.Create(Guid.NewGuid(), "Art Pipeline 2", seriesId: _series.Id);
-        var sPencil = pipeline.AddStage("Pencil", "pencil", 1, "#3B82F6", WorkspaceRole.Artist);
-        var sLetter = pipeline.AddStage("Letter", "letter", 2, "#EC4899", WorkspaceRole.Letterer);
-        _db.PipelineDefinitions.Add(pipeline);
-        _db.PipelineStages.AddRange(sPencil, sLetter);
-        _series.SetPipelineDefinition(pipeline.Id);
-
-        var task = StageTask.Create(_series.Id, chap.Id, sPencil.Id, page.Id);
-        task.AssignTo(Guid.NewGuid(), true); // Status is Assigned, not Approved
-        _db.StageTasks.Add(task);
-        _db.SaveChanges();
-
-        _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
-
-        var cmd = new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId);
-        var res = await new OpenEditionCommandHandler(_db, _pages.Object).Handle(cmd, default);
-
-        res.IsSuccess.Should().BeFalse();
-        res.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        res.ErrorMessage.Should().Contain("Chưa đủ điều kiện mở ấn bản dịch");
-    }
-
-    [Fact]
-    public async Task Open_NeedsOnlyFirstArtistStageApproved_DetectedByOrderNotName_AndOtherWorkspaceStagesIgnored()
-    {
-        var chap = Chapter.Create(_series.Id, 12, "Tên công đoạn tuỳ ý").InProduction();
-        _db.Chapters.Add(chap);
-        var page = Page.CreateNew(chap.Id, 1, default, 1200, 1800, 300);
-        _db.Pages.Add(page);
-
-        var pipeline = PipelineDefinition.Create(Guid.NewGuid(), "Quy trình riêng", seriesId: _series.Id);
-        var sSketch = pipeline.AddStage("Phác hoạ nhanh", "buoc-1", 1, "#3B82F6", WorkspaceRole.Artist);
-        var sShade = pipeline.AddStage("Đổ bóng", "buoc-2", 2, "#3B82F6", WorkspaceRole.Artist);
-        var sLetter = pipeline.AddStage("Chữ", "buoc-3", 3, "#EC4899", WorkspaceRole.Letterer);
-        _db.PipelineDefinitions.Add(pipeline);
-        _db.PipelineStages.AddRange(sSketch, sShade, sLetter);
-
-        // Quy trình của studio khác: không được tính vào điều kiện mở.
-        var foreign = PipelineDefinition.Create(Guid.NewGuid(), "Studio khác", seriesId: Guid.NewGuid());
-        var foreignStage = foreign.AddStage("Pencil", "pencil", 1, "#3B82F6", WorkspaceRole.Artist);
-        _db.PipelineDefinitions.Add(foreign);
-        _db.PipelineStages.Add(foreignStage);
-
-        var sketch = StageTask.Create(_series.Id, chap.Id, sSketch.Id, page.Id);
-        sketch.AssignTo(Guid.NewGuid(), true);
-        var shade = StageTask.Create(_series.Id, chap.Id, sShade.Id, page.Id);
-        shade.AssignTo(Guid.NewGuid(), true);
-        _db.StageTasks.AddRange(sketch, shade);
-        _db.SaveChanges();
-        _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
-
-        var blocked = await new OpenEditionCommandHandler(_db, _pages.Object)
-            .Handle(new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId), default);
-        blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "\"Phác hoạ nhanh\" là công đoạn Artist đầu tiên nên là Pencil dù tên không chứa pencil");
-        blocked.ErrorMessage.Should().Contain("Phác hoạ nhanh").And.NotContain("Đổ bóng").And.NotContain("Pencil");
-
-        sketch.Start(true);
-        sketch.Submit(Guid.NewGuid(), isApprovalGate: true);
-        sketch.OpenReview(_editorId);
-        sketch.Approve();
-        _db.SaveChanges();
-
-        var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
-            .Handle(new OpenEditionCommand(chap.Id, "en", _lettererId, _producerId), default);
-        opened.IsSuccess.Should().BeTrue("chỉ cần Pencil đã duyệt, \"Đổ bóng\" chưa xong vẫn mở được: " + opened.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task Open_WhenChapterInPreProduction_IsConflict()
-    {
-        var draft = Chapter.Create(_series.Id, 2, "Chưa xong");
-        _db.Chapters.Add(draft);
-        _db.SaveChanges();
+        var chapter = Chapter.Create(_series.Id, 10, "Chương mới");
+        if (inProduction) chapter.InProduction();
+        _db.Chapters.Add(chapter);
+        await _db.SaveChangesAsync();
 
         var result = await new OpenEditionCommandHandler(_db, _pages.Object)
-            .Handle(new OpenEditionCommand(draft.Id, "en", _lettererId, _producerId), default);
+            .Handle(new OpenEditionCommand(chapter.Id, "en", _lettererId, _producerId), default);
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.IsOpened.Should().BeTrue();
+        result.Value.AssigneeUserId.Should().Be(_lettererId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TranslationRequiresEditorPencilAndSubmittedOriginalLetter(bool pencilApprovedByEditor)
+    {
+        var chapter = Chapter.Create(_series.Id, 11, "Đang sản xuất").InProduction();
+        var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
+        _db.Chapters.Add(chapter);
+        _db.Pages.Add(page);
+        _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
+        var pipeline = PipelineDefinition.Create(Guid.NewGuid(), "Quy trình", seriesId: _series.Id);
+        var pencilStage = pipeline.AddStage("Phác hoạ", "sketch", 1, "#3B82F6", WorkspaceRole.Artist);
+        var letterStage = pipeline.AddStage("Đặt chữ", "letter", 2, "#EC4899", WorkspaceRole.Letterer);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.PipelineStages.AddRange(pencilStage, letterStage);
+        _series.SetPipelineDefinition(pipeline.Id);
+        var pencil = StageTask.Create(_series.Id, chapter.Id, pencilStage.Id, page.Id);
+        pencil.AssignTo(Guid.NewGuid(), true);
+        pencil.Start(true);
+        pencil.Submit(Guid.NewGuid(), isApprovalGate: true);
+        pencil.OpenReview(pencilApprovedByEditor ? _editorId : _producerId);
+        pencil.Approve();
+        var letter = StageTask.Create(_series.Id, chapter.Id, letterStage.Id, page.Id);
+        letter.AssignTo(Guid.NewGuid(), true);
+        letter.Start(true);
+        _db.StageTasks.AddRange(pencil, letter);
+        await _db.SaveChangesAsync();
+
+        var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
+            .Handle(new OpenEditionCommand(chapter.Id, "en", _lettererId, _producerId), default);
+        opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
+
+        var workspace = new GetTranslationWorkspaceQueryHandler(_db, _pages.Object);
+        var before = await workspace.Handle(new GetTranslationWorkspaceQuery(chapter.Id, "en", _lettererId), default);
+        before.Value!.Pages.Should().ContainSingle().Which.EditLockReason
+            .Should().Be(pencilApprovedByEditor ? "waitingForOriginalLetter" : "waitingForPencil");
+        var writer = new UpsertTranslationElementCommandHandler(_db, _pages.Object);
+        var edit = new UpsertTranslationElementCommand(page.Id, "en", null, "SPEECH_BALLOON",
+            60, 60, 220, 110, 0, 2, "Hi", null, null, null, _lettererId);
+        (await writer.Handle(edit, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+
+        letter.Submit(Guid.NewGuid(), isApprovalGate: true);
+        await _db.SaveChangesAsync();
+
+        var after = await workspace.Handle(new GetTranslationWorkspaceQuery(chapter.Id, "en", _lettererId), default);
+        after.Value!.Pages.Should().ContainSingle().Which.CanEdit.Should().Be(pencilApprovedByEditor);
+        var other = await workspace.Handle(new GetTranslationWorkspaceQuery(chapter.Id, "en", _otherLettererId), default);
+        other.Value!.Pages.Should().ContainSingle().Which.CanEdit.Should().BeFalse();
+        var edited = await writer.Handle(edit, default);
+        edited.IsSuccess.Should().Be(pencilApprovedByEditor, edited.ErrorMessage);
+        page.Elements.Should().BeEmpty("bóng dịch riêng không sửa Original");
     }
 
     [Fact]

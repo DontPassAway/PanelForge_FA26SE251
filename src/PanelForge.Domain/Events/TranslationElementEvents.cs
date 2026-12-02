@@ -1,5 +1,6 @@
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Domain.Events;
 
@@ -28,7 +29,12 @@ public sealed record TranslationElementUpsertedEvent(
     Guid? ScriptLineId,
     string? SourceText,
     string? OverflowAckReason,
-    Guid UpdatedByUserId
+    Guid UpdatedByUserId,
+    TranslationDisposition? Disposition = null,
+    string? DispositionReason = null,
+    TranslationProvider? ProviderUsed = null,
+    bool? IsFallbackUsed = null,
+    bool? IsHumanEdited = null
 ) : IDomainEvent;
 
 /// <summary>BR-34: xóa mềm một bóng khỏi lớp bản dịch.</summary>
