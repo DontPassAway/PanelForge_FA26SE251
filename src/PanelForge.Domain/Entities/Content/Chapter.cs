@@ -204,6 +204,7 @@ public class Chapter : BaseEntity
         IsHandedOff = false;
         HandedOffAt = null;
         HandedOffById = null;
+        IncrementVersion();
     }
 
     /// <summary>Producer kích hoạt bàn giao chương đã nghiệm thu cho Publisher phát hành.</summary>

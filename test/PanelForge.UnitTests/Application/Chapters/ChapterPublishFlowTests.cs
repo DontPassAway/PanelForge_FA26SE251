@@ -115,6 +115,32 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
+    public async Task Approve_Twice_SecondReturnsConflict()
+    {
+        var first = await Approve();
+        var second = await Approve();
+
+        first.IsSuccess.Should().BeTrue(first.ErrorMessage);
+        second.IsSuccess.Should().BeFalse();
+        second.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _chapter.VersionVector.Should().Be(1);
+        new ApproveChapterCommand(_chapter.Id, _producerId).Should().BeAssignableTo<ITransactionalCommand>();
+    }
+
+    [Fact]
+    public async Task Approve_WhenSnapshotStreamLookupFails_DoesNotSwallowError()
+    {
+        _pages.Setup(p => p.GetStreamVersionsAsync(
+                It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("snapshot stream failed"));
+
+        var act = Approve;
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("snapshot stream failed");
+    }
+
+    [Fact]
     public async Task Approve_WhenChapterHasNoPage_ShouldConflict()
     {
         var empty = Chapter.Create(_series.Id, 2).InProduction();

@@ -61,15 +61,7 @@ internal static class ChapterSnapshotBuilder
         var panelRows = await db.Panels.AsNoTracking().Where(p => artPanelIds.Contains(p.Id))
             .ToDictionaryAsync(p => p.Id, p => new { p.BoundingBox, p.PanelNumber }, ct);
 
-        IReadOnlyDictionary<Guid, long>? streamVersions = null;
-        try
-        {
-            streamVersions = await pages.GetStreamVersionsAsync(pageIds, ct);
-        }
-        catch
-        {
-            // Fallback nếu mock chưa setup GetStreamVersionsAsync
-        }
+        IReadOnlyDictionary<Guid, long>? streamVersions = await pages.GetStreamVersionsAsync(pageIds, ct);
 
         var snapshotPages = new List<SnapshotPage>();
         foreach (var p in pageRows)
@@ -82,22 +74,15 @@ internal static class ChapterSnapshotBuilder
             }
             else
             {
-                try
+                var singleV = await pages.GetStreamVersionAsync(p.Id, ct);
+                if (singleV >= 0)
                 {
-                    var singleV = await pages.GetStreamVersionAsync(p.Id, ct);
-                    if (singleV >= 0)
-                    {
-                        streamVersion = singleV;
-                    }
-                    else
-                    {
-                        var singleP = await pages.GetAsync(p.Id, ct);
-                        if (singleP is not null) streamVersion = singleP.Version;
-                    }
+                    streamVersion = singleV;
                 }
-                catch
+                else
                 {
-                    streamVersion = -1;
+                    var singleP = await pages.GetAsync(p.Id, ct);
+                    if (singleP is not null) streamVersion = singleP.Version;
                 }
             }
 
