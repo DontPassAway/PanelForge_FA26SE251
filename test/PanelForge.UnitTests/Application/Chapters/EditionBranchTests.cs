@@ -502,12 +502,17 @@ public class EditionBranchTests
         _db.ChapterEditions.Single(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en").SubmitTranslation(_lettererId);
         await _db.SaveChangesAsync();
 
-        var review = await new ReviewEditionCommandHandler(_db)
+        var review = await new ReviewEditionCommandHandler(_db, _pages.Object)
             .Handle(new ReviewEditionCommand(_chapter.Id, "en", _lettererId, ReviewEditionAction.Approve), default);
         review.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
-        var back = await new ReviewEditionCommandHandler(_db)
-            .Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.RequestChange, "Sai giọng"), default);
+        var edition = _db.ChapterEditions.Single(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
+        _db.PageTranslationReviews.Add(PageTranslationReview.Create(
+            edition.Id, _chapter.Id, _page.Id, "en", PageTranslationStatus.Submitted));
+        await _db.SaveChangesAsync();
+        var back = await new ReviewEditionCommandHandler(_db, _pages.Object)
+            .Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.RequestChange, "Sai giọng",
+                [new EditionBalloonRequestItem(_page.Id, copyId, null, "Ngắn hơn")]), default);
         back.IsSuccess.Should().BeTrue(back.ErrorMessage);
         back.Value!.Status.Should().Be(EditionStatus.Draft);
         back.Value.LastReviewComment.Should().Be("Sai giọng");

@@ -47,7 +47,7 @@ public sealed class TranslationPageReviewApiTests
     public async Task SelfReviewReturns403()
     {
         _mediator.Setup(m => m.Send(new ReviewPageTranslationCommand(_chapter, "en", _page, _caller,
-                PageTranslationReviewAction.Approve, null), default))
+                PageTranslationReviewAction.Approve, null, null), default))
             .ReturnsAsync(Result<PageTranslationReviewDto>.Failure("Self review", ResultErrorCodes.Forbidden));
 
         var result = await Controller().ReviewPageTranslation(_chapter, "en", _page, new(PageTranslationReviewAction.Approve), default);
