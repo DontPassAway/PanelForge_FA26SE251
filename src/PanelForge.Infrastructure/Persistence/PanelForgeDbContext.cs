@@ -54,6 +54,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ChapterSnapshot> ChapterSnapshots => Set<ChapterSnapshot>();
     public DbSet<ChapterEdition> ChapterEditions => Set<ChapterEdition>();
     public DbSet<PageTranslationReview> PageTranslationReviews => Set<PageTranslationReview>();
+    public DbSet<EditionBalloonChangeRequest> EditionBalloonChangeRequests => Set<EditionBalloonChangeRequest>();
     public DbSet<SeriesLocalization> SeriesLocalizations => Set<SeriesLocalization>();
 
     // Master Data
@@ -131,6 +132,24 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         Database.IsRelational()
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM chapters WHERE id = {chapterId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
+
+    public void DiscardChanges()
+    {
+        foreach (var entry in ChangeTracker.Entries().ToList())
+        {
+            switch (entry.State)
+            {
+                case EntityState.Added:
+                    entry.State = EntityState.Detached;
+                    break;
+                case EntityState.Modified:
+                case EntityState.Deleted:
+                    entry.CurrentValues.SetValues(entry.OriginalValues);
+                    entry.State = EntityState.Unchanged;
+                    break;
+            }
+        }
+    }
 
     public Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default) =>
         Database.IsRelational()

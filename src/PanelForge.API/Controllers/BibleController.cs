@@ -12,6 +12,7 @@ using PanelForge.Application.Features.Bible.Commands.DefineBibleEntry;
 using PanelForge.Application.Features.Bible.Commands.EndorseBibleRevision;
 using PanelForge.Application.Features.Bible.Commands.SetBibleEntryCrowd;
 using PanelForge.Application.Features.Bible.Commands.SetChapterCastRevision;
+using PanelForge.Application.Features.Bible.Queries.PreviewChapterCastRevision;
 using PanelForge.Application.Features.Bible.Commands.ConceptComments;
 using PanelForge.Application.Features.Bible.Commands.DeleteBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.CreateBibleEntry;
@@ -620,6 +621,40 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
+                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                _ => BadRequest(new { error = result.ErrorMessage })
+            };
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// GET /api/chapters/{chapterId}/cast/{entryId}/revision/preview?revisionId=
+    /// Xem trước việc đổi bản (Q23 điểm 6): trả các chương sau sẽ kế thừa và cảnh báo chương đã đóng băng, không lưu.
+    /// Bỏ trống revisionId = xem trước việc trả về bản kế thừa.
+    /// </summary>
+    [HttpGet("api/chapters/{chapterId:guid}/cast/{entryId:guid}/revision/preview")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(SetChapterCastRevisionResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> PreviewChapterCastRevision(
+        [FromRoute] Guid chapterId,
+        [FromRoute] Guid entryId,
+        [FromQuery] Guid? revisionId,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new PreviewChapterCastRevisionQuery(chapterId, entryId, revisionId, GetCurrentUserId()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return result.ErrorCode switch
+            {
+                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };

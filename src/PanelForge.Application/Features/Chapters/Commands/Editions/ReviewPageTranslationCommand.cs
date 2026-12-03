@@ -19,7 +19,8 @@ public sealed record ReviewPageTranslationCommand(
     Guid PageId,
     Guid UserId,
     PageTranslationReviewAction Action,
-    string? Note = null
+    string? Note = null,
+    IReadOnlyList<EditionBalloonRequestItem>? Balloons = null
 ) : IRequest<Result<PageTranslationReviewDto>>;
 
 public sealed class ReviewPageTranslationCommandHandler
@@ -98,24 +99,27 @@ public sealed class ReviewPageTranslationCommandHandler
         }
         else if (cmd.Action == PageTranslationReviewAction.ReworkRequired)
         {
-            // AC #3: Trả sửa bắt buộc note
-            if (string.IsNullOrWhiteSpace(cmd.Note))
-                return Result<PageTranslationReviewDto>.Failure(
-                    "Yêu cầu sửa bản dịch bắt buộc phải có nhận xét.",
-                    ResultErrorCodes.Validation);
+            // IMP-8.5: trả sửa phải chỉ ra từng bóng của trang này, mỗi bóng một nhận xét; Note là nhận xét chung tuỳ chọn.
+            var requests = await EditionBalloonRequests.BuildAsync(
+                _pages, cmd.Balloons, [cmd.PageId], edition.Id, cmd.ChapterId, normLang, cmd.UserId, ct);
+            if (!requests.IsSuccess)
+                return Result<PageTranslationReviewDto>.Failure(requests.ErrorMessage!, requests.ErrorCode);
 
+            var note = EditionBalloonRequests.PageNote(cmd.Note, requests.Value!);
             try
             {
-                review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Note.Trim());
+                review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, note);
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {
                 return Result<PageTranslationReviewDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
             }
 
+            _db.EditionBalloonChangeRequests.AddRange(requests.Value!);
+
             if (edition.Status == EditionStatus.EditorApproved)
             {
-                edition.ReviewReject(cmd.Note.Trim());
+                edition.ReviewReject(note);
             }
         }
         else

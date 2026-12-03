@@ -23,17 +23,19 @@ public sealed record TaskGridPageDto(Guid Id, int PageNumber);
 /// <param name="RowVersion">Gửi lại khi sửa để chống ghi đè (xmin).</param>
 /// <param name="LastDecisionComment">Nhận xét của lần bị yêu cầu sửa gần nhất (chỉ trả ở GET lưới).</param>
 /// <param name="AttemptCount">Số lần đã nộp (chỉ trả ở GET lưới).</param>
+/// <param name="CurrentSubmissionId">Lần nộp mới nhất của ô (bản Editor duyệt khi ô đang chờ duyệt).</param>
 public sealed record StageTaskDto(
     Guid Id, Guid PipelineStageId, Guid? PageId, StageTaskStatus Status, Guid? LotId, Guid? AssigneeUserId,
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
     string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0,
     IReadOnlyList<Guid>? FlaggedPanelIds = null, DateTime? LastActivityAt = null, int ArtPanelCount = 0, int PanelCount = 0,
-    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null)
+    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null, Guid? CurrentSubmissionId = null)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,
         t.IsInputOutdated, t.OutdatedReason, t.ReviewerUserId, isStartable, t.StartedAt, t.RowVersion,
-        ReopenReason: t.ReopenReason, ReworkRound: t.ReworkRound, FlaggedPanelIds: t.FlaggedPanelIds);
+        ReopenReason: t.ReopenReason, ReworkRound: t.ReworkRound, FlaggedPanelIds: t.FlaggedPanelIds,
+        CurrentSubmissionId: t.CurrentSubmissionId);
 }
 
 public sealed record StageTaskLotDto(
@@ -81,7 +83,11 @@ public sealed record UpdateStageTaskLotRequest(string? Brief, DateTime? DueDate,
 public sealed record SubmitStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 
 /// <summary>Duyệt nhiều ô một lần (N3), tất cả hoặc không.</summary>
-public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds);
+/// <param name="SubmissionIds">Lần nộp đang xem của các ô (BR-27): ô đã có bản mới hơn → 409.</param>
+public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds, IReadOnlyList<Guid>? SubmissionIds = null);
+
+/// <param name="SubmissionId">Lần nộp người duyệt đang xem (BR-27): đã có bản mới hơn → 409.</param>
+public sealed record ApproveStageTaskRequest(Guid? SubmissionId = null);
 
 public sealed record RegionCoordinateDto(double X, double Y, double W, double H);
 

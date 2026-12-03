@@ -63,7 +63,7 @@ public class ChapterEditionTests
         edition.SubmitTranslation(_editorId);
         _db.SaveChanges();
 
-        var handler = new ReviewEditionCommandHandler(_db);
+        var handler = new ReviewEditionCommandHandler(_db, _pages.Object);
         var result = await handler.Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.Approve), default);
 
         result.IsSuccess.Should().BeFalse();
@@ -80,7 +80,7 @@ public class ChapterEditionTests
             edition.Id, _chapter.Id, _page.Id, "en", PageTranslationStatus.Submitted));
         _db.SaveChanges();
 
-        var handler = new ReviewEditionCommandHandler(_db);
+        var handler = new ReviewEditionCommandHandler(_db, _pages.Object);
         var result = await handler.Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.Approve), default);
 
         result.IsSuccess.Should().BeTrue();
@@ -88,19 +88,18 @@ public class ChapterEditionTests
     }
 
     [Fact]
-    public async Task Review_RequestChange_ReturnsToDraftWithCommentOnEdition_NoChangeRequest()
+    public async Task Review_RequestChange_WithOnlyOverallComment_Returns400_IMP85()
     {
         var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
         edition.SubmitTranslation(_lettererId);
         _db.SaveChanges();
 
-        var handler = new ReviewEditionCommandHandler(_db);
+        var handler = new ReviewEditionCommandHandler(_db, _pages.Object);
         var result = await handler.Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.RequestChange, "Sai"), default);
 
-        // BR-34: ấn bản dịch không gắn ô lưới → không tạo ChangeRequest, nhận xét lưu trên ấn bản
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        edition.Status.Should().Be(EditionStatus.Draft);
-        edition.LastReviewComment.Should().Be("Sai");
+        // IMP-8.5: phải chọn ít nhất một bóng; ấn bản giữ InReview, không tạo ChangeRequest ô lưới
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        edition.Status.Should().Be(EditionStatus.InReview);
         _db.ChangeRequests.Should().BeEmpty();
     }
 
