@@ -58,6 +58,20 @@ public sealed class GetTranslationWorkspaceQueryHandler
 
         var pageAggs = await _pages.GetManyAsync(pageRows, ct);
 
+        // IMP-8.5: bóng Editor yêu cầu sửa còn mở, để màn dịch tô sáng và cho nhảy tới từng bóng.
+        var requestRows = await _db.EditionBalloonChangeRequests.AsNoTracking()
+            .Where(r => r.EditionId == edition.Id && r.ResolvedAt == null)
+            .OrderBy(r => r.CreatedAt)
+            .ToListAsync(ct);
+        var requesterIds = requestRows.Select(r => r.RequestedByUserId).Distinct().ToList();
+        var requesterNames = await _db.Users.AsNoTracking()
+            .Where(u => requesterIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+        var openRequests = requestRows
+            .Select(r => new EditionBalloonChangeRequestDto(r.Id, r.PageId, r.ElementId, r.SourceElementId, r.Comment,
+                r.RequestedByUserId, requesterNames.GetValueOrDefault(r.RequestedByUserId), r.CreatedAt))
+            .ToLookup(d => d.PageId);
+
         var pages = new List<TranslationWorkspacePageDto>();
         foreach (var pageId in pageRows)
         {
@@ -119,7 +133,8 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
                 uncoveredSourceIds,
                 editable.Contains(page.Id) && locks[page.Id] is null,
-                locks[page.Id]));
+                locks[page.Id],
+                openRequests[page.Id].ToList()));
         }
 
         var strategy = await _db.SeriesTranslationConfigs.AsNoTracking()

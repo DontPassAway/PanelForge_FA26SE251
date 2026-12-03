@@ -54,6 +54,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ChapterSnapshot> ChapterSnapshots => Set<ChapterSnapshot>();
     public DbSet<ChapterEdition> ChapterEditions => Set<ChapterEdition>();
     public DbSet<PageTranslationReview> PageTranslationReviews => Set<PageTranslationReview>();
+    public DbSet<EditionBalloonChangeRequest> EditionBalloonChangeRequests => Set<EditionBalloonChangeRequest>();
     public DbSet<SeriesLocalization> SeriesLocalizations => Set<SeriesLocalization>();
 
     // Master Data

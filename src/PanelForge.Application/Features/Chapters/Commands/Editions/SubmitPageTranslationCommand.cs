@@ -112,6 +112,13 @@ public sealed class SubmitPageTranslationCommandHandler
             return Result<PageTranslationReviewDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
         }
 
+        // IMP-8.5: nộp lại trang = đã xử lý các bóng Editor yêu cầu sửa; giữ hàng để còn lịch sử.
+        var openRequests = await _db.EditionBalloonChangeRequests
+            .Where(r => r.EditionId == edition.Id && r.PageId == cmd.PageId && r.ResolvedAt == null)
+            .ToListAsync(ct);
+        foreach (var request in openRequests)
+            request.Resolve(cmd.UserId);
+
         // Edition Draft → InReview khi trang đầu được nộp
         if (edition.Status == EditionStatus.Draft)
         {

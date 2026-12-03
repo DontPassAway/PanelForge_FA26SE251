@@ -98,7 +98,8 @@ public class SetChapterCastRevisionTests
 
         // Ch3 đã Frozen với v1 (khác v2) -> có cảnh báo
         result.Value.Warnings.Should().NotBeEmpty();
-        result.Value.Warnings.Should().Contain(w => w.Contains("Chương 3"));
+        // Số chương decimal hiển thị gọn ("Chương 3", không phải "Chương 3.00")
+        result.Value.Warnings.Should().Contain("Chương 3 đã đóng băng kịch bản với bản khác.");
 
         // Audit log ghi lại hành động
         var audit = await _db.AuditLogs.FirstOrDefaultAsync(a => a.Action == "SET_CHAPTER_CAST_REVISION");
