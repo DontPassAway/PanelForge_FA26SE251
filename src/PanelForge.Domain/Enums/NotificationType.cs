@@ -76,5 +76,7 @@ public enum NotificationType
     /// <summary>Gửi Producer đã xin khi Admin từ chối tăng hạn mức, kèm lý do (OPS-21).</summary>
     QuotaIncreaseRejected = 36,
     /// <summary>Gửi Producer và Editor của Series khi Letterer sửa bản dịch trên trang đã duyệt khiến trang bị hạ duyệt.</summary>
-    PageTranslationDemoted = 37
+    PageTranslationDemoted = 37,
+    /// <summary>Gửi Producer của Series khi Publisher trả lại một ấn bản đã bàn giao, kèm lý do (IMP-6.2).</summary>
+    EditionSentBack = 38
 }

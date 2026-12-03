@@ -589,6 +589,7 @@ public class ChapterPublishFlowTests
         var enEdition = ChapterEdition.Create(_chapter.Id, "en");
         enEdition.Approve(snapshot.Id, _producerId);
         enEdition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _publisherId);
+        enEdition.HandOver(_producerId);
         _db.ChapterEditions.Add(enEdition);
         await _db.SaveChangesAsync();
 

@@ -64,6 +64,7 @@ public class MultilingualPublishingPostgresIntegrationTests
             vi.Publish(DateTime.UtcNow.AddDays(-1));
             var en = ChapterEdition.Create(chapter.Id, "en", EditionStatus.Approved);
             en.SetMonetization(false, 0m, 0, publisherId);
+            en.HandOver(owner.Id);
             db.ChapterEditions.AddRange(vi, en);
             await db.SaveChangesAsync();
 

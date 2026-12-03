@@ -188,6 +188,7 @@ public class PreviewPageAccessTests
     public async Task PublishEdition_BlockedUntilPublisherConfiguresFreeOrPaid()
     {
         var en = ChapterEdition.Create(_chapter.Id, ContentLanguages.English, EditionStatus.Approved);
+        en.HandOver(Guid.NewGuid());
         _db.ChapterEditions.Add(en);
         await _db.SaveChangesAsync();
         var publish = () => new PublishEditionCommandHandler(_db).Handle(

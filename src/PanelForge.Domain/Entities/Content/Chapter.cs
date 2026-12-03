@@ -216,6 +216,16 @@ public class Chapter : BaseEntity
         IncrementVersion();
     }
 
+    /// <summary>Publisher trả lại chương đã bàn giao, chưa phát hành (trả lại ấn bản gốc).</summary>
+    public void RevokeHandOff()
+    {
+        RequireStatus(ChapterStatus.ChapterApproved, "trả lại");
+        IsHandedOff = false;
+        HandedOffAt = null;
+        HandedOffById = null;
+        IncrementVersion();
+    }
+
     /// <summary>Mở lại để sản xuất (ChapterApproved → InProduction). Chương đã HandedOffAndPublished là bản cuối nên không mở lại.</summary>
     public void Reopen()
     {

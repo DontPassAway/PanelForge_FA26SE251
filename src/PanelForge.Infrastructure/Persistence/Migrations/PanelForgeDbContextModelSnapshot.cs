@@ -1732,6 +1732,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("free_preview_pages");
 
+                    b.Property<DateTime?>("HandedOverAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("handed_over_at");
+
+                    b.Property<Guid?>("HandedOverById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("handed_over_by");
+
                     b.Property<bool>("IsDeleted")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -1788,6 +1796,18 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("published_at");
+
+                    b.Property<string>("SendBackReason")
+                        .HasColumnType("text")
+                        .HasColumnName("send_back_reason");
+
+                    b.Property<DateTime?>("SentBackAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("sent_back_at");
+
+                    b.Property<Guid?>("SentBackById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sent_back_by");
 
                     b.Property<string>("Status")
                         .IsRequired()
