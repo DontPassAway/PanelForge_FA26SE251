@@ -749,8 +749,10 @@ public class PageTranslationReviewTests
 
     #region Bản dịch độc lập: sửa bóng gốc không hạ duyệt trang dịch (Kiên chốt 01/12)
 
+    // BC-03 (e5bdae71): trang đã qua Gate 2 thì Producer không sửa thẳng bóng gốc (409, phải mở lại trang),
+    // và lần bị chặn đó cũng không đụng tới duyệt của bản dịch.
     [Fact]
-    public async Task UpdateElementText_WhenPageApproved_KeepsTranslationApproved_200()
+    public async Task UpdateElementText_WhenPageApproved_Conflict409_KeepsTranslationApproved()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
@@ -763,19 +765,18 @@ public class PageTranslationReviewTests
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
 
-        // Nguồn gốc thay đổi chữ -> handler trả về 200 thành công
         var sourceId = _page1.Elements.Keys.First();
         var updateHandler = new UpdateElementTextCommandHandler(_pages.Object, _db);
         var updateResult = await updateHandler.Handle(new UpdateElementTextCommand(_page1.Id, sourceId, "Chữ mới sửa", null, _producerId), default);
 
-        updateResult.IsSuccess.Should().BeTrue();
+        updateResult.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
         review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
     }
 
     [Fact]
-    public async Task UpdateElementText_WhenEditionEditorApproved_KeepsPageAndEditionApproved_200()
+    public async Task UpdateElementText_WhenEditionEditorApproved_Conflict409_KeepsPageAndEditionApproved()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
@@ -792,14 +793,14 @@ public class PageTranslationReviewTests
         var updateHandler = new UpdateElementTextCommandHandler(_pages.Object, _db);
         var res = await updateHandler.Handle(new UpdateElementTextCommand(_page1.Id, sourceId, "Chữ mới sửa", null, _producerId), default);
 
-        res.IsSuccess.Should().BeTrue();
+        res.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
         _edition.Status.Should().Be(EditionStatus.EditorApproved);
     }
 
     [Fact]
-    public async Task RemoveElement_WhenEditionEditorApproved_KeepsPageAndEditionApproved_200()
+    public async Task RemoveElement_WhenEditionEditorApproved_Conflict409_KeepsPageAndEditionApproved()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
@@ -816,7 +817,8 @@ public class PageTranslationReviewTests
         var removeHandler = new RemoveElementCommandHandler(_pages.Object, _db);
         var res = await removeHandler.Handle(new RemoveElementCommand(_page1.Id, sourceId, "Xóa bóng", _producerId), default);
 
-        res.IsSuccess.Should().BeTrue();
+        res.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _page1.Elements.Should().ContainKey(sourceId);
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
         _edition.Status.Should().Be(EditionStatus.EditorApproved);
