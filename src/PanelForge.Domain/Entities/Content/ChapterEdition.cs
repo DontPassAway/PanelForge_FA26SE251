@@ -54,6 +54,19 @@ public class ChapterEdition : BaseEntity
 
     public bool IsOpened => OpenedAt.HasValue;
 
+    /// <summary>
+    /// Bàn giao theo từng ấn bản (chốt 2026-12-02): Producer giao ấn bản đã nghiệm thu cho Publisher. Null = chưa bàn giao
+    /// hoặc đã bị trả lại / mở lại. Với ấn bản gốc, giá trị đi cùng <c>Chapter.IsHandedOff</c>.
+    /// </summary>
+    public DateTime? HandedOverAt { get; private set; }
+    public Guid? HandedOverById { get; private set; }
+    /// <summary>Lần Publisher trả lại gần nhất; xoá khi Producer bàn giao lại.</summary>
+    public DateTime? SentBackAt { get; private set; }
+    public Guid? SentBackById { get; private set; }
+    public string? SendBackReason { get; private set; }
+
+    public bool IsHandedOver => HandedOverAt.HasValue;
+
     public const int MaxLocalizedTitleLength = 200;
 
     /// <summary>GAP-03: tên chương ở ngôn ngữ của ấn bản; null = dùng <c>Chapter.Title</c>.</summary>
@@ -182,6 +195,7 @@ public class ChapterEdition : BaseEntity
     public void Approve(Guid snapshotId, Guid approvedBy)
     {
         Status = EditionStatus.Approved;
+        IsSourceOutdated = false;
         CurrentSnapshotId = snapshotId;
         ApprovedAt = DateTime.UtcNow;
         ApprovedById = approvedBy;
@@ -222,6 +236,39 @@ public class ChapterEdition : BaseEntity
         if (Status == EditionStatus.Published)
             throw new InvalidOperationException("Không thể mở lại ấn bản đã phát hành (D1).");
         Status = EditionStatus.Draft;
+        HandedOverAt = null;
+        HandedOverById = null;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Producer bàn giao ấn bản đã nghiệm thu. Gọi lại khi đã bàn giao thì giữ nguyên lần bàn giao đầu.</summary>
+    public void HandOver(Guid producerUserId)
+    {
+        if (Status != EditionStatus.Approved)
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' đang ở trạng thái {Status}, chỉ bàn giao được khi đã nghiệm thu (Approved).");
+        if (IsHandedOver) return;
+        HandedOverAt = DateTime.UtcNow;
+        HandedOverById = producerUserId;
+        SentBackAt = null;
+        SentBackById = null;
+        SendBackReason = null;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Publisher trả lại ấn bản đã bàn giao, chưa phát hành, kèm lý do; ấn bản vẫn ở Approved.</summary>
+    public void SendBack(Guid publisherUserId, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("Trả lại ấn bản bắt buộc có lý do.", nameof(reason));
+        if (!IsHandedOver || Status != EditionStatus.Approved)
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' chưa được bàn giao hoặc đã phát hành, không trả lại được.");
+        HandedOverAt = null;
+        HandedOverById = null;
+        SentBackAt = DateTime.UtcNow;
+        SentBackById = publisherUserId;
+        SendBackReason = reason.Trim();
         Version++;
         UpdatedAt = DateTime.UtcNow;
     }

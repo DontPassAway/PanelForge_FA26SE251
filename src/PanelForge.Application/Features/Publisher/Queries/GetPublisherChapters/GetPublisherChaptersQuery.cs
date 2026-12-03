@@ -41,7 +41,7 @@ public sealed class GetPublisherChaptersQueryHandler
             .Include(c => c.Series)
             .ThenInclude(s => s.Workspace)
             .Where(c =>
-                c.IsHandedOff &&
+                (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) &&
                 (c.Status == ChapterStatus.ChapterApproved ||
                  c.Status == ChapterStatus.HandedOffAndPublished));
 

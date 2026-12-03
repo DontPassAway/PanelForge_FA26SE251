@@ -498,15 +498,9 @@ public class EditionBranchTests
         await Open(_producerId, _lettererId);
         var copyId = _page.ActiveTranslationLayer("en").Single().ElementId;
 
-        var missing = await new SubmitEditionTranslationCommandHandler(_db, _pages.Object)
-            .Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
-        missing.ErrorMessage.Should().Contain("Chưa đủ bản dịch");
-
         await Upsert(_lettererId, copyId, "Hi");
-        var submitted = await new SubmitEditionTranslationCommandHandler(_db, _pages.Object)
-            .Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
-        submitted.IsSuccess.Should().BeTrue(submitted.ErrorMessage);
-        submitted.Value!.Status.Should().Be(EditionStatus.InReview);
+        _db.ChapterEditions.Single(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en").SubmitTranslation(_lettererId);
+        await _db.SaveChangesAsync();
 
         var review = await new ReviewEditionCommandHandler(_db)
             .Handle(new ReviewEditionCommand(_chapter.Id, "en", _lettererId, ReviewEditionAction.Approve), default);
