@@ -55,7 +55,14 @@ public static class LetteringWarningRules
             var shape = e.Style?.BalloonShape ?? LetteringLimits.DefaultShape(e.ElementType);
             var limit = LetteringLimits.ForElement(
                 e.Width, e.Height, shape, LetteringLimits.MinFontPx, e.Style?.LineHeight ?? LetteringLimits.LineHeightEm);
-            if (!string.IsNullOrEmpty(text) && text.Length > limit)
+            if (!string.IsNullOrEmpty(text) && e.Style is { HasGlyphEffects: true } glyphStyle)
+            {
+                if (WarpedOverflow(text, glyphStyle, e.Width, e.Height) is { } over)
+                    warnings.Add(new(e.ElementId, TextOverflow,
+                        $"Chữ {(string.IsNullOrEmpty(lang) ? "" : $"[{lang}] ")}sau khi uốn/nghiêng tràn khỏi hộp {over:0}px, kể cả thu nhỏ tới {LetteringLimits.MinFontPx}px. Hãy giảm độ cong, nghiêng hoặc phóng to hộp.",
+                        Acknowledged: e.OverflowAckReason is not null, AcknowledgedReason: e.OverflowAckReason));
+            }
+            else if (!string.IsNullOrEmpty(text) && text.Length > limit)
                 warnings.Add(new(e.ElementId, TextOverflow,
                     $"Chữ {(string.IsNullOrEmpty(lang) ? "" : $"[{lang}] ")}dài {text.Length} ký tự, kể cả thu nhỏ tới {LetteringLimits.MinFontPx}px bóng chỉ chứa khoảng {limit}. Hãy phóng to bóng hoặc rút gọn thoại.",
                     Acknowledged: e.OverflowAckReason is not null, AcknowledgedReason: e.OverflowAckReason));
@@ -79,6 +86,31 @@ public static class LetteringWarningRules
                     "Thoại này đứng sau trong script nhưng nằm trước thoại kia theo thứ tự đọc của Series.", bound[i - 1].ElementId));
 
         return warnings;
+    }
+
+    /// <summary>
+    /// Plan 14 §3.2 (TASK-14.2 #4): chữ có dáng/nghiêng/giãn/to dần kiểm tràn bằng hộp bao các grapheme sau biến đổi,
+    /// ở cỡ nhỏ nhất (chữ tự thu nhỏ tới đó). Trả số px tràn lớn nhất, null nếu nằm trong hộp (dung sai 1px).
+    /// </summary>
+    private static double? WarpedOverflow(string text, TextStyle style, double boxW, double boxH)
+    {
+        const double fontPx = LetteringLimits.MinFontPx;
+        var glyphW = fontPx * LetteringLimits.CharWidthEm;
+        var spacing = (style.LetterSpacing ?? 0) * fontPx;
+        var maxLineW = Math.Max(glyphW, boxW - 2 * LetteringLimits.PaddingPx);
+        var lines = new List<string>();
+        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = lines.Count == 0 ? word : $"{lines[^1]} {word}";
+            var n = new System.Globalization.StringInfo(candidate).LengthInTextElements;
+            if (lines.Count > 0 && n * glyphW + (n - 1) * spacing <= maxLineW) lines[^1] = candidate;
+            else lines.Add(word);
+        }
+
+        var (l, t, r, b) = SfxWarp.GlyphBounds(
+            lines, style, fontPx, glyphW, fontPx * style.LineHeight, boxW, boxH);
+        var over = new[] { -l, -t, r - boxW, b - boxH }.Max();
+        return over > 1 ? over : null;
     }
 
     /// <summary>Khoảng hở nhỏ nhất (0 &lt; d &lt; ngưỡng) giữa hộp SFX và mép khung ở phía SFX nằm trong khung; null nếu không có.</summary>

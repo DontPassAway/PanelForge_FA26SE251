@@ -39,28 +39,34 @@ internal abstract class TranslationHttpProvider(IHttpClientFactory factory, Tran
     protected abstract HttpRequestMessage CreateRequest(TranslationBatch batch);
     protected abstract TranslationProviderResult ParseResponse(JsonElement json, TranslationBatch batch);
 
-    public async Task<TranslationProviderResult> TranslateAsync(TranslationBatch batch, CancellationToken ct)
+    public Task<TranslationProviderResult> TranslateAsync(TranslationBatch batch, CancellationToken ct) =>
+        SendAsync(() => CreateRequest(batch), json => ParseResponse(json, batch), o => new TranslationProviderResult(o), ct);
+
+    /// <summary>Gửi một yêu cầu và quy lỗi HTTP về <see cref="TranslationProviderOutcome"/> giống nhau cho mọi loại gọi.</summary>
+    protected async Task<TResult> SendAsync<TResult>(
+        Func<HttpRequestMessage> create, Func<JsonElement, TResult> parse, Func<TranslationProviderOutcome, TResult> fail,
+        CancellationToken ct)
     {
-        if (!IsConfigured) return new(TranslationProviderOutcome.Unavailable);
+        if (!IsConfigured) return fail(TranslationProviderOutcome.Unavailable);
         try
         {
             using var client = factory.CreateClient(HttpClientName);
-            using var request = CreateRequest(batch);
+            using var request = create();
             using var response = await client.SendAsync(request, ct);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests) return new(TranslationProviderOutcome.RateLimited);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests) return fail(TranslationProviderOutcome.RateLimited);
             if (response.StatusCode == HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500)
-                return new(TranslationProviderOutcome.TransientFailure);
-            if (!response.IsSuccessStatusCode) return new(TranslationProviderOutcome.Unavailable);
+                return fail(TranslationProviderOutcome.TransientFailure);
+            if (!response.IsSuccessStatusCode) return fail(TranslationProviderOutcome.Unavailable);
 
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
             using var body = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-            return ParseResponse(body.RootElement, batch);
+            return parse(body.RootElement);
         }
-        catch (HttpRequestException) { return new(TranslationProviderOutcome.TransientFailure); }
-        catch (IOException) { return new(TranslationProviderOutcome.TransientFailure); }
+        catch (HttpRequestException) { return fail(TranslationProviderOutcome.TransientFailure); }
+        catch (IOException) { return fail(TranslationProviderOutcome.TransientFailure); }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or KeyNotFoundException)
         {
-            return new(TranslationProviderOutcome.InvalidOutput);
+            return fail(TranslationProviderOutcome.InvalidOutput);
         }
     }
 

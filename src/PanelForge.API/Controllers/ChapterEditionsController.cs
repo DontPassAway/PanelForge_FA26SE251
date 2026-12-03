@@ -182,6 +182,17 @@ public sealed class ChapterEditionsController : ControllerBase
         return Ok(new { suggestion.Text, batch.Provider, suggestion.SourceText, suggestion.AcceptanceToken, batch.IsFallbackUsed });
     }
 
+    /// <summary>
+    /// POST .../suggestions/{sourceElementId}/sfx — gợi ý AI cho SFX (plan 14 §3.5, TASK-14.9): phiên âm, nghĩa,
+    /// 2–3 chữ tương đương kèm vé chấp nhận, chú thích cho phương án giữ gốc. Không ghi bóng dịch.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/suggestions/{sourceElementId:guid}/sfx")]
+    [RequireWorkspaceRole(WorkspaceRole.Letterer)]
+    public async Task<IActionResult> SuggestSfx(
+        Guid chapterId, string lang, Guid pageId, Guid sourceElementId, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(
+            new SuggestSfxCommand(chapterId, lang, pageId, sourceElementId, Guid.NewGuid(), GetCurrentUserId()), ct));
+
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/auto-translate")]
     [RequireWorkspaceRole(WorkspaceRole.Letterer)]
     public async Task<IActionResult> AutoTranslate(

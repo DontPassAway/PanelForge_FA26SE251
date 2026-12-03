@@ -34,4 +34,45 @@ public static class SfxWarp
         var angle = Math.Atan(a * h * df / w) * 180 / Math.PI;
         return new(dy, angle, taperScale);
     }
+
+    /// <summary>
+    /// Hộp bao (toạ độ trong hộp chữ, gốc ở góc trên-trái) của các grapheme sau biến đổi, plan 14 §3.2:
+    /// dòng căn giữa hộp, mỗi grapheme là ô <paramref name="glyphWidthPx"/> × cỡ chữ quay quanh tâm.
+    /// Bề ngang grapheme là ước lượng (chưa có font thật) nên chỉ dùng cho cảnh báo, không dùng để vẽ.
+    /// </summary>
+    public static (double Left, double Top, double Right, double Bottom) GlyphBounds(
+        IReadOnlyList<string> lines, TextStyle style, double fontPx, double glyphWidthPx, double lineHeightPx,
+        double boxW, double boxH)
+    {
+        double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
+        var spacing = (style.LetterSpacing ?? 0) * fontPx;
+        var skew = Math.Tan((style.Skew ?? 0) * Math.PI / 180);
+        var firstLineY = boxH / 2 - (lines.Count - 1) * lineHeightPx / 2;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var count = new System.Globalization.StringInfo(lines[i]).LengthInTextElements;
+            if (count == 0) continue;
+            var lineW = count * glyphWidthPx + (count - 1) * spacing;
+            var startX = boxW / 2 - lineW / 2;
+            for (var g = 0; g < count; g++)
+            {
+                var cx = g * (glyphWidthPx + spacing) + glyphWidthPx / 2;
+                var t = At(style.Warp, style.WarpAmount ?? 0, style.Taper ?? 0, lineW > 0 ? cx / lineW : 0.5, lineW, boxH);
+                var rad = t.AngleDeg * Math.PI / 180;
+                var (cos, sin) = (Math.Cos(rad), Math.Sin(rad));
+                var (ox, oy) = (startX + cx, firstLineY + i * lineHeightPx + t.Dy);
+                foreach (var (px, py) in new[] { (-1d, -1d), (1d, -1d), (1d, 1d), (-1d, 1d) })
+                {
+                    // scale → skew (theo trục ngang, như canvas.Skew(-skew, 0)) → rotate → translate
+                    var y0 = py * fontPx / 2 * t.Scale;
+                    var x0 = px * glyphWidthPx / 2 * t.Scale - skew * y0;
+                    var x = ox + x0 * cos - y0 * sin;
+                    var y = oy + x0 * sin + y0 * cos;
+                    left = Math.Min(left, x); right = Math.Max(right, x);
+                    top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+                }
+            }
+        }
+        return left == double.MaxValue ? (boxW / 2, boxH / 2, boxW / 2, boxH / 2) : (left, top, right, bottom);
+    }
 }
