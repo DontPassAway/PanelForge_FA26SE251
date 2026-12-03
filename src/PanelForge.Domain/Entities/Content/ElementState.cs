@@ -49,6 +49,10 @@ public sealed class ElementState
     public TranslationProvider? ProviderUsed { get; set; }
     public bool? IsFallbackUsed { get; set; }
     public bool? IsHumanEdited { get; set; }
+    // Plan 14 Q1: chú thích nhỏ cạnh SFX giữ gốc (≤ 40 ký tự); toạ độ px trang, null = ngay dưới SFX gốc
+    public string? Gloss { get; set; }
+    public double? GlossX { get; set; }
+    public double? GlossY { get; set; }
     public TranslationDisposition EffectiveDisposition => Disposition
         ?? (string.IsNullOrWhiteSpace(Content) ? TranslationDisposition.Pending : TranslationDisposition.Translated);
 

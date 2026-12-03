@@ -53,8 +53,19 @@ public static class LetteringPageAnalysis
             .Select(s => (ReadingDirection?)s.ReadingDirection)
             .FirstOrDefaultAsync(ct) ?? ReadingDirection.LeftToRight;
 
+        var panelRects = (await db.Panels.AsNoTracking()
+                .Where(p => p.PageId == page.Id)
+                .Select(p => new { p.Id, p.BoundingBox })
+                .ToListAsync(ct))
+            .ToDictionary(p => p.Id, p =>
+            {
+                var b = PanelForge.Application.Features.Chapters.Common.PanelBox.Parse(p.BoundingBox, page.WidthPx, page.HeightPx);
+                return (b.X, b.Y, W: b.Width, H: b.Height);
+            });
+
         var warnings = LetteringWarningRules.Evaluate(
-            active, direction, lines.ToDictionary(kv => kv.Key, kv => (kv.Value.SceneNumber, kv.Value.LineOrder)), lang);
+            active, direction, lines.ToDictionary(kv => kv.Key, kv => (kv.Value.SceneNumber, kv.Value.LineOrder)), lang,
+            panelRects);
 
         return new PageLetteringAnalysis(lines, warnings, stale);
     }

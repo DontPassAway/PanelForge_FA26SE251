@@ -20,6 +20,10 @@ public static class LetteringWarningRules
     public const string ReadingOrderWrong = "READING_ORDER_WRONG";
     public const string OverlapsKeyRegion = "OVERLAPS_KEY_ARTWORK_REGION";
     public const string KeyRegionType = "KEY_ARTWORK_REGION";
+    public const string SfxNearPanelEdge = "SFX_NEAR_PANEL_EDGE";
+
+    /// <summary>Plan 14 §3.4: SFX nằm trong khung mà cách mép dưới ngưỡng này trông như chạm nhầm (cố ý thì cho đè hẳn ra ngoài).</summary>
+    public const double SfxEdgeGapPx = 6;
 
     /// <param name="active">Element chưa bị xóa của Page.</param>
     /// <param name="lineOrder">ScriptLineId → (số Scene, thứ tự dòng); thiếu = dòng đã xóa, bỏ qua kiểm thứ tự.</param>
@@ -28,7 +32,8 @@ public static class LetteringWarningRules
         IReadOnlyCollection<ElementState> active,
         ReadingDirection direction,
         IReadOnlyDictionary<Guid, (int Scene, int Line)> lineOrder,
-        string? lang = null)
+        string? lang = null,
+        IReadOnlyDictionary<Guid, (double X, double Y, double W, double H)>? panelRects = null)
     {
         var warnings = new List<ElementWarningDto>();
         var texts = active.Where(e => Page.TextElementTypes.Contains(e.ElementType)).ToList();
@@ -57,6 +62,11 @@ public static class LetteringWarningRules
 
             foreach (var r in regions.Where(r => Intersects(e, r)))
                 warnings.Add(new(e.ElementId, OverlapsKeyRegion, "Đè lên Key Artwork Region do Artist đánh dấu.", r.ElementId));
+
+            if (e.ElementType == "SOUND_EFFECT" && e.PanelId is { } pid && panelRects?.TryGetValue(pid, out var p) == true
+                && NearEdgeGap(e, p) is { } gap)
+                warnings.Add(new(e.ElementId, SfxNearPanelEdge,
+                    $"SFX cách mép khung {gap:0.#}px: trông như chạm nhầm. Dời vào trong ít nhất {SfxEdgeGapPx:0}px hoặc cho đè hẳn ra ngoài khung."));
         }
 
         var bound = texts
@@ -69,6 +79,14 @@ public static class LetteringWarningRules
                     "Thoại này đứng sau trong script nhưng nằm trước thoại kia theo thứ tự đọc của Series.", bound[i - 1].ElementId));
 
         return warnings;
+    }
+
+    /// <summary>Khoảng hở nhỏ nhất (0 &lt; d &lt; ngưỡng) giữa hộp SFX và mép khung ở phía SFX nằm trong khung; null nếu không có.</summary>
+    private static double? NearEdgeGap(ElementState e, (double X, double Y, double W, double H) p)
+    {
+        double[] gaps = [e.X - p.X, p.X + p.W - (e.X + e.Width), e.Y - p.Y, p.Y + p.H - (e.Y + e.Height)];
+        var near = gaps.Where(g => g > 0 && g < SfxEdgeGapPx).ToList();
+        return near.Count == 0 ? null : near.Min();
     }
 
     private static bool Intersects(ElementState a, ElementState b) =>

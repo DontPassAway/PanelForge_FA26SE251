@@ -72,7 +72,7 @@ public sealed class SubmitEditionTranslationCommandHandler
                 return Result<ChapterEditionDto>.Failure($"Không đọc được dữ liệu trang {p.PageNumber}.", ResultErrorCodes.Conflict);
 
             var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
-                p.PageNumber, dialoguePages.Contains(p.Id));
+                p.PageNumber, dialoguePages.Contains(p.Id), await SfxGloss.ZonesAsync(_db, p.Id, ct));
             if (!validation.IsSuccess)
             {
                 return Result<ChapterEditionDto>.Failure($"Chưa đủ bản dịch: {validation.ErrorMessage}", validation.ErrorCode);

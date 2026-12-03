@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.Concurrent;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Domain.Entities.Content;
@@ -29,6 +30,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         {
             canvas.Scale(bitmap.Width / (float)Math.Max(1, pageWidthPx), bitmap.Height / (float)Math.Max(1, pageHeightPx));
             foreach (var el in texts) DrawElement(canvas, el, pageWidthPx, pageHeightPx);
+            foreach (var el in texts.Where(e => e.Gloss is not null)) DrawGloss(canvas, el.Gloss!);
             canvas.Flush();
         }
 
@@ -186,10 +188,12 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         }
 
         using var font = new SKFont(Typeface(style), style.FontSize) { Subpixel = true };
+        var glyphs = style.HasGlyphEffects;
+        var maxScale = glyphs ? GlyphMaxScale(style) : 1;
         var layout = LayoutBalloon(el.Text.Trim(), style, ap.Shape, w, h, (s, size) =>
         {
             font.Size = size;
-            return font.MeasureText(s);
+            return glyphs ? (float)(GlyphAdvances(s, font, style).Sum() * maxScale) : font.MeasureText(s);
         });
         font.Size = (float)layout.FontSize;
         var align = style.Align switch { "left" => SKTextAlign.Left, "right" => SKTextAlign.Right, _ => SKTextAlign.Center };
@@ -203,7 +207,8 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         var middleToBaseline = -(metrics.Ascent + metrics.Descent) / 2; // giống textBaseline = 'middle' của canvas
         var top = layout.Area.Y + layout.Area.H / 2 - layout.TextHeight / 2 + layout.LineHeight / 2;
 
-        using var textFill = new SKPaint { IsAntialias = true, Color = Color(style.Color, 1) };
+        var textOpacity = style.TextOpacity ?? 1;
+        using var textFill = textOpacity > 0 ? new SKPaint { IsAntialias = true, Color = Color(style.Color, textOpacity) } : null;
         using var textStroke = style is { StrokeColor: not null, StrokeWidth: > 0 }
             ? new SKPaint
             {
@@ -211,14 +216,106 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
                 StrokeWidth = style.StrokeWidth * 2, StrokeJoin = SKStrokeJoin.Round
             }
             : null;
+        // Viền kép: viền ngoài vẽ trước, bao ngoài viền trong (độ dày cộng dồn).
+        using var outerStroke = style is { OuterStrokeColor: not null, OuterStrokeWidth: > 0 }
+            ? new SKPaint
+            {
+                IsAntialias = true, Style = SKPaintStyle.Stroke, Color = Color(style.OuterStrokeColor, 1),
+                StrokeWidth = (float)((style.StrokeWidth + style.OuterStrokeWidth!.Value) * 2), StrokeJoin = SKStrokeJoin.Round
+            }
+            : null;
+        SKPaint?[] passes = [outerStroke, textStroke, textFill];
         for (var i = 0; i < layout.Lines.Count; i++)
         {
             var by = (float)(top + i * layout.LineHeight + middleToBaseline);
-            if (textStroke is not null) canvas.DrawText(layout.Lines[i], (float)tx, by, align, font, textStroke);
-            canvas.DrawText(layout.Lines[i], (float)tx, by, align, font, textFill);
+            if (glyphs)
+            {
+                DrawGlyphLine(canvas, layout.Lines[i], tx, by, align, font, style, h, passes);
+                continue;
+            }
+            foreach (var paint in passes)
+                if (paint is not null) canvas.DrawText(layout.Lines[i], (float)tx, by, align, font, paint);
         }
 
         canvas.Restore();
+    }
+
+    /// <summary>Các grapheme của một dòng (chữ có dấu tổ hợp, emoji ghép vẫn là một khối).</summary>
+    public static List<string> Graphemes(string text)
+    {
+        var list = new List<string>();
+        var e = StringInfo.GetTextElementEnumerator(text);
+        while (e.MoveNext()) list.Add(e.GetTextElement());
+        return list;
+    }
+
+    /// <summary>Bước tiến từng grapheme ở cỡ gốc, cộng giãn chữ (em) vào mọi grapheme trừ cái cuối.</summary>
+    private static List<double> GlyphAdvances(string line, SKFont font, TextStyle style)
+    {
+        var gs = Graphemes(line);
+        var spacing = (style.LetterSpacing ?? 0) * font.Size;
+        return gs.Select((g, i) => font.MeasureText(g) + (i < gs.Count - 1 ? spacing : 0)).ToList();
+    }
+
+    /// <summary>Hệ số phóng lớn nhất của một grapheme, để đo tràn theo hộp sau biến dạng.</summary>
+    public static double GlyphMaxScale(TextStyle style)
+    {
+        var taper = 1 + Math.Abs(style.Taper ?? 0) / 2;
+        var bulge = style.Warp == "bulge" ? 1 + Math.Max(0, style.WarpAmount ?? 0) / 2 : 1;
+        return taper * bulge;
+    }
+
+    /// <summary>
+    /// Vẽ một dòng theo từng grapheme (plan 14 §3.2): u là tâm grapheme trên bề ngang dòng,
+    /// mỗi grapheme translate(x, baseline + Dy) → rotate(Angle) → skew → scale(Scale).
+    /// </summary>
+    private static void DrawGlyphLine(SKCanvas canvas, string line, double anchorX, float baseline, SKTextAlign align,
+        SKFont font, TextStyle style, double boxH, SKPaint?[] passes)
+    {
+        var gs = Graphemes(line);
+        if (gs.Count == 0) return;
+        var adv = GlyphAdvances(line, font, style);
+        var lineW = adv.Sum();
+        var startX = align switch
+        {
+            SKTextAlign.Left => anchorX,
+            SKTextAlign.Right => anchorX - lineW,
+            _ => anchorX - lineW / 2
+        };
+        var skew = (float)Math.Tan((style.Skew ?? 0) * Math.PI / 180);
+        var spacing = (style.LetterSpacing ?? 0) * font.Size;
+        var x = 0d;
+        for (var i = 0; i < gs.Count; i++)
+        {
+            var glyphW = adv[i] - (i < gs.Count - 1 ? spacing : 0);
+            var cx = x + glyphW / 2;
+            var u = lineW > 0 ? cx / lineW : 0.5;
+            var t = SfxWarp.At(style.Warp, style.WarpAmount ?? 0, style.Taper ?? 0, u, lineW, boxH);
+            canvas.Save();
+            canvas.Translate((float)(startX + cx), (float)(baseline + t.Dy));
+            canvas.RotateDegrees((float)t.AngleDeg);
+            if (skew != 0) canvas.Skew(-skew, 0);
+            canvas.Scale((float)t.Scale);
+            foreach (var paint in passes)
+                if (paint is not null) canvas.DrawText(gs[i], 0, 0, SKTextAlign.Center, font, paint);
+            canvas.Restore();
+            x += adv[i];
+        }
+    }
+
+    /// <summary>Chú thích SFX giữ gốc: một dòng, căn giữa quanh điểm neo, viền trắng mỏng để đọc được trên tranh.</summary>
+    private static void DrawGloss(SKCanvas canvas, ExportGloss g)
+    {
+        using var font = new SKFont(Typeface(g.FontFamily, false, false), g.FontSize) { Subpixel = true };
+        var baseline = (float)(g.Y - font.Metrics.Ascent);
+        using var halo = new SKPaint
+        {
+            IsAntialias = true, Style = SKPaintStyle.Stroke, Color = SKColors.White,
+            StrokeWidth = Math.Max(2f, g.FontSize / 5f), StrokeJoin = SKStrokeJoin.Round
+        };
+        using var fill = new SKPaint { IsAntialias = true, Color = SKColors.Black };
+        canvas.DrawText(g.Text, (float)g.X, baseline, SKTextAlign.Center, font, halo);
+        canvas.DrawText(g.Text, (float)g.X, baseline, SKTextAlign.Center, font, fill);
     }
 
     // ── Bố trí chữ (FE balloonRender.ts: textSafeArea / wrapDiamond / layoutText / fitFontSize / layoutBalloonText) ──
@@ -469,8 +566,11 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         return c.WithAlpha((byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255));
     }
 
-    private static SKTypeface Typeface(TextStyle s)
+    private static SKTypeface Typeface(TextStyle s) => Typeface(s.FontFamily, s.Bold, s.Italic);
+
+    private static SKTypeface Typeface(string family, bool bold, bool italic)
     {
+        var s = (FontFamily: family, Bold: bold, Italic: italic);
         var variant = (s.Bold, s.Italic) switch
         {
             (true, true) => "BoldItalic", (true, false) => "Bold", (false, true) => "Italic", _ => "Regular"

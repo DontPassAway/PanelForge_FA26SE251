@@ -123,7 +123,8 @@ internal static class EditionWorkGuard
         var changed = IsSourceChanged(page, e);
         return new TranslationElementDto(e.ElementId, e.SourceElementId, e.ElementType, e.X, e.Y, e.Width, e.Height,
             e.Rotation, e.ZIndex, e.Content, e.Style, e.ScriptLineId, e.SourceText, changed, e.OverflowAckReason, e.Version,
-            e.EffectiveDisposition, e.DispositionReason, e.ProviderUsed, e.IsFallbackUsed, e.IsHumanEdited);
+            e.EffectiveDisposition, e.DispositionReason, e.ProviderUsed, e.IsFallbackUsed, e.IsHumanEdited,
+            e.Gloss, e.GlossX, e.GlossY);
     }
 
     /// <summary>Quyết định 11: Người được giao bắt buộc phải là Letterer của Series. Null = hợp lệ.</summary>
@@ -363,7 +364,8 @@ internal static class EditionWorkGuard
 
     /// <summary>Chặn trang thiếu bóng thoại gốc, bóng dịch chưa có chữ hoặc tràn chữ cứng.</summary>
     public static Result<bool> ValidatePageSubmission(
-        Page pageAgg, string language, ReadingDirection direction, int pageNumber, bool hasScriptDialogue)
+        Page pageAgg, string language, ReadingDirection direction, int pageNumber, bool hasScriptDialogue,
+        IReadOnlyList<PanelForge.Application.Features.Pages.Models.KeepOutZoneDto>? keepOutZones = null)
     {
         if (IsMissingDialogueBalloons(pageAgg, hasScriptDialogue))
             return Result<bool>.Failure(
@@ -396,6 +398,20 @@ internal static class EditionWorkGuard
             return Result<bool>.Failure(
                 $"Trang {pageNumber} có bóng thoại bị tràn chữ cứng (vượt quá dung lượng bóng): {hardOverflow.Message}",
                 ResultErrorCodes.Conflict);
+
+        // Plan 14 §3.4: chú thích SFX giữ gốc quá dài hoặc đè vùng cấm thì chặn nộp, như chữ tràn cứng
+        foreach (var e in activeElements.Where(e => e.Gloss is not null))
+        {
+            if (e.Gloss!.Length > Page.MaxGlossLength)
+                return Result<bool>.Failure(
+                    $"Trang {pageNumber} có chú thích SFX dài quá {Page.MaxGlossLength} ký tự: \"{e.Gloss}\".", ResultErrorCodes.Conflict);
+            var box = SfxGloss.Box(e, pageAgg.HeightPx);
+            var zone = keepOutZones?.FirstOrDefault(z => SfxGloss.Overlaps(box, z, pageAgg.WidthPx, pageAgg.HeightPx));
+            if (zone is not null)
+                return Result<bool>.Failure(
+                    $"Trang {pageNumber} có chú thích SFX \"{e.Gloss}\" đè vùng cấm{(zone.Label is null ? "" : $" \"{zone.Label}\"")}. Kéo chú thích ra chỗ khác.",
+                    ResultErrorCodes.Conflict);
+        }
 
         return Result<bool>.Success(true);
     }

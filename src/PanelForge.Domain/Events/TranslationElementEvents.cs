@@ -34,7 +34,10 @@ public sealed record TranslationElementUpsertedEvent(
     string? DispositionReason = null,
     TranslationProvider? ProviderUsed = null,
     bool? IsFallbackUsed = null,
-    bool? IsHumanEdited = null
+    bool? IsHumanEdited = null,
+    string? Gloss = null,
+    double? GlossX = null,
+    double? GlossY = null
 ) : IDomainEvent;
 
 /// <summary>BR-34: xóa mềm một bóng khỏi lớp bản dịch.</summary>

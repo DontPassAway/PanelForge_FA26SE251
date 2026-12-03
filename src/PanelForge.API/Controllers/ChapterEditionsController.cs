@@ -128,7 +128,7 @@ public sealed class ChapterEditionsController : ControllerBase
     private UpsertTranslationElementCommand ToUpsert(Guid pageId, string lang, Guid? elementId, UpsertTranslationElementRequest r) =>
         new(pageId, lang, elementId, r.ElementType, r.X, r.Y, r.Width, r.Height, r.Rotation, r.ZIndex,
             r.Text, r.Style, r.OverflowAckReason, r.ExpectedVersion, GetCurrentUserId(), r.Disposition, r.DispositionReason,
-            r.AcceptanceToken);
+            r.AcceptanceToken, r.Gloss, r.GlossX, r.GlossY);
 
     /// <summary>
     /// GET /api/chapters/{chapterId}/editions/{lang}/pages

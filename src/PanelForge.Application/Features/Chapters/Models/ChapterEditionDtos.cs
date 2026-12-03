@@ -68,7 +68,8 @@ public sealed record TranslationElementDto(
     bool IsSourceChanged, string? OverflowAckReason, int Version,
     TranslationDisposition Disposition = TranslationDisposition.Pending,
     string? DispositionReason = null,
-    TranslationProvider? ProviderUsed = null, bool? IsFallbackUsed = null, bool? IsHumanEdited = null);
+    TranslationProvider? ProviderUsed = null, bool? IsFallbackUsed = null, bool? IsHumanEdited = null,
+    string? Gloss = null, double? GlossX = null, double? GlossY = null);
 
 /// <summary>Bóng chữ của bản gốc (chỉ đọc) để làm bảng dịch.</summary>
 public sealed record TranslationSourceElementDto(
@@ -89,11 +90,15 @@ public sealed record TranslationWorkspaceDto(
     ChapterEditionDto Edition, string OriginalLanguage, bool CanEdit,
     IReadOnlyList<TranslationWorkspacePageDto> Pages, TranslationStrategy Strategy = TranslationStrategy.Manual);
 
-/// <summary>Body thêm/sửa bóng trên lớp bản dịch (gửi đủ trạng thái). ExpectedVersion: BR-11 khi sửa bóng có sẵn.</summary>
+/// <summary>
+/// Body thêm/sửa bóng trên lớp bản dịch (gửi đủ trạng thái). ExpectedVersion: BR-11 khi sửa bóng có sẵn.
+/// Gloss (chỉ SFX giữ gốc, ≤ 40 ký tự): null = giữ chú thích cũ, "" = xoá; GlossX/GlossY px trang, null = ngay dưới SFX.
+/// </summary>
 public sealed record UpsertTranslationElementRequest(
     string ElementType, double X, double Y, double Width, double Height, double Rotation, int ZIndex,
     string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion = null,
-    TranslationDisposition? Disposition = null, string? DispositionReason = null, string? AcceptanceToken = null);
+    TranslationDisposition? Disposition = null, string? DispositionReason = null, string? AcceptanceToken = null,
+    string? Gloss = null, double? GlossX = null, double? GlossY = null);
 
 public sealed record AutoTranslateRequest(Guid PageId, Guid RequestId, IReadOnlyList<Guid>? ElementIds = null);
 
