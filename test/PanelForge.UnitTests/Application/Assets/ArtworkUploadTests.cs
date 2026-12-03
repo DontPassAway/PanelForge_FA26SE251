@@ -348,6 +348,21 @@ public class ArtworkUploadTests
         }
     }
 
+    /// <summary>TASK-38 / BR-27: ô còn chờ duyệt thì người giữ ô tải bản mới được để nộp lại; Editor đã mở duyệt thì không.</summary>
+    [Fact]
+    public async Task Upload_OnSubmittedGridCell_AllowsHolderToPrepareNewVersion_ButNotUnderReview()
+    {
+        var f = new Fixture();
+        var cell = f.GridCell(f.ArtistId);
+        cell.Submit(Guid.NewGuid(), isApprovalGate: true);
+
+        var whileWaiting = await f.Upload(Png(1));
+        whileWaiting.IsSuccess.Should().BeTrue(whileWaiting.ErrorMessage);
+
+        cell.OpenReview(Guid.NewGuid());
+        (await f.Upload(Png(2))).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+    }
+
     [Fact]
     public async Task Upload_WhenGridCellNotStarted_IsForbidden()
     {

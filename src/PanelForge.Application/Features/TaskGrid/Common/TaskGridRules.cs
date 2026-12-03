@@ -269,6 +269,16 @@ internal static class TaskGridRules
         foreach (var cr in resolved) cr.Verify(userId);
     }
 
+    /// <summary>
+    /// BR-27 (chốt 2026-12-03): người duyệt gửi kèm lần nộp đang xem; Artist đã nộp bản mới thì lần đó đã Superseded,
+    /// duyệt nó là duyệt nhầm bản cũ → lý do để trả 409. Không gửi (client cũ) thì bỏ qua.
+    /// </summary>
+    public static string? StaleSubmissionReason(StageTask task, Guid? viewedSubmissionId) =>
+        viewedSubmissionId is { } viewed && viewed != task.CurrentSubmissionId ? StaleSubmissionMessage : null;
+
+    public const string StaleSubmissionMessage =
+        "Bản bạn đang xem đã có bản mới hơn. Tải lại màn duyệt để duyệt bản mới nhất.";
+
     public static Task<StageTaskSubmission?> PendingSubmissionAsync(IPanelForgeDbContext db, StageTask task, CancellationToken ct) =>
         task.CurrentSubmissionId is { } id
             ? db.StageTaskSubmissions.FirstOrDefaultAsync(s => s.Id == id && s.Status == SubmissionStatus.Pending, ct)

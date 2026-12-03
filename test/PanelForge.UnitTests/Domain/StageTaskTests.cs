@@ -262,6 +262,29 @@ public class StageTaskTests
         r.ReviewerUserId.Should().BeNull();
     }
 
+    /// <summary>BR-27 (chốt 2026-12-03): còn Submitted thì nộp bản mới được; Editor đã mở duyệt thì không.</summary>
+    [Fact]
+    public void Submit_WhileSubmitted_ReplacesPendingVersion_ButNotOnceUnderReview()
+    {
+        var t = Started();
+        var first = Guid.NewGuid();
+        t.Submit(first, isApprovalGate: true);
+        t.SuggestReviewer(Guid.NewGuid());
+
+        var second = Guid.NewGuid();
+        t.Submit(second, isApprovalGate: true);
+        t.Status.Should().Be(StageTaskStatus.Submitted);
+        t.CurrentSubmissionId.Should().Be(second);
+        t.ReviewerUserId.Should().BeNull("gợi ý người duyệt của bản cũ được tính lại cho bản mới");
+
+        var review = UnderReview();
+        var pending = review.CurrentSubmissionId;
+        FluentActions.Invoking(() => review.Submit(Guid.NewGuid(), isApprovalGate: true))
+            .Should().Throw<InvalidOperationException>().WithMessage(StageTask.ResubmitUnderReviewMessage);
+        review.Status.Should().Be(StageTaskStatus.UnderReview);
+        review.CurrentSubmissionId.Should().Be(pending);
+    }
+
     [Fact]
     public void AssignTo_SubmittedOrApprovedTask_IsRejected()
     {
