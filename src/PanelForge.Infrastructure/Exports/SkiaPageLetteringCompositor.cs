@@ -29,6 +29,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         {
             canvas.Scale(bitmap.Width / (float)Math.Max(1, pageWidthPx), bitmap.Height / (float)Math.Max(1, pageHeightPx));
             foreach (var el in texts) DrawElement(canvas, el, pageWidthPx, pageHeightPx);
+            foreach (var el in texts.Where(e => e.Gloss is not null)) DrawGloss(canvas, el.Gloss!);
             canvas.Flush();
         }
 
@@ -219,6 +220,21 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         }
 
         canvas.Restore();
+    }
+
+    /// <summary>Chú thích SFX giữ gốc: một dòng, căn giữa quanh điểm neo, viền trắng mỏng để đọc được trên tranh.</summary>
+    private static void DrawGloss(SKCanvas canvas, ExportGloss g)
+    {
+        using var font = new SKFont(Typeface(g.FontFamily, false, false), g.FontSize) { Subpixel = true };
+        var baseline = (float)(g.Y - font.Metrics.Ascent);
+        using var halo = new SKPaint
+        {
+            IsAntialias = true, Style = SKPaintStyle.Stroke, Color = SKColors.White,
+            StrokeWidth = Math.Max(2f, g.FontSize / 5f), StrokeJoin = SKStrokeJoin.Round
+        };
+        using var fill = new SKPaint { IsAntialias = true, Color = SKColors.Black };
+        canvas.DrawText(g.Text, (float)g.X, baseline, SKTextAlign.Center, font, halo);
+        canvas.DrawText(g.Text, (float)g.X, baseline, SKTextAlign.Center, font, fill);
     }
 
     // ── Bố trí chữ (FE balloonRender.ts: textSafeArea / wrapDiamond / layoutText / fitFontSize / layoutBalloonText) ──
@@ -469,8 +485,11 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         return c.WithAlpha((byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255));
     }
 
-    private static SKTypeface Typeface(TextStyle s)
+    private static SKTypeface Typeface(TextStyle s) => Typeface(s.FontFamily, s.Bold, s.Italic);
+
+    private static SKTypeface Typeface(string family, bool bold, bool italic)
     {
+        var s = (FontFamily: family, Bold: bold, Italic: italic);
         var variant = (s.Bold, s.Italic) switch
         {
             (true, true) => "BoldItalic", (true, false) => "Bold", (false, true) => "Italic", _ => "Regular"

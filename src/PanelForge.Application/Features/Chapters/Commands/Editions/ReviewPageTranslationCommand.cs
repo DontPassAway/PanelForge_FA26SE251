@@ -71,7 +71,7 @@ public sealed class ReviewPageTranslationCommandHandler
 
             var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, cmd.ChapterId, ct);
             var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
-                page.PageNumber, dialoguePages.Contains(page.Id));
+                page.PageNumber, dialoguePages.Contains(page.Id), await SfxGloss.ZonesAsync(_db, page.Id, ct));
             if (!validation.IsSuccess)
                 return Result<PageTranslationReviewDto>.Failure(
                     $"Không thể duyệt trang khi còn lỗi: {validation.ErrorMessage}",

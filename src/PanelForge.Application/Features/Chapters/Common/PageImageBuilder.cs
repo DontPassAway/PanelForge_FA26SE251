@@ -139,7 +139,7 @@ internal static class PageImageBuilder
             return compositor.Compose(image, page.WidthPx, page.HeightPx, page.ActiveTranslationLayer(languageCode)
                 .Where(e => e.EffectiveDisposition != TranslationDisposition.NotApplicable)
                 .Select(e => new ExportLetteringElement(e.ElementType, e.X, e.Y, e.Width, e.Height, e.Rotation, e.ZIndex,
-                    e.Content ?? "", e.Style))
+                    e.Content ?? "", e.Style, GlossOf(e, page.HeightPx, languageCode)))
                 .ToList());
 
         // Bản gốc, hoặc dữ liệu cũ dịch thẳng trên bóng gốc (ElementState.Texts)
@@ -160,6 +160,13 @@ internal static class PageImageBuilder
             })
             .ToList();
         return compositor.Compose(image, page.WidthPx, page.HeightPx, texts);
+    }
+
+    private static ExportGloss? GlossOf(ElementState e, int pageHeightPx, string languageCode)
+    {
+        if (e.Gloss is null || e.EffectiveDisposition != TranslationDisposition.KeepOriginal) return null;
+        var (x, y) = SfxGloss.Anchor(e);
+        return new ExportGloss(e.Gloss, x, y, SfxGloss.FontSize(pageHeightPx), FontCatalog.DialogueFontFor(languageCode));
     }
 
     private static async Task<byte[]?> ReadAsync(IAssetStorage storage, string key, CancellationToken ct)

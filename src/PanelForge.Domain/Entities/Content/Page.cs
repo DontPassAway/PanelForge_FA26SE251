@@ -332,12 +332,15 @@ public sealed class Page : AggregateRoot
     /// Thêm (<paramref name="elementId"/> null) hoặc sửa toàn bộ trạng thái một bóng trên lớp bản dịch. Xác nhận tràn chữ (BR-20)
     /// giữ nguyên khi chữ, cỡ hộp và kiểu không đổi; đổi thì mất hiệu lực trừ khi gửi lý do mới. Trả id bóng.
     /// </summary>
+    public const int MaxGlossLength = 40;
+
     public Guid UpsertTranslationElement(
         string languageCode, Guid? elementId, string elementType,
         double x, double y, double width, double height, double rotation, int zIndex,
         string? text, TextStyle? style, string? overflowAckReason, Guid userId,
         TranslationDisposition? disposition = null, string? dispositionReason = null,
-        TranslationProvider? providerUsed = null, bool? isFallbackUsed = null, bool? isHumanEdited = null)
+        TranslationProvider? providerUsed = null, bool? isFallbackUsed = null, bool? isHumanEdited = null,
+        string? gloss = null, double? glossX = null, double? glossY = null)
     {
         var lang = TranslationLanguageOrThrow(languageCode);
         if (width <= 0 || height <= 0)
@@ -385,6 +388,21 @@ public sealed class Page : AggregateRoot
             if (effectiveDisposition == TranslationDisposition.Translated && newText is null)
                 throw new ArgumentException("Bóng đã dịch phải có chữ.", nameof(text));
         }
+        // Gloss null = giữ chú thích cũ (kể cả vị trí); chuỗi rỗng = xoá. Chỉ SFX giữ gốc mới có chú thích.
+        var newGloss = gloss is null ? current?.Gloss : string.IsNullOrWhiteSpace(gloss) ? null : gloss.Trim();
+        var newGlossX = gloss is null ? current?.GlossX : glossX;
+        var newGlossY = gloss is null ? current?.GlossY : glossY;
+        if (effectiveDisposition != TranslationDisposition.KeepOriginal)
+        {
+            if (gloss is not null && newGloss is not null)
+                throw new ArgumentException("Chỉ SFX giữ gốc mới có chú thích (Gloss).", nameof(gloss));
+            newGloss = null;
+        }
+        if (newGloss is not null && !elementType.Contains("SOUND", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Chú thích (Gloss) chỉ dùng cho SFX.", nameof(gloss));
+        if (newGloss is { Length: > MaxGlossLength })
+            throw new ArgumentException($"Chú thích SFX tối đa {MaxGlossLength} ký tự.", nameof(gloss));
+        if (newGloss is null) newGlossX = newGlossY = null;
         var newStyle = style?.Validated();
         var effectiveProvider = providerUsed ?? current?.ProviderUsed;
         var effectiveFallback = isFallbackUsed ?? current?.IsFallbackUsed;
@@ -399,7 +417,8 @@ public sealed class Page : AggregateRoot
             && current.Style == newStyle && current.OverflowAckReason == ack
             && current.EffectiveDisposition == effectiveDisposition && current.DispositionReason == reason
             && current.SourceText == sourceText && current.ProviderUsed == effectiveProvider
-            && current.IsFallbackUsed == effectiveFallback && current.IsHumanEdited == humanEdited)
+            && current.IsFallbackUsed == effectiveFallback && current.IsHumanEdited == humanEdited
+            && current.Gloss == newGloss && current.GlossX == newGlossX && current.GlossY == newGlossY)
             return current.ElementId;
 
         var targetId = current?.ElementId ?? Guid.NewGuid();
@@ -407,7 +426,8 @@ public sealed class Page : AggregateRoot
             Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, targetId, sourceId,
             elementType, zIndex, x, y, width, height, rotation, newText, newStyle,
             current?.PanelId ?? source?.PanelId, current?.ScriptLineId ?? source?.ScriptLineId,
-            sourceText, ack, userId, effectiveDisposition, reason, effectiveProvider, effectiveFallback, humanEdited));
+            sourceText, ack, userId, effectiveDisposition, reason, effectiveProvider, effectiveFallback, humanEdited,
+            newGloss, newGlossX, newGlossY));
         return targetId;
     }
 
@@ -715,6 +735,9 @@ public sealed class Page : AggregateRoot
             ProviderUsed      = e.ProviderUsed,
             IsFallbackUsed    = e.IsFallbackUsed,
             IsHumanEdited     = e.IsHumanEdited,
+            Gloss             = e.Gloss,
+            GlossX            = e.GlossX,
+            GlossY            = e.GlossY,
             OverflowAckReason = e.OverflowAckReason,
             Version           = version + 1
         };

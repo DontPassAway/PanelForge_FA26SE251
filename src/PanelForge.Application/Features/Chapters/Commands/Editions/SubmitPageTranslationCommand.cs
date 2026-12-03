@@ -90,7 +90,7 @@ public sealed class SubmitPageTranslationCommandHandler
 
         // AC #2: Kiểm tra bóng thoại đầy đủ, không Stale, không tràn chữ cứng
         var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
-            page.PageNumber, dialoguePages.Contains(page.Id));
+            page.PageNumber, dialoguePages.Contains(page.Id), await SfxGloss.ZonesAsync(_db, page.Id, ct));
         if (!validation.IsSuccess)
             return Result<PageTranslationReviewDto>.Failure(validation.ErrorMessage!, validation.ErrorCode);
 

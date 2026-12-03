@@ -18,7 +18,8 @@ public sealed record UpsertTranslationElementCommand(
     Guid PageId, string LanguageCode, Guid? ElementId, string ElementType,
     double X, double Y, double Width, double Height, double Rotation, int ZIndex,
     string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion, Guid UserId,
-    TranslationDisposition? Disposition = null, string? DispositionReason = null, string? AcceptanceToken = null)
+    TranslationDisposition? Disposition = null, string? DispositionReason = null, string? AcceptanceToken = null,
+    string? Gloss = null, double? GlossX = null, double? GlossY = null)
     : IRequest<Result<TranslationElementDto>>;
 
 public sealed class UpsertTranslationElementCommandHandler
@@ -118,7 +119,8 @@ public sealed class UpsertTranslationElementCommandHandler
             elementId = page.UpsertTranslationElement(lang, cmd.ElementId, cmd.ElementType,
                 cmd.X, cmd.Y, cmd.Width, cmd.Height, cmd.Rotation, cmd.ZIndex, text, cmd.Style, cmd.OverflowAckReason,
                 cmd.UserId, ticket is null ? cmd.Disposition : TranslationDisposition.Translated, cmd.DispositionReason,
-                ticket?.Provider, ticket?.IsFallbackUsed, ticket is null ? null : text != ticket.Text);
+                ticket?.Provider, ticket?.IsFallbackUsed, ticket is null ? null : text != ticket.Text,
+                cmd.Gloss, cmd.GlossX, cmd.GlossY);
             if (page.UncommittedEvents.Count > 0) await _pages.SaveAsync(page, ct);
         }
         catch (ArgumentException ex)

@@ -40,6 +40,11 @@ public static class FontCatalog
         _ => "latin"
     };
 
+    /// <summary>Font thoại đầu tiên viết được ngôn ngữ (chú thích SFX giữ gốc dùng font này).</summary>
+    public static string DialogueFontFor(string language) =>
+        All.FirstOrDefault(f => f.Role.HasFlag(FontRole.Dialogue) && f.Scripts.Contains(ScriptOf(language)))?.Family
+        ?? All[0].Family;
+
     public static bool Supports(string family, string language) =>
         All.Any(f => f.Family == family && f.Scripts.Contains(ScriptOf(language)));
 }
