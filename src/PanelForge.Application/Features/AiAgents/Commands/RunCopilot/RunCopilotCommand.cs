@@ -123,8 +123,8 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         if (element is not null)
         {
             // Chữ bóng thoại không thuộc kịch bản nên vẫn làm được khi Frozen; phạm vi theo đúng luật sửa chữ bằng tay
-            if (await WorkScopeGuard.DenyReasonAsync(_db, cmd.UserId, page!.Id, element.PanelId, ct) is { } outOfScope)
-                return Fail(outOfScope, ResultErrorCodes.Forbidden);
+            if (await WorkScopeGuard.DenyAsync(_db, cmd.UserId, page!.Id, element.PanelId, ct) is { } outOfScope)
+                return Fail(outOfScope.Message, outOfScope.Code);
         }
         else
         {

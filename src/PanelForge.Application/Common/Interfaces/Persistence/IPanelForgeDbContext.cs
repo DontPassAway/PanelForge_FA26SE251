@@ -120,4 +120,7 @@ public interface IPanelForgeDbContext
     DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Hoàn tác mọi thay đổi đang track (dùng cho dry-run: chạy logic ghi rồi bỏ, không lưu).</summary>
+    void DiscardChanges();
 }
