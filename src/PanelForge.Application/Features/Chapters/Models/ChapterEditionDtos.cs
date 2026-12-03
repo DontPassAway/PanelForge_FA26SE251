@@ -88,7 +88,8 @@ public sealed record TranslationWorkspacePageDto(
     IReadOnlyList<PanelForge.Application.Features.CanvasElements.Common.ElementWarningDto> Warnings,
     IReadOnlyList<Guid> UntranslatedSourceElementIds,
     bool CanEdit = false,
-    string? EditLockReason = null);
+    string? EditLockReason = null,
+    IReadOnlyList<EditionBalloonChangeRequestDto>? BalloonRequests = null);
 
 /// <summary>Dữ liệu cho màn dịch tối giản / màn thẩm định: ấn bản + từng trang (bóng gốc, lớp bản dịch, cảnh báo).</summary>
 public sealed record TranslationWorkspaceDto(
@@ -114,10 +115,26 @@ public sealed record EditionTaskDto(
     EditionStatus Status, DateTime? OpenedAt, bool IsSourceOutdated, string? LastReviewComment, int PageCount,
     bool IsLead = true, IReadOnlyList<int>? MyPageNumbers = null, DateTime? DueDate = null);
 
+/// <summary>
+/// Editor thẩm định ấn bản dịch. RequestChange (IMP-8.5): bắt buộc ít nhất một bóng trong <see cref="Balloons"/>,
+/// mỗi bóng một nhận xét; <see cref="Comment"/> là nhận xét chung tuỳ chọn.
+/// </summary>
 public sealed record ReviewEditionRequest(
     ReviewEditionAction Action,
-    string? Comment = null
+    string? Comment = null,
+    IReadOnlyList<EditionBalloonRequestItem>? Balloons = null
 );
+
+/// <summary>
+/// Một bóng Editor yêu cầu sửa: đúng một trong <see cref="ElementId"/> (bóng lớp bản dịch)
+/// hoặc <see cref="SourceElementId"/> (bóng gốc chưa có bản dịch).
+/// </summary>
+public sealed record EditionBalloonRequestItem(Guid PageId, Guid? ElementId, Guid? SourceElementId, string? Comment);
+
+/// <summary>Yêu cầu sửa theo bóng còn mở, hiện trên màn dịch để người dịch tìm và sửa.</summary>
+public sealed record EditionBalloonChangeRequestDto(
+    Guid Id, Guid PageId, Guid? ElementId, Guid? SourceElementId, string Comment,
+    Guid RequestedByUserId, string? RequestedByName, DateTime RequestedAt);
 
 public enum ReviewEditionAction
 {

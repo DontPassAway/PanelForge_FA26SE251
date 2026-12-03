@@ -232,7 +232,7 @@ public sealed class ChapterEditionsController : ControllerBase
     {
         var userId = GetCurrentUserId();
         var result = await _mediator.Send(new ReviewEditionCommand(
-            chapterId, lang, userId, req.Action, req.Comment), ct);
+            chapterId, lang, userId, req.Action, req.Comment, req.Balloons), ct);
         return ToActionResult(result);
     }
 

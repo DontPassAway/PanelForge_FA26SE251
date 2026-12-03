@@ -11,7 +11,8 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
 /// BR-34: Producer cho phép phát hành / nghiệm thu ấn bản ngôn ngữ dịch.
-/// Điều kiện: Chương đã qua Gate 3 (ChapterApproved hoặc Published), ấn bản đã được Editor duyệt (EditorApproved).
+/// Điều kiện: ấn bản đã được Editor duyệt (EditorApproved) và mọi trang dịch đều Approved. Không đòi chương ChapterApproved:
+/// bản dịch mở theo từng trang (chốt 02/12), nên ấn bản có thể nghiệm thu trước chương gốc (TASK-16.8).
 /// Tạo Snapshot riêng của ấn bản lưu SHA-256.
 /// </summary>
 public sealed record ApproveEditionCommand(
@@ -38,11 +39,6 @@ public sealed class ApproveEditionCommandHandler
         var chapter = await _db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
             return Result<ChapterEditionDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
-
-        if (chapter.Status != ChapterStatus.ChapterApproved && chapter.Status != ChapterStatus.HandedOffAndPublished)
-            return Result<ChapterEditionDto>.Failure(
-                "Chương phải được Producer duyệt khóa (ChapterApproved) trước khi nghiệm thu ấn bản dịch (BR-34).",
-                ResultErrorCodes.Conflict);
 
         var normLang = ContentLanguages.Normalize(cmd.LanguageCode);
         if (normLang is null)
