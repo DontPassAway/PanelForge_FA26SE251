@@ -117,7 +117,8 @@ public sealed class RestoreScriptVersionCommandHandler
             return new ScriptTreeLine(
                 r.EntityId is { } id && liveLineIds.Contains(id) ? id : null,
                 kind, r.Label, r.Text,
-                r.Refs?.Select(x => new ScriptLineRefInput(x.SurfaceText, x.EntryId)).ToList());
+                r.Refs?.Select(x => new ScriptLineRefInput(x.SurfaceText, x.EntryId)).ToList(),
+                r.Sfx);
         }
 
         var tree = rows.Where(r => r.Type == "page").Select(page => new ScriptTreePage(null, page.Page,

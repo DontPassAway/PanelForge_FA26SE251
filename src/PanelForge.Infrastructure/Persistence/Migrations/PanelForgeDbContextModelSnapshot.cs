@@ -3472,6 +3472,18 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("scene_id");
 
+                    b.Property<Guid?>("SfxEntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sfx_entry_id");
+
+                    b.Property<string>("SfxFontFamily")
+                        .HasColumnType("varchar(80)")
+                        .HasColumnName("sfx_font_family");
+
+                    b.Property<string>("SfxSizeLevel")
+                        .HasColumnType("varchar(4)")
+                        .HasColumnName("sfx_size_level");
+
                     b.Property<string>("SpeakerLabel")
                         .HasColumnType("varchar(100)")
                         .HasColumnName("speaker_label");
@@ -3496,6 +3508,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("PanelId")
                         .HasDatabaseName("ix_script_lines_panel");
+
+                    b.HasIndex("SfxEntryId");
 
                     b.HasIndex("SceneId", "LineOrder")
                         .HasDatabaseName("ix_script_lines_scene_order");
@@ -8754,6 +8768,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("SceneId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.SfxEntry", null)
+                        .WithMany()
+                        .HasForeignKey("SfxEntryId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Panel");
 

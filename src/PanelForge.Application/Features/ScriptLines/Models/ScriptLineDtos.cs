@@ -18,14 +18,17 @@ public sealed record ScriptLineDto(
     NarrationMode NarrationMode = NarrationMode.Present,
     ScriptLineKind Kind = ScriptLineKind.Action,
     string? SpeakerLabel = null,
-    string? Text = null)
+    string? Text = null,
+    ScriptLineSfxHint? Sfx = null)
 {
     /// <summary>true = dòng với clientLineId này đã có từ lần gửi trước (gửi lại sau mất mạng), không tạo mới.</summary>
     public bool Replayed { get; init; }
 
     internal static ScriptLineDto From(ScriptLine l, long chapterVersion, Guid revisionId, IReadOnlyList<Guid> bibleEntryIds) =>
         new(l.Id, l.SceneId, l.LineOrder, l.DialogueText, l.StageDirection, l.PanelId, chapterVersion, revisionId,
-            bibleEntryIds, l.NarrationMode, l.Kind, l.SpeakerLabel, l.Text);
+            bibleEntryIds, l.NarrationMode, l.Kind, l.SpeakerLabel, l.Text,
+            l.SfxEntryId is null && l.SfxFontFamily is null && l.SfxSizeLevel is null
+                ? null : new ScriptLineSfxHint(l.SfxEntryId, l.SfxFontFamily, l.SfxSizeLevel));
 }
 
 /// <param name="LineOrder">Vị trí chèn (từ 1). Bỏ trống = thêm vào cuối; trùng thì các dòng từ vị trí đó dịch xuống một.</param>

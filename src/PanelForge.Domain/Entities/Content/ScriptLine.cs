@@ -20,6 +20,11 @@ public class ScriptLine : BaseEntity
     /// <summary>Panel mà dòng được neo vào sau breakdown (tối đa một). Phân trang lại chỉ đổi giá trị này, dòng giữ nguyên.</summary>
     public Guid? PanelId { get; private set; }
 
+    /// <summary>Gợi ý SFX của Writer (plan 14, TASK-14.11): chỉ dòng Sfx mới có; Letterer dùng làm mặc định khi đặt chữ.</summary>
+    public Guid? SfxEntryId { get; private set; }
+    public string? SfxFontFamily { get; private set; }
+    public SfxSizeLevel? SfxSizeLevel { get; private set; }
+
     public Scene Scene { get; private set; } = default!;
     public Panel? Panel { get; private set; }
     public ICollection<ScriptLineBibleLink> BibleLinks { get; private set; } = [];
@@ -99,7 +104,30 @@ public class ScriptLine : BaseEntity
         DialogueText = resolvedKind == ScriptLineKind.Dialogue || resolvedKind == ScriptLineKind.Thought ? resolvedText : dialogueText?.Trim();
         StageDirection = resolvedKind != ScriptLineKind.Dialogue && resolvedKind != ScriptLineKind.Thought ? resolvedText : stageDirection?.Trim();
         NarrationMode = narrationMode;
+        if (resolvedKind != ScriptLineKind.Sfx) SetSfxHint(null, null, null);
         UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Đặt gợi ý SFX. Dòng không phải Sfx luôn bị xoá gợi ý; font phải là font SFX của <see cref="FontCatalog"/>.</summary>
+    public void SetSfxHint(Guid? entryId, string? fontFamily, SfxSizeLevel? sizeLevel)
+    {
+        if (Kind != ScriptLineKind.Sfx)
+        {
+            SfxEntryId = null;
+            SfxFontFamily = null;
+            SfxSizeLevel = null;
+            return;
+        }
+
+        var font = string.IsNullOrWhiteSpace(fontFamily) ? null : fontFamily.Trim();
+        if (font is not null && !FontCatalog.IsSfxFont(font))
+            throw new ArgumentException($"Font '{font}' không phải font SFX trong danh mục.");
+        if (sizeLevel is { } level && !Enum.IsDefined(level))
+            throw new ArgumentException("Bậc cỡ SFX không hợp lệ.");
+
+        SfxEntryId = entryId;
+        SfxFontFamily = font;
+        SfxSizeLevel = sizeLevel;
     }
 
     public void UpdateNarrationMode(NarrationMode narrationMode) => NarrationMode = narrationMode;
