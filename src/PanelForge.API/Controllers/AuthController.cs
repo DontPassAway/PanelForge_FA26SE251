@@ -21,6 +21,7 @@ using PanelForge.Application.Features.Auth.Commands.Register;
 using PanelForge.Application.Features.Auth.Commands.ResendVerificationEmail;
 using PanelForge.Application.Features.Auth.Commands.ResetPassword;
 using PanelForge.Application.Features.Auth.Commands.RevokeSession;
+using PanelForge.Application.Features.Auth.Commands.RevokeSessions;
 using PanelForge.Application.Features.Auth.Commands.SendChangePasswordOtp;
 using PanelForge.Application.Features.Auth.Commands.VerifyEmail;
 using PanelForge.Application.Features.Auth.Commands.VerifyTwoFactor;
@@ -202,7 +203,7 @@ public class AuthController : ControllerBase
 
         var result = await _mediator.Send(new ChangePasswordCommand(
             userId, request.CurrentPassword, request.NewPassword, request.EmailOtp, request.OtpCode,
-            request.CurrentRefreshToken ?? Request.Cookies[AuthCookies.Refresh]),
+            request.CurrentRefreshToken ?? Request.Cookies[AuthCookies.Refresh], ClientIp(), ClientUserAgent()),
             cancellationToken);
         return result.IsSuccess
             ? Ok(new { message = "Đổi mật khẩu thành công." })
@@ -224,7 +225,7 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest request, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(
-            new ResetPasswordCommand(request.Email, request.Token, request.NewPassword), cancellationToken);
+            new ResetPasswordCommand(request.Email, request.Token, request.NewPassword, ClientIp(), ClientUserAgent()), cancellationToken);
         return result.IsSuccess
             ? Ok(new { message = "Đặt lại mật khẩu thành công. Bạn hiện có thể đăng nhập bằng mật khẩu mới." })
             : ToError(result);
@@ -284,7 +285,7 @@ public class AuthController : ControllerBase
             return UnknownUser();
 
         var result = await _mediator.Send(
-            new DisableTwoFactorCommand(userId, request.Code, request.CurrentPassword), cancellationToken);
+            new DisableTwoFactorCommand(userId, request.Code, request.CurrentPassword, ClientIp(), ClientUserAgent()), cancellationToken);
         if (!result.IsSuccess)
             return ToError(result);
 
@@ -301,7 +302,8 @@ public class AuthController : ControllerBase
         if (GetCurrentUserId() is not { } userId)
             return UnknownUser();
 
-        var result = await _mediator.Send(new RegenerateRecoveryCodesCommand(userId, request.Code), cancellationToken);
+        var result = await _mediator.Send(new RegenerateRecoveryCodesCommand(
+            userId, request.Code, ClientIp(), ClientUserAgent()), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -406,6 +408,48 @@ public class AuthController : ControllerBase
             return NotFound(new { message = result.ErrorMessage });
 
         return Ok(new { message = result.Value });
+    }
+
+    /// <summary>
+    /// POST /api/auth/sessions/revoke-others
+    /// Đăng xuất mọi thiết bị khác, giữ phiên đang dùng. Có hiệu lực ngay ở request kế tiếp của các thiết bị đó.
+    /// </summary>
+    [Authorize]
+    [HttpPost("sessions/revoke-others")]
+    [ProducesResponseType(typeof(RevokedSessionsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> RevokeOtherSessions(CancellationToken cancellationToken)
+    {
+        // Không xác định được phiên hiện tại thì không thể giữ nó lại
+        if (GetCurrentUserId() is not { } userId || GetCurrentSessionId() is not { } sessionId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(
+            new RevokeSessionsCommand(userId, sessionId, ClientIp(), ClientUserAgent()), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/auth/sessions/revoke-all
+    /// Đăng xuất mọi thiết bị, kể cả thiết bị này, và quên các thiết bị tin cậy. Client phải chuyển về màn đăng nhập.
+    /// </summary>
+    [Authorize]
+    [HttpPost("sessions/revoke-all")]
+    [ProducesResponseType(typeof(RevokedSessionsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> RevokeAllSessions(CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(
+            new RevokeSessionsCommand(userId, null, ClientIp(), ClientUserAgent()), cancellationToken);
+        if (!result.IsSuccess)
+            return ToError(result);
+
+        AuthCookies.Clear(Response, Request);
+        Response.Cookies.Delete(RememberDeviceCookie);
+        return Ok(result.Value);
     }
 
     private Guid? GetCurrentUserId()

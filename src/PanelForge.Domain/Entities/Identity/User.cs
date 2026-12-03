@@ -10,6 +10,8 @@ public class User : BaseEntity
     public string? FirebaseUid { get; private set; }
     public string Email { get; private set; } = default!;
     public string? PasswordHash { get; private set; }
+    /// <summary>Lần gần nhất mật khẩu được đặt / đổi / đặt lại (UTC). Null = không có mật khẩu, hoặc mật khẩu đặt trước khi có cột này.</summary>
+    public DateTime? LastPasswordChangedAt { get; private set; }
     public string FullName { get; private set; } = default!;
     public string? PhoneNumber { get; private set; }
     public string? AvatarUrl { get; private set; }
@@ -75,6 +77,7 @@ public class User : BaseEntity
             Email = email.Trim().ToLowerInvariant(),
             FullName = fullName.Trim(),
             PasswordHash = passwordHash,
+            LastPasswordChangedAt = string.IsNullOrEmpty(passwordHash) ? null : DateTime.UtcNow,
             FirebaseUid = firebaseUid?.Trim(),
             PhoneNumber = phoneNumber?.Trim(),
             AvatarUrl = avatarUrl?.Trim(),
@@ -103,6 +106,7 @@ public class User : BaseEntity
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(passwordHash);
         PasswordHash = passwordHash;
+        LastPasswordChangedAt = DateTime.UtcNow;
     }
 
     public void SetEmailVerificationToken(string token, DateTime expiresAt)
@@ -133,6 +137,7 @@ public class User : BaseEntity
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newPasswordHash);
         PasswordHash = newPasswordHash;
+        LastPasswordChangedAt = DateTime.UtcNow;
         PasswordResetToken = null;
         PasswordResetTokenExpiresAt = null;
         OtpFailedAttempts = 0;

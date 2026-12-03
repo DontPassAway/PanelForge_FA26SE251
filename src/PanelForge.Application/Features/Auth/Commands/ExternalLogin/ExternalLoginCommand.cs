@@ -82,6 +82,7 @@ public sealed class ExternalLoginCommandHandler : IRequestHandler<ExternalLoginC
 
         return Result<AuthResponse>.Success(await AuthResponseFactory.SignedInAsync(_dbContext, cancellationToken, 
             user, _jwtTokenGenerator, "Đăng nhập mạng xã hội thành công.",
-            deviceName: DeviceDetector.DetectDevice(command.UserAgent), ipAddress: command.IpAddress, userAgent: command.UserAgent));
+            deviceName: DeviceDetector.DetectDevice(command.UserAgent), ipAddress: command.IpAddress, userAgent: command.UserAgent,
+            method: LoginMethod.ExternalProvider));
     }
 }

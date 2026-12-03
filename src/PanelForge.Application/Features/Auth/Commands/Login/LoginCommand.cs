@@ -5,6 +5,7 @@ using PanelForge.Application.Features.Auth.Models;
 using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Application.Common.Interfaces.Authentication;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Entities.Identity;
 
 namespace PanelForge.Application.Features.Auth.Commands.Login;
 
@@ -43,12 +44,20 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, Result<A
 
         if (user is null || !user.IsActive || string.IsNullOrEmpty(user.PasswordHash)
             || !_passwordHasher.VerifyPassword(command.Password, user.PasswordHash))
+        {
+            // Chỉ chủ tài khoản xem được; phản hồi vẫn giống hệt trường hợp email không tồn tại.
+            if (user is { IsActive: true })
+                await RecordFailureAsync(user, LoginFailureReason.InvalidCredentials, command, cancellationToken);
             return Result<AuthResponse>.Failure(InvalidCredentials, ResultErrorCodes.Unauthorized);
+        }
 
         if (!user.IsEmailConfirmed)
+        {
+            await RecordFailureAsync(user, LoginFailureReason.EmailNotConfirmed, command, cancellationToken);
             return Result<AuthResponse>.Failure(
                 "Tài khoản chưa được kích hoạt. Vui lòng kiểm tra email và nhập mã PIN để xác thực.",
                 ResultErrorCodes.Unauthorized);
+        }
 
         if (!user.TwoFactorEnabled)
             return Result<AuthResponse>.Success(
@@ -80,9 +89,16 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, Result<A
                     command.RememberDeviceToken,
                     deviceName: device.DeviceName ?? command.DeviceName,
                     ipAddress: command.IpAddress,
-                    userAgent: command.UserAgent));
+                    userAgent: command.UserAgent,
+                    method: LoginMethod.TrustedDevice));
         }
 
         return Result<AuthResponse>.Success(AuthResponseFactory.TwoFactorChallenge(user));
+    }
+
+    private async Task RecordFailureAsync(User user, LoginFailureReason reason, LoginCommand command, CancellationToken ct)
+    {
+        await SecurityAudit.AddLoginFailureAsync(_dbContext, user, reason, command.IpAddress, command.UserAgent, ct);
+        await _dbContext.SaveChangesAsync(ct);
     }
 }

@@ -523,13 +523,15 @@ public class AuthCommandHandlerTests
     }
 
     [Fact]
-    public async Task RefreshToken_WhenRevokedTokenReused_ShouldRevokeAllSessions()
+    public async Task RefreshToken_WhenRotatedTokenReused_ShouldRevokeAllSessions()
     {
         var user = User.Create("user@example.com", "User", "hash");
         var stolen = RefreshToken.Create(user.Id, HashToken("stolen"), DateTime.UtcNow.AddDays(1));
         stolen.Revoke();
         var other = RefreshToken.Create(user.Id, HashToken("other-session"), DateTime.UtcNow.AddDays(1));
-        _refreshTokens.AddRange(new[] { stolen, other });
+        var successor = RefreshToken.Create(user.Id, HashToken("successor"), DateTime.UtcNow.AddDays(1), stolen.SessionId);
+        typeof(RefreshToken).GetProperty(nameof(RefreshToken.CreatedAt))!.SetValue(successor, stolen.CreatedAt.AddMinutes(30));
+        _refreshTokens.AddRange(new[] { stolen, successor, other });
         SetupRefreshTokenUser(stolen, user);
 
         var result = await new RefreshTokenCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)

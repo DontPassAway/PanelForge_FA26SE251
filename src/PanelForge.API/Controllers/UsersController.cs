@@ -5,9 +5,12 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Features.Users.Models;
 using PanelForge.Application.Features.Users.Commands.SoftDeleteUser;
 using PanelForge.Application.Features.Users.Commands.UpdateUserProfile;
+using PanelForge.Application.Features.Users.Commands.SetMyAvatar;
 using PanelForge.Application.Features.Users.Commands.SetMyProfileCover;
+using PanelForge.Application.Features.Users.Queries.GetUserAvatar;
 using PanelForge.Application.Features.Users.Queries.GetUserProfile;
 using PanelForge.API.Common;
+using PanelForge.Application.Common;
 
 namespace PanelForge.API.Controllers;
 
@@ -41,6 +44,9 @@ public class UsersController : ControllerBase
     {
         return User.IsInRole("Admin") || User.FindFirstValue(ClaimTypes.Role) == "Admin";
     }
+
+    private ObjectResult ProfileForbidden() =>
+        StatusCode(StatusCodes.Status403Forbidden, new { message = "Bạn không có quyền xem hồ sơ của người dùng này." });
 
     /// <summary>
     /// Lấy thông tin hồ sơ của chính người dùng đang đăng nhập
@@ -83,6 +89,10 @@ public class UsersController : ControllerBase
                 ? NotFound(new { message = "Không tìm thấy thông tin hồ sơ của bạn." })
                 : Ok(result);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message, code = "INVALID_PROFILE_COVER_PRESET" });
@@ -90,12 +100,68 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy chi tiết người dùng theo PostgreSQL Id
+    /// PUT /api/users/me/avatar (multipart/form-data: file) — tải ảnh đại diện từ máy (PNG/JPEG/WebP, tối đa 5 MB).
+    /// </summary>
+    [HttpPut("me/avatar")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(SetMyAvatarCommandHandler.MaxBytes + 1024 * 1024)]
+    [ProducesResponseType(typeof(TextValueResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+    public async Task<IActionResult> SetMyAvatar(IFormFile? file, CancellationToken cancellationToken)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { message = "Thiếu file ảnh đại diện." });
+
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, cancellationToken);
+        Guid? guid = Guid.TryParse(GetCallerUserIdStr(), out var parsedGuid) ? parsedGuid : null;
+        var result = await _sender.Send(
+            new SetMyAvatarCommand(guid, GetCallerFirebaseUid(), buffer.ToArray(), $"{Request.Scheme}://{Request.Host}{Request.PathBase}"),
+            cancellationToken);
+        if (result.IsSuccess)
+            return Ok(new TextValueResponse(result.Value));
+
+        return StatusCode(result.ErrorCode switch
+        {
+            ResultErrorCodes.NotFound => StatusCodes.Status404NotFound,
+            ResultErrorCodes.Forbidden => StatusCodes.Status403Forbidden,
+            ResultErrorCodes.FileTooLarge => StatusCodes.Status413PayloadTooLarge,
+            _ => StatusCodes.Status400BadRequest
+        }, new { message = result.ErrorMessage });
+    }
+
+    /// <summary>
+    /// GET /api/users/{id}/avatar/{sha256} — ảnh đại diện đã tải lên. Không cần đăng nhập vì dùng thẳng trong thẻ img;
+    /// URL đổi theo nội dung nên cache được lâu.
+    /// </summary>
+    [HttpGet("{id:guid}/avatar/{sha256:regex(^[[0-9a-f]]{{64}}$)}")]
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetAvatar(Guid id, string sha256, CancellationToken cancellationToken)
+    {
+        var stream = await _sender.Send(new GetUserAvatarQuery(id, sha256), cancellationToken);
+        if (stream is null)
+            return NotFound();
+
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(stream, "image/webp");
+    }
+
+    /// <summary>
+    /// Lấy chi tiết người dùng theo PostgreSQL Id (chỉ chính người đó hoặc Admin, vì có email và số điện thoại)
     /// </summary>
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(UserProfileDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
+        if (!IsCallerAdmin() && !(Guid.TryParse(GetCallerUserIdStr(), out var callerId) && callerId == id))
+        {
+            return ProfileForbidden();
+        }
+
         var query = new GetUserProfileQuery(Id: id);
         var result = await _sender.Send(query, cancellationToken);
 
@@ -108,12 +174,17 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy chi tiết người dùng theo Firebase Uid
+    /// Lấy chi tiết người dùng theo Firebase Uid (chỉ chính người đó hoặc Admin)
     /// </summary>
     [HttpGet("firebase/{firebaseUid}")]
     [ProducesResponseType(typeof(UserProfileDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetByFirebaseUid(string firebaseUid, CancellationToken cancellationToken)
     {
+        if (!IsCallerAdmin() && !string.Equals(GetCallerFirebaseUid(), firebaseUid.Trim(), StringComparison.Ordinal))
+        {
+            return ProfileForbidden();
+        }
+
         var query = new GetUserProfileQuery(FirebaseUid: firebaseUid);
         var result = await _sender.Send(query, cancellationToken);
 

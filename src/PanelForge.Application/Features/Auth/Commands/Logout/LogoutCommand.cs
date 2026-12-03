@@ -30,7 +30,7 @@ public sealed class LogoutCommandHandler : IRequestHandler<LogoutCommand, Result
             var email = await _dbContext.Users
                 .Where(u => u.Id == command.UserId).Select(u => u.Email).FirstOrDefaultAsync(cancellationToken);
             _dbContext.AuditLogs.Add(AuditLog.Create(
-                action: "LOGOUT", entityName: "Session", entityId: stored.SessionId.ToString(),
+                action: SecurityAudit.Logout, entityName: "Session", entityId: stored.SessionId.ToString(),
                 userId: command.UserId, userEmail: email, details: "Đăng xuất."));
             await _dbContext.SaveChangesAsync(cancellationToken);
         }

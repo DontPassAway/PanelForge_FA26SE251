@@ -17,7 +17,9 @@ public sealed record ChangePasswordCommand(
     string NewPassword,
     string? EmailOtp,
     string? TwoFactorCode,
-    string? KeepRefreshToken = null) : IRequest<Result<bool>>;
+    string? KeepRefreshToken = null,
+    string? IpAddress = null,
+    string? UserAgent = null) : IRequest<Result<bool>>, ITransactionalCommand;
 
 public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswordCommand, Result<bool>>
 {
@@ -77,6 +79,8 @@ public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswor
             ? null
             : AuthSecrets.HashToken(command.KeepRefreshToken.Trim());
         await RefreshTokenRevocation.RevokeAllAsync(_dbContext, user.Id, cancellationToken, keepHash, "đổi mật khẩu");
+        _dbContext.AuditLogs.Add(SecurityAudit.Event(
+            SecurityAudit.PasswordChanged, user, "Đổi mật khẩu.", command.IpAddress, command.UserAgent));
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return Result<bool>.Success(true);

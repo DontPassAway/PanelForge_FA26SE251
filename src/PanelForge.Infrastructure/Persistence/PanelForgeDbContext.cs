@@ -156,6 +156,12 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
 
+    // NO KEY UPDATE: không chặn các INSERT có khoá ngoại tới users (ví, bình luận, lượt đọc...).
+    public Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        Database.IsRelational()
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM users WHERE id = {userId} FOR NO KEY UPDATE", cancellationToken)
+            : Task.CompletedTask;
+
     public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
     public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
     public DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags =>

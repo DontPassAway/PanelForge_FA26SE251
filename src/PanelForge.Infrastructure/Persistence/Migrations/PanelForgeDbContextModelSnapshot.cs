@@ -965,6 +965,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsDescending(false, true)
                         .HasDatabaseName("ix_audit_logs_workspace_id_timestamp_utc");
 
+                    b.HasIndex("UserId", "Action", "TimestampUtc")
+                        .HasDatabaseName("ix_audit_logs_user_id_action_timestamp_utc");
+
                     b.ToTable("audit_logs", (string)null);
                 });
 
@@ -4475,6 +4478,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("is_email_confirmed");
+
+                    b.Property<DateTime?>("LastPasswordChangedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("last_password_changed_at");
 
                     b.Property<int>("OtpFailedAttempts")
                         .ValueGeneratedOnAdd()
