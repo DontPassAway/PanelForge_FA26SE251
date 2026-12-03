@@ -224,17 +224,16 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
                 StrokeWidth = (float)((style.StrokeWidth + style.OuterStrokeWidth!.Value) * 2), StrokeJoin = SKStrokeJoin.Round
             }
             : null;
-        SKPaint?[] passes = [outerStroke, textStroke, textFill];
-        for (var i = 0; i < layout.Lines.Count; i++)
+        // Vẽ từng lượt cho cả khối chữ: viền của chữ sau không được đè lên ruột chữ trước khi các chữ chạm nhau.
+        foreach (var paint in new[] { outerStroke, textStroke, textFill })
         {
-            var by = (float)(top + i * layout.LineHeight + middleToBaseline);
-            if (glyphs)
+            if (paint is null) continue;
+            for (var i = 0; i < layout.Lines.Count; i++)
             {
-                DrawGlyphLine(canvas, layout.Lines[i], tx, by, align, font, style, h, passes);
-                continue;
+                var by = (float)(top + i * layout.LineHeight + middleToBaseline);
+                if (glyphs) DrawGlyphLine(canvas, layout.Lines[i], tx, by, align, font, style, h, paint);
+                else canvas.DrawText(layout.Lines[i], (float)tx, by, align, font, paint);
             }
-            foreach (var paint in passes)
-                if (paint is not null) canvas.DrawText(layout.Lines[i], (float)tx, by, align, font, paint);
         }
 
         canvas.Restore();
@@ -270,7 +269,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
     /// mỗi grapheme translate(x, baseline + Dy) → rotate(Angle) → skew → scale(Scale).
     /// </summary>
     private static void DrawGlyphLine(SKCanvas canvas, string line, double anchorX, float baseline, SKTextAlign align,
-        SKFont font, TextStyle style, double boxH, SKPaint?[] passes)
+        SKFont font, TextStyle style, double boxH, SKPaint paint)
     {
         var gs = Graphemes(line);
         if (gs.Count == 0) return;
@@ -296,8 +295,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
             canvas.RotateDegrees((float)t.AngleDeg);
             if (skew != 0) canvas.Skew(-skew, 0);
             canvas.Scale((float)t.Scale);
-            foreach (var paint in passes)
-                if (paint is not null) canvas.DrawText(gs[i], 0, 0, SKTextAlign.Center, font, paint);
+            canvas.DrawText(gs[i], 0, 0, SKTextAlign.Center, font, paint);
             canvas.Restore();
             x += adv[i];
         }
