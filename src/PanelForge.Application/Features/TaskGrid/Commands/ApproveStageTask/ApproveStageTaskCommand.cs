@@ -14,7 +14,9 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
 /// Editor/Producer duyệt một ô đã nộp (tự mở duyệt nếu ô còn Submitted). BR-06: người duyệt khác người làm ô;
 /// ô đang do người khác mở duyệt thì không duyệt chồng.
 /// </summary>
-public sealed record ApproveStageTaskCommand(Guid ChapterId, Guid TaskId, Guid UserId) : IRequest<Result<StageTaskDto>>, ITransactionalCommand;
+/// <param name="SubmissionId">Lần nộp người duyệt đang xem; đã có bản mới (Superseded) thì 409 (BR-27).</param>
+public sealed record ApproveStageTaskCommand(Guid ChapterId, Guid TaskId, Guid UserId, Guid? SubmissionId = null)
+    : IRequest<Result<StageTaskDto>>, ITransactionalCommand;
 
 public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStageTaskCommand, Result<StageTaskDto>>
 {
@@ -35,6 +37,7 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var task = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
         if (task is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
+        if (TaskGridRules.StaleSubmissionReason(task, cmd.SubmissionId) is { } stale) return Fail(stale, ResultErrorCodes.Conflict);
 
         var lot = task.LotId is { } lotId ? await _db.StageTaskLots.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lotId, ct) : null;
         // BR-06: người duyệt khác cả người đang giữ lô lẫn người đã nộp bản đang chờ (ô có thể đã đổi người sau khi nộp)

@@ -95,15 +95,15 @@ public sealed class TaskGridController : ControllerBase
     [HttpPost("tasks/{taskId:guid}/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Approve(Guid chapterId, Guid taskId, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ApproveStageTaskCommand(chapterId, taskId, CurrentUserId), ct));
+    public async Task<IActionResult> Approve(Guid chapterId, Guid taskId, [FromBody] ApproveStageTaskRequest? body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ApproveStageTaskCommand(chapterId, taskId, CurrentUserId, body?.SubmissionId), ct));
 
     /// <summary>POST /tasks/approve — Editor/Producer duyệt nhiều ô một lần, tất cả hoặc không (Assign Automation N3).</summary>
     [HttpPost("tasks/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(IReadOnlyList<StageTaskDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ApproveMany(Guid chapterId, [FromBody] ApproveStageTasksRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ApproveStageTasksCommand(chapterId, body.TaskIds, CurrentUserId), ct));
+        ToResult(await _mediator.Send(new ApproveStageTasksCommand(chapterId, body.TaskIds, CurrentUserId, body.SubmissionIds), ct));
 
     /// <summary>POST /tasks/{taskId}/request-changes — Editor/Producer trả ô về ReworkRequired (BR-06).</summary>
     [HttpPost("tasks/{taskId:guid}/request-changes")]

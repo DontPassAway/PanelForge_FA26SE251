@@ -16,7 +16,9 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks;
 /// (<see cref="ApproveStageTask.ApproveStageTaskCommand"/>): BR-06, không duyệt chồng ô người khác đang mở, không duyệt ô lỗi thời.
 /// Ô vướng được báo đủ một lượt theo số trang. Thông báo Approved gom theo người làm và công đoạn.
 /// </summary>
-public sealed record ApproveStageTasksCommand(Guid ChapterId, IReadOnlyList<Guid> TaskIds, Guid UserId)
+/// <param name="SubmissionIds">Lần nộp người duyệt đang xem của các ô; ô nào đã có bản mới hơn thì 409 (BR-27). Bỏ trống = không kiểm.</param>
+public sealed record ApproveStageTasksCommand(Guid ChapterId, IReadOnlyList<Guid> TaskIds, Guid UserId,
+    IReadOnlyList<Guid>? SubmissionIds = null)
     : IRequest<Result<IReadOnlyList<StageTaskDto>>>, ITransactionalCommand;
 
 public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveStageTasksCommand, Result<IReadOnlyList<StageTaskDto>>>
@@ -65,6 +67,9 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
                 blocked.Add((order, $"{Label(task)}: không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden));
             else if (task.Status == StageTaskStatus.UnderReview && task.ReviewerUserId is { } reviewer && reviewer != cmd.UserId)
                 blocked.Add((order, $"{Label(task)}: đang do người khác duyệt.", ResultErrorCodes.Conflict));
+            else if (cmd.SubmissionIds is { Count: > 0 } viewed &&
+                     (task.CurrentSubmissionId is not { } current || !viewed.Contains(current)))
+                blocked.Add((order, $"{Label(task)}: {TaskGridRules.StaleSubmissionMessage}", ResultErrorCodes.Conflict));
             else if (task.IsInputOutdated)
                 blocked.Add((order, $"{Label(task)}: đầu vào đã lỗi thời, cần xử lý Impact Review trước.", ResultErrorCodes.Conflict));
             else if (task.Status is not (StageTaskStatus.Submitted or StageTaskStatus.UnderReview))

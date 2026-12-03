@@ -1135,6 +1135,119 @@ public class TaskGridHandlerTests
         cell.AttemptCount.Should().Be(2);
     }
 
+    /// <summary>Trang 1: Pencil, Ink xong; Color nộp (có cổng) và Lettering nộp để Gate 2 ghép duyệt được Color.</summary>
+    private static async Task<StageTask> SubmitColorPageOne(Fixture f)
+    {
+        await f.AssignPageOne();
+        foreach (var stage in new[] { f.Pencil, f.Ink, f.Color })
+        {
+            (await f.Start(f.Cell(stage, 0), f.ArtistId)).IsSuccess.Should().BeTrue();
+            (await f.Submit(f.ArtistId, f.Cell(stage, 0))).IsSuccess.Should().BeTrue();
+        }
+        await f.SubmitLettering(0);
+        return f.Cell(f.Color, 0);
+    }
+
+    private static void UploadNewVersion(Fixture f, StageTask cell)
+    {
+        var next = f.Artwork.Where(r => r.PageId == cell.PageId && r.PipelineStageId == cell.PipelineStageId).Max(r => r.VersionNumber) + 1;
+        var r = AssetReference.Create(Guid.NewGuid(), f.WorkspaceId, f.Chapter.Id, cell.PageId!.Value, cell.PipelineStageId, next,
+            null, "art-v2.png", f.ArtistId);
+        r.CreatedAt = DateTime.UtcNow.AddYears(1);
+        f.Artwork.Add(r);
+    }
+
+    /// <summary>
+    /// TASK-38 / BR-27 (chốt 2026-12-03): Artist nộp bản mới khi ô còn chờ duyệt, không cần rút bài. Bản cũ giữ trong lịch sử ở
+    /// Superseded; duyệt bản cũ (lẻ hay nhiều ô) → 409; Editor duyệt bản mới nhất.
+    /// </summary>
+    [Fact]
+    public async Task Resubmit_WhileSubmitted_SupersedesOldVersion_AndOnlyNewestCanBeApproved()
+    {
+        var f = new Fixture();
+        var color = await SubmitColorPageOne(f);
+        var old = f.Submissions.Single(s => s.StageTaskId == color.Id);
+
+        var unchanged = await f.Submit(f.ArtistId, color);
+        unchanged.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "chưa tải gì mới thì không có bản mới để nộp");
+        old.Status.Should().Be(SubmissionStatus.Pending);
+
+        UploadNewVersion(f, color);
+        var resubmit = await f.Submit(f.ArtistId, color);
+
+        resubmit.IsSuccess.Should().BeTrue(resubmit.ErrorMessage);
+        resubmit.Value!.Single().CurrentSubmissionId.Should().NotBe(old.Id);
+        color.Status.Should().Be(StageTaskStatus.Submitted);
+        var newest = f.Submissions.Single(s => s.StageTaskId == color.Id && s.Id != old.Id);
+        newest.AttemptNumber.Should().Be(2);
+        newest.Status.Should().Be(SubmissionStatus.Pending);
+        color.CurrentSubmissionId.Should().Be(newest.Id);
+        old.Status.Should().Be(SubmissionStatus.Superseded, "bản cũ giữ trong lịch sử (append-only), không xoá");
+
+        var history = await new GetStageTaskSubmissionsQueryHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id), default);
+        history.Value!.Select(s => s.Status).Should().Equal("Pending", "Superseded");
+
+        var queue = await new GetTaskGridReviewQueueQueryHandler(f.Db.Object)
+            .Handle(new GetTaskGridReviewQueueQuery(f.WorkspaceId), default);
+        queue.Value!.Where(q => q.TaskId == color.Id).Should().ContainSingle("bản cũ không thành một mục chờ duyệt riêng");
+
+        var approveOld = await new ApproveStageTaskCommandHandler(f.Db.Object)
+            .Handle(new ApproveStageTaskCommand(f.Chapter.Id, color.Id, f.EditorId, old.Id), default);
+        approveOld.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        approveOld.ErrorMessage.Should().Be(TaskGridRules.StaleSubmissionMessage);
+        var approveManyOld = await new PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks.ApproveStageTasksCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, [color.Id], f.EditorId, [old.Id]), default);
+        approveManyOld.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        color.Status.Should().Be(StageTaskStatus.Submitted);
+        old.Status.Should().Be(SubmissionStatus.Superseded);
+
+        var approve = await new ApproveStageTaskCommandHandler(f.Db.Object)
+            .Handle(new ApproveStageTaskCommand(f.Chapter.Id, color.Id, f.EditorId, newest.Id), default);
+        approve.IsSuccess.Should().BeTrue(approve.ErrorMessage);
+        color.Status.Should().Be(StageTaskStatus.Approved);
+        newest.Status.Should().Be(SubmissionStatus.Approved);
+        old.Status.Should().Be(SubmissionStatus.Superseded);
+    }
+
+    /// <summary>TASK-38: Editor đã mở duyệt (UnderReview) thì Artist không nộp bản mới được, 409 kèm lý do; bản đang chờ giữ nguyên.</summary>
+    [Fact]
+    public async Task Resubmit_FromUnderReview_IsConflict_AndKeepsPendingVersion()
+    {
+        var f = new Fixture();
+        var color = await SubmitColorPageOne(f);
+        var pending = f.Submissions.Single(s => s.StageTaskId == color.Id);
+        (await new ClaimStageTaskReviewCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, Open: true), default))
+            .IsSuccess.Should().BeTrue();
+        UploadNewVersion(f, color);
+
+        var resubmit = await f.Submit(f.ArtistId, color);
+
+        resubmit.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        resubmit.ErrorMessage.Should().Be(StageTask.ResubmitUnderReviewMessage);
+        color.Status.Should().Be(StageTaskStatus.UnderReview);
+        color.CurrentSubmissionId.Should().Be(pending.Id);
+        f.Submissions.Where(s => s.StageTaskId == color.Id).Should().ContainSingle().Which.Status.Should().Be(SubmissionStatus.Pending);
+    }
+
+    /// <summary>TASK-38: Rút bài vẫn chạy sau khi đã nộp bản mới; lần nộp sau đó là AttemptNumber kế tiếp.</summary>
+    [Fact]
+    public async Task Withdraw_AfterResubmit_StillWorks()
+    {
+        var f = new Fixture();
+        var color = await SubmitColorPageOne(f);
+        UploadNewVersion(f, color);
+        (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
+
+        var withdraw = await new WithdrawStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.ArtistId), default);
+
+        withdraw.IsSuccess.Should().BeTrue(withdraw.ErrorMessage);
+        color.Status.Should().Be(StageTaskStatus.InProgress);
+        f.Submissions.Where(s => s.StageTaskId == color.Id).Should().OnlyContain(s => s.Status == SubmissionStatus.Superseded)
+            .And.HaveCount(2);
+        (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
+        f.Submissions.Where(s => s.StageTaskId == color.Id).Max(s => s.AttemptNumber).Should().Be(3);
+    }
+
     /// <summary>Mở lại Pencil: Ink và Lettering (đã bắt đầu, cả hai nhánh) bị gắn cờ; Color chưa bắt đầu thì không.</summary>
     [Fact]
     public async Task Reopen_MarksStartedDownstreamOnBothTracks_ImpactReviewNeedsReapprovedPrerequisite()

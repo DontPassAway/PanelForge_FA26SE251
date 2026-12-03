@@ -12,7 +12,8 @@ internal static class ArtworkWriteRules
 {
     /// <summary>
     /// Lý do bị từ chối (403) hoặc null nếu được ghi. Lưới V3: chương đã giao việc qua lưới thì xét theo ô (trang × công đoạn) —
-    /// chỉ người đang làm ô (InProgress/ReworkRequired, đầu vào còn mới); ô chưa giao chỉ Producer. Chương chưa dùng lưới:
+    /// chỉ người đang làm ô (InProgress/ReworkRequired, đầu vào còn mới) hoặc người giữ ô đang chờ duyệt (Submitted) chuẩn bị
+    /// nộp bản mới (BR-27, chốt 2026-12-03; lần nộp đang chờ đã chụp phiên bản cũ nên không bị đổi); ô chưa giao chỉ Producer. Chương chưa dùng lưới:
     /// Owner/Producer/Artist của Series.
     /// </summary>
     public static async Task<string?> DeniedReasonAsync(
@@ -29,7 +30,8 @@ internal static class ArtworkWriteRules
                                     t.Status != StageTaskStatus.Cancelled
                               select new { t.Status, t.IsInputOutdated, l.AssigneeUserId }).FirstOrDefaultAsync(ct);
             var holdsCell = cell is not null && cell.AssigneeUserId == userId && !cell.IsInputOutdated &&
-                            (cell.Status == StageTaskStatus.InProgress || cell.Status == StageTaskStatus.ReworkRequired);
+                            (cell.Status == StageTaskStatus.InProgress || cell.Status == StageTaskStatus.ReworkRequired ||
+                             cell.Status == StageTaskStatus.Submitted);
             var producerOnFreeCell = cell is null && await db.WorkspaceMembers.AsNoTracking().AnyAsync(m =>
                 m.WorkspaceId == workspaceId && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active &&
                 m.Role == WorkspaceRole.Producer, ct);

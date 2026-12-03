@@ -130,11 +130,20 @@ public class StageTask : BaseEntity
         Touch();
     }
 
+    public const string ResubmitUnderReviewMessage =
+        "Editor đã mở duyệt ô này nên không nộp bản mới được nữa; chờ Editor duyệt xong, trả bài hoặc nhả khoá duyệt.";
+
+    /// <summary>
+    /// Nộp ô đang làm, hoặc nộp bản mới khi ô còn Submitted (BR-27, chốt 2026-12-03): bản mới thay bản đang chờ, người gọi
+    /// chuyển lần nộp cũ sang Superseded. Editor đã mở duyệt (UnderReview) thì không nộp chồng được.
+    /// </summary>
     /// <param name="submissionId">Lần nộp lưu lịch sử; null khi chưa nối bảng Submission (lát cắt sau).</param>
     /// <param name="isApprovalGate">Công đoạn có cổng duyệt; không có thì nộp là tự duyệt.</param>
     public void Submit(Guid? submissionId, bool isApprovalGate)
     {
-        if (Status != StageTaskStatus.InProgress) throw Invalid("nộp");
+        if (Status == StageTaskStatus.UnderReview) throw new InvalidOperationException(ResubmitUnderReviewMessage);
+        var isResubmit = Status == StageTaskStatus.Submitted && isApprovalGate;
+        if (Status != StageTaskStatus.InProgress && !isResubmit) throw Invalid("nộp");
         EnsureInputCurrent();
 
         CurrentSubmissionId = submissionId;
