@@ -36,6 +36,7 @@ internal static partial class StorageScan
     private sealed record ReferenceMaps(
         Dictionary<string, Guid> Keys,
         HashSet<string> BibleShas,
+        HashSet<string> AvatarShas,
         Dictionary<Guid, Guid> SeriesWorkspace,
         Dictionary<Guid, Guid> ChapterWorkspace,
         Dictionary<Guid, Guid> ExportWorkspace);
@@ -113,7 +114,9 @@ internal static partial class StorageScan
     private static bool IsReferenced(string key, ReferenceMaps maps)
         => maps.Keys.ContainsKey(key)
            || (key.StartsWith("bible/", StringComparison.Ordinal)
-               && maps.BibleShas.Contains(key[(key.LastIndexOf('/') + 1)..]));
+               && maps.BibleShas.Contains(key[(key.LastIndexOf('/') + 1)..]))
+           || (key.StartsWith("avatars/", StringComparison.Ordinal)
+               && maps.AvatarShas.Contains(key[(key.LastIndexOf('/') + 1)..]));
 
     private static async Task<ReferenceMaps> LoadReferencesAsync(
         IPanelForgeDbContext db, IReadOnlyCollection<StudioWorkspace> workspaces, CancellationToken ct)
@@ -147,7 +150,14 @@ internal static partial class StorageScan
         foreach (var c in chapters.Where(c => c.CoverImageSha256 != null && chapterWorkspace.ContainsKey(c.Id)))
             keys.TryAdd($"chapter-covers/{c.Id:N}/{c.CoverImageSha256}", chapterWorkspace[c.Id]);
 
-        return new ReferenceMaps(keys, await LoadBibleShasAsync(db, ct), seriesWorkspace, chapterWorkspace, exportWorkspace);
+        // Ảnh đại diện tải lên: /api/users/{id}/avatar/{sha256}
+        var avatarShas = (await db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(u => u.AvatarUrl != null && u.AvatarUrl.Contains("/avatar/"))
+                .Select(u => u.AvatarUrl!).ToListAsync(ct))
+            .SelectMany(url => Sha256Pattern().Matches(url).Select(m => m.Value))
+            .ToHashSet(StringComparer.Ordinal);
+
+        return new ReferenceMaps(keys, await LoadBibleShasAsync(db, ct), avatarShas, seriesWorkspace, chapterWorkspace, exportWorkspace);
     }
 
     private static async Task<HashSet<string>> LoadBibleShasAsync(IPanelForgeDbContext db, CancellationToken ct)
