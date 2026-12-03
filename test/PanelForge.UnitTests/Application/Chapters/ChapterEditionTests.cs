@@ -56,63 +56,6 @@ public class ChapterEditionTests
     }
 
     [Fact]
-    public async Task Submit_WhenChapterNotApproved_ReturnsConflict()
-    {
-        var handler = new SubmitEditionTranslationCommandHandler(_db, _pages.Object);
-        var result = await handler.Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("ChapterApproved");
-    }
-
-    [Fact]
-    public async Task Submit_WhenUntranslatedElementsExist_ReturnsConflict()
-    {
-        // Approve chapter first
-        await new ApproveChapterCommandHandler(_db, _pages.Object).Handle(new ApproveChapterCommand(_chapter.Id, _producerId), default);
-
-        // Add a text element to page, then Producer opens the EN edition (branch layer, assign letterer)
-        var page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
-        page.AddElement(Page.TextElementTypes.First(), 50, 50, 200, 100, 1, _producerId, content: "Xin chào");
-        page.BranchTranslationLayer("en", _producerId);
-        _pages.Setup(p => p.GetAsync(_page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
-        _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en").Open(_lettererId, null, _producerId);
-        _db.SaveChanges();
-
-        var handler = new SubmitEditionTranslationCommandHandler(_db, _pages.Object);
-        var result = await handler.Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("Chưa đủ bản dịch");
-    }
-
-    [Fact]
-    public async Task Submit_WhenAllElementsTranslated_TransitionsToInReview()
-    {
-        // Approve chapter
-        await new ApproveChapterCommandHandler(_db, _pages.Object).Handle(new ApproveChapterCommand(_chapter.Id, _producerId), default);
-
-        // Add a text element with EN translation
-        var page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
-        page.AddElement(Page.TextElementTypes.First(), 50, 50, 200, 100, 1, _producerId, content: "Xin chào");
-        var elementId = page.Elements.Keys.Single();
-        page.UpdateElementTranslation(elementId, "en", "Hello", _lettererId); // bản dịch cũ được chép sang lớp khi rẽ nhánh
-        page.BranchTranslationLayer("en", _producerId);
-        _pages.Setup(p => p.GetAsync(_page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
-        _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en").Open(_lettererId, null, _producerId);
-        _db.SaveChanges();
-
-        var handler = new SubmitEditionTranslationCommandHandler(_db, _pages.Object);
-        var result = await handler.Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Status.Should().Be(EditionStatus.InReview);
-        result.Value.TranslatorUserId.Should().Be(_lettererId);
-    }
-
-    [Fact]
     public async Task Review_WhenEditorIsTranslator_ReturnsForbidden_BR06()
     {
         // Set edition to InReview with Editor as Translator
@@ -193,7 +136,7 @@ public class ChapterEditionTests
     }
 
     [Fact]
-    public async Task Publish_WhenApproved_RequiresChapterHandover()
+    public async Task Publish_WhenApproved_RequiresEditionHandover_HP04()
     {
         var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
         // Mark chapter approved
@@ -210,6 +153,11 @@ public class ChapterEditionTests
 
         _chapter.HandOff(_producerId);
         await _db.SaveChangesAsync();
+        var chapterOnly = await handler.Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId), default);
+        chapterOnly.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "bàn giao chương gốc không bàn giao ấn bản dịch");
+
+        edition.HandOver(_producerId);
+        await _db.SaveChangesAsync();
         var result = await handler.Handle(new PublishEditionCommand(_chapter.Id, "en", _producerId), default);
 
         result.IsSuccess.Should().BeTrue();
@@ -222,7 +170,7 @@ public class ChapterEditionTests
         await new ApproveChapterCommandHandler(_db, _pages.Object).Handle(new ApproveChapterCommand(_chapter.Id, _producerId), default);
         edition.Approve(Guid.NewGuid(), _producerId);
         edition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _producerId);
-        _chapter.HandOff(_producerId);
+        edition.HandOver(_producerId);
         _db.SaveChanges();
         return edition;
     }

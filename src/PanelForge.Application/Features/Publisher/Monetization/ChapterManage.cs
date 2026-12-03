@@ -25,6 +25,8 @@ namespace PanelForge.Application.Features.Publisher.Monetization;
 /// <param name="FreePreviewPages">N trang đầu người chưa mua được xem (Free = 0).</param>
 /// <param name="IsOriginal">GAP-07: ngôn ngữ gốc của Series (phát hành cùng chương).</param>
 /// <param name="ScheduledPublishAt">GAP-01: giờ hẹn lên Catalog khi ấn bản đã hẹn giờ mà chưa tới giờ (khi đó IsAvailable = false).</param>
+/// <param name="IsHandedOver">IMP-6.1: Producer đã bàn giao ấn bản này cho Publisher.</param>
+/// <param name="SendBackReason">IMP-6.2: lý do Publisher trả lại lần gần nhất (null khi đang bàn giao).</param>
 public sealed record ChapterLanguageStatusDto(
     string Language,
     int TranslatedPages,
@@ -37,7 +39,10 @@ public sealed record ChapterLanguageStatusDto(
     bool IsOriginal = false,
     DateTime? ScheduledPublishAt = null,
     bool IsPricingConfigured = false,
-    IReadOnlyList<string>? PublishBlockers = null);
+    IReadOnlyList<string>? PublishBlockers = null,
+    bool IsHandedOver = false,
+    DateTime? SentBackAt = null,
+    string? SendBackReason = null);
 
 /// <param name="ImageUrls">Ảnh xem trước cho Publisher theo ngôn ngữ (null nếu trang chưa có artwork).</param>
 public sealed record ManagedPageDto(
@@ -121,8 +126,10 @@ public static class ChapterManageReader
             var blockers = new List<string>();
             if (ed?.Status != EditionStatus.Published)
             {
-                if (!chapter.IsHandedOff && chapter.Status != ChapterStatus.HandedOffAndPublished)
-                    blockers.Add("RequiresHandoff");
+                var handedOver = isOriginal
+                    ? chapter.IsHandedOff || chapter.Status == ChapterStatus.HandedOffAndPublished
+                    : ed?.IsHandedOver == true;
+                if (!handedOver) blockers.Add("RequiresHandoff");
                 var approved = isOriginal
                     ? chapter.Status is ChapterStatus.ChapterApproved or ChapterStatus.HandedOffAndPublished
                     : ed?.Status == EditionStatus.Approved;
@@ -138,7 +145,10 @@ public static class ChapterManageReader
                 IsOriginal: isOriginal,
                 ScheduledPublishAt: scheduled ? ed!.PublishedAt : null,
                 IsPricingConfigured: pricingIssue is null,
-                PublishBlockers: blockers);
+                PublishBlockers: blockers,
+                IsHandedOver: ed?.IsHandedOver ?? false,
+                SentBackAt: ed?.SentBackAt,
+                SendBackReason: ed?.SendBackReason);
         }).ToList();
 
         var pages = orderedPages.Select(p => new ManagedPageDto(
@@ -287,7 +297,7 @@ public sealed class GetPublisherPageImageQueryHandler
     {
         var isHandedOff = await _db.Chapters.AsNoTracking()
             .AnyAsync(c => c.Id == q.ChapterId
-                           && c.IsHandedOff
+                           && (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null))
                            && (c.Status == ChapterStatus.ChapterApproved
                                || c.Status == ChapterStatus.HandedOffAndPublished), ct);
         if (!isHandedOff)

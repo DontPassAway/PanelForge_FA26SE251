@@ -531,6 +531,25 @@ public class TaskGridHandlerTests
     }
 
     [Fact]
+    public async Task AutoAssignPlan_FollowsChapterSplitPlan_AndAlwaysSuggestsDueDate()
+    {
+        var f = new Fixture();
+        var plannedDue = new DateTime(2027, 2, 1, 16, 59, 0, DateTimeKind.Utc);
+        // ASG-10 + A6: kế hoạch Gate 1 giao Lettering cho Artist; phương án giao tự động phải theo kế hoạch, không theo vai trò chính
+        f.Chapter.SetSplitPlan(ProductionSplitMode.Combined, ChapterSplitPlan.Write(
+            [new ProductionStageAssignmentRequest(f.Lettering.Id, f.ArtistId, 1, 99, plannedDue)]));
+        await f.Generate();
+
+        var plan = (await f.Plan()).Value!;
+
+        var lettering = plan.Lots.Where(l => l.PipelineStageId == f.Lettering.Id).ToList();
+        lettering.Should().ContainSingle().Which.AssigneeUserId.Should().Be(f.ArtistId);
+        lettering[0].SuggestedDueDate.Should().Be(plannedDue);
+        // Chương không có ngày phát hành vẫn có hạn gợi ý (ASG-09: mọi lô có hạn)
+        plan.Lots.Should().OnlyContain(l => l.SuggestedDueDate != null);
+    }
+
+    [Fact]
     public async Task AutoAssignPlan_BalancesByPanelCount()
     {
         var f = new Fixture();

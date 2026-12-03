@@ -42,7 +42,12 @@ public sealed record ChapterEditionDto(
     string? LocalizedTitle = null,
     bool? IsPricingConfigured = null,
     // Hạn nộp bản dịch Producer đặt khi giao (UTC)
-    DateTime? DueDate = null
+    DateTime? DueDate = null,
+    // IMP-6.1/6.2: bàn giao theo ấn bản và lần Publisher trả lại gần nhất
+    bool IsHandedOver = false,
+    DateTime? HandedOverAt = null,
+    DateTime? SentBackAt = null,
+    string? SendBackReason = null
 );
 
 /// <summary>GAP-01: body hẹn giờ ấn bản dịch. <see cref="PublishAt"/> phải ở tương lai (UTC).</summary>
@@ -109,8 +114,6 @@ public sealed record EditionTaskDto(
     EditionStatus Status, DateTime? OpenedAt, bool IsSourceOutdated, string? LastReviewComment, int PageCount,
     bool IsLead = true, IReadOnlyList<int>? MyPageNumbers = null, DateTime? DueDate = null);
 
-public sealed record SubmitEditionTranslationRequest();
-
 public sealed record ReviewEditionRequest(
     ReviewEditionAction Action,
     string? Comment = null
@@ -121,6 +124,9 @@ public enum ReviewEditionAction
     Approve = 1,
     RequestChange = 2
 }
+
+/// <summary>Publisher trả lại ấn bản đã bàn giao; lý do bắt buộc.</summary>
+public sealed record SendBackEditionRequest(string? Reason);
 
 public sealed record ReopenEditionRequest(
     string Reason
@@ -170,7 +176,11 @@ public static class ChapterEditionMapping
             ScheduledPublishAt: scheduled ? e.PublishedAt : null,
             LocalizedTitle: e.LocalizedTitle,
             IsPricingConfigured: pageCount is { } pages ? EditionMonetizationGate.PricingIssue(e, pages) is null : null,
-            DueDate: e.DueDate
+            DueDate: e.DueDate,
+            IsHandedOver: e.IsHandedOver,
+            HandedOverAt: e.HandedOverAt,
+            SentBackAt: e.SentBackAt,
+            SendBackReason: e.SendBackReason
         );
     }
 }

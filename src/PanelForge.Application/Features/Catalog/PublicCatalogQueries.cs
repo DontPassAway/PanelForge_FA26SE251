@@ -61,7 +61,8 @@ public sealed record PublicSeriesDetailDto(
     double RatingAverage = 0,
     int RatingCount = 0,
     int? MyRating = null,
-    string Language = ContentLanguages.Original);
+    string Language = ContentLanguages.Original,
+    string OriginalLanguage = ContentLanguages.Original);
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
@@ -224,6 +225,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
                 s.Format,
                 s.ReadingDirection,
                 s.WorkspaceId,
+                s.OriginalLanguage,
                 StudioName = s.Workspace.Name,
                 s.CoverImageSha256,
                 s.IsCompleted,
@@ -266,6 +268,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
 
         // Bản ngôn ngữ đã phát hành của từng chương (bản dịch cần đủ ảnh mọi trang) và giá riêng theo ngôn ngữ.
         var chapterIds = series.Chapters.Select(c => c.Id).ToList();
+        var originalLanguage = ContentLanguages.Normalize(series.OriginalLanguage) ?? ContentLanguages.Original;
         var pageCounts = await _dbContext.Pages.AsNoTracking()
             .Where(p => chapterIds.Contains(p.ChapterId))
             .GroupBy(p => p.ChapterId)
@@ -294,7 +297,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
                 .ToList();
             if (langs.Count == 0)
             {
-                langs.Add(ContentLanguages.Original);
+                langs.Add(originalLanguage);
             }
 
             var languageDtos = langs.Select(l =>
@@ -349,6 +352,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             RatingAverage: Math.Round(ratings?.Avg ?? 0, 2),
             RatingCount: ratings?.Count ?? 0,
             MyRating: myRating,
-            Language: language));
+            Language: language,
+            OriginalLanguage: originalLanguage));
     }
 }

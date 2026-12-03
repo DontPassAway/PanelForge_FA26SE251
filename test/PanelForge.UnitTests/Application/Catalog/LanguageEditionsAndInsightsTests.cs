@@ -170,6 +170,21 @@ public class LanguageEditionsAndInsightsTests
     }
 
     [Fact]
+    public async Task SeriesDetail_ReportsOriginalLanguage_AndFallsBackToItInsteadOfVi()
+    {
+        _series.SetLanguages("en", ["en", "vi"]);
+        _db.ChapterEditions.Remove(_vi);
+        await _db.SaveChangesAsync();
+
+        var detail = (await new GetPublicSeriesDetailQueryHandler(_db, new FakeCurrentUser(null))
+            .Handle(new GetPublicSeriesDetailQuery(_series.Id, "vi"), default)).Value!;
+
+        detail.OriginalLanguage.Should().Be("en");
+        detail.Language.Should().Be("vi");
+        detail.Chapters.Single().Languages!.Select(l => l.Language).Should().Equal("en");
+    }
+
+    [Fact]
     public async Task Insights_FilterByLanguage()
     {
         _db.ChapterViews.AddRange(

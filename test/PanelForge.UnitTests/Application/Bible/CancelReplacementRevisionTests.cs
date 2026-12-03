@@ -17,7 +17,7 @@ public class CancelReplacementRevisionTests
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
     private readonly Guid _seriesId = Guid.NewGuid();
     private readonly Guid _userId = Guid.NewGuid();
-    private readonly Guid _chapterId = Guid.NewGuid();
+    private readonly Guid _chapterId;
     private readonly BibleEntry _entry;
     private readonly BibleEntryRevision _v1;
 
@@ -39,6 +39,9 @@ public class CancelReplacementRevisionTests
         _db.SeriesBibles.Add(bible);
         _db.BibleEntries.Add(_entry);
         _db.BibleEntryRevisions.Add(_v1);
+        var chapter = Chapter.Create(_seriesId, 1, "Chương 1");
+        _chapterId = chapter.Id;
+        _db.Chapters.Add(chapter);
         _db.SaveChanges();
     }
 

@@ -158,6 +158,13 @@ internal sealed class ChapterEditionConfiguration : IEntityTypeConfiguration<Cha
         builder.Property(e => e.LocalizedTitle).HasColumnName("localized_title")
                .HasColumnType($"varchar({ChapterEdition.MaxLocalizedTitleLength})");
         builder.Ignore(e => e.IsOpened);
+        // IMP-6.1/6.2: bàn giao và trả lại theo từng ấn bản
+        builder.Property(e => e.HandedOverAt).HasColumnName("handed_over_at").HasColumnType("timestamptz");
+        builder.Property(e => e.HandedOverById).HasColumnName("handed_over_by").HasColumnType("uuid");
+        builder.Property(e => e.SentBackAt).HasColumnName("sent_back_at").HasColumnType("timestamptz");
+        builder.Property(e => e.SentBackById).HasColumnName("sent_back_by").HasColumnType("uuid");
+        builder.Property(e => e.SendBackReason).HasColumnName("send_back_reason").HasColumnType("text");
+        builder.Ignore(e => e.IsHandedOver);
         builder.HasIndex(e => e.AssigneeUserId).HasDatabaseName("ix_chapter_editions_assignee_user_id");
 
         builder.HasOne(e => e.AssigneeUser)

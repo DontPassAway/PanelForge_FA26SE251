@@ -10,7 +10,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
-/// BR-34: Publisher phát hành ấn bản đã được nghiệm thu sau khi Producer bàn giao chương.
+/// BR-34: Publisher phát hành ấn bản đã được nghiệm thu sau khi Producer bàn giao chính ấn bản đó.
 /// GAP-01: <paramref name="PublishAt"/> trong tương lai = hẹn giờ riêng cho ấn bản dịch (null = ngay).
 /// </summary>
 public sealed record PublishEditionCommand(
@@ -65,11 +65,6 @@ public sealed class PublishEditionCommandHandler
                 $"Ấn bản ngôn ngữ gốc '{normLang}' được phát hành cùng chương: Publisher dùng \"Phát hành chương\" để chương lên Catalog.",
                 ResultErrorCodes.Conflict);
 
-        if (!chapter.IsHandedOff && chapter.Status != ChapterStatus.HandedOffAndPublished)
-            return Result<ChapterEditionDto>.Failure(
-                "Producer phải bàn giao chương trước khi Publisher phát hành ấn bản.",
-                ResultErrorCodes.Conflict);
-
         var edition = await _db.ChapterEditions
             .Include(e => e.TranslatorUser)
             .FirstOrDefaultAsync(e => e.ChapterId == cmd.ChapterId && e.LanguageCode == normLang, ct);
@@ -80,6 +75,11 @@ public sealed class PublishEditionCommandHandler
         if (edition.Status != EditionStatus.Approved)
             return Result<ChapterEditionDto>.Failure(
                 $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ có thể phát hành khi đã được Producer nghiệm thu (Approved) (BR-34).",
+                ResultErrorCodes.Conflict);
+
+        if (!edition.IsHandedOver)
+            return Result<ChapterEditionDto>.Failure(
+                $"Producer phải bàn giao ấn bản '{normLang}' trước khi Publisher phát hành (IMP-6.3).",
                 ResultErrorCodes.Conflict);
 
         var pageCount = await _db.Pages.CountAsync(p => p.ChapterId == chapter.Id, ct);

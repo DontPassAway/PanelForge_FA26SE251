@@ -20,6 +20,8 @@ namespace PanelForge.UnitTests.Application.Assignments;
 
 public sealed class StartChapterProductionTests
 {
+    private static readonly DateTime Due = new(2027, 1, 15, 16, 59, 0, DateTimeKind.Utc);
+
     private sealed class Fixture
     {
         public readonly PanelForgeDbContext Db = InMemoryDb.Create();
@@ -411,8 +413,8 @@ public sealed class StartChapterProductionTests
         var result = await f.Handler.Handle(
             new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
             [
-                new(pencil, f.Artist1Id, 1, 3),
-                new(letter, f.Artist2Id, 1, 4),
+                new(pencil, f.Artist1Id, 1, 3, Due),
+                new(letter, f.Artist2Id, 1, 4, Due),
             ]),
             default);
 
@@ -433,14 +435,29 @@ public sealed class StartChapterProductionTests
         var result = await f.Handler.Handle(
             new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], FirstStageOnly: true, StageAssignments:
             [
-                new(pencil, f.Artist1Id, 1, 4),
-                new(ink, f.Artist2Id, 1, 4),
-                new(letter, lettererId, 1, 4),
+                new(pencil, f.Artist1Id, 1, 4, Due),
+                new(ink, f.Artist2Id, 1, 4, Due),
+                new(letter, lettererId, 1, 4, Due),
             ]),
             default);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         result.Value!.Lots.Should().ContainSingle().Which.PipelineStageId.Should().Be(pencil);
+    }
+
+    [Fact]
+    public async Task StageAssignments_RangeWithoutDueDate_IsRejected_AndNothingStarts()
+    {
+        var f = new Fixture();
+        var (pencil, ink, _, _) = AddInkAndLetterer(f);
+
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+                [new(pencil, f.Artist1Id, 1, 4, Due), new(ink, f.Artist2Id, 1, 4)], FirstStageOnly: true),
+            default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
     }
 
     [Fact]
@@ -455,7 +472,7 @@ public sealed class StartChapterProductionTests
 
         var result = await f.Handler.Handle(
             new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
-                [new(review.Id, f.Artist1Id, 1, 4)]),
+                [new(review.Id, f.Artist1Id, 1, 4, Due)]),
             default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
@@ -471,8 +488,8 @@ public sealed class StartChapterProductionTests
         var result = await f.Handler.Handle(
             new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
             [
-                new(pencil, f.Artist1Id, 1, 3),
-                new(pencil, f.Artist2Id, 3, 4),
+                new(pencil, f.Artist1Id, 1, 3, Due),
+                new(pencil, f.Artist2Id, 3, 4, Due),
             ]),
             default);
 
@@ -490,7 +507,7 @@ public sealed class StartChapterProductionTests
         // ASG-10: chỉ giao công đoạn đầu nhưng vẫn lưu Ink trong kế hoạch để R1 giao sau.
         var result = await f.Handler.Handle(
             new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], FirstStageOnly: true,
-                StageAssignments: [new(pencil, f.Artist1Id, 1, 4), new(ink, f.Artist2Id, 1, 4)],
+                StageAssignments: [new(pencil, f.Artist1Id, 1, 4, Due), new(ink, f.Artist2Id, 1, 4, Due)],
                 SplitMode: ProductionSplitMode.ByStage, SaveSplitModeAsSeriesDefault: true),
             default);
 
@@ -504,7 +521,7 @@ public sealed class StartChapterProductionTests
         var (gPencil, _, _, _) = AddInkAndLetterer(g);
         (await g.Handler.Handle(
             new StartChapterProductionCommand(g.Chapter.Id, g.ProducerId, [],
-                StageAssignments: [new(gPencil, g.Artist1Id, 1, 4)], SplitMode: ProductionSplitMode.Combined),
+                StageAssignments: [new(gPencil, g.Artist1Id, 1, 4, Due)], SplitMode: ProductionSplitMode.Combined),
             default)).IsSuccess.Should().BeTrue();
         g.Db.Series.Single().DefaultSplitMode.Should().BeNull("không tích lưu mặc định");
     }

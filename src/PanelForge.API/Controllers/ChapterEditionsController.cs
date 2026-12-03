@@ -215,32 +215,18 @@ public sealed class ChapterEditionsController : ControllerBase
     /// Editor thẩm định bản dịch của một trang (Approved hoặc ReworkRequired, TASK-10.6).
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/review")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     public async Task<IActionResult> ReviewPageTranslation(
         Guid chapterId, string lang, Guid pageId, [FromBody] ReviewPageTranslationRequest req, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(new ReviewPageTranslationCommand(
             chapterId, lang, pageId, GetCurrentUserId(), req.Action, req.Note), ct));
 
     /// <summary>
-    /// POST /api/chapters/{chapterId}/editions/{lang}/submit
-    /// Letterer / Artist / Producer nộp bản dịch để Editor thẩm định (Gate 2b).
-    /// </summary>
-    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/submit")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Writer)]
-    public async Task<IActionResult> SubmitTranslation(
-        Guid chapterId, string lang, CancellationToken ct)
-    {
-        var userId = GetCurrentUserId();
-        var result = await _mediator.Send(new SubmitEditionTranslationCommand(chapterId, lang, userId), ct);
-        return ToActionResult(result);
-    }
-
-    /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/review
     /// Editor thẩm định bản dịch (Gate 2b): duyệt hoặc yêu cầu sửa (ChangeRequest).
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/review")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     public async Task<IActionResult> ReviewEdition(
         Guid chapterId, string lang, [FromBody] ReviewEditionRequest req, CancellationToken ct)
     {
@@ -263,6 +249,25 @@ public sealed class ChapterEditionsController : ControllerBase
         var result = await _mediator.Send(new ApproveEditionCommand(chapterId, lang, userId), ct);
         return ToActionResult(result);
     }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/hand-over — Producer bàn giao một ấn bản cho Publisher (IMP-6.1).
+    /// Gọi lại khi đã bàn giao trả 200 cùng kết quả; chưa đủ điều kiện trả 409.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/hand-over")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> HandOverEdition(Guid chapterId, string lang, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new HandOverEditionCommand(chapterId, lang, GetCurrentUserId()), ct));
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/send-back — Publisher trả lại ấn bản đã bàn giao, body
+    /// <c>{ reason }</c> bắt buộc (IMP-6.2). Thiếu lý do 400; ấn bản chưa bàn giao hoặc đã phát hành 409.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/send-back")]
+    [RequireWorkspaceRole(WorkspaceRole.Publisher)]
+    public async Task<IActionResult> SendBackEdition(
+        Guid chapterId, string lang, [FromBody] SendBackEditionRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new SendBackEditionCommand(chapterId, lang, GetCurrentUserId(), req.Reason), ct));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/publish

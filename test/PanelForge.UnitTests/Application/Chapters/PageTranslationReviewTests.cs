@@ -361,6 +361,8 @@ public class PageTranslationReviewTests
         var approved = await new ApproveEditionCommandHandler(_db, _pages.Object)
             .Handle(new(_chapter.Id, "en", _producerId), default);
         approved.IsSuccess.Should().BeTrue(approved.ErrorMessage);
+        (await new HandOverEditionCommandHandler(_db).Handle(new(_chapter.Id, "en", _producerId), default))
+            .IsSuccess.Should().BeTrue();
         _chapter.HandOff(_producerId);
         await _db.SaveChangesAsync();
         (await new PublishChapterCommandHandler(_db).Handle(new(_chapter.Id, publisherId, null), default))
@@ -868,7 +870,7 @@ public class PageTranslationReviewTests
     #region Old Endpoints Safety & Page Writing Guards
 
     [Fact]
-    public async Task OldEndpoints_ReviewAndSubmit_WithApprovedPageAndInReviewEdition_DoesNotThrow500()
+    public async Task OldEndpoint_Review_WithApprovedPageAndInReviewEdition_DoesNotThrow500()
     {
         MarkPageGate2Approved(_page1.Id);
         SetPageTranslation(_page1, "Hello");
@@ -884,12 +886,6 @@ public class PageTranslationReviewTests
         _edition.Status.Should().Be(EditionStatus.InReview);
         _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id).Status.Should().Be(PageTranslationStatus.Approved);
         _db.PageTranslationReviews.FirstOrDefault(r => r.PageId == _page2.Id && r.EditionId == _edition.Id).Should().BeNull();
-
-        // Luồng cũ: Submit cả ấn bản khi ấn bản đang InReview trả 409 (không ném 500)
-        var submitEditionHandler = new SubmitEditionTranslationCommandHandler(_db, _pages.Object);
-        var submitRes = await submitEditionHandler.Handle(new SubmitEditionTranslationCommand(_chapter.Id, "en", _lettererId), default);
-        submitRes.IsSuccess.Should().BeFalse();
-        submitRes.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
     [Fact]

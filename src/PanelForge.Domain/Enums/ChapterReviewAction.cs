@@ -12,5 +12,7 @@ public enum ChapterReviewAction
     /// <summary>Publisher duyệt xuất bản và lên lịch (hoặc phát hành ngay).</summary>
     PublisherPublished = 4,
     /// <summary>Producer bàn giao chương đã nghiệm thu cho Publisher để phát hành.</summary>
-    ProducerHandedOff = 5
+    ProducerHandedOff = 5,
+    /// <summary>Publisher trả lại một ấn bản đã bàn giao, kèm lý do (IMP-6.2).</summary>
+    PublisherSentBack = 6
 }

@@ -9,6 +9,7 @@ using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Bible;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Bible.Commands.SubmitBibleConcept;
 
@@ -29,16 +30,21 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
     private readonly IPanelForgeDbContext _db;
     private readonly ISender _sender;
     private readonly IAssetStorage _storage;
+    private readonly IWorkspaceAuthorizationService? _auth;
 
-    public SubmitBibleConceptCommandHandler(IPanelForgeDbContext db, ISender sender, IAssetStorage storage)
+    public SubmitBibleConceptCommandHandler(IPanelForgeDbContext db, ISender sender, IAssetStorage storage, IWorkspaceAuthorizationService? auth = null)
     {
         _db = db;
         _sender = sender;
         _storage = storage;
+        _auth = auth;
     }
 
     public async Task<Result<BibleEntryRevisionDto>> Handle(SubmitBibleConceptCommand cmd, CancellationToken ct)
     {
+        if (_auth is not null && !await _auth.HasSeriesRoleAsync(cmd.ArtistUserId, cmd.SeriesId, [WorkspaceRole.Artist], ct))
+            return Result<BibleEntryRevisionDto>.Failure("Chỉ Artist của Series được nộp concept.", ResultErrorCodes.Forbidden);
+
         var body = cmd.Body;
         if (string.IsNullOrWhiteSpace(body.EffectiveImageUrl))
             return Result<BibleEntryRevisionDto>.Failure("Thiếu ảnh bản vẽ Concept.", ResultErrorCodes.Validation);
