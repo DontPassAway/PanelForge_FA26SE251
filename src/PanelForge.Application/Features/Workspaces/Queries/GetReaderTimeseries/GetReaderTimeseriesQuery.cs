@@ -31,7 +31,8 @@ public sealed record GetReaderTimeseriesQuery(
     DateTime From,
     DateTime To,
     TimeseriesGranularity Granularity,
-    bool IncludeRevenue) : IRequest<Result<ReaderTimeseriesDto>>;
+    bool IncludeRevenue,
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null) : IRequest<Result<ReaderTimeseriesDto>>;
 
 public sealed class GetReaderTimeseriesQueryHandler
     : IRequestHandler<GetReaderTimeseriesQuery, Result<ReaderTimeseriesDto>>
@@ -61,6 +62,8 @@ public sealed class GetReaderTimeseriesQueryHandler
         }
 
         var seriesQuery = _db.Series.AsNoTracking();
+        if (q.ScopeWorkspaceIds is { } scope)
+            seriesQuery = seriesQuery.Where(s => scope.Contains(s.WorkspaceId));
         if (q.WorkspaceId.HasValue)
             seriesQuery = seriesQuery.Where(s => s.WorkspaceId == q.WorkspaceId.Value);
         if (q.SeriesId.HasValue)

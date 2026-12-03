@@ -39,7 +39,7 @@ public sealed class PurchaseStudioPlanCommandHandler
         if (user is null || !user.IsActive)
             return Failure("Người dùng không tồn tại hoặc đã bị vô hiệu hóa.", ResultErrorCodes.Unauthorized);
 
-        // BR-07: Admin không giữ Studio; Publisher là tài khoản phát hành duy nhất (Q12), không mở Studio.
+        // BR-07: Admin không giữ Studio; Publisher là tài khoản phát hành do Studio cấp quyền (IMP-0.4), không mở Studio.
         if (user.Role != SystemRole.User)
             return Failure("Tài khoản Admin / Publisher không mua được gói Studio.", ResultErrorCodes.Forbidden);
 

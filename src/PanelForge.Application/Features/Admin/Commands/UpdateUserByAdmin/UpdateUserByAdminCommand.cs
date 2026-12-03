@@ -34,12 +34,6 @@ public sealed class UpdateUserByAdminCommandHandler
         if (!Enum.IsDefined(command.Role))
             return Result<AdminUserDto>.Failure("Vai trò hệ thống không hợp lệ. Hợp lệ: Admin, User, Publisher.");
 
-        if (command.Role == SystemRole.Publisher
-            && command.IsActive
-            && await SinglePublisherGuard.HasAnotherActivePublisherAsync(_dbContext, user.Id, cancellationToken))
-        {
-            return Result<AdminUserDto>.Failure(SinglePublisherGuard.ConflictMessage, ResultErrorCodes.Conflict);
-        }
 
         if ((command.Role != SystemRole.Admin || !command.IsActive)
             && await LastAdminGuard.IsLastActiveAdminAsync(_dbContext, user, cancellationToken))

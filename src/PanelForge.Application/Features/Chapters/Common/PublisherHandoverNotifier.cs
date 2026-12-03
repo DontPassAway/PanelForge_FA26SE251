@@ -11,9 +11,10 @@ internal static class PublisherHandoverNotifier
     public static async Task NotifyAsync(
         IPanelForgeDbContext db, Chapter chapter, Guid workspaceId, Guid producerUserId, string title, CancellationToken ct)
     {
-        var systemPublisherIds = await db.Users.AsNoTracking()
-            .Where(u => u.Role == SystemRole.Publisher && u.IsActive && u.Id != producerUserId)
-            .Select(u => u.Id)
+        // IMP-0.4: chỉ Publisher đang được Studio này cấp quyền phát hành
+        var systemPublisherIds = await db.StudioPublisherGrants.AsNoTracking()
+            .Where(g => g.WorkspaceId == workspaceId && g.RevokedAt == null && g.PublisherUserId != producerUserId)
+            .Join(db.Users.Where(u => u.Role == SystemRole.Publisher && u.IsActive), g => g.PublisherUserId, u => u.Id, (g, u) => u.Id)
             .ToListAsync(ct);
 #pragma warning disable CS0618 // dữ liệu cũ: Publisher còn được ghi ở cấp Workspace
         var workspacePublisherIds = await ChapterReviewRules.MemberIdsAsync(db, workspaceId, WorkspaceRole.Publisher, producerUserId, ct);

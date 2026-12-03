@@ -183,6 +183,16 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
             if (_allowedRoles.Contains(WorkspaceRole.Publisher) || (isReadMethod && markedReadable))
             {
+                // IMP-0.4: Publisher chỉ thao tác trên Studio đã cấp quyền phát hành cho mình
+                if (!await _authorizationService.HasPublisherGrantAsync(userId, workspaceId, context.HttpContext.RequestAborted))
+                {
+                    context.Result = new ObjectResult(new { message = "Studio này chưa cấp quyền phát hành cho tài khoản Publisher của bạn." })
+                    {
+                        StatusCode = StatusCodes.Status403Forbidden
+                    };
+                    return;
+                }
+
                 await next();
                 return;
             }

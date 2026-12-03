@@ -229,6 +229,17 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         return wsMember?.Role == WorkspaceRole.Producer ? WorkspaceRole.Producer : null;
     }
 
+    public async Task<bool> HasPublisherGrantAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default)
+        => await ActivePublisherGrants(publisherUserId).AnyAsync(g => g.WorkspaceId == workspaceId, cancellationToken);
+
+    public async Task<IReadOnlyList<Guid>> GetPublisherWorkspaceIdsAsync(Guid publisherUserId, CancellationToken cancellationToken = default)
+        => await ActivePublisherGrants(publisherUserId).Select(g => g.WorkspaceId).Distinct().ToListAsync(cancellationToken);
+
+    // Quyền chỉ còn hiệu lực khi tài khoản vẫn là Publisher đang hoạt động (Admin đổi vai trò hoặc khoá thì mất quyền).
+    private IQueryable<PanelForge.Domain.Entities.Workspaces.StudioPublisherGrant> ActivePublisherGrants(Guid publisherUserId)
+        => _dbContext.StudioPublisherGrants.Where(g => g.PublisherUserId == publisherUserId && g.RevokedAt == null
+            && _dbContext.Users.Any(u => u.Id == publisherUserId && u.Role == SystemRole.Publisher && u.IsActive));
+
     // BR-07: Administrator không bao giờ có quyền cấp Workspace.
     private Task<bool> IsAdminAsync(Guid userId, CancellationToken cancellationToken)
         => _dbContext.Users.AnyAsync(u => u.Id == userId && u.Role == SystemRole.Admin, cancellationToken);

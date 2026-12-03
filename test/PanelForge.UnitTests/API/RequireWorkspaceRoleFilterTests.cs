@@ -307,10 +307,13 @@ public class RequireWorkspaceRoleFilterTests
 
     // BR-32: Publisher là vai trò hệ thống; chỉ vào endpoint khai báo rõ Publisher hoặc GET có [AllowPublisherRead].
     private (ActionExecutingContext context, Func<bool> executed, ActionExecutionDelegate next) CreatePublisherContext(
-        string method, bool markedReadable)
+        string method, bool markedReadable, bool granted = true)
     {
         var userId = Guid.NewGuid();
         var workspaceId = Guid.NewGuid();
+        _authServiceMock
+            .Setup(a => a.HasPublisherGrantAsync(userId, workspaceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(granted);
         _authServiceMock
             .Setup(a => a.IsMemberAsync(userId, workspaceId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
@@ -372,6 +375,22 @@ public class RequireWorkspaceRoleFilterTests
         await filter.OnActionExecutionAsync(context, next);
 
         executed().Should().BeTrue();
+    }
+
+    // IMP-0.4 / SEC-04: Publisher ngoài Studio (chưa được cấp quyền) bị chặn cả ở endpoint khai báo Publisher.
+    [Theory]
+    [InlineData("POST", false)]
+    [InlineData("GET", true)]
+    public async Task OnActionExecutionAsync_WhenPublisherWithoutStudioGrant_ShouldReturnForbidden(
+        string method, bool markedReadable)
+    {
+        var (context, executed, next) = CreatePublisherContext(method, markedReadable, granted: false);
+        var filter = new RequireWorkspaceRoleFilter([WorkspaceRole.Publisher], _authServiceMock.Object);
+
+        await filter.OnActionExecutionAsync(context, next);
+
+        executed().Should().BeFalse();
+        (context.Result as ObjectResult)!.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
     }
 
     [Fact]

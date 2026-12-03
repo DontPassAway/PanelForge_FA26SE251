@@ -25,6 +25,7 @@ public interface IPanelForgeDbContext
     DbSet<StudioResourcePool> StudioResourcePools { get; }
     DbSet<QuotaPolicy> QuotaPolicies { get; }
     DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests { get; }
+    DbSet<StudioPublisherGrant> StudioPublisherGrants { get; }
     DbSet<UploadLimitPolicy> UploadLimitPolicies { get; }
     DbSet<AiProviderCredential> AiProviderCredentials { get; }
     DbSet<AuditLog> AuditLogs { get; }

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Publisher.Localization;
 using PanelForge.Application.Features.Publisher.Monetization;
@@ -15,6 +16,7 @@ namespace PanelForge.API.Controllers;
 /// </summary>
 [ApiController]
 [Authorize]
+[RequirePublisherGrant]
 [Route("api/publisher")]
 public sealed class PublisherMonetizationController : ControllerBase
 {

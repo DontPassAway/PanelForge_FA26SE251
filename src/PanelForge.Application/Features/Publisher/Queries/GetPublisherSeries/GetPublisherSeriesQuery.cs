@@ -12,7 +12,8 @@ public sealed record GetPublisherSeriesQuery(
     string? Filter = null,
     Guid? WorkspaceId = null,
     string? Search = null,
-    string? SortBy = null
+    string? SortBy = null,
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null
 ) : IRequest<Result<IReadOnlyList<PublisherSeriesListItemDto>>>;
 
 public sealed class GetPublisherSeriesQueryHandler
@@ -33,6 +34,11 @@ public sealed class GetPublisherSeriesQueryHandler
             .AsNoTracking()
             .Include(s => s.Workspace)
             .AsQueryable();
+
+        if (query.ScopeWorkspaceIds is { } scope)
+        {
+            baseQuery = baseQuery.Where(s => scope.Contains(s.WorkspaceId));
+        }
 
         if (query.WorkspaceId.HasValue && query.WorkspaceId.Value != Guid.Empty)
         {

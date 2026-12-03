@@ -7,7 +7,7 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Publisher.Queries.GetPublisherWorkspaces;
 
-public sealed record GetPublisherWorkspacesQuery() : IRequest<Result<IReadOnlyList<PublisherWorkspaceDto>>>;
+public sealed record GetPublisherWorkspacesQuery(IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null) : IRequest<Result<IReadOnlyList<PublisherWorkspaceDto>>>;
 
 public sealed class GetPublisherWorkspacesQueryHandler
     : IRequestHandler<GetPublisherWorkspacesQuery, Result<IReadOnlyList<PublisherWorkspaceDto>>>
@@ -23,9 +23,11 @@ public sealed class GetPublisherWorkspacesQueryHandler
         GetPublisherWorkspacesQuery query,
         CancellationToken ct)
     {
-        var list = await _db.StudioWorkspaces
-            .AsNoTracking()
-            .Where(w => !w.IsDeleted)
+        var workspaces = _db.StudioWorkspaces.AsNoTracking().Where(w => !w.IsDeleted);
+        if (query.ScopeWorkspaceIds is { } scope)
+            workspaces = workspaces.Where(w => scope.Contains(w.Id));
+
+        var list = await workspaces
             .OrderBy(w => w.Name)
             .Select(w => new PublisherWorkspaceDto(
                 w.Id,

@@ -89,10 +89,17 @@ public class PaidChapterAccessTests
         (await Read(vip)).Value!.IsUnlocked.Should().BeFalse("Q4: chỉ mở chương bằng Ví hoặc VietQR");
     }
 
+    // IMP-0.4: Publisher chỉ đọc miễn phí truyện của Studio đã cấp quyền phát hành cho mình.
     [Fact]
-    public async Task SystemPublisher_CanRead()
+    public async Task Publisher_GrantedByStudio_CanRead_OtherPublisherCannot()
     {
-        (await Read(AddUser(SystemRole.Publisher))).Value!.IsUnlocked.Should().BeTrue();
+        var granted = AddUser(SystemRole.Publisher);
+        var outsider = AddUser(SystemRole.Publisher);
+        _db.StudioPublisherGrants.Add(StudioPublisherGrant.Grant(_studio.Id, granted, Guid.NewGuid()));
+        await _db.SaveChangesAsync();
+
+        (await Read(granted)).Value!.IsUnlocked.Should().BeTrue();
+        (await Read(outsider)).Value!.IsUnlocked.Should().BeFalse();
     }
 
     [Fact]

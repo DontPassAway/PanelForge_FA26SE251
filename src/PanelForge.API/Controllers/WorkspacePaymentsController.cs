@@ -18,6 +18,7 @@ namespace PanelForge.API.Controllers;
 [ApiController]
 [Route("api/workspaces/{workspaceId:guid}/payments")]
 [Authorize]
+[RequirePublisherGrant]
 public class WorkspacePaymentsController : ControllerBase
 {
     private readonly IMediator _mediator;

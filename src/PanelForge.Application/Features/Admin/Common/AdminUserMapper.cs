@@ -60,17 +60,3 @@ internal static class LastAdminGuard
             u => u.Role == SystemRole.Admin && u.IsActive && u.Id != user.Id,
             cancellationToken);
 }
-
-internal static class SinglePublisherGuard
-{
-    public const string ConflictMessage =
-        "Hệ thống chỉ được phép có đúng một tài khoản Publisher đang hoạt động (Q12). Hãy vô hiệu hóa hoặc đổi vai trò tài khoản Publisher hiện tại trước.";
-
-    public static Task<bool> HasAnotherActivePublisherAsync(
-        IPanelForgeDbContext dbContext, Guid? excludeUserId, CancellationToken cancellationToken) =>
-        dbContext.Users.AsNoTracking().AnyAsync(
-            u => u.Role == SystemRole.Publisher
-                 && u.IsActive
-                 && (!excludeUserId.HasValue || u.Id != excludeUserId.Value),
-            cancellationToken);
-}

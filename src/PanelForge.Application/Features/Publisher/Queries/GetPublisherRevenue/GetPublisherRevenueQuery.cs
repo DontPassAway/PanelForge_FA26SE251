@@ -56,7 +56,11 @@ public sealed record PublisherRevenueDto(
 /// GAP-06: <see cref="Language"/> chỉ tính doanh thu / mở khóa / lượt đọc của ấn bản ngôn ngữ đó; doanh thu nền tảng
 /// (VIP, nạp Ví, gói Studio) không gắn ngôn ngữ nên bằng 0 khi lọc theo ngôn ngữ.
 /// </summary>
-public sealed record GetPublisherRevenueQuery(Guid? WorkspaceId = null, string? Search = null, string? Language = null)
+public sealed record GetPublisherRevenueQuery(
+    Guid? WorkspaceId = null,
+    string? Search = null,
+    string? Language = null,
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null)
     : IRequest<Result<PublisherRevenueDto>>;
 
 public sealed class GetPublisherRevenueQueryHandler : IRequestHandler<GetPublisherRevenueQuery, Result<PublisherRevenueDto>>
@@ -79,6 +83,8 @@ public sealed class GetPublisherRevenueQueryHandler : IRequestHandler<GetPublish
         }
 
         var seriesQuery = _db.Series.AsNoTracking();
+        if (q.ScopeWorkspaceIds is { } scope)
+            seriesQuery = seriesQuery.Where(s => scope.Contains(s.WorkspaceId));
         if (q.WorkspaceId.HasValue)
             seriesQuery = seriesQuery.Where(s => s.WorkspaceId == q.WorkspaceId.Value);
         if (!string.IsNullOrWhiteSpace(q.Search))
@@ -150,6 +156,11 @@ public sealed class GetPublisherRevenueQueryHandler : IRequestHandler<GetPublish
         {
             var globalTxQuery = _db.PaymentTransactions.AsNoTracking()
                 .Where(t => !t.IsDeleted && (t.SeriesId == null || !ids.Contains(t.SeriesId.Value)));
+            // IMP-0.4: Publisher theo Studio không thấy doanh thu nền tảng (VIP, nạp Ví) không gắn Studio.
+            if (q.ScopeWorkspaceIds is { } txScope)
+            {
+                globalTxQuery = globalTxQuery.Where(t => t.WorkspaceId != null && txScope.Contains(t.WorkspaceId.Value));
+            }
             if (q.WorkspaceId.HasValue)
             {
                 globalTxQuery = globalTxQuery.Where(t => t.WorkspaceId == q.WorkspaceId.Value);
