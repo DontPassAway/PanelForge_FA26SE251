@@ -21,7 +21,6 @@ public class ScriptLine : BaseEntity
     public Guid? PanelId { get; private set; }
 
     /// <summary>Gợi ý SFX của Writer (plan 14, TASK-14.11): chỉ dòng Sfx mới có; Letterer dùng làm mặc định khi đặt chữ.</summary>
-    public Guid? SfxEntryId { get; private set; }
     public string? SfxFontFamily { get; private set; }
     public SfxSizeLevel? SfxSizeLevel { get; private set; }
 
@@ -104,16 +103,15 @@ public class ScriptLine : BaseEntity
         DialogueText = resolvedKind == ScriptLineKind.Dialogue || resolvedKind == ScriptLineKind.Thought ? resolvedText : dialogueText?.Trim();
         StageDirection = resolvedKind != ScriptLineKind.Dialogue && resolvedKind != ScriptLineKind.Thought ? resolvedText : stageDirection?.Trim();
         NarrationMode = narrationMode;
-        if (resolvedKind != ScriptLineKind.Sfx) SetSfxHint(null, null, null);
+        if (resolvedKind != ScriptLineKind.Sfx) SetSfxHint(null, null);
         UpdatedAt = DateTime.UtcNow;
     }
 
     /// <summary>Đặt gợi ý SFX. Dòng không phải Sfx luôn bị xoá gợi ý; font phải là font SFX của <see cref="FontCatalog"/>.</summary>
-    public void SetSfxHint(Guid? entryId, string? fontFamily, SfxSizeLevel? sizeLevel)
+    public void SetSfxHint(string? fontFamily, SfxSizeLevel? sizeLevel)
     {
         if (Kind != ScriptLineKind.Sfx)
         {
-            SfxEntryId = null;
             SfxFontFamily = null;
             SfxSizeLevel = null;
             return;
@@ -125,7 +123,6 @@ public class ScriptLine : BaseEntity
         if (sizeLevel is { } level && !Enum.IsDefined(level))
             throw new ArgumentException("Bậc cỡ SFX không hợp lệ.");
 
-        SfxEntryId = entryId;
         SfxFontFamily = font;
         SfxSizeLevel = sizeLevel;
     }

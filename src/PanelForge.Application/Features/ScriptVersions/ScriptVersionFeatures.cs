@@ -79,7 +79,7 @@ public static class ScriptSnapshotBuilder
             {
                 l.Id, l.PanelId, l.LineOrder, l.Kind, l.SpeakerLabel,
                 Text = l.Text ?? string.Empty,
-                l.SfxEntryId, l.SfxFontFamily, l.SfxSizeLevel
+                l.SfxFontFamily, l.SfxSizeLevel
             })
             .ToListAsync(ct);
 
@@ -134,7 +134,7 @@ public static class ScriptSnapshotBuilder
                     var lRefs = refsByLine.GetValueOrDefault(l.Id);
                     rows.Add(new ScriptVersionRow($"line:{l.Id}", l.Kind.ToString(), page.PageNumber, panel.PanelNumber,
                         l.SpeakerLabel, l.Text.Trim(), lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id,
-                        Sfx: SfxHintOf(l.SfxEntryId, l.SfxFontFamily, l.SfxSizeLevel)));
+                        Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel)));
                 }
             }
         }
@@ -143,7 +143,7 @@ public static class ScriptSnapshotBuilder
             var lRefs = refsByLine.GetValueOrDefault(l.Id);
             rows.Add(new ScriptVersionRow($"line:{l.Id}", l.Kind.ToString(), 0, 0, l.SpeakerLabel, l.Text.Trim(),
                 lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id,
-                Sfx: SfxHintOf(l.SfxEntryId, l.SfxFontFamily, l.SfxSizeLevel)));
+                Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel)));
         }
 
         var lineCount = rows.Count(r => r.Key.StartsWith("line:", StringComparison.Ordinal));
@@ -164,7 +164,7 @@ public static class ScriptSnapshotBuilder
             }
             if (r.BoundingBox is not null) baseLine += $"|bbox:{r.BoundingBox}";
             // Chỉ nối khi có gợi ý để băm của phiên bản cũ không đổi
-            if (r.Sfx is { } sfx) baseLine += $"|sfx:{sfx.EntryId}:{sfx.FontFamily}:{sfx.SizeLevel}";
+            if (r.Sfx is { } sfx) baseLine += $"|sfx:{sfx.FontFamily}:{sfx.SizeLevel}";
             return baseLine;
         }).ToList();
 
@@ -178,8 +178,8 @@ public static class ScriptSnapshotBuilder
         return (rows, hash, lineCount, writerChoices);
     }
 
-    private static ScriptLineSfxHint? SfxHintOf(Guid? entryId, string? font, Domain.Enums.SfxSizeLevel? level) =>
-        entryId is null && font is null && level is null ? null : new ScriptLineSfxHint(entryId, font, level);
+    private static ScriptLineSfxHint? SfxHintOf(string? font, Domain.Enums.SfxSizeLevel? level) =>
+        font is null && level is null ? null : new ScriptLineSfxHint(font, level);
 
     public static async Task<(IReadOnlyList<ScriptVersionRow> Rows, string Hash, int LineCount)> BuildAsync(
         IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)

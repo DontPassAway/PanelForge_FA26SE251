@@ -75,16 +75,6 @@ internal sealed class ScriptLineConfiguration : IEntityTypeConfiguration<ScriptL
                    v => Enum.Parse<PanelForge.Domain.Enums.NarrationMode>(v))
                .HasDefaultValue(PanelForge.Domain.Enums.NarrationMode.Present);
 
-        builder.Property(l => l.SfxEntryId)
-               .HasColumnName("sfx_entry_id")
-               .HasColumnType("uuid");
-
-        // Mục kho bị xoá cứng thì dòng giữ chữ, chỉ mất liên kết kho
-        builder.HasOne<SfxEntry>()
-               .WithMany()
-               .HasForeignKey(l => l.SfxEntryId)
-               .OnDelete(DeleteBehavior.SetNull);
-
         builder.Property(l => l.SfxFontFamily)
                .HasColumnName("sfx_font_family")
                .HasColumnType("varchar(80)");

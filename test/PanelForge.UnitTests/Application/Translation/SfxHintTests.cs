@@ -16,7 +16,7 @@ public sealed class SfxHintTests
     private readonly Mock<ITranslationUsageLedger> _ledger = new(MockBehavior.Strict);
     private readonly List<TranslationReservation> _reservations = [];
     private readonly List<TranslationUsageStatus> _settlements = [];
-    private readonly SfxHintRequest _hint = new("vi", "en", "BỤP", "Kaito đấm vào tường.", [new("THUD", null, "a punch")]);
+    private readonly SfxHintRequest _hint = new("vi", "en", "BỤP", "Kaito đấm vào tường.");
 
     public SfxHintTests()
     {

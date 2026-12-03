@@ -5,9 +5,9 @@ namespace PanelForge.Application.Features.ScriptLines.Models;
 public sealed record ScriptTreeCast(Guid EntryId, Guid RevisionId);
 
 /// <summary>Gợi ý SFX của Writer trên dòng Sfx (plan 14, TASK-14.11). Bậc cỡ thay cho px vì Writer không biết khổ trang.</summary>
-public sealed record ScriptLineSfxHint(Guid? EntryId, string? FontFamily, SfxSizeLevel? SizeLevel)
+public sealed record ScriptLineSfxHint(string? FontFamily, SfxSizeLevel? SizeLevel)
 {
-    public bool IsEmpty => EntryId is null && string.IsNullOrWhiteSpace(FontFamily) && SizeLevel is null;
+    public bool IsEmpty => string.IsNullOrWhiteSpace(FontFamily) && SizeLevel is null;
 }
 
 /// <param name="Id">Id client cho dòng mới (giữ nguyên làm Id dòng) hoặc Id dòng đã có; bỏ trống = server cấp.</param>

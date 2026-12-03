@@ -48,7 +48,6 @@ public interface IPanelForgeDbContext
     DbSet<Series> Series { get; }
     DbSet<SeriesMember> SeriesMembers { get; }
     DbSet<TypographyPreset> TypographyPresets { get; }
-    DbSet<SfxEntry> SfxEntries { get; }
     DbSet<ConsistencyRule> ConsistencyRules { get; }
     DbSet<SeriesBible> SeriesBibles { get; }
     DbSet<BibleEntry> BibleEntries { get; }

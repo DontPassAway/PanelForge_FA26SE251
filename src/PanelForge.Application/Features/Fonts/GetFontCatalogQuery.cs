@@ -1,9 +1,8 @@
 using MediatR;
-using PanelForge.Application.Features.SfxLibrary.Models;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
-namespace PanelForge.Application.Features.SfxLibrary.Queries;
+namespace PanelForge.Application.Features.Fonts;
 
 public sealed record GetFontCatalogQuery : IRequest<FontCatalogDto>;
 

@@ -30,13 +30,9 @@ public interface ITranslationProvider
         Task.FromResult(new SfxHintProviderResult(TranslationProviderOutcome.Unavailable));
 }
 
-/// <summary>Mục kho SFX khớp chữ gốc, viết ở ngôn ngữ đích: ngữ cảnh cho mô hình ưu tiên dùng lại.</summary>
-public sealed record SfxHintLibraryMatch(string Text, string? Reading, string? Meaning);
-
 /// <param name="ActionContext">Dòng mô tả hành động của khung chứa SFX (kịch bản), nếu có.</param>
 public sealed record SfxHintRequest(
-    string SourceLanguage, string TargetLanguage, string SourceText, string? ActionContext,
-    IReadOnlyList<SfxHintLibraryMatch> Library);
+    string SourceLanguage, string TargetLanguage, string SourceText, string? ActionContext);
 
 /// <summary>Phiên âm, nghĩa ngắn, 2–3 chữ tương đương và một chú thích cho phương án giữ gốc.</summary>
 public sealed record SfxHint(string? Reading, string? Meaning, IReadOnlyList<string> Options, string? Gloss)

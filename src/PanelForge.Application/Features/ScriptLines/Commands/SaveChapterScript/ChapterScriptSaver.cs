@@ -282,8 +282,8 @@ internal static class ChapterScriptSaver
 
     private static void ApplySfxHint(ScriptLine line, ScriptLineSfxHint? hint)
     {
-        if (hint is null || hint.IsEmpty) line.SetSfxHint(null, null, null);
-        else line.SetSfxHint(hint.EntryId, hint.FontFamily, hint.SizeLevel);
+        if (hint is null || hint.IsEmpty) line.SetSfxHint(null, null);
+        else line.SetSfxHint(hint.FontFamily, hint.SizeLevel);
     }
 
     private static readonly StageTaskStatus[] NotStartedTaskStatuses =

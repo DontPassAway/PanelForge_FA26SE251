@@ -22,13 +22,12 @@ public sealed record SfxSuggestionOptionDto(string Text, string AcceptanceToken)
 
 public sealed record SfxSuggestionDto(
     TranslationProvider Provider, bool IsFallbackUsed, string SourceText, string? Reading, string? Meaning,
-    IReadOnlyList<SfxSuggestionOptionDto> Options, string? Gloss, IReadOnlyList<SfxHintLibraryMatch> Library);
+    IReadOnlyList<SfxSuggestionOptionDto> Options, string? Gloss);
 
 public sealed class SuggestSfxCommandHandler(
     IPanelForgeDbContext db, IPageRepository pages, TranslationOrchestrator translator, ITranslationSuggestionTokens tokens)
     : IRequestHandler<SuggestSfxCommand, Result<SfxSuggestionDto>>
 {
-    public const int MaxLibraryMatches = 5;
     public const int MaxActionContextLength = 500;
 
     public async Task<Result<SfxSuggestionDto>> Handle(SuggestSfxCommand cmd, CancellationToken ct)
@@ -54,11 +53,10 @@ public sealed class SuggestSfxCommandHandler(
         var sourceText = (source.RenderedText ?? source.Content)!.Trim();
 
         var originalLanguage = ctx.Chapter.Series.OriginalLanguage;
-        var library = await LibraryMatchesAsync(source, sourceText, originalLanguage, ctx.Language, ct);
         var action = await ActionContextAsync(source, ct);
 
         var result = await translator.SuggestSfxAsync(ctx.WorkspaceId, ctx.Chapter.SeriesId, ctx.Chapter.Id, cmd.RequestId,
-            new SfxHintRequest(originalLanguage, ctx.Language, sourceText, action, library), ct);
+            new SfxHintRequest(originalLanguage, ctx.Language, sourceText, action), ct);
         if (!result.IsSuccess) return Fail(result.ErrorCode!, result.ErrorMessage!);
 
         var hint = result.Value!.Hint;
@@ -67,28 +65,7 @@ public sealed class SuggestSfxCommandHandler(
             new TranslationSuggestionTicket(cmd.UserId, ctx.Edition.Id, page.Id, source.ElementId, source.Version,
                 target?.ElementId, target?.Version, text, result.Value.Provider, result.Value.IsFallbackUsed)))).ToArray();
         return Result<SfxSuggestionDto>.Success(new(result.Value.Provider, result.Value.IsFallbackUsed, sourceText,
-            hint.Reading, hint.Meaning, options, hint.Gloss, library));
-    }
-
-    /// <summary>Mục kho khớp chữ gốc (liên kết từ dòng kịch bản trước, rồi theo chữ), viết ở ngôn ngữ đích.</summary>
-    private async Task<List<SfxHintLibraryMatch>> LibraryMatchesAsync(
-        ElementState source, string sourceText, string originalLanguage, string targetLanguage, CancellationToken ct)
-    {
-        Guid? linked = source.ScriptLineId is { } lineId
-            ? await db.ScriptLines.AsNoTracking().Where(l => l.Id == lineId).Select(l => l.SfxEntryId).FirstOrDefaultAsync(ct)
-            : null;
-        var text = sourceText.ToLower();
-        var entries = await db.SfxEntries.AsNoTracking().Include(e => e.Variants)
-            .Where(e => !e.IsArchived && e.Variants.Any(v => v.Language == targetLanguage)
-                && (e.Id == linked || e.Variants.Any(v => v.Language == originalLanguage
-                    && (v.Text.ToLower() == text || (v.Reading != null && v.Reading.ToLower() == text)))))
-            .ToListAsync(ct);
-        return entries
-            .OrderByDescending(e => e.Id == linked)
-            .Take(MaxLibraryMatches)
-            .Select(e => e.Variants.Where(v => v.Language == targetLanguage).OrderByDescending(v => v.IsPrimary).First())
-            .Select(v => new SfxHintLibraryMatch(v.Text, v.Reading, v.Meaning))
-            .ToList();
+            hint.Reading, hint.Meaning, options, hint.Gloss));
     }
 
     /// <summary>Dòng mô tả hành động của khung chứa SFX, theo thứ tự kịch bản.</summary>
