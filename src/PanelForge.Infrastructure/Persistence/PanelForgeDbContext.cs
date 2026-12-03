@@ -132,6 +132,24 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM chapters WHERE id = {chapterId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
 
+    public void DiscardChanges()
+    {
+        foreach (var entry in ChangeTracker.Entries().ToList())
+        {
+            switch (entry.State)
+            {
+                case EntityState.Added:
+                    entry.State = EntityState.Detached;
+                    break;
+                case EntityState.Modified:
+                case EntityState.Deleted:
+                    entry.CurrentValues.SetValues(entry.OriginalValues);
+                    entry.State = EntityState.Unchanged;
+                    break;
+            }
+        }
+    }
+
     public Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default) =>
         Database.IsRelational()
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR UPDATE", cancellationToken)
