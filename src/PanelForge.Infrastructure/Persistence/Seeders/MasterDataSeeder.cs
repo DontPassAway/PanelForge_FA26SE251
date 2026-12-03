@@ -16,6 +16,7 @@ public static class MasterDataSeeder
         await SeedElementTypesAsync(dbContext, ct);
         await SeedExportPresetsAsync(dbContext, ct);
         await SeedDefaultPipelineTemplateAsync(dbContext, ct);
+        await SfxLibrarySeeder.SeedAsync(dbContext, ct);
         await dbContext.SaveChangesAsync(ct);
     }
 

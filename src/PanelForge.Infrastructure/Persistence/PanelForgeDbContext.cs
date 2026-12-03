@@ -64,6 +64,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<Series> Series => Set<Series>();
     public DbSet<SeriesMember> SeriesMembers => Set<SeriesMember>();
     public DbSet<TypographyPreset> TypographyPresets => Set<TypographyPreset>();
+    public DbSet<SfxEntry> SfxEntries => Set<SfxEntry>();
     public DbSet<ConsistencyRule> ConsistencyRules => Set<ConsistencyRule>();
     public DbSet<SeriesBible> SeriesBibles => Set<SeriesBible>();
     public DbSet<BibleEntry> BibleEntries => Set<BibleEntry>();
