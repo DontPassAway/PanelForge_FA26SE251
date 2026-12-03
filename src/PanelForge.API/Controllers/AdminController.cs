@@ -217,7 +217,7 @@ public class AdminController : ControllerBase
         [FromBody] ResetPasswordByAdminRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new ResetUserPasswordByAdminCommand(id, request.NewPassword), cancellationToken);
+        var result = await _mediator.Send(new ResetUserPasswordByAdminCommand(id, request.NewPassword, CurrentUserId()), cancellationToken);
         if (!result.IsSuccess) return ToError(result);
 
         return Ok(new { message = $"Đã đặt lại mật khẩu cho tài khoản {result.Value!.Email} thành công." });

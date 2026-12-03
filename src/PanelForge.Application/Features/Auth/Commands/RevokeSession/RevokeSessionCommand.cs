@@ -7,7 +7,7 @@ using PanelForge.Domain.Entities.Audit;
 namespace PanelForge.Application.Features.Auth.Commands.RevokeSession;
 
 public sealed record RevokeSessionCommand(Guid UserId, Guid SessionId, string? IpAddress = null)
-    : IRequest<Result<string>>;
+    : IRequest<Result<string>>, ITransactionalCommand;
 
 public sealed class RevokeSessionCommandHandler : IRequestHandler<RevokeSessionCommand, Result<string>>
 {
@@ -20,6 +20,7 @@ public sealed class RevokeSessionCommandHandler : IRequestHandler<RevokeSessionC
 
     public async Task<Result<string>> Handle(RevokeSessionCommand request, CancellationToken cancellationToken)
     {
+        await _dbContext.LockUserAsync(request.UserId, cancellationToken);
         var tokens = await _dbContext.RefreshTokens
             .Where(t => t.UserId == request.UserId && t.SessionId == request.SessionId && t.RevokedAt == null)
             .ToListAsync(cancellationToken);
