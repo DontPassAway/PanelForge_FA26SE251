@@ -977,6 +977,31 @@ public class TaskGridHandlerTests
         updated.Value.Brief.Should().Be("Vẽ gấp");
     }
 
+    /// <summary>Đổi hạn ô đang làm qua lô mới mà vẫn người cũ: không phải bàn giao, không cần xác nhận/lý do, ô vẫn đang làm.</summary>
+    [Fact]
+    public async Task Relot_StartedCellToSameHolder_KeepsProgress_WithoutHandover()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        var pencil = f.Cell(f.Pencil, 0);
+        await f.Start(pencil, f.ArtistId);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var handler = new AssignStageTaskLotsCommandHandler(f.Db.Object);
+        var due = DateTime.UtcNow.AddDays(5);
+
+        var check = await handler.Handle(new(f.Chapter.Id, f.ProducerId,
+            [new(f.Pencil.Id, f.ArtistId, [pencil.Id], DueDate: due)], true, Reassign: true), default);
+        check.Value!.Cells!.Single().Outcome.Should().Be(StageTaskCheckOutcome.Change);
+
+        var result = await handler.Handle(new(f.Chapter.Id, f.ProducerId,
+            [new(f.Pencil.Id, f.ArtistId, [pencil.Id], DueDate: due)], false, Reassign: true), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        pencil.Status.Should().Be(StageTaskStatus.InProgress);
+        f.LotOf(pencil).DueDate.Should().Be(due);
+        f.AuditLogs.Should().NotContain(a => a.Action == "HANDOVER_STAGE_TASKS");
+    }
+
     /// <summary>ASG-08: đổi người ô Cần sửa giữ trạng thái và panel cần sửa; yêu cầu sửa còn mở đi theo sang người mới,
     /// yêu cầu người cũ đã báo sửa về lại Open; yêu cầu đã đóng ở lại.</summary>
     [Fact]
@@ -1168,6 +1193,21 @@ public class TaskGridHandlerTests
         colors[0].Status.Should().Be(StageTaskStatus.ReworkRequired);
         f.Notifications.Should().Contain(n => n.UserId == f.ProducerId && n.Title.Contains("Editor xử lý Impact Review"));
         f.AuditLogs.Should().ContainSingle(a => a.Action == "RESOLVE_IMPACT_REVIEW" && a.ChangesJson!.Contains("\"ByEditor\":true"));
+    }
+
+    [Fact]
+    public async Task RequestChanges_WithoutReworkDue_DefaultsToTwoDays()
+    {
+        var f = new Fixture();
+        var colors = await f.SubmitColorBothPages();
+        var panel = f.Panels.First(p => p.PageId == colors[0].PageId);
+
+        (await new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object)
+            .Handle(new(f.Chapter.Id, colors[0].Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Thiếu bóng")]), default))
+            .IsSuccess.Should().BeTrue();
+
+        f.ChangeRequests.Should().ContainSingle().Which.DueDate.Should().BeCloseTo(
+            DateTime.UtcNow.AddDays(RequestStageTaskChangesCommandHandler.DefaultReworkDays), TimeSpan.FromMinutes(1));
     }
 
     // ---- BR-27.1 Self-Rollback Ink → Pencil ----

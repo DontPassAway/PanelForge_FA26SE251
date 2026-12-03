@@ -75,6 +75,17 @@ public class StageTask : BaseEntity
     }
 
     /// <summary>
+    /// Ô đang làm sang lô mới mà vẫn cùng người giữ (đổi hạn hoặc tách lô): giữ nguyên trạng thái và tiến độ.
+    /// </summary>
+    public void MoveToLot(Guid lotId)
+    {
+        if (lotId == Guid.Empty) throw new ArgumentException("Thiếu lô giao việc.", nameof(lotId));
+        if (Status is not (StageTaskStatus.InProgress or StageTaskStatus.ReworkRequired)) throw Invalid("chuyển lô");
+        LotId = lotId;
+        Touch();
+    }
+
+    /// <summary>
     /// Clean Cutover: chuyển việc Assignment V2 sang ô. Chỉ cho ô chưa giao. Không nhận Submitted/UnderReview vì V2 không có
     /// ảnh chụp lần nộp theo ô; người gọi đưa các việc đó về InProgress để người làm nộp lại.
     /// </summary>

@@ -79,7 +79,18 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
 
         var stageIds = cmd.Lots.Select(l => l.PipelineStageId).Distinct().ToList();
         var stages = await _db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
-        var checks = tasks.Select(t => Check(t, cmd.Reassign)).ToList();
+        var oldLotIds = tasks.Select(t => t.LotId).Where(id => id != null).Distinct().ToList();
+        var oldLots = oldLotIds.Count > 0
+            ? await _db.StageTaskLots.AsNoTracking().Where(l => oldLotIds.Contains(l.Id)).ToDictionaryAsync(l => l.Id, ct)
+            : [];
+        var requestedHolder = cmd.Lots.SelectMany(l => l.TaskIds.Select(id => (id, l.AssigneeUserId))).ToDictionary(x => x.id, x => x.AssigneeUserId);
+        // Ô đang làm giữ nguyên người (chỉ đổi hạn/ghi chú lô) không phải bàn giao: không cần xác nhận hay lý do.
+        bool KeepsHolder(StageTask t) =>
+            t.LotId is { } l && oldLots.TryGetValue(l, out var old) && old.AssigneeUserId == requestedHolder[t.Id];
+        bool IsHandedOver(StageTask t) => IsStarted(t) && !KeepsHolder(t);
+        var checks = tasks.Select(t => IsStarted(t) && KeepsHolder(t) && !t.IsInputOutdated
+            ? new StageTaskCheckDto(t.Id, StageTaskCheckOutcome.Change, null)
+            : Check(t, cmd.Reassign)).ToList();
         var note = cmd.Note?.Trim() is { Length: > 0 } n ? n : null;
         var byEditor = false;
 
@@ -96,7 +107,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
 
             if (!cmd.DryRun)
             {
-                var started = tasks.Where(IsStarted).ToList();
+                var started = tasks.Where(IsHandedOver).ToList();
                 if (started.Count > 0 && !cmd.ConfirmStartedWork)
                     return Fail($"{started.Count} ô đang có người làm dở. Cần xác nhận đổi người; người đang làm sẽ bị gỡ khỏi các ô này.",
                         ResultErrorCodes.Conflict);
@@ -149,12 +160,8 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         if (cmd.DryRun)
             return Result<AssignStageTaskLotsResultDto>.Success(new AssignStageTaskLotsResultDto(true, tasks.Count, [], checks));
 
-        var startedIds = tasks.Where(IsStarted).Select(t => t.Id).ToHashSet();
+        var startedIds = tasks.Where(IsHandedOver).Select(t => t.Id).ToHashSet();
         var handover = cmd.Reason is not null && startedIds.Count > 0;
-        var oldLotIds = tasks.Select(t => t.LotId).Where(id => id != null).Distinct().ToList();
-        var oldLots = oldLotIds.Count > 0
-            ? await _db.StageTaskLots.AsNoTracking().Where(l => oldLotIds.Contains(l.Id)).ToDictionaryAsync(l => l.Id, ct)
-            : [];
         var newHolder = lots.SelectMany(x => x.Tasks.Select(t => (t.Id, x.Lot.AssigneeUserId))).ToDictionary(x => x.Id, x => x.AssigneeUserId);
         var moves = tasks.Where(t => t.LotId is { } l && oldLots[l].AssigneeUserId != newHolder[t.Id])
             .GroupBy(t => (From: oldLots[t.LotId!.Value].AssigneeUserId, To: newHolder[t.Id]))
@@ -170,7 +177,11 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         {
             lot.CreatedBy = cmd.UserId.ToString();
             _db.StageTaskLots.Add(lot);
-            foreach (var task in lotTasks) task.AssignTo(lot.Id, TaskGridRules.PrerequisitesApproved(task, allStages, chapterTasks));
+            foreach (var task in lotTasks)
+            {
+                if (IsStarted(task) && KeepsHolder(task)) task.MoveToLot(lot.Id);
+                else task.AssignTo(lot.Id, TaskGridRules.PrerequisitesApproved(task, allStages, chapterTasks));
+            }
             var takenOver = lotTasks.Count(t => startedIds.Contains(t.Id));
             _db.Notifications.Add(handover && takenOver > 0
                 ? TaskGridNotifications.TakenOver(lot, lotTasks.Count, stages[lot.PipelineStageId].Name, cmd.Takeover, note)

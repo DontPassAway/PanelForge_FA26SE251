@@ -45,6 +45,9 @@ public sealed record RequestStageTaskChangesCommand(
 
 public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<RequestStageTaskChangesCommand, Result<StageTaskDto>>
 {
+    /// <summary>ASG-12: màn duyệt không gửi hạn sửa thì yêu cầu sửa vẫn có hạn, bằng hạn gợi ý +2 ngày.</summary>
+    public const int DefaultReworkDays = 2;
+
     private readonly IPanelForgeDbContext _db;
     private readonly IPageRepository _pages;
 
@@ -109,6 +112,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         // ASG-12: hạn sửa phải ở tương lai (cho phép lệch giờ máy vài phút)
         if (cmd.ReworkDueDate is { } reworkDue && reworkDue < DateTime.UtcNow.AddMinutes(-5))
             return Fail("Hạn sửa phải sau thời điểm hiện tại.", ResultErrorCodes.Validation);
+        var reworkDueDate = cmd.ReworkDueDate ?? DateTime.UtcNow.AddDays(DefaultReworkDays);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
@@ -176,7 +180,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                 null,
                 item.Layer,
                 null,
-                cmd.ReworkDueDate));
+                reworkDueDate));
 
             if (item.Layer == ChangeRequestLayer.Artwork)
                 await BalloonFitRules.FlagAsync(_db, _pages, pageId, item.PanelId, ct);
