@@ -10,6 +10,8 @@ using PanelForge.API.Controllers;
 using PanelForge.Application.Common.Interfaces.Authentication;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage;
+using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Application.Features.Consistency.Models;
 using PanelForge.Domain.Entities.Assets;
@@ -129,6 +131,45 @@ public class ImageConsistencyServiceTests
     }
 
     [Fact]
+    public async Task NotComparable_IsSkippedWithReason_NoFinding_ButUsageRecorded()
+    {
+        // TASK-408: sheet trừu tượng / artwork người que → "chưa kiểm được", không phải "lệch 0%"
+        var reply = Reply(null) with
+        {
+            Succeeded = true, Comparable = false, ErrorCode = null, ErrorMessage = null,
+            SummaryReason = "Ảnh 1 là hình trừu tượng, không phải thiết kế nhân vật."
+        };
+        var fixture = new TestFixture(reply);
+
+        var result = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        result.Skipped.Should().BeTrue();
+        result.Passed.Should().BeFalse();
+        result.SummaryReason.Should().Contain("Chưa kiểm được").And.Contain("hình trừu tượng");
+        result.Characters.Should().ContainSingle(c => c.Skipped);
+        fixture.Db.ConsistencyFindings.Should().BeEmpty();
+        fixture.UsageServiceMock.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Status == AiUsageStatus.Succeeded),
+            It.IsAny<CancellationToken>()), Times.Once, "model đã chạy nên vẫn tính quota");
+    }
+
+    [Fact]
+    public async Task NotComparable_LeavesEarlierFindingUntouched()
+    {
+        var fixture = new TestFixture(Reply(0.4m, "Lệch tóc"));
+        var first = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+        var findingId = first.FindingId!.Value;
+
+        fixture.AiClientMock.Setup(c => c.CompareImagesAsync(It.IsAny<VisionCompareRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Reply(null) with { Succeeded = true, Comparable = false, ErrorCode = null, ErrorMessage = null, SummaryReason = "Người que" });
+        var second = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        second.Skipped.Should().BeTrue();
+        var finding = await fixture.Db.ConsistencyFindings.SingleAsync();
+        finding.Id.Should().Be(findingId);
+        finding.Status.Should().Be(ConsistencyFindingStatus.Open, "không so được thì không đủ căn cứ để đóng lỗi cũ");
+    }
+
+    [Fact]
     public async Task ScoreAboveThreshold_PassesWithoutFinding_UsingWorkspaceKeyThroughAiService()
     {
         var fixture = new TestFixture(Reply(0.92m, "Rất nhất quán"));
@@ -166,6 +207,296 @@ public class ImageConsistencyServiceTests
 
         result.Skipped.Should().BeTrue();
         fixture.VerifyNoAiCall();
+    }
+
+    [Fact]
+    public async Task PanelWithNoBibleEntry_IsSkipped_NotPassed_WithoutCallingAi()
+    {
+        // TASK-400: trước đây trả Passed = true, Score = 1.0 dù không so gì cả
+        var fixture = new TestFixture(Reply(0.9m));
+        fixture.Db.ScriptLineBibleLinks.RemoveRange(fixture.Db.ScriptLineBibleLinks);
+        fixture.Db.SaveChanges();
+
+        var result = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        result.Skipped.Should().BeTrue();
+        result.Passed.Should().BeFalse();
+        result.Score.Should().Be(0m);
+        result.SummaryReason.Should().Contain("chưa xác định");
+        fixture.VerifyNoAiCall();
+    }
+
+    /// <summary>Hồi quy: sheet tải lên kho Bible có URL /api/series/{id}/bible/assets/{sha} (không chứa id Asset) trước đây bị coi là "chưa có ảnh".</summary>
+    [Fact]
+    public async Task BibleStoreSheetUrl_IsRead_AndSentToVision()
+    {
+        var fixture = new TestFixture(Reply(0.9m, "Khớp"));
+        var sheet = new byte[] { 0xFF, 0xD8, 0x42 };
+        fixture.Character.UpdateDetails(fixture.Character.Description, null, $"/api/series/{fixture.SeriesId}/bible/assets/{Sha}");
+        fixture.Db.SaveChanges();
+        fixture.StorageMock.Setup(s => s.OpenReadAsync(UploadBibleReferenceImageCommandHandler.StorageKey(fixture.SeriesId, Sha), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(sheet));
+
+        var result = await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        result.Skipped.Should().BeFalse();
+        fixture.LastRequest!.CharacterSheet.Base64.Should().Be(Convert.ToBase64String(sheet));
+        fixture.LastRequest.CharacterSheet.MimeType.Should().Be("image/jpeg");
+    }
+
+    [Theory]
+    [InlineData("https://example.com/sheet.png")]                                        // URL ngoài: không tải (SSRF)
+    [InlineData("/api/series/00000000-0000-0000-0000-000000000001/bible/assets/" + Sha)] // kho Bible của series khác
+    [InlineData("/api/series/{series}/bible/assets/not-a-sha")]                          // đúng dạng kho nhưng SHA hỏng
+    [InlineData("data:image/png;base64,@@@")]                                            // base64 hỏng
+    public async Task BibleImageReader_RejectsForeignOrBrokenUrls(string url)
+    {
+        var fixture = new TestFixture(Reply(0.9m));
+
+        var bytes = await BibleImageReader.ReadAsync(fixture.Db, fixture.StorageMock.Object, fixture.SeriesId,
+            url.Replace("{series}", fixture.SeriesId.ToString()), default);
+
+        bytes.Should().BeNull();
+    }
+
+    private const string Sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    private void ReplyWith(TestFixture f, decimal score) =>
+        f.AiClientMock.Setup(c => c.CompareImagesAsync(It.IsAny<VisionCompareRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Reply(score, score >= 0.75m ? "Khớp" : "Lệch"));
+
+    /// <summary>Địa điểm/Đạo cụ được dòng thoại của Panel liên kết cũng được Vision kiểm; finding ảnh lưu Panel ở PanelId, không ở SceneId.</summary>
+    [Fact]
+    public async Task LinkedLocation_IsVisionChecked_WithKindPrefix_AndFindingStoresPanelId()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var bible = await f.Db.SeriesBibles.SingleAsync();
+        var tower = bible.AddEntry(BibleEntryCategory.Location, "TOWER", "Tháp đồng hồ", "Bối cảnh",
+            referenceImageUrl: "data:image/png;base64,iVBORw0KGgo=");
+        tower.AddRevision("v1", "{}", "h-tower", isInitialVersion: true).Lock(Guid.NewGuid());
+        var line = await f.Db.ScriptLines.SingleAsync();
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, tower.Id));
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        result.Characters.Should().HaveCount(2, "nhân vật + địa điểm");
+        f.LastRequest!.CharacterName.Should().Be("Địa điểm: Tháp đồng hồ");
+        var finding = await f.Db.ConsistencyFindings.SingleAsync(x => x.BibleEntryId == tower.Id);
+        finding.PanelId.Should().Be(f.Panel.Id);
+        finding.SceneId.Should().BeNull();
+        finding.Message.Should().StartWith("Thiết kế địa điểm");
+    }
+
+    [Fact]
+    public async Task PassingRecheck_ClosesOpenImageFinding()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var failed = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+        failed.FindingId.Should().NotBeNull();
+
+        ReplyWith(f, 0.9m);
+        var passed = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        passed.Passed.Should().BeTrue();
+        (await f.Db.ConsistencyFindings.SingleAsync()).Status.Should().Be(ConsistencyFindingStatus.Stale, "Artist đã sửa, lần kiểm sau đạt");
+    }
+
+    [Fact]
+    public async Task RedrawnArtwork_ClosesFindingOfOldArtwork_AndOpensOneForNewArtwork()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var oldFinding = (await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id)).FindingId!.Value;
+        var asset = await f.Db.Assets.SingleAsync();
+        f.Db.AssetReferences.Add(AssetReference.Create(asset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, Guid.NewGuid(), 2, null,
+            "panel1-v2.png", Guid.NewGuid(), f.Panel.Id));
+        await f.Db.SaveChangesAsync();
+
+        var redrawn = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        redrawn.FindingId.Should().NotBe(oldFinding);
+        (await f.Db.ConsistencyFindings.SingleAsync(x => x.Id == oldFinding)).Status.Should().Be(ConsistencyFindingStatus.Stale);
+        (await f.Db.ConsistencyFindings.SingleAsync(x => x.Id == redrawn.FindingId)).Status.Should().Be(ConsistencyFindingStatus.Open);
+    }
+
+    [Fact]
+    public async Task PanelArtwork_WinsOverNewerPageArtwork()
+    {
+        // TASK-409: ảnh panel Artist đã tách (v1) phải thắng ảnh cả trang dù trang có version cao hơn
+        var f = new TestFixture(Reply(0.9m, "Khớp"));
+        var pageAsset = Asset.Create(f.WorkspaceId, new string('c', 64), 2048, "image/png");
+        f.Db.Assets.Add(pageAsset);
+        f.Db.AssetReferences.Add(AssetReference.Create(pageAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, Guid.NewGuid(), 5, null,
+            "page1.png", Guid.NewGuid()));
+        await f.Db.SaveChangesAsync();
+        f.StorageMock.Setup(s => s.OpenReadAsync(pageAsset.StorageKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(new byte[] { 9, 9, 9 }));
+
+        await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        f.LastRequest!.Artwork.Base64.Should().Be(Convert.ToBase64String(new byte[] { 1, 2, 3 }));
+    }
+
+    [Fact]
+    public async Task PageArtwork_UsedWhenPanelHasNoOwnArtwork()
+    {
+        var f = new TestFixture(Reply(0.9m, "Khớp"));
+        var panel2 = Panel.Create(f.Page.Id, 2, 2);
+        f.Db.Panels.Add(panel2);
+        var line = ScriptLine.Create(Guid.NewGuid(), 2, "Đi thôi!", null, null);
+        line.AssignToPanel(panel2.Id);
+        f.Db.ScriptLines.Add(line);
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, f.Character.Id));
+        var pageAsset = await f.Db.Assets.SingleAsync();
+        f.Db.AssetReferences.Add(AssetReference.Create(pageAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, Guid.NewGuid(), 1, null,
+            "page1.png", Guid.NewGuid()));
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.CreateService().CheckPanelConsistencyAsync(panel2.Id);
+
+        result.Skipped.Should().BeFalse();
+        f.LastRequest.Should().NotBeNull("chương chưa tách panel vẫn so bằng ảnh cả trang");
+    }
+
+    [Fact]
+    public async Task PanelArtwork_FromLaterStage_WinsOverHigherVersionOfEarlierStage()
+    {
+        // Version đánh riêng theo công đoạn: Pencil v2 không được thắng Ink v1 của cùng panel
+        var f = new TestFixture(Reply(0.9m, "Khớp"));
+        var pipelineId = Guid.NewGuid();
+        var pencil = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(pipelineId, "Pencil", "pencil", 3);
+        var ink = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(pipelineId, "Ink", "ink", 4);
+        f.Db.PipelineStages.AddRange(pencil, ink);
+        var pencilAsset = Asset.Create(f.WorkspaceId, new string('d', 64), 10, "image/png");
+        var inkAsset = Asset.Create(f.WorkspaceId, new string('e', 64), 10, "image/png");
+        f.Db.Assets.AddRange(pencilAsset, inkAsset);
+        f.Db.AssetReferences.Add(AssetReference.Create(pencilAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, pencil.Id, 2, null,
+            "pencil-v2.png", Guid.NewGuid(), f.Panel.Id));
+        f.Db.AssetReferences.Add(AssetReference.Create(inkAsset.Id, f.WorkspaceId, f.Chapter.Id, f.Page.Id, ink.Id, 1, null,
+            "ink-v1.png", Guid.NewGuid(), f.Panel.Id));
+        await f.Db.SaveChangesAsync();
+        f.StorageMock.Setup(s => s.OpenReadAsync(pencilAsset.StorageKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(new byte[] { 3, 3, 3 }));
+        f.StorageMock.Setup(s => s.OpenReadAsync(inkAsset.StorageKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(new byte[] { 4, 4, 4 }));
+
+        await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        f.LastRequest!.Artwork.Base64.Should().Be(Convert.ToBase64String(new byte[] { 4, 4, 4 }));
+    }
+
+    [Fact]
+    public async Task SameArtworkStillFailing_RefreshesFinding_NoDuplicate()
+    {
+        var f = new TestFixture(Reply(0.5m, "Lệch"));
+        var first = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+        ReplyWith(f, 0.6m);
+
+        var second = await f.CreateService().CheckPanelConsistencyAsync(f.Panel.Id);
+
+        second.FindingId.Should().Be(first.FindingId);
+        (await f.Db.ConsistencyFindings.SingleAsync()).Message.Should().Contain("60");
+    }
+
+    /// <summary>Nhân vật có v1, v2 (đã khoá) và biến thể "Lúc nhỏ" (đã khoá), mỗi bản một ảnh concept riêng.</summary>
+    private static (BibleEntry Entry, BibleEntryRevision V1, BibleEntryRevision V2, BibleEntryRevision Child) VersionedCharacter(TestFixture f)
+    {
+        var bible = f.Db.SeriesBibles.Single();
+        var entry = bible.AddEntry(BibleEntryCategory.Character, "LAM", "Lam", "Nhân vật chính");
+        var by = Guid.NewGuid();
+        BibleEntryRevision Locked(string summary, string url, string? stage = null, bool initial = false)
+        {
+            var r = entry.AddRevision(summary, "{}", $"hash-{summary}", isInitialVersion: initial, stageName: stage);
+            r.SubmitConcept(by, url, null);
+            r.Lock(by);
+            return r;
+        }
+        var v1 = Locked("v1", "url-v1-toc-den", initial: true);
+        var v2 = Locked("v2", "url-v2-toc-bac");
+        var child = Locked("nho", "url-luc-nho", stage: "Lúc nhỏ");
+        f.Db.SaveChanges();
+        return (entry, v1, v2, child);
+    }
+
+    [Fact]
+    public async Task PickSheets_NoBinding_UsesLatestLockedVersion()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var (entry, _, v2, _) = VersionedCharacter(f);
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Revision!.Id.Should().Be(v2.Id);
+        sheets[entry.Id].Url.Should().Be("url-v2-toc-bac");
+    }
+
+    [Fact]
+    public async Task PickSheets_NoBinding_PrefersDefaultVariant_OverHigherVersionOfOtherVariant()
+    {
+        // TASK-402: số phiên bản đánh theo từng biến thể, "Lúc nhỏ" v2 không được thắng "Mặc định" v1
+        var f = new TestFixture(Reply(0.9m));
+        var entry = f.Db.SeriesBibles.Single().AddEntry(BibleEntryCategory.Character, "LAM", "Lam", "Nhân vật chính");
+        var by = Guid.NewGuid();
+        BibleEntryRevision Locked(string summary, string url, string? stage = null, bool initial = false)
+        {
+            var r = entry.AddRevision(summary, "{}", $"hash-{summary}", isInitialVersion: initial, stageName: stage);
+            r.SubmitConcept(by, url, null);
+            r.Lock(by);
+            return r;
+        }
+        var adult = Locked("v1", "url-mac-dinh", initial: true);
+        Locked("nho-1", "url-luc-nho-1", stage: "Lúc nhỏ");
+        Locked("nho-2", "url-luc-nho-2", stage: "Lúc nhỏ");
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Revision!.Id.Should().Be(adult.Id);
+        sheets[entry.Id].Url.Should().Be("url-mac-dinh");
+    }
+
+    [Fact]
+    public async Task PickSheets_NoBinding_DefaultVariantNotLocked_FallsBackToLockedVariant()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var entry = f.Db.SeriesBibles.Single().AddEntry(BibleEntryCategory.Character, "LAM", "Lam", "Nhân vật chính");
+        var by = Guid.NewGuid();
+        entry.AddRevision("v1", "{}", "hash-v1", isInitialVersion: true).SubmitConcept(by, "url-mac-dinh-nhap", null);
+        var child = entry.AddRevision("nho", "{}", "hash-nho", stageName: "Lúc nhỏ");
+        child.SubmitConcept(by, "url-luc-nho", null);
+        child.Lock(by);
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Url.Should().Be("url-luc-nho", "bản mặc định chưa khoá Canon thì không dùng làm ảnh tham chiếu");
+    }
+
+    [Fact]
+    public async Task PickSheets_ChapterBoundToOldVersion_UsesBoundVersion_NotLatest()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var (entry, v1, _, _) = VersionedCharacter(f);
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, entry.Id, v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Url.Should().Be("url-v1-toc-den", "chương đã chốt v1 thì AI vẽ và Vision chấm theo v1");
+    }
+
+    [Fact]
+    public async Task PickSheets_FlashbackPanelVariant_BeatsChapterBinding()
+    {
+        var f = new TestFixture(Reply(0.9m));
+        var (entry, v1, _, child) = VersionedCharacter(f);
+        f.Db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(f.Chapter.Id, entry.Id, v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: true));
+        f.Db.PanelBibleVariants.Add(PanelBibleVariant.Create(f.Panel.Id, entry.Id, child.Id, Guid.NewGuid()));
+        f.Db.SaveChanges();
+
+        var sheets = await BibleImageReader.PickSheetsAsync(f.Db, f.Panel.Id, f.Chapter.Id, [entry], default);
+
+        sheets[entry.Id].Url.Should().Be("url-luc-nho");
     }
 
     [Fact]

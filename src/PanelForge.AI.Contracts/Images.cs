@@ -78,7 +78,11 @@ public sealed record VisionCompareRequest(
 
 public sealed record VisionDeviation(string Aspect, string Description, string? RegionHint);
 
-/// <summary>Score 0..1 do model chấm; Succeeded = false khi lỗi/không đọc được (không đoán điểm).</summary>
+/// <summary>
+/// Score 0..1 do model chấm; Succeeded = false khi lỗi/không đọc được (không đoán điểm).
+/// Comparable = false (TASK-408): model đọc được hai ảnh nhưng không có gì để so (thiết kế không phải của đối tượng,
+/// artwork quá thô/nhỏ để nhận ra) → Score null, lý do ở SummaryReason. Mặc định true để AI service cũ vẫn tương thích.
+/// </summary>
 public sealed record VisionCompareResponse(
     bool Succeeded,
     decimal? Score,
@@ -90,4 +94,5 @@ public sealed record VisionCompareResponse(
     DateTime StartedAtUtc,
     DateTime CompletedAtUtc,
     string? ErrorCode,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    bool Comparable = true);

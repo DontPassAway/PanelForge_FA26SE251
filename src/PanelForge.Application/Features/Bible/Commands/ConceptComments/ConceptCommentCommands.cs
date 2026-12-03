@@ -74,7 +74,7 @@ public sealed class CreateBibleConceptCommentCommandHandler
         }
 
         _db.BibleConceptComments.Add(comment);
-        ConceptCommentNotifications.NotifyArtist(_db, revision.ArtistUserId, cmd.UserId, comment.Body);
+        ConceptCommentNotifications.NotifyArtist(_db, cmd.SeriesId, cmd.BibleEntryId, revision.ArtistUserId, cmd.UserId, comment.Body);
         await _db.SaveChangesAsync(ct);
 
         return Result<BibleConceptCommentDto>.Success(BibleConceptCommentDto.From(comment));
@@ -144,7 +144,7 @@ public sealed class ReplyBibleConceptCommentCommandHandler
 
         _db.BibleConceptComments.Add(reply);
         var artistId = await ConceptCommentNotifications.ArtistOfRevisionAsync(_db, parent.RevisionId, ct);
-        await ConceptCommentNotifications.NotifyThreadAsync(_db, artistId, targetParentId, cmd.UserId, reply.Body, ct);
+        await ConceptCommentNotifications.NotifyThreadAsync(_db, cmd.SeriesId, cmd.BibleEntryId, artistId, targetParentId, cmd.UserId, reply.Body, ct);
         await _db.SaveChangesAsync(ct);
 
         return Result<BibleConceptCommentDto>.Success(BibleConceptCommentDto.From(reply));

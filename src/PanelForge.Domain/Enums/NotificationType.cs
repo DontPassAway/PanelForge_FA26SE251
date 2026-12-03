@@ -78,5 +78,7 @@ public enum NotificationType
     /// <summary>Gửi Producer và Editor của Series khi Letterer sửa bản dịch trên trang đã duyệt khiến trang bị hạ duyệt.</summary>
     PageTranslationDemoted = 37,
     /// <summary>Gửi Producer của Series khi Publisher trả lại một ấn bản đã bàn giao, kèm lý do (IMP-6.2).</summary>
-    EditionSentBack = 38
+    EditionSentBack = 38,
+    /// <summary>Gửi Writer + Editor của series khi một mục Bible đổi làm chương đang làm có lỗi kịch bản mới hoặc lỗi ảnh cần kiểm lại.</summary>
+    BibleChangeAffectsChapters = 39
 }

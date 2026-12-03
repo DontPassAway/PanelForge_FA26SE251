@@ -12,8 +12,8 @@ public class ConsistencyRule : BaseEntity
     public string Name { get; private set; } = default!;
 
     /// <summary>
-    /// RuleType: "CharacterContinuity" | "PropContinuity" | "LoreContinuity" |
-    ///            "ToneConsistency" | "StrictSpelling" | "DialogueOverflow" | "Custom"
+    /// RuleType: "BannedPattern" | "DialogueOverflow" | "CharacterDeath" | "PropAvailability"
+    /// (kiểm khi tạo/sửa ở ConsistencyRuleTypes; dữ liệu cũ có thể còn tên khác)
     /// </summary>
     public string RuleType { get; private set; } = default!;
     public string? Description { get; private set; }

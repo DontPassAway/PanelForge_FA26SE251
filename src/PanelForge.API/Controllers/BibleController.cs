@@ -27,6 +27,8 @@ using PanelForge.Application.Features.Bible.Queries.GetBibleEntryUsages;
 using PanelForge.Application.Features.Bible.Queries.GetSeriesBible;
 using PanelForge.Application.Features.Bible.Commands.ReviewBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Queries.GetBibleDesignQueue;
+using PanelForge.Application.Features.Bible.Commands.Glossary;
+using PanelForge.Application.Features.Bible.Queries.GetBibleGlossary;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
@@ -913,7 +915,62 @@ public sealed class BibleController : ControllerBase
 
         return Ok(result.Value);
     }
+
+    /// <summary>
+    /// GET /api/series/{seriesId}/bible/glossary?lang=en
+    /// Bảng thuật ngữ dịch của Series (BR-34, TASK-401): mọi mục có tên riêng kèm cách viết đã chốt (term null = chưa chốt).
+    /// </summary>
+    [HttpGet("api/series/{seriesId:guid}/bible/glossary")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<BibleGlossaryRowDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetGlossary(
+        [FromRoute] Guid seriesId, [FromQuery] string lang, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetBibleGlossaryQuery(seriesId, lang), cancellationToken);
+        return GlossaryResult(result);
+    }
+
+    /// <summary>
+    /// PUT /api/series/{seriesId}/bible/entries/{entryId}/glossary/{lang}
+    /// Chốt hoặc đổi cách viết của mục trong ngôn ngữ dịch. Màn dịch cảnh báo bóng nào dùng khác (GLOSSARY_MISMATCH).
+    /// Producer/Writer/Editor, hoặc Artist/Letterer đang được giao ấn bản đã mở ở đúng ngôn ngữ này (403 nếu không).
+    /// </summary>
+    [HttpPut("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/glossary/{lang}")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [ProducesResponseType(typeof(BibleGlossaryTermDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpsertGlossaryTerm(
+        [FromRoute] Guid seriesId, [FromRoute] Guid entryId, [FromRoute] string lang,
+        [FromBody] UpsertGlossaryTermRequest body, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new UpsertBibleGlossaryTermCommand(seriesId, entryId, lang, body.Term, GetCurrentUserId()), cancellationToken);
+        return GlossaryResult(result);
+    }
+
+    /// <summary>DELETE /api/series/{seriesId}/bible/entries/{entryId}/glossary/{lang}: bỏ thuật ngữ đã chốt.</summary>
+    [HttpDelete("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/glossary/{lang}")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> DeleteGlossaryTerm(
+        [FromRoute] Guid seriesId, [FromRoute] Guid entryId, [FromRoute] string lang, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new DeleteBibleGlossaryTermCommand(seriesId, entryId, lang, GetCurrentUserId()), cancellationToken);
+        return result.IsSuccess ? NoContent() : GlossaryResult(result);
+    }
+
+    private IActionResult GlossaryResult<T>(Result<T> result)
+    {
+        if (result.IsSuccess) return Ok(result.Value);
+        return result.ErrorCode switch
+        {
+            ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
+            _ => BadRequest(new { error = result.ErrorMessage })
+        };
+    }
 }
+
+public sealed record UpsertGlossaryTermRequest(string Term);
 
 public sealed record SetBibleEntryCrowdRequest(bool IsCrowd);
 

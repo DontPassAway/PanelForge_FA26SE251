@@ -47,6 +47,8 @@ public static class DependencyInjection
             });
 
             options.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning));
+            // UC-14: báo realtime thông báo mới sau khi transaction commit
+            options.AddInterceptors(new NotificationSignalInterceptor());
 #if DEBUG
             options.EnableSensitiveDataLogging()
                    .EnableDetailedErrors();

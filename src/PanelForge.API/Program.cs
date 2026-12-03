@@ -247,6 +247,7 @@ builder.Services.AddRateLimiter(options =>
 
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IAiStreamPublisher, AiStreamPublisher>();
+builder.Services.AddSingleton<INotificationSignal, NotificationSignalPublisher>();
 builder.Services.Insert(0, ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(
     new PanelForge.API.Common.Attributes.SocketRemoteIpStartupFilter()));
 
@@ -304,5 +305,6 @@ app.MapControllers();
 // Nằm dưới /api: cookie pf_access có Path=/api nên mới được gửi kèm, và khớp FE (VITE_API_URL đã có /api).
 app.MapHub<AiStreamHub>("/api/hubs/ai-stream");
 app.MapHub<PanelForge.API.Hubs.ProductionHub>("/api/hubs/production");
+app.MapHub<NotificationHub>("/api/hubs/notifications");
 
 app.Run();

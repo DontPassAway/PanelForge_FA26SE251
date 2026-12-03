@@ -1,3 +1,5 @@
+# Hub SignalR của API nằm dưới /api/hubs/... (khớp <VITE_API_URL>/hubs/... của FE và cookie pf_access Path=/api),
+# nên proxy giữ nguyên đường dẫn, không đổi /api/hubs/ thành /hubs/.
 # API nội bộ cho service AI (/internal/ai/*) chỉ dùng trong mạng Docker (ai-* gọi thẳng api-*:8080).
 # Chặn ở Caddy để không ai từ bên ngoài gọi được, kể cả khi có X-Service-Key.
 (block-internal) {

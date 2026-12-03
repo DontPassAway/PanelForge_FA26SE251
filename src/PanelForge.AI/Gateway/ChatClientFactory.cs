@@ -71,13 +71,13 @@ public sealed class ChatClientFactory
                 HttpStatusCode.OK => null,
                 HttpStatusCode.NotFound => ("MODEL_UNAVAILABLE", $"Model '{job.Model}' không tồn tại/không còn khả dụng (HTTP 404). Đổi AiService:GeminiModel."),
                 HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
-                    ("PROVIDER_AUTH_FAILED", $"Gemini từ chối API key (HTTP {(int)response.StatusCode})."),
-                _ => ("PROVIDER_UNAVAILABLE", $"Gemini trả HTTP {(int)response.StatusCode} khi kiểm tra model.")
+                    ("PROVIDER_AUTH_FAILED", $"Nhà cung cấp AI từ chối API key (HTTP {(int)response.StatusCode})."),
+                _ => ("PROVIDER_UNAVAILABLE", $"Nhà cung cấp AI trả HTTP {(int)response.StatusCode} khi kiểm tra model.")
             };
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            return ("PROVIDER_UNAVAILABLE", "Không kết nối được Gemini để kiểm tra model.");
+            return ("PROVIDER_UNAVAILABLE", "Không kết nối được nhà cung cấp AI để kiểm tra model.");
         }
     }
 }

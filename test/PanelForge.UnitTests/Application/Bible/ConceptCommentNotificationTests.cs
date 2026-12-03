@@ -50,7 +50,9 @@ public class ConceptCommentNotificationTests
 
         result.IsSuccess.Should().BeTrue();
         _notifications.Should().ContainSingle(n =>
-            n.UserId == _artistId && n.Type == NotificationType.ConceptCommentAdded);
+            n.UserId == _artistId && n.Type == NotificationType.ConceptCommentAdded
+            // TASK-380: bấm thông báo mở được đúng mục Series Bible
+            && n.SeriesId == _seriesId && n.BibleEntryId == _heroEntry.Id);
     }
 
     [Fact]
@@ -81,7 +83,8 @@ public class ConceptCommentNotificationTests
         var result = await handler.Handle(cmd, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _notifications.Should().OnlyContain(n => n.Type == NotificationType.ConceptCommentReplied);
+        _notifications.Should().OnlyContain(n => n.Type == NotificationType.ConceptCommentReplied
+            && n.SeriesId == _seriesId && n.BibleEntryId == _heroEntry.Id);
         _notifications.Select(n => n.UserId).Should().BeEquivalentTo(new[] { _writerId, _producerId });
     }
 }

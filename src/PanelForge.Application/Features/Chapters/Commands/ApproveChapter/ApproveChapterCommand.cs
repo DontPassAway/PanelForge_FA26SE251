@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -14,6 +15,7 @@ namespace PanelForge.Application.Features.Chapters.Commands.ApproveChapter;
 /// Kèm theo: tạo ChapterSnapshot (CF4 / 4.1).
 /// Điều kiện: có ít nhất một Page, mọi việc giao đã Approved, không còn yêu cầu sửa Open/Resolved, không còn lỗi nhất quán Blocking đang mở. Từ đây việc/tiến độ bị khoá (BR-12).
 /// </summary>
+// Transaction: để khoá chương của lượt kiểm nhất quán giữ tới khi duyệt xong (ITransactionalCommand)
 public sealed record ApproveChapterCommand(Guid ChapterId, Guid UserId)
     : IRequest<Result<ChapterReviewDto>>, ITransactionalCommand;
 
@@ -38,6 +40,12 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
             return Result<ChapterReviewDto>.Failure(loaded.ErrorMessage!, loaded.ErrorCode);
 
         var (chapter, workspaceId) = loaded.Value;
+
+        // CF3/BR-12: kiểm nhất quán script bằng code ngay lúc duyệt, để cổng không cho qua chương chưa từng được kiểm
+        // hoặc có finding đã cũ so với script hiện tại. Kiểm ảnh (Vision, tốn quota) vẫn do Editor chủ động chạy.
+        var check = await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), ct);
+        if (!check.IsSuccess)
+            return Result<ChapterReviewDto>.Failure(check.ErrorMessage!, check.ErrorCode);
 
         // Cùng bộ luật với GET /api/chapters/{id}/lock-gate (ChapterLockGate): chặn ở điều kiện Blocking đầu tiên
         var blocker = (await ChapterLockGate.EvaluateAsync(_db, chapter, ct)).FirstOrDefault(i => i.Blocking);

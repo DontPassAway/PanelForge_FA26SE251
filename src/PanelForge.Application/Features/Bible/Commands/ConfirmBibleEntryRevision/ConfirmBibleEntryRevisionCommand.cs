@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
+using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Enums;
@@ -24,7 +25,7 @@ public sealed record ConfirmBibleEntryRevisionCommand(
     Guid RevisionId,
     Guid UserId,
     Guid ConceptEventId
-) : IRequest<Result<BibleEntryRevisionDto>>;
+) : IRequest<Result<BibleEntryRevisionDto>>, ITransactionalCommand; // kiểm lại chương sau khoá canon cần khoá chương
 
 public sealed class ConfirmBibleEntryRevisionCommandHandler
     : IRequestHandler<ConfirmBibleEntryRevisionCommand, Result<BibleEntryRevisionDto>>
@@ -67,6 +68,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
             return Result<BibleEntryRevisionDto>.Failure(
                 $"Revision {cmd.RevisionId} của mục Bible {cmd.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
         }
+
+        var bindingsBefore = await BibleChangeConsistency.SnapshotBindingsAsync(_dbContext, entry.Id, ct);
 
         if (!entry.IsVisualDesign)
         {
@@ -172,6 +175,10 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
 
         entry.UpdatedBy = cmd.UserId.ToString();
         await _dbContext.SaveChangesAsync(ct);
+
+        // Chương đổi sang bản canon mới: kiểm lại kịch bản, lỗi ảnh cũ thành Stale, báo Writer + Editor
+        await BibleChangeConsistency.ReconcileAsync(_dbContext, cmd.SeriesId, entry.Id, entry.Name,
+            $"khoá canon v{revision.VersionNumber}", bindingsBefore, cmd.UserId, ct);
 
         return Result<BibleEntryRevisionDto>.Success(BibleEntryRevisionDto.From(revision));
     }

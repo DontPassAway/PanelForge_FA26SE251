@@ -23,12 +23,21 @@ namespace PanelForge.Infrastructure.Persistence;
 public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
 {
     private readonly ICurrentUserService? _currentUser;
+    private readonly INotificationSignal? _notificationSignal;
+
+    // Người nhận thông báo đã lưu nhưng chưa báo realtime: chờ transaction commit (NotificationSignalInterceptor)
+    private readonly HashSet<Guid> _unsignaledRecipients = [];
 
     /// <param name="currentUser">Null khi chạy ngoài HTTP request (design-time, migration, seeder).</param>
-    public PanelForgeDbContext(DbContextOptions<PanelForgeDbContext> options, ICurrentUserService? currentUser = null)
+    /// <param name="notificationSignal">Null khi không có SignalR (design-time, test): client vẫn polling.</param>
+    public PanelForgeDbContext(
+        DbContextOptions<PanelForgeDbContext> options,
+        ICurrentUserService? currentUser = null,
+        INotificationSignal? notificationSignal = null)
         : base(options)
     {
         _currentUser = currentUser;
+        _notificationSignal = notificationSignal;
     }
 
     public DbSet<User> Users => Set<User>();
@@ -74,6 +83,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ChapterBibleBinding> ChapterBibleBindings => Set<ChapterBibleBinding>();
     public DbSet<PanelBibleVariant> PanelBibleVariants => Set<PanelBibleVariant>();
     public DbSet<BibleConceptComment> BibleConceptComments => Set<BibleConceptComment>();
+    public DbSet<BibleGlossaryTerm> BibleGlossaryTerms => Set<BibleGlossaryTerm>();
     public DbSet<PipelineDefinition> PipelineDefinitions => Set<PipelineDefinition>();
     public DbSet<PipelineStage> PipelineStages => Set<PipelineStage>();
     public DbSet<StageTransition> StageTransitions => Set<StageTransition>();
@@ -253,8 +263,44 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
             }
         }
 
-        return await base.SaveChangesAsync(cancellationToken);
+        var recipients = ChangeTracker.Entries<Notification>()
+            .Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity.UserId)
+            .ToList();
+
+        var saved = await base.SaveChangesAsync(cancellationToken);
+
+        _unsignaledRecipients.UnionWith(recipients);
+        // Trong transaction: đợi commit mới báo, để client tải lại thấy đúng dữ liệu (NotificationSignalInterceptor)
+        if (Database.CurrentTransaction is null)
+            await FlushNotificationSignalsAsync(cancellationToken);
+
+        return saved;
     }
+
+    /// <summary>
+    /// UC-14: báo realtime cho người nhận thông báo vừa lưu (đã commit). Lỗi SignalR chỉ bị bỏ qua:
+    /// dữ liệu đã lưu, client vẫn polling định kỳ nên không mất thông báo.
+    /// </summary>
+    internal async Task FlushNotificationSignalsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_unsignaledRecipients.Count == 0) return;
+        var userIds = _unsignaledRecipients.ToList();
+        _unsignaledRecipients.Clear();
+        if (_notificationSignal is null) return;
+
+        try
+        {
+            await _notificationSignal.NotifyAsync(userIds, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // ponytail: bỏ qua lỗi gửi tín hiệu; polling phía client là đường dự phòng
+        }
+    }
+
+    /// <summary>Transaction rollback: thông báo không được lưu nên không báo.</summary>
+    internal void DiscardNotificationSignals() => _unsignaledRecipients.Clear();
 
     /// <summary>
     /// Các entity lịch sử append-only (Module 4, BR-01) và các cột nghiệp vụ được phép đổi sau khi tạo.
@@ -271,6 +317,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         [typeof(SubmittedScriptManifest)] = [],
         [typeof(AuditLog)] = [],
         [typeof(BibleRevisionEvent)] = [],
+        [typeof(ConsistencyFindingEvent)] = [],
     };
 
     // SaveChanges đồng bộ không đi qua SaveChangesAsync: vẫn phải chạy guard, nếu không lịch sử bị sửa được.

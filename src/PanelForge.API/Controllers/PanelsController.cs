@@ -260,9 +260,10 @@ public sealed class PanelsController : ControllerBase
     /// <summary>
     /// POST /api/panels/{panelId}/check-image-consistency
     /// Chạy kiểm tra nhất quán hình ảnh AI (Bước A5) giữa Artwork của Panel và Character Sheet đã khóa.
+    /// Artist được tự kiểm panel trước khi nộp nếu là Artist của series đó (403 nếu không).
     /// </summary>
     [HttpPost("api/panels/{panelId:guid}/check-image-consistency")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Artist)]
     [ProducesResponseType(typeof(ImageConsistencyResultDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -280,6 +281,7 @@ public sealed class PanelsController : ControllerBase
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
             ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
             _ => BadRequest(new { error = result.ErrorMessage })
         };
     }

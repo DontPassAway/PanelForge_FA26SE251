@@ -45,6 +45,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
                           .FirstOrDefaultAsync(e => e.ChapterId == q.ChapterId && e.LanguageCode == lang, ct)
                       ?? ChapterEdition.Create(q.ChapterId, lang); // chưa có hàng: trả trạng thái "chưa mở", không lưu
 
+        var glossary = await TranslationGlossaryRules.LoadAsync(_db, chapter.SeriesId, lang, ct);
         var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId && !p.IsDeleted)
             .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
 
@@ -130,7 +131,9 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 sources.Select(e => new TranslationSourceElementDto(e.ElementId, e.ElementType, e.X, e.Y, e.Width, e.Height,
                     e.Rotation, e.ZIndex, e.RenderedText ?? e.Content, e.Style, e.ScriptLineId, e.SpeakerId)).ToList(),
                 layerDtos,
-                EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
+                // Tràn chữ (BR-20) + dùng sai tên trong Series Bible (TASK-401); cả hai chỉ cảnh báo
+                [.. EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
+                    .. TranslationGlossaryRules.Evaluate(realLayer, glossary)],
                 uncoveredSourceIds,
                 editable.Contains(page.Id) && locks[page.Id] is null,
                 locks[page.Id],
