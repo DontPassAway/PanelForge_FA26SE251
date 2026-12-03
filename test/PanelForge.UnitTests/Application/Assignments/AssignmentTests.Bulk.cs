@@ -22,6 +22,18 @@ public partial class AssignmentTests
             CancellationToken.None);
 
     [Fact]
+    public async Task Bulk_ArtistStage_BeforeGate1_IsConflict_AndNothingSaved()
+    {
+        var f = new Fixture();
+        f.BackToPreProduction();
+
+        var result = await Bulk(f, f.ArtistStage.Id);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        f.Assignments.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Bulk_ArtistStage_CreatesOneAssignmentPerPage_WithOneBatchNotification()
     {
         var f = new Fixture();

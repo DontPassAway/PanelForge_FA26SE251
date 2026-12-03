@@ -36,6 +36,8 @@ internal static class AssignmentBatchPlanner
             return Result<StageBatch>.Failure("Stage không thuộc pipeline của Series.", ResultErrorCodes.Validation);
         if (!stage.IsEnabled)
             return Result<StageBatch>.Failure($"Stage {stage.Name} đang tắt cho Series.", ResultErrorCodes.Validation);
+        if (AssignmentRules.ProductionNotStartedReason(chapter, stage) is { } notStarted)
+            return Result<StageBatch>.Failure(notStarted, ResultErrorCodes.Conflict);
 
         var role = await AssignmentRules.ResolveAssigneeRoleAsync(db, workspaceId, chapter.SeriesId, assigneeId, stage, ct);
         if (!role.IsSuccess) return Result<StageBatch>.Failure(role.ErrorMessage!, role.ErrorCode);

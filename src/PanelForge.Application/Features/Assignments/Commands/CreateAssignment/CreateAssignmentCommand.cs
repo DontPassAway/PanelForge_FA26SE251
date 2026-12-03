@@ -58,6 +58,8 @@ public sealed class CreateAssignmentCommandHandler : IRequestHandler<CreateAssig
             .FirstOrDefaultAsync(s => s.Id == cmd.PipelineStageId && pipelineIds.Contains(s.PipelineDefinitionId), ct);
         if (stage is null)
             return Fail("Stage không thuộc pipeline của Series.");
+        if (AssignmentRules.ProductionNotStartedReason(chapter, stage) is { } notStarted)
+            return Fail(notStarted, ResultErrorCodes.Conflict);
 
         var target = await ResolveTargetAsync(chapter.Id, cmd, ct);
         if (target is null)

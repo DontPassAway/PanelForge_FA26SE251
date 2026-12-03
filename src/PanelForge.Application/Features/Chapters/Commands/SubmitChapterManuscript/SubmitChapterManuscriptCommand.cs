@@ -39,6 +39,8 @@ public sealed class SubmitChapterManuscriptCommandHandler : IRequestHandler<Subm
 
         if (chapter.Status == ChapterStatus.ChapterApproved || chapter.Status == ChapterStatus.HandedOffAndPublished)
             return Fail("Chương này đã được duyệt hoặc xuất bản, không thể nộp lại.", ResultErrorCodes.Conflict);
+        if (AssignmentRules.ProductionNotStartedReason(chapter) is { } notStarted)
+            return Fail(notStarted, ResultErrorCodes.Conflict);
 
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == chapter.SeriesId, ct);
         if (series is null)

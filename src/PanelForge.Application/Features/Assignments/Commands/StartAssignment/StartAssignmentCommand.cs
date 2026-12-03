@@ -56,6 +56,8 @@ public sealed class StartAssignmentCommandHandler : IRequestHandler<StartAssignm
         }
 
         var stage = await _db.PipelineStages.AsNoTracking().FirstAsync(s => s.Id == assignment.PipelineStageId, ct);
+        if (AssignmentRules.ProductionNotStartedReason(chapter, stage) is { } notStarted)
+            return Fail(notStarted, ResultErrorCodes.Conflict);
         var panels = await StageProgressRules.ResolvePanelsAsync(_db, assignment, ct);
         if (await StageProgressRules.PriorStageBlockReasonAsync(_db, assignment, stage, panels, ct) is { } blocked)
             return Fail(blocked, ResultErrorCodes.Conflict);

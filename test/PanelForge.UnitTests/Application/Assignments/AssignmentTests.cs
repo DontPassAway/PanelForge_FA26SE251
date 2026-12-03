@@ -10,6 +10,7 @@ using PanelForge.Application.Features.Assignments.Commands.RequestAssignmentChan
 using PanelForge.Application.Features.Assignments.Commands.StartAssignment;
 using PanelForge.Application.Features.Assignments.Commands.SubmitAssignment;
 using PanelForge.Application.Features.Assignments.Commands.UpdateAssignment;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Queries.GetMyWorkspaceAssignments;
 using PanelForge.Domain.Entities.Assets;
@@ -60,6 +61,8 @@ public partial class AssignmentTests
             var workspaceId = Guid.NewGuid();
             Series = Series.Create(workspaceId, "Series", ReadingDirection.RightToLeft);
             Chapter = Chapter.Create(Series.Id, 1);
+            // Việc sản xuất V2 chỉ có sau Gate 1 (ASG-07); test nào cần chương trước Gate 1 thì gọi BackToPreProduction.
+            SetChapterStatus(ChapterStatus.InProduction);
             var def = PipelineDefinition.Create(workspaceId, "Pipeline", seriesId: Series.Id);
             ArtistStage = PipelineStage.Create(def.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true, isInitial: true);
             InkStage = PipelineStage.Create(def.Id, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist);
@@ -164,8 +167,12 @@ public partial class AssignmentTests
             }
         }
 
-        public void LockChapter() =>
-            typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(Chapter, ChapterStatus.ChapterApproved);
+        public void LockChapter() => SetChapterStatus(ChapterStatus.ChapterApproved);
+
+        public void BackToPreProduction() => SetChapterStatus(ChapterStatus.PreProduction);
+
+        private void SetChapterStatus(ChapterStatus status) =>
+            typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(Chapter, status);
 
         public CreateAssignmentCommand CreateCmd(
             Guid? stageId = null, Guid? assignee = null, WorkflowEntityType type = WorkflowEntityType.Page, Guid? target = null) =>
@@ -528,6 +535,55 @@ public partial class AssignmentTests
     private static Task<Result<AssignmentDto>> Start(Fixture f, Assignment a, Guid userId) =>
         new StartAssignmentCommandHandler(f.Db.Object).Handle(
             new StartAssignmentCommand(f.Chapter.Id, a.Id, userId), CancellationToken.None);
+
+    // ---- ASG-07: việc sản xuất V2 chỉ giao và làm sau Gate 1 ----
+
+    [Fact]
+    public async Task Create_ArtistWork_BeforeGate1_IsConflict_AndNothingSaved()
+    {
+        var f = new Fixture();
+        f.BackToPreProduction();
+
+        var result = await Create(f, f.CreateCmd());
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Gate 1");
+        f.Assignments.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Create_ReviewWork_BeforeGate1_IsConflict()
+    {
+        var f = new Fixture();
+        f.BackToPreProduction();
+
+        (await Create(f, ChapterReview(f))).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    [Fact]
+    public async Task Start_ArtistWork_WhenChapterBackBeforeGate1_IsConflict()
+    {
+        var f = new Fixture();
+        var a = f.Seed();
+        f.BackToPreProduction();
+
+        var result = await Start(f, a, f.ArtistId);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        a.Status.Should().Be(AssignmentStatus.Assigned);
+    }
+
+    [Fact]
+    public void ProductionGate_OnlyAppliesToArtistLettererEditorStages()
+    {
+        var f = new Fixture();
+        f.BackToPreProduction();
+        var script = PipelineStage.Create(Guid.NewGuid(), "Script", "script", 1, allowedRole: WorkspaceRole.Writer);
+
+        AssignmentRules.ProductionNotStartedReason(f.Chapter, script).Should().BeNull();
+        AssignmentRules.ProductionNotStartedReason(f.Chapter, f.ArtistStage).Should().NotBeNull();
+        AssignmentRules.ProductionNotStartedReason(f.Chapter, f.ReviewStage).Should().NotBeNull();
+    }
 
     [Fact]
     public async Task Start_ByAnotherUser_IsForbidden()
