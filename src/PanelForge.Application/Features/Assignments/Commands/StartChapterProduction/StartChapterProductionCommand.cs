@@ -69,6 +69,9 @@ public sealed class StartChapterProductionCommandHandler
         var byStage = cmd.StageAssignments is { Count: > 0 };
         if (!byStage && cmd.PageAssignments is not { Count: > 0 })
             return Fail("Phải giao ít nhất một dải trang cho Artist.");
+        // ASG-09: mọi lô tạo ở Gate 1 (và phần kế hoạch R1 giao sau) phải có hạn.
+        if (byStage && cmd.StageAssignments!.Any(a => a.DueDate is null))
+            return Fail("Mỗi dải trang giao ở Gate 1 phải có hạn.");
 
         try
         {
