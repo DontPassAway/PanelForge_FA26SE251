@@ -4034,6 +4034,133 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("series_translation_configs", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SfxEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("category");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<int>("Intensity")
+                        .HasColumnType("int")
+                        .HasColumnName("intensity");
+
+                    b.Property<bool>("IsArchived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_archived");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("varchar(60)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("updated_by");
+
+                    b.Property<string>("UsageNote")
+                        .HasColumnType("varchar(300)")
+                        .HasColumnName("usage_note");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0)
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ix_sfx_entries_key");
+
+                    b.ToTable("sfx_entries", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SfxVariant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("FontFamily")
+                        .IsRequired()
+                        .HasColumnType("varchar(80)")
+                        .HasColumnName("font_family");
+
+                    b.Property<bool>("IsPrimary")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_primary");
+
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .HasColumnType("varchar(8)")
+                        .HasColumnName("language");
+
+                    b.Property<string>("Meaning")
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("meaning");
+
+                    b.Property<string>("Reading")
+                        .HasColumnType("varchar(60)")
+                        .HasColumnName("reading");
+
+                    b.Property<Guid>("SfxEntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sfx_entry_id");
+
+                    b.Property<string>("SizeLevel")
+                        .IsRequired()
+                        .HasColumnType("varchar(4)")
+                        .HasColumnName("size_level");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("varchar(24)")
+                        .HasColumnName("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "SfxEntryId", "Language" }, "ix_sfx_variants_entry_language");
+
+                    b.HasIndex(new[] { "SfxEntryId", "Language" }, "ux_sfx_variants_entry_language_primary")
+                        .IsUnique()
+                        .HasFilter("is_primary = true");
+
+                    b.ToTable("sfx_variants", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8726,6 +8853,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SfxVariant", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.SfxEntry", null)
+                        .WithMany("Variants")
+                        .HasForeignKey("SfxEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
@@ -9376,6 +9512,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("PipelineDefinition");
 
                     b.Navigation("TypographyPresets");
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SfxEntry", b =>
+                {
+                    b.Navigation("Variants");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Identity.User", b =>

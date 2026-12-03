@@ -27,10 +27,8 @@ public sealed record TextStyle(
     double? TailX = null,         // chóp đuôi bóng, px trang tính từ góc trên-trái của bóng (có thể âm / vượt bóng)
     double? TailY = null)
 {
-    public static readonly IReadOnlySet<string> AllowedFonts = new HashSet<string>
-    {
-        "Be Vietnam Pro", "Mali", "Patrick Hand", "Bangers"
-    };
+    /// <summary>Font được phép: lấy từ <see cref="FontCatalog"/> (plan 14 §3.7).</summary>
+    public static IReadOnlySet<string> AllowedFonts => FontCatalog.Families;
 
     public static readonly IReadOnlySet<string> AllowedAligns = new HashSet<string> { "center", "left", "right" };
 
