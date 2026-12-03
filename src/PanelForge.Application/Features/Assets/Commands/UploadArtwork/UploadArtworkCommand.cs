@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -162,10 +162,11 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(
-                   ex, "ix_asset_references_page_stage_version_whole_page"))
+        catch (DbUpdateException)
         {
-            return Fail("Phiên bản ảnh này vừa được tạo bởi người khác, tải lại trang rồi thử lại", ResultErrorCodes.Conflict);
+            // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index, kể cả artwork
+            // cấp trang), hoặc hai upload cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
+            return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
         }
 
         return Result<AssetReferenceDto>.Success(AssetReferenceDto.From(reference, asset, reused));
