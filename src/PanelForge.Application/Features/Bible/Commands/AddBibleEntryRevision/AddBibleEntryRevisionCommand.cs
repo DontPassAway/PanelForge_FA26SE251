@@ -49,15 +49,24 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
 {
     private readonly IPanelForgeDbContext _dbContext;
     private readonly IAssetStorage _storage;
+    private readonly IWorkspaceAuthorizationService? _auth;
 
-    public AddBibleEntryRevisionCommandHandler(IPanelForgeDbContext dbContext, IAssetStorage storage)
+    public AddBibleEntryRevisionCommandHandler(IPanelForgeDbContext dbContext, IAssetStorage storage, IWorkspaceAuthorizationService? auth = null)
     {
         _dbContext = dbContext;
         _storage = storage;
+        _auth = auth;
     }
 
     public async Task<Result<BibleEntryRevisionDto>> Handle(AddBibleEntryRevisionCommand command, CancellationToken cancellationToken)
     {
+        // Q19/Q20: nội dung, biến thể và bản thay thế do Writer viết; ArtistUserId chỉ có khi SubmitBibleConcept chuyển tiếp
+        // lần nộp concept kèm sửa nội dung, khi đó người gọi phải là Artist của Series (IMP-0.1).
+        var requiredRole = command.ArtistUserId is not null ? WorkspaceRole.Artist : WorkspaceRole.Writer;
+        if (_auth is not null && !await _auth.HasSeriesRoleAsync(command.UserId, command.SeriesId, [requiredRole], cancellationToken))
+            return Result<BibleEntryRevisionDto>.Failure(
+                $"Chỉ {requiredRole} của Series được thực hiện thao tác này trên Series Bible.", ResultErrorCodes.Forbidden);
+
         // Q20: Artist nộp Concept kèm sửa nội dung → SHA ảnh do server lấy từ kho Bible; kiểm trước mọi lần ghi
         string? conceptSha = null;
         if (command.ArtistUserId is not null && !string.IsNullOrWhiteSpace(command.ReferenceImageUrl))
@@ -99,6 +108,21 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         }
 
         var resolvedBibleId = bibleId.Value;
+
+        // IMP-0.2: chương nhận bản thay thế phải thuộc đúng Series và kịch bản chưa Frozen (chương đã chốt giữ bản lúc chốt)
+        if (command.ChapterId is { } targetChapterId)
+        {
+            var chapter = await _dbContext.Chapters.AsNoTracking()
+                .Where(c => c.Id == targetChapterId && c.SeriesId == command.SeriesId)
+                .Select(c => new { c.ScriptStatus, c.IsScriptFrozen })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (chapter == null)
+                return Result<BibleEntryRevisionDto>.Failure(
+                    $"Chương {targetChapterId} không thuộc Series {command.SeriesId}.", ResultErrorCodes.NotFound);
+            if (chapter.ScriptStatus == ScriptStatus.Frozen || chapter.IsScriptFrozen)
+                return Result<BibleEntryRevisionDto>.Failure(
+                    "Kịch bản của chương đã chốt (Frozen); không đổi bản Bible gắn với chương này.", ResultErrorCodes.Conflict);
+        }
 
         // UC-04: phát hiện chỉnh sửa đồng thời (optimistic concurrency theo biến thể đích)
         string? targetStageForCheck = command.EffectiveStageName;

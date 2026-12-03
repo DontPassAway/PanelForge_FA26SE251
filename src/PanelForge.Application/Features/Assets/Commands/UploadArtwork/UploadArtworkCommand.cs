@@ -98,17 +98,12 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
                 .FirstOrDefaultAsync(ct);
         }
 
-        // Nếu series chưa có pipeline stage nào gắn kèm, lấy stage đầu tiên bất kỳ trong hệ thống
-        if (stageId == Guid.Empty)
-        {
-            stageId = await _db.PipelineStages.AsNoTracking()
-                .OrderBy(s => s.StageOrder)
-                .Select(s => s.Id)
-                .FirstOrDefaultAsync(ct);
-        }
+        // IMP-0.5: không mượn công đoạn của Series khác; Series chưa có quy trình sản xuất thì không nhận ảnh
+        if (pipelineIds.Count == 0 || stageId == Guid.Empty)
+            return Fail("Series chưa có quy trình sản xuất (pipeline stage) nên chưa tải ảnh lên được. Producer cần thiết lập quy trình trước.",
+                ResultErrorCodes.Conflict);
 
-        // Nếu người gọi chỉ định stageId cụ thể, bắt buộc phải thuộc quy trình của Series
-        if (cmd.StageId != Guid.Empty && pipelineIds.Count > 0)
+        if (cmd.StageId != Guid.Empty)
         {
             var belongsToSeries = await _db.PipelineStages.AsNoTracking().AnyAsync(
                 s => s.Id == cmd.StageId && pipelineIds.Contains(s.PipelineDefinitionId), ct);

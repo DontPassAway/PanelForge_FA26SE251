@@ -8,6 +8,7 @@ using PanelForge.Application.Features.Bible.Commands.DefineBibleEntry;
 using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Enums;
@@ -48,14 +49,20 @@ public sealed record CreateBibleEntryCommand(
 public sealed class CreateBibleEntryCommandHandler : IRequestHandler<CreateBibleEntryCommand, Result<BibleEntryDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
+    private readonly IWorkspaceAuthorizationService? _auth;
 
-    public CreateBibleEntryCommandHandler(IPanelForgeDbContext dbContext)
+    public CreateBibleEntryCommandHandler(IPanelForgeDbContext dbContext, IWorkspaceAuthorizationService? auth = null)
     {
         _dbContext = dbContext;
+        _auth = auth;
     }
 
     public async Task<Result<BibleEntryDto>> Handle(CreateBibleEntryCommand command, CancellationToken cancellationToken)
     {
+        // Q19/Q20: chỉ Writer tạo mục Bible; Producer chỉ đọc (IMP-0.1)
+        if (_auth is not null && !await _auth.HasSeriesRoleAsync(command.UserId, command.SeriesId, [WorkspaceRole.Writer], cancellationToken))
+            return Result<BibleEntryDto>.Failure("Chỉ Writer của Series được tạo mục Bible.", ResultErrorCodes.Forbidden);
+
         var bible = await _dbContext.SeriesBibles
             .Include(b => b.Entries)
             .FirstOrDefaultAsync(b => b.SeriesId == command.SeriesId, cancellationToken);

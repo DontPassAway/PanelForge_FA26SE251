@@ -374,6 +374,27 @@ public class ArtworkUploadTests
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Upload_SeriesWithoutPipeline_IsConflict_AndNeverBorrowsAnotherSeriesStage(bool passForeignStageId)
+    {
+        // IMP-0.5 / SEC-05: Series khác có công đoạn, Series này không có pipeline nào
+        var f = new Fixture();
+        f.Db.Setup(d => d.PipelineDefinitions).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineDefinition>()));
+        var foreignDef = PipelineDefinition.Create(Guid.NewGuid(), "Pipeline khác", seriesId: Guid.NewGuid());
+        var foreignStage = PipelineStage.Create(foreignDef.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        f.Stages.Add(foreignStage);
+
+        var result = await f.Upload(Png(), stageId: passForeignStageId ? foreignStage.Id : Guid.Empty);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        f.References.Should().BeEmpty();
+        f.Assets.Should().BeEmpty();
+        f.Db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task Upload_UnknownLayerType_IsRejected()
     {

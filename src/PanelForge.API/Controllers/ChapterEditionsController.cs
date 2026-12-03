@@ -215,7 +215,7 @@ public sealed class ChapterEditionsController : ControllerBase
     /// Editor thẩm định bản dịch của một trang (Approved hoặc ReworkRequired, TASK-10.6).
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/pages/{pageId:guid}/review")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     public async Task<IActionResult> ReviewPageTranslation(
         Guid chapterId, string lang, Guid pageId, [FromBody] ReviewPageTranslationRequest req, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(new ReviewPageTranslationCommand(
@@ -240,7 +240,7 @@ public sealed class ChapterEditionsController : ControllerBase
     /// Editor thẩm định bản dịch (Gate 2b): duyệt hoặc yêu cầu sửa (ChangeRequest).
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/review")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     public async Task<IActionResult> ReviewEdition(
         Guid chapterId, string lang, [FromBody] ReviewEditionRequest req, CancellationToken ct)
     {
