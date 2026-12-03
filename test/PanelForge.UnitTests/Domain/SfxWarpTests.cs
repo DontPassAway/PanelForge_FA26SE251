@@ -10,23 +10,23 @@ public class SfxWarpTests
 {
     private sealed record Glyph(double U, double Dy, double AngleDeg, double Scale);
     private sealed record Case(string Warp, double Amount, double Taper, List<Glyph> Glyphs);
-    private sealed record Vectors(double Width, double Height, List<Case> Cases);
+    private sealed record Vectors(double Width, double Room, List<Case> Cases);
 
     public static IEnumerable<object[]> Cases()
     {
         var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestData", "sfx-warp-vectors.json"));
         var v = JsonSerializer.Deserialize<Vectors>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        return v.Cases.Select(c => new object[] { c.Warp, v.Width, v.Height, c });
+        return v.Cases.Select(c => new object[] { c.Warp, v.Width, v.Room, c });
     }
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Formula_MatchesSharedVectors(string warp, double w, double h, object raw)
+    public void Formula_MatchesSharedVectors(string warp, double w, double room, object raw)
     {
         var c = (Case)raw;
         foreach (var g in c.Glyphs)
         {
-            var t = SfxWarp.At(warp, c.Amount, c.Taper, g.U, w, h);
+            var t = SfxWarp.At(warp, c.Amount, c.Taper, g.U, w, room);
             t.Dy.Should().BeApproximately(g.Dy, 0.5, $"{warp} u={g.U}");
             t.AngleDeg.Should().BeApproximately(g.AngleDeg, 0.5, $"{warp} u={g.U}");
             t.Scale.Should().BeApproximately(g.Scale, 0.005, $"{warp} u={g.U}");
@@ -36,6 +36,20 @@ public class SfxWarpTests
     [Fact]
     public void NoWarp_KeepsGlyphsStraight() =>
         SfxWarp.At(null, 1, 0, 0.3, 400, 100).Should().Be(new SfxWarp.GlyphTransform(0, 0, 1));
+
+    [Fact]
+    public void ShortWord_BendsWithinWidthAndRoom()
+    {
+        // "BÙM" 60px trong hộp còn 80px trống mỗi phía: độ cong chặn ở 0.1·w = 6px, góc tâm chữ đầu dưới 30°
+        foreach (var u in new[] { 1 / 6.0, 0.5, 5 / 6.0 })
+        {
+            var t = SfxWarp.At("arc", 1, 0, u, 60, 80);
+            Math.Abs(t.Dy).Should().BeLessThanOrEqualTo(6);
+            Math.Abs(t.AngleDeg).Should().BeLessThan(30);
+        }
+        SfxWarp.At("arc", 1, 0, 0.5, 60, 80).Dy.Should().BeNegative("arc A > 0 cong lên");
+        SfxWarp.At("wave", 1, 0, 0.25, 400, 0).Should().Be(new SfxWarp.GlyphTransform(0, 0, 1));
+    }
 
     [Theory]
     [InlineData("twist", 0.5, null, null, null)]

@@ -231,7 +231,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
             for (var i = 0; i < layout.Lines.Count; i++)
             {
                 var by = (float)(top + i * layout.LineHeight + middleToBaseline);
-                if (glyphs) DrawGlyphLine(canvas, layout.Lines[i], tx, by, align, font, style, h, paint);
+                if (glyphs) DrawGlyphLine(canvas, layout.Lines[i], tx, by, align, font, style, SfxWarp.Room(h, layout.TextHeight), paint);
                 else canvas.DrawText(layout.Lines[i], (float)tx, by, align, font, paint);
             }
         }
@@ -269,7 +269,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
     /// mỗi grapheme translate(x, baseline + Dy) → rotate(Angle) → skew → scale(Scale).
     /// </summary>
     private static void DrawGlyphLine(SKCanvas canvas, string line, double anchorX, float baseline, SKTextAlign align,
-        SKFont font, TextStyle style, double boxH, SKPaint paint)
+        SKFont font, TextStyle style, double room, SKPaint paint)
     {
         var gs = Graphemes(line);
         if (gs.Count == 0) return;
@@ -289,7 +289,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
             var glyphW = adv[i] - (i < gs.Count - 1 ? spacing : 0);
             var cx = x + glyphW / 2;
             var u = lineW > 0 ? cx / lineW : 0.5;
-            var t = SfxWarp.At(style.Warp, style.WarpAmount ?? 0, style.Taper ?? 0, u, lineW, boxH);
+            var t = SfxWarp.At(style.Warp, style.WarpAmount ?? 0, style.Taper ?? 0, u, lineW, room);
             canvas.Save();
             canvas.Translate((float)(startX + cx), (float)(baseline + t.Dy));
             canvas.RotateDegrees((float)t.AngleDeg);

@@ -22,14 +22,14 @@ public class SfxWarpedOverflowTests
         Warn(Sfx("arc", 0.1)).Should().NotContain(w => w.Code == LetteringWarningRules.TextOverflow);
 
     [Fact]
-    public void StrongArc_PushesMiddleGlyphOutOfBox() =>
-        Warn(Sfx("arc", 1)).Should().ContainSingle(w => w.Code == LetteringWarningRules.TextOverflow);
+    public void StrongArc_StaysInsideRoomyBox() =>
+        Warn(Sfx("arc", 1)).Should().NotContain(w => w.Code == LetteringWarningRules.TextOverflow);
 
     [Fact]
-    public void ShortTextWithinCharLimit_StillOverflowsWhenRiseIsSteep()
+    public void SteepRise_BendsOnlyWithinFreeRoomOfLowBox()
     {
-        // Chữ ngắn nằm dưới giới hạn ký tự, nhưng dốc lên mạnh đẩy hai đầu ra ngoài hộp thấp
-        Warn(Sfx("rise", 1), "RẦM", w: 200, h: 30).Should().ContainSingle(w => w.Code == LetteringWarningRules.TextOverflow);
+        // Độ dốc bị chặn bởi khoảng trống dọc của hộp, nên chữ ngắn không bị đẩy ra ngoài hộp thấp
+        Warn(Sfx("rise", 1), "RẦM", w: 200, h: 30).Should().NotContain(w => w.Code == LetteringWarningRules.TextOverflow);
     }
 
     [Fact]
