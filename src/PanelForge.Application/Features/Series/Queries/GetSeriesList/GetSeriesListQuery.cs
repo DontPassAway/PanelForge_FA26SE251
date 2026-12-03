@@ -6,6 +6,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Series.Queries.GetSeriesList;
 
@@ -73,7 +74,13 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 s.IsCompleted,
                 s.OriginalLanguage,
                 s.ReleaseLanguages,
-                s.AllowSoloCreatorReview
+                s.AllowSoloCreatorReview,
+                s.Workspace != null && s.Workspace.OwnerId == query.UserId
+                    ? WorkspaceRole.Producer
+                    : s.Members
+                        .Where(sm => sm.UserId == query.UserId && !sm.IsDeleted)
+                        .Select(sm => (WorkspaceRole?)sm.Role)
+                        .FirstOrDefault() ?? (isOwnerOrProducer ? WorkspaceRole.Producer : (WorkspaceRole?)null)
             ))
             .ToListAsync(cancellationToken);
 
