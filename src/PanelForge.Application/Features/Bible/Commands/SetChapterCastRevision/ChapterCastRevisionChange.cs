@@ -145,7 +145,7 @@ internal sealed class ChapterCastRevisionChange
             }
             else if (isLaterFrozen && lb.BoundRevisionId != binding.BoundRevisionId)
             {
-                warnings.Add($"Chương {laterCh.ChapterNumber} đã đóng băng kịch bản với bản khác.");
+                warnings.Add($"Chương {laterCh.ChapterNumber:0.##} đã đóng băng kịch bản với bản khác.");
             }
         }
 

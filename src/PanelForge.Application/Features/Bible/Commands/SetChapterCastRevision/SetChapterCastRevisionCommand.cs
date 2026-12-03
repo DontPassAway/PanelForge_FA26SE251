@@ -70,7 +70,7 @@ public sealed class SetChapterCastRevisionCommandHandler
             entityId: $"{applied.Chapter.Id}:{cmd.BibleEntryId}",
             workspaceId: workspaceId,
             userId: cmd.UserId,
-            details: $"Đổi bản thực thể '{applied.Entry.Name}' cho Chương {applied.Chapter.ChapterNumber} thành {(cmd.RevisionId.HasValue ? cmd.RevisionId.Value.ToString() : "bản kế thừa")} (ChosenByWriter={applied.Binding.ChosenByWriter})."));
+            details: $"Đổi bản thực thể '{applied.Entry.Name}' cho Chương {applied.Chapter.ChapterNumber:0.##} thành {(cmd.RevisionId.HasValue ? cmd.RevisionId.Value.ToString() : "bản kế thừa")} (ChosenByWriter={applied.Binding.ChosenByWriter})."));
 
         await _dbContext.SaveChangesAsync(ct);
 
