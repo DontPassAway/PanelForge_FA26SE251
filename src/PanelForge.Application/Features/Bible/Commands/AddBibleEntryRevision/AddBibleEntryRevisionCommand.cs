@@ -109,6 +109,21 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
 
         var resolvedBibleId = bibleId.Value;
 
+        // IMP-0.2: chương nhận bản thay thế phải thuộc đúng Series và kịch bản chưa Frozen (chương đã chốt giữ bản lúc chốt)
+        if (command.ChapterId is { } targetChapterId)
+        {
+            var chapter = await _dbContext.Chapters.AsNoTracking()
+                .Where(c => c.Id == targetChapterId && c.SeriesId == command.SeriesId)
+                .Select(c => new { c.ScriptStatus, c.IsScriptFrozen })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (chapter == null)
+                return Result<BibleEntryRevisionDto>.Failure(
+                    $"Chương {targetChapterId} không thuộc Series {command.SeriesId}.", ResultErrorCodes.NotFound);
+            if (chapter.ScriptStatus == ScriptStatus.Frozen || chapter.IsScriptFrozen)
+                return Result<BibleEntryRevisionDto>.Failure(
+                    "Kịch bản của chương đã chốt (Frozen); không đổi bản Bible gắn với chương này.", ResultErrorCodes.Conflict);
+        }
+
         // UC-04: phát hiện chỉnh sửa đồng thời (optimistic concurrency theo biến thể đích)
         string? targetStageForCheck = command.EffectiveStageName;
         if (command.SupersedesRevisionId is { } supIdCheck)
