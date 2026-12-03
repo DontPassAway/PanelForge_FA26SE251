@@ -42,6 +42,9 @@ public class UsersController : ControllerBase
         return User.IsInRole("Admin") || User.FindFirstValue(ClaimTypes.Role) == "Admin";
     }
 
+    private ObjectResult ProfileForbidden() =>
+        StatusCode(StatusCodes.Status403Forbidden, new { message = "Bạn không có quyền xem hồ sơ của người dùng này." });
+
     /// <summary>
     /// Lấy thông tin hồ sơ của chính người dùng đang đăng nhập
     /// </summary>
@@ -83,6 +86,10 @@ public class UsersController : ControllerBase
                 ? NotFound(new { message = "Không tìm thấy thông tin hồ sơ của bạn." })
                 : Ok(result);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message, code = "INVALID_PROFILE_COVER_PRESET" });
@@ -90,12 +97,17 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy chi tiết người dùng theo PostgreSQL Id
+    /// Lấy chi tiết người dùng theo PostgreSQL Id (chỉ chính người đó hoặc Admin, vì có email và số điện thoại)
     /// </summary>
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(UserProfileDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
+        if (!IsCallerAdmin() && !(Guid.TryParse(GetCallerUserIdStr(), out var callerId) && callerId == id))
+        {
+            return ProfileForbidden();
+        }
+
         var query = new GetUserProfileQuery(Id: id);
         var result = await _sender.Send(query, cancellationToken);
 
@@ -108,12 +120,17 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy chi tiết người dùng theo Firebase Uid
+    /// Lấy chi tiết người dùng theo Firebase Uid (chỉ chính người đó hoặc Admin)
     /// </summary>
     [HttpGet("firebase/{firebaseUid}")]
     [ProducesResponseType(typeof(UserProfileDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetByFirebaseUid(string firebaseUid, CancellationToken cancellationToken)
     {
+        if (!IsCallerAdmin() && !string.Equals(GetCallerFirebaseUid(), firebaseUid.Trim(), StringComparison.Ordinal))
+        {
+            return ProfileForbidden();
+        }
+
         var query = new GetUserProfileQuery(FirebaseUid: firebaseUid);
         var result = await _sender.Send(query, cancellationToken);
 
