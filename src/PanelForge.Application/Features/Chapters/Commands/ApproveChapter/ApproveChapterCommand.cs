@@ -14,7 +14,8 @@ namespace PanelForge.Application.Features.Chapters.Commands.ApproveChapter;
 /// Kèm theo: tạo ChapterSnapshot (CF4 / 4.1).
 /// Điều kiện: có ít nhất một Page, mọi việc giao đã Approved, không còn yêu cầu sửa Open/Resolved, không còn lỗi nhất quán Blocking đang mở. Từ đây việc/tiến độ bị khoá (BR-12).
 /// </summary>
-public sealed record ApproveChapterCommand(Guid ChapterId, Guid UserId) : IRequest<Result<ChapterReviewDto>>;
+public sealed record ApproveChapterCommand(Guid ChapterId, Guid UserId)
+    : IRequest<Result<ChapterReviewDto>>, ITransactionalCommand;
 
 public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapterCommand, Result<ChapterReviewDto>>
 {
@@ -30,6 +31,8 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
 
     public async Task<Result<ChapterReviewDto>> Handle(ApproveChapterCommand cmd, CancellationToken ct)
     {
+        await _db.LockChapterAsync(cmd.ChapterId, ct);
+
         var loaded = await ChapterReviewRules.LoadAsync(_db, cmd.ChapterId, ChapterStatus.InProduction, ct);
         if (!loaded.IsSuccess)
             return Result<ChapterReviewDto>.Failure(loaded.ErrorMessage!, loaded.ErrorCode);

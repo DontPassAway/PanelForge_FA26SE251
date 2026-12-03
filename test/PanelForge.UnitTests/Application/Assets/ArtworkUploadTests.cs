@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Moq;
+using Npgsql;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
@@ -283,6 +285,22 @@ public class ArtworkUploadTests
         second.Value!.VersionNumber.Should().Be(2);
         second.Value.Reused.Should().BeFalse();
         f.Assets.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Upload_DuplicateWholePageVersion_ReturnsConflict()
+    {
+        var f = new Fixture();
+        f.Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateException("duplicate artwork version", new PostgresException(
+                "duplicate", "ERROR", "ERROR", "23505",
+                constraintName: "ix_asset_references_page_stage_version_whole_page")));
+
+        var result = await f.Upload(Png());
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Tải lại rồi thử lại");
     }
 
     // ── Quota storage ──

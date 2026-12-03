@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -164,8 +164,8 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         }
         catch (DbUpdateException)
         {
-            // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index), hoặc hai upload
-            // cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
+            // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index, kể cả artwork
+            // cấp trang), hoặc hai upload cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
             return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
         }
 

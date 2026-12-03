@@ -858,6 +858,13 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("PageId", "PanelId", "PipelineStageId", "VersionNumber"), true);
 
+                    b.HasIndex(new[] { "PageId", "PanelId", "PipelineStageId", "VersionNumber" }, "IX_AssetReference_WholePageVersion")
+                        .IsUnique()
+                        .HasDatabaseName("ix_asset_references_page_stage_version_whole_page")
+                        .HasFilter("panel_id IS NULL AND created_at >= TIMESTAMPTZ '2026-12-04 00:00:00+00'");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex(new[] { "PageId", "PanelId", "PipelineStageId", "VersionNumber" }, "IX_AssetReference_WholePageVersion"), false);
+
                     b.ToTable("asset_references", (string)null);
                 });
 
