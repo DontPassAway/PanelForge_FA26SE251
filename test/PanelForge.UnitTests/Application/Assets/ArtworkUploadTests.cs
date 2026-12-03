@@ -300,7 +300,7 @@ public class ArtworkUploadTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("tải lại trang");
+        result.ErrorMessage.Should().Contain("Tải lại rồi thử lại");
     }
 
     // ── Quota storage ──
