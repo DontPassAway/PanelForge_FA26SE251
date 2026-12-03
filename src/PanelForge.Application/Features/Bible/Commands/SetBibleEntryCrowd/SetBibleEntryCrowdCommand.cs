@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Domain.Enums;
 
@@ -10,7 +11,7 @@ namespace PanelForge.Application.Features.Bible.Commands.SetBibleEntryCrowd;
 /// <summary>
 /// BIB-13 (7A, Q19): Bật/tắt cờ Quần chúng cho mục Bible.
 /// Cập nhật is_crowd_at_bind cho mọi chương chưa Frozen có mục đó.
-/// Chương đã Frozen giữ nguyên. Chỉ Writer được gọi.
+/// Chương đã Frozen giữ nguyên. Chỉ Writer của Series được gọi; Producer và Editor không bật/tắt (chốt 2026-12-03).
 /// </summary>
 public sealed record SetBibleEntryCrowdCommand(
     Guid SeriesId,
@@ -22,14 +23,20 @@ public sealed record SetBibleEntryCrowdCommand(
 public sealed class SetBibleEntryCrowdCommandHandler : IRequestHandler<SetBibleEntryCrowdCommand, Result<BibleEntryDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
+    private readonly IWorkspaceAuthorizationService? _auth;
 
-    public SetBibleEntryCrowdCommandHandler(IPanelForgeDbContext dbContext)
+    public SetBibleEntryCrowdCommandHandler(IPanelForgeDbContext dbContext, IWorkspaceAuthorizationService? auth = null)
     {
         _dbContext = dbContext;
+        _auth = auth;
     }
 
     public async Task<Result<BibleEntryDto>> Handle(SetBibleEntryCrowdCommand cmd, CancellationToken ct)
     {
+        if (_auth is not null && !await _auth.HasSeriesRoleAsync(cmd.UserId, cmd.SeriesId, [WorkspaceRole.Writer], ct))
+            return Result<BibleEntryDto>.Failure(
+                "Chỉ Writer của Series được bật/tắt cờ Quần chúng (Q19).", ResultErrorCodes.Forbidden);
+
         var bibleId = await _dbContext.SeriesBibles
             .Where(b => b.SeriesId == cmd.SeriesId)
             .Select(b => (Guid?)b.Id)

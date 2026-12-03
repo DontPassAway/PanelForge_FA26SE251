@@ -129,6 +129,9 @@ public sealed class BibleController : ControllerBase
         var result = await _mediator.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            if (result.ErrorCode == ResultErrorCodes.Forbidden)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
+
             if (result.ErrorCode == ResultErrorCodes.NotFound || result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
 
@@ -181,6 +184,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -226,6 +230,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -354,6 +359,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -403,6 +409,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -510,10 +517,10 @@ public sealed class BibleController : ControllerBase
 
     /// <summary>
     /// POST /api/series/{seriesId}/bible/entries/{entryId}/crowd
-    /// Bật/tắt cờ Quần chúng cho mục Bible (BIB-13, 7A, Q19).
+    /// Bật/tắt cờ Quần chúng cho mục Bible (BIB-13, 7A, Q19). Chỉ Writer của Series (chốt 2026-12-03).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/crowd")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
     [ProducesResponseType(typeof(BibleEntryDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]

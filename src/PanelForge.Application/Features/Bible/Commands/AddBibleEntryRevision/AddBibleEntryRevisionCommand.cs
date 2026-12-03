@@ -49,15 +49,24 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
 {
     private readonly IPanelForgeDbContext _dbContext;
     private readonly IAssetStorage _storage;
+    private readonly IWorkspaceAuthorizationService? _auth;
 
-    public AddBibleEntryRevisionCommandHandler(IPanelForgeDbContext dbContext, IAssetStorage storage)
+    public AddBibleEntryRevisionCommandHandler(IPanelForgeDbContext dbContext, IAssetStorage storage, IWorkspaceAuthorizationService? auth = null)
     {
         _dbContext = dbContext;
         _storage = storage;
+        _auth = auth;
     }
 
     public async Task<Result<BibleEntryRevisionDto>> Handle(AddBibleEntryRevisionCommand command, CancellationToken cancellationToken)
     {
+        // Q19/Q20: nội dung, biến thể và bản thay thế do Writer viết; ArtistUserId chỉ có khi SubmitBibleConcept chuyển tiếp
+        // lần nộp concept kèm sửa nội dung, khi đó người gọi phải là Artist của Series (IMP-0.1).
+        var requiredRole = command.ArtistUserId is not null ? WorkspaceRole.Artist : WorkspaceRole.Writer;
+        if (_auth is not null && !await _auth.HasSeriesRoleAsync(command.UserId, command.SeriesId, [requiredRole], cancellationToken))
+            return Result<BibleEntryRevisionDto>.Failure(
+                $"Chỉ {requiredRole} của Series được thực hiện thao tác này trên Series Bible.", ResultErrorCodes.Forbidden);
+
         // Q20: Artist nộp Concept kèm sửa nội dung → SHA ảnh do server lấy từ kho Bible; kiểm trước mọi lần ghi
         string? conceptSha = null;
         if (command.ArtistUserId is not null && !string.IsNullOrWhiteSpace(command.ReferenceImageUrl))
