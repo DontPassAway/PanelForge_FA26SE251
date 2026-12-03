@@ -34,8 +34,8 @@ public sealed class AddElementCommandHandler
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<AddElementResponse>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyReasonAsync(_db, command.AddedByUserId, page.Id, command.PanelId, cancellationToken) is { } outOfScope)
-            return Result<AddElementResponse>.Failure(outOfScope, ResultErrorCodes.Forbidden);
+        if (await WorkScopeGuard.DenyAsync(_db, command.AddedByUserId, page.Id, command.PanelId, cancellationToken) is { } outOfScope)
+            return Result<AddElementResponse>.Failure(outOfScope.Message, outOfScope.Code);
 
         // NFR-09: gửi lại sau mất mạng → trả element đã tạo từ lần trước (idempotent), không thêm bản trùng
         if (command.ClientElementId is { } clientId && page.Elements.TryGetValue(clientId, out var existing))
