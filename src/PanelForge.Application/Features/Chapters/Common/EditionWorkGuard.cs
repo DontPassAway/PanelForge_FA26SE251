@@ -302,37 +302,10 @@ internal static class EditionWorkGuard
             .ToListAsync(ct);
         var tasksByPage = allTasks.Where(t => t.PageId.HasValue).ToLookup(t => t.PageId!.Value);
 
-        var allPanels = await db.Panels.AsNoTracking()
-            .Where(p => pageIds.Contains(p.PageId))
-            .Select(p => new { p.Id, p.PageId })
-            .ToListAsync(ct);
-        var panelToPage = allPanels.ToDictionary(p => p.Id, p => p.PageId);
-
-        var allAssignments = await db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapter.Id && a.CancelReason == null)
-            .ToListAsync(ct);
-
-        var assignmentsByPage = new Dictionary<Guid, List<Assignment>>();
-        foreach (var id in pageIds)
-        {
-            assignmentsByPage[id] = new List<Assignment>();
-        }
-        foreach (var a in allAssignments)
-        {
-            if (a.EntityType == WorkflowEntityType.Page && assignmentsByPage.TryGetValue(a.TargetEntityId, out var pageList))
-            {
-                pageList.Add(a);
-            }
-            else if (a.EntityType == WorkflowEntityType.Panel && panelToPage.TryGetValue(a.TargetEntityId, out var pgId) && assignmentsByPage.TryGetValue(pgId, out var panelPageList))
-            {
-                panelPageList.Add(a);
-            }
-        }
-
         foreach (var id in pageIds)
         {
             result[id] = ComputeIsPageGate2Approved(
-                chapter.Status, id, tasksByPage[id].ToList(), assignmentsByPage[id]);
+                chapter.Status, id, tasksByPage[id].ToList());
         }
 
         return result;
@@ -344,8 +317,7 @@ internal static class EditionWorkGuard
     public static bool ComputeIsPageGate2Approved(
         ChapterStatus chapterStatus,
         Guid pageId,
-        IReadOnlyList<StageTask> pageTasks,
-        IReadOnlyList<Assignment> pageAssignments)
+        IReadOnlyList<StageTask> pageTasks)
     {
         if (chapterStatus == ChapterStatus.ChapterApproved || chapterStatus == ChapterStatus.HandedOffAndPublished)
             return true;
@@ -353,13 +325,7 @@ internal static class EditionWorkGuard
         if (chapterStatus != ChapterStatus.InProduction)
             return false;
 
-        if (pageTasks.Count > 0)
-            return pageTasks.All(t => t.Status == StageTaskStatus.Approved);
-
-        if (pageAssignments.Count > 0)
-            return pageAssignments.All(a => a.Status == AssignmentStatus.Approved);
-
-        return false;
+        return pageTasks.Count > 0 && pageTasks.All(t => t.Status == StageTaskStatus.Approved);
     }
 
     /// <summary>Ánh xạ thoại qua Panel. Dòng chưa neo chỉ dùng Scene khi xác định được đúng một trang.</summary>

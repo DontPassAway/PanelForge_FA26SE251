@@ -78,12 +78,15 @@ public sealed class CopilotTests
 
         (await Handler(h).Handle(Shorten(lineId, AiHarness.Writer), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
-        var a = Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, Guid.NewGuid(),
-            Guid.NewGuid(), AiHarness.Editor, WorkspaceRole.Letterer, "Việc Letterer giao người khác");
-        h.Db.Assignments.Add(a);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, AiHarness.Editor, WorkspaceRole.Letterer,
+            AiHarness.Producer, "Việc Letterer giao người khác", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id);
+        h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
         (await Handler(h).Handle(Shorten(lineId), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        h.Db.Assignments.Remove(a);
+        h.Db.RemoveRange(lot, cell);
 
         var chapter = await h.Db.Chapters.SingleAsync();
         typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(chapter, ChapterStatus.ChapterApproved);

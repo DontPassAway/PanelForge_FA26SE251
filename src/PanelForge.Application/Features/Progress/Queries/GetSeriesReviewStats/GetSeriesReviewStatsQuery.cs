@@ -73,23 +73,15 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                       && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
                 select new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
-        var assignmentStatuses = await _db.Assignments.AsNoTracking()
-            .Where(a => a.SeriesId == q.SeriesId
-                        && (a.Status == AssignmentStatus.Submitted || a.Status == AssignmentStatus.UnderReview))
-            .Select(a => new { a.ChapterId, InReview = a.Status == AssignmentStatus.UnderReview })
-            .ToListAsync(ct);
-        var queue = taskStatuses.Concat(assignmentStatuses).ToList();
+        var queue = taskStatuses;
 
-        // Mọi việc đã giao (ô lưới V3 qua lô + Assignment V2) để tính tiến độ sản xuất của chương
+        // Mọi ô lưới đã giao (qua lô) để tính tiến độ sản xuất của chương
         var gridTasks = await (from t in _db.StageTasks.AsNoTracking()
                                join l in _db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
                                where t.SeriesId == q.SeriesId && t.Status != StageTaskStatus.Unassigned && t.Status != StageTaskStatus.Cancelled
                                select new { t.ChapterId, Status = t.Status.ToString(), l.DueDate })
                               .ToListAsync(ct);
-        var legacyTasks = await _db.Assignments.AsNoTracking().Where(a => a.SeriesId == q.SeriesId)
-            .Select(a => new { a.ChapterId, Status = a.Status.ToString(), a.DueDate })
-            .ToListAsync(ct);
-        var work = gridTasks.Concat(legacyTasks).ToList();
+        var work = gridTasks;
 
         var changeRequests = await _db.ChangeRequests.AsNoTracking()
             .Where(cr => chapterIds.Contains(cr.ChapterId))
@@ -109,17 +101,11 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .ToListAsync(ct);
 
         // Lần nộp tự duyệt (công đoạn không có cổng) có DecidedBy = người nộp: không phải quyết định của Editor
-        var decisions = (await _db.Submissions.AsNoTracking()
+        var decisions = await _db.StageTaskSubmissions.AsNoTracking()
                 .Where(s => chapterIds.Contains(s.ChapterId) && s.DecidedAt != null && s.DecidedByUserId != s.SubmittedByUserId
                             && (s.Status == SubmissionStatus.Approved || s.Status == SubmissionStatus.Rejected))
                 .Select(s => new Decision(s.ChapterId, s.Status, s.AttemptNumber, s.SubmittedAt, s.DecidedAt!.Value))
-                .ToListAsync(ct))
-            .Concat(await _db.StageTaskSubmissions.AsNoTracking()
-                .Where(s => chapterIds.Contains(s.ChapterId) && s.DecidedAt != null && s.DecidedByUserId != s.SubmittedByUserId
-                            && (s.Status == SubmissionStatus.Approved || s.Status == SubmissionStatus.Rejected))
-                .Select(s => new Decision(s.ChapterId, s.Status, s.AttemptNumber, s.SubmittedAt, s.DecidedAt!.Value))
-                .ToListAsync(ct))
-            .ToList();
+                .ToListAsync(ct);
 
         var chapterDtos = chapters.Select(c =>
         {

@@ -145,29 +145,7 @@ public class ChapterEditionTests
     }
 
     [Fact]
-    public async Task Review_WhenEditorRequestsChange_TransitionsToDraftAndCreatesChangeRequest()
-    {
-        var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
-        edition.SubmitTranslation(_lettererId);
-        var assignment = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Chapter, _chapter.Id,
-            Guid.NewGuid(), _lettererId, WorkspaceRole.Letterer, "Chèn chữ");
-        _db.Assignments.Add(assignment);
-        _db.SaveChanges();
-
-        var handler = new ReviewEditionCommandHandler(_db);
-        var result = await handler.Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.RequestChange, "Dịch sai ngữ cảnh"), default);
-
-        result.IsSuccess.Should().BeTrue();
-        _db.ChangeRequests.Single(c => c.LanguageCode == "en").AssignmentId.Should().Be(assignment.Id);
-        result.Value.Status.Should().Be(EditionStatus.Draft);
-
-        var cr = _db.ChangeRequests.FirstOrDefault(c => c.ChapterId == _chapter.Id && c.LanguageCode == "en");
-        cr.Should().NotBeNull();
-        cr!.Description.Should().Contain("Dịch sai ngữ cảnh");
-    }
-
-    [Fact]
-    public async Task Review_RequestChange_WithoutTranslatorAssignment_ReturnsToDraftWithCommentOnEdition()
+    public async Task Review_RequestChange_ReturnsToDraftWithCommentOnEdition_NoChangeRequest()
     {
         var edition = _db.ChapterEditions.First(e => e.ChapterId == _chapter.Id && e.LanguageCode == "en");
         edition.SubmitTranslation(_lettererId);
@@ -176,7 +154,7 @@ public class ChapterEditionTests
         var handler = new ReviewEditionCommandHandler(_db);
         var result = await handler.Handle(new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.RequestChange, "Sai"), default);
 
-        // BR-34: ấn bản dịch không gắn việc trên lưới → không tạo ChangeRequest, nhận xét lưu trên ấn bản
+        // BR-34: ấn bản dịch không gắn ô lưới → không tạo ChangeRequest, nhận xét lưu trên ấn bản
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         edition.Status.Should().Be(EditionStatus.Draft);
         edition.LastReviewComment.Should().Be("Sai");

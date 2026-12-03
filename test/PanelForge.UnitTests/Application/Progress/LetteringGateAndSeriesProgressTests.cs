@@ -54,11 +54,8 @@ public class LetteringGateAndSeriesProgressTests
         return line;
     }
 
-    private Assignment LetteringJob() => Assignment.Create(
-        _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(), _letterer, WorkspaceRole.Letterer, "Đặt chữ");
-
     private Task<string?> GateAsync() =>
-        StageProgressRules.LetteringBlockReasonAsync(_db, _repo.Object, LetteringJob(), [_panel], CancellationToken.None);
+        StageProgressRules.LetteringPagesBlockReasonAsync(_db, _repo.Object, [_page.Id], CancellationToken.None);
 
     [Fact]
     public async Task LetteringGate_BlocksWhenAnchoredDialogueHasNoBalloon()
@@ -113,11 +110,16 @@ public class LetteringGateAndSeriesProgressTests
 
         var artist = PanelForge.Domain.Entities.Identity.User.Create("a@x.com", "Chloe Artist", "hash");
         _db.Users.Add(artist);
-        var done = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, pencil.Id, artist.Id, WorkspaceRole.Artist, "Vẽ");
-        done.StartWork(); done.SubmitForReview(); done.OpenReview(); done.MarkApproved();
-        var late = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, ink.Id, artist.Id, WorkspaceRole.Artist,
-            "Đi nét", dueDate: DateTime.UtcNow.AddDays(-2));
-        _db.Assignments.AddRange(done, late);
+        // Lưới: ô Pencil của trang đã duyệt; ô Ink thuộc lô đã quá hạn, chưa xong
+        var pencilLot = StageTaskLot.Create(_series.Id, _chapter.Id, pencil.Id, artist.Id, WorkspaceRole.Artist, Guid.NewGuid(), "Vẽ", null);
+        var done = StageTask.Create(_series.Id, _chapter.Id, pencil.Id, _page.Id);
+        done.AssignTo(pencilLot.Id, prerequisitesApproved: true);
+        done.Start(prerequisitesApproved: true); done.Submit(null, isApprovalGate: true); done.OpenReview(editor); done.Approve();
+        var inkLot = StageTaskLot.Create(_series.Id, _chapter.Id, ink.Id, artist.Id, WorkspaceRole.Artist, Guid.NewGuid(), "Đi nét",
+            DateTime.UtcNow.AddDays(-2));
+        var late = StageTask.Create(_series.Id, _chapter.Id, ink.Id, _page.Id);
+        late.AssignTo(inkLot.Id);
+        _db.AddRange(pencilLot, done, inkLot, late);
         await _db.SaveChangesAsync();
 
         var result = await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default);

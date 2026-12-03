@@ -85,13 +85,13 @@ public class ChapterPublishFlowTests
     public async Task Approve_ShouldMoveToApproved_RecordHistory_AndNotifyCrew_NotPublisher()
     {
         var artistId = Guid.NewGuid();
-        var assignment = Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(),
-            artistId, WorkspaceRole.Artist, "Vẽ trang 1");
-        assignment.StartWork();
-        assignment.SubmitForReview();
-        assignment.MarkApproved();
-        _db.Assignments.Add(assignment);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, artistId, WorkspaceRole.Artist, _producerId, "Vẽ trang 1", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, _page.Id);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        cell.Submit(null, isApprovalGate: false);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         var result = await Approve();
@@ -128,11 +128,13 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
-    public async Task Approve_WhenAssignmentNotApproved_ShouldConflict()
+    public async Task Approve_WhenTaskGridCellNotApproved_ShouldConflict()
     {
-        _db.Assignments.Add(Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Chapter, _chapter.Id, Guid.NewGuid(),
-            Guid.NewGuid(), WorkspaceRole.Writer, "Viết kịch bản"));
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, Guid.NewGuid(), WorkspaceRole.Artist, Guid.NewGuid(), "Vẽ trang 1", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, _page.Id);
+        cell.AssignTo(lot.Id);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         var result = await Approve();
@@ -145,15 +147,16 @@ public class ChapterPublishFlowTests
     [Fact]
     public async Task Approve_WhenApprovedWorkHasUnresolvedImpactFlag_ShouldConflict()
     {
-        var work = Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(),
-            Guid.NewGuid(), WorkspaceRole.Artist, "Vẽ trang 1");
-        work.StartWork();
-        work.SubmitForReview();
-        work.OpenReview();
-        work.MarkApproved();
-        work.FlagImpactReview("Kịch bản trang 1 đã đổi");
-        _db.Assignments.Add(work);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, Guid.NewGuid(), WorkspaceRole.Artist, Guid.NewGuid(), "Vẽ trang 1", null);
+        var work = StageTask.Create(_series.Id, _chapter.Id, stageId, _page.Id);
+        work.AssignTo(lot.Id, prerequisitesApproved: true);
+        work.Start(prerequisitesApproved: true);
+        work.Submit(null, isApprovalGate: true);
+        work.OpenReview(Guid.NewGuid());
+        work.Approve();
+        work.MarkInputOutdated("Kịch bản trang 1 đã đổi");
+        _db.AddRange(lot, work);
         await _db.SaveChangesAsync();
 
         var gate = await new PanelForge.Application.Features.Chapters.Queries.GetChapterLockGate.GetChapterLockGateQueryHandler(_db)

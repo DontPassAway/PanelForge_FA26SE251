@@ -7,9 +7,8 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Notifications.Commands.SendAssignmentReminders;
 
 /// <summary>
-/// UC-14 / CF2 bước 2: nhắc người nhận trước hạn. Việc chưa xong (Assigned, InProgress, ReworkRequired, Blocked) của Chapter còn
-/// InProduction có hạn trong <paramref name="Lead"/> tới thì nhận "sắp đến hạn"; đã quá hạn (trong 7 ngày gần nhất) thì nhận
-/// "đã quá hạn" một lần. Việc đã nộp chờ duyệt, đã duyệt, hay Chapter đã khoá thì không nhắc. Trả về số thông báo mới.
+/// UC-14 / CF2 bước 2: nhắc trước hạn cho yêu cầu sửa và lô lưới còn ô chưa xong của Chapter còn InProduction: hạn trong
+/// <paramref name="Lead"/> tới thì "sắp đến hạn"; đã quá hạn (trong 7 ngày gần nhất) thì "đã quá hạn" một lần. Trả về số thông báo mới.
 /// Chống gửi trùng bằng cách đối chiếu thông báo cùng việc, loại, người nhận và nội dung (nội dung chứa hạn nên đổi hạn thì nhắc lại).
 /// <paramref name="ProducerUserId"/> có giá trị (gọi tay từ API) thì chỉ quét các Workspace người đó làm Producer; null (job nền) quét tất cả.
 /// </summary>
@@ -18,8 +17,6 @@ public sealed record SendAssignmentRemindersCommand(TimeSpan Lead, DateTime? Now
 public sealed class SendAssignmentRemindersCommandHandler : IRequestHandler<SendAssignmentRemindersCommand, int>
 {
     private static readonly TimeSpan OverdueWindow = TimeSpan.FromDays(7);
-    private static readonly AssignmentStatus[] OpenStatuses =
-        [AssignmentStatus.Assigned, AssignmentStatus.InProgress, AssignmentStatus.ReworkRequired, AssignmentStatus.Blocked];
 
     private readonly IPanelForgeDbContext _db;
 
@@ -40,23 +37,7 @@ public sealed class SendAssignmentRemindersCommandHandler : IRequestHandler<Send
                                  && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active)))))
             .Select(c => c.Id);
 
-        var candidates = await _db.Assignments.AsNoTracking()
-            .Where(a => a.DueDate != null && a.DueDate <= upper && a.DueDate >= lower && OpenStatuses.Contains(a.Status) &&
-                        chapterIds.Contains(a.ChapterId))
-            .ToListAsync(ct);
-
         var created = 0;
-        foreach (var a in candidates)
-        {
-            var note = a.DueDate < now ? AssignmentNotifications.Overdue(a) : AssignmentNotifications.DueSoon(a);
-
-            var alreadySent = await _db.Notifications.AnyAsync(n =>
-                n.AssignmentId == a.Id && n.UserId == a.AssigneeUserId && n.Type == note.Type && n.Message == note.Message, ct);
-            if (alreadySent) continue;
-
-            _db.Notifications.Add(note);
-            created++;
-        }
 
         // ChangeRequest: nhắc người chịu trách nhiệm khi yêu cầu sửa sắp đến hạn hoặc đã quá hạn (UC-14, CF3)
         var crCandidates = await _db.ChangeRequests.AsNoTracking()

@@ -32,7 +32,7 @@ public class ArtworkUploadTests
         public readonly Chapter Chapter;
         public readonly Page Page;
         public readonly PipelineStage Stage;
-        public readonly Assignment Assignment;
+        public readonly Series Series;
         public readonly List<Asset> Assets = [];
         public readonly List<AssetReference> References = [];
         public readonly List<AssetAccessLog> AccessLogs = [];
@@ -51,15 +51,11 @@ public class ArtworkUploadTests
         public Fixture(long quota = 0)
         {
             Workspace = StudioWorkspace.Create("Studio", Guid.NewGuid(), quota);
-            var series = Series.Create(Workspace.Id, "Series", ReadingDirection.RightToLeft);
+            var series = Series = Series.Create(Workspace.Id, "Series", ReadingDirection.RightToLeft);
             Chapter = Chapter.Create(series.Id, 1);
             var def = PipelineDefinition.Create(Workspace.Id, "Pipeline", seriesId: series.Id);
             Stage = PipelineStage.Create(def.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
             Page = Page.CreateNew(Chapter.Id, 1, default, 1200, 1800, 300);
-
-            Assignment = Assignment.Create(series.Id, Chapter.Id, WorkflowEntityType.Page, Page.Id, Stage.Id,
-                ArtistId, WorkspaceRole.Artist, "Vẽ pencil");
-            Assignment.StartWork();
 
             Db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
             Db.Setup(d => d.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { Chapter }));
@@ -69,7 +65,9 @@ public class ArtworkUploadTests
             Stages.Add(Stage);
             Db.Setup(d => d.PipelineStages).Returns(DbSetMockHelper.CreateDbSetMock(Stages));
             PageRepo.Setup(r => r.GetAsync(Page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Page);
-            Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment> { Assignment }));
+            // Chương chưa dùng lưới: Artist của Series tải trực tiếp (ArtworkWriteRules).
+            Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(
+                new List<SeriesMember> { SeriesMember.Create(series.Id, ArtistId, WorkspaceRole.Artist) }));
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { Workspace }));
             Db.Setup(d => d.ElementTypes).Returns(DbSetMockHelper.CreateDbSetMock(
                 new List<ElementTypeMasterData> { ElementTypeMasterData.Create("ARTWORK_LAYER", "Artwork Layer") }));
@@ -346,10 +344,10 @@ public class ArtworkUploadTests
     }
 
     [Fact]
-    public async Task Upload_WhenAssignmentNotInProgress_IsForbidden()
+    public async Task Upload_WhenGridCellNotStarted_IsForbidden()
     {
         var f = new Fixture();
-        f.Assignment.SubmitForReview();
+        f.GridCell(f.ArtistId, start: false);
 
         var result = await f.Upload(Png());
 
@@ -624,68 +622,6 @@ public class ArtworkUploadTests
         second.Value!.VersionNumber.Should().Be(2);
     }
 
-    /// <summary>Đổi việc của Artist từ cả trang sang đúng một khung của trang.</summary>
-    private static (Panel Mine, Panel Other) HoldOnlyOnePanel(Fixture f)
-    {
-        var mine = Panel.Create(f.Page.Id, 1, 1);
-        var other = Panel.Create(f.Page.Id, 2, 2);
-        f.Panels.AddRange([mine, other]);
-        var panelWork = Assignment.Create(f.Assignment.SeriesId, f.Chapter.Id, WorkflowEntityType.Panel, mine.Id, f.Stage.Id,
-            f.ArtistId, WorkspaceRole.Artist, "Vẽ khung 1");
-        panelWork.StartWork();
-        f.Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment> { panelWork }));
-        return (mine, other);
-    }
-
-    [Fact]
-    public async Task Upload_PanelHolder_CanUploadOwnPanel()
-    {
-        var f = new Fixture();
-        var (mine, _) = HoldOnlyOnePanel(f);
-
-        var result = await f.Upload(Png(), panelId: mine.Id);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.PanelId.Should().Be(mine.Id);
-    }
-
-    [Fact]
-    public async Task Upload_PanelHolder_CannotUploadWholePage()
-    {
-        var f = new Fixture();
-        HoldOnlyOnePanel(f);
-
-        var result = await f.Upload(Png());
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        result.ErrorMessage.Should().Contain("cả trang");
-        f.References.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Upload_PanelHolder_CannotUploadAnotherPanelOfSamePage()
-    {
-        var f = new Fixture();
-        var (_, other) = HoldOnlyOnePanel(f);
-
-        var result = await f.Upload(Png(), panelId: other.Id);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        f.References.Should().BeEmpty();
-    }
-
-    /// <summary>Artist giữ việc cả chương (InProgress); <paramref name="carved"/> là các việc Page/Panel đã tách cho người khác.</summary>
-    private static void HoldWholeChapter(Fixture f, params (WorkflowEntityType Type, Guid Target)[] carved)
-    {
-        var whole = Assignment.Create(f.Assignment.SeriesId, f.Chapter.Id, WorkflowEntityType.Chapter, f.Chapter.Id, f.Stage.Id,
-            f.ArtistId, WorkspaceRole.Artist, "Vẽ cả chương");
-        whole.StartWork();
-        var all = new List<Assignment> { whole };
-        all.AddRange(carved.Select(c => Assignment.Create(f.Assignment.SeriesId, f.Chapter.Id, c.Type, c.Target, f.Stage.Id,
-            f.OtherId, WorkspaceRole.Artist, "Phần tách")));
-        f.Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(all));
-    }
-
     // ── Đường dự phòng "chưa có việc thì thành viên Artist/Producer tải trực tiếp" ──
 
     private static void Members(Fixture f, IEnumerable<WorkspaceMember> workspace, IEnumerable<SeriesMember>? series = null)
@@ -695,23 +631,9 @@ public class ArtworkUploadTests
     }
 
     [Fact]
-    public async Task Upload_StageHeldByWholeChapterAssignment_OtherArtistMemberIsForbidden()
+    public async Task Upload_NoGrid_ActiveArtistMemberCanUpload_ButNotPendingMemberOrNonArtSeriesMember()
     {
         var f = new Fixture();
-        HoldWholeChapter(f);
-        Members(f, [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Artist)]);
-
-        var result = await f.Upload(Png(), userId: f.OtherId);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        f.References.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Upload_NoAssignment_ActiveArtistMemberCanUpload_ButNotPendingMemberOrNonArtSeriesMember()
-    {
-        var f = new Fixture();
-        f.Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment>()));
         var writerId = Guid.NewGuid();
         Members(f,
             [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Artist, WorkspaceMemberStatus.Pending)],
@@ -724,41 +646,6 @@ public class ArtworkUploadTests
         Members(f, [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Member)],
             [SeriesMember.Create(f.Chapter.SeriesId, f.OtherId, WorkspaceRole.Artist)]);
         (await f.Upload(Png(3), userId: f.OtherId)).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Upload_WholeChapterHolder_CanUploadPageInScope()
-    {
-        var f = new Fixture();
-        HoldWholeChapter(f);
-
-        (await f.Upload(Png())).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Upload_WholeChapterHolder_CannotUploadCarvedOutPage()
-    {
-        var f = new Fixture();
-        HoldWholeChapter(f, (WorkflowEntityType.Page, f.Page.Id));
-
-        var result = await f.Upload(Png());
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        f.References.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Upload_WholeChapterHolder_WithOnePanelCarved_UploadsOtherPanelOnly()
-    {
-        var f = new Fixture();
-        var mine = Panel.Create(f.Page.Id, 1, 1);
-        var carved = Panel.Create(f.Page.Id, 2, 2);
-        f.Panels.AddRange([mine, carved]);
-        HoldWholeChapter(f, (WorkflowEntityType.Panel, carved.Id));
-
-        (await f.Upload(Png(1))).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);              // cả trang sẽ đè khung đã tách
-        (await f.Upload(Png(2), panelId: carved.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await f.Upload(Png(3), panelId: mine.Id)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]

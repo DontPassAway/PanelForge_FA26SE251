@@ -36,7 +36,6 @@ using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 using PanelForge.Application.Features.ScriptComments;
 using PanelForge.Application.Features.ScriptVersions;
-using PanelForge.Application.Features.Chapters.Commands.SubmitChapterManuscript;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Bible.Models;
@@ -497,20 +496,6 @@ public sealed class ChaptersController : ControllerBase
     [ProducesResponseType(typeof(ChapterLockGateDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetChapterLockGate([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(new GetChapterLockGateQuery(chapterId), cancellationToken));
-
-    /// <summary>
-    /// POST /api/chapters/{chapterId}/submit-manuscript
-    /// Nộp toàn bộ bản thảo chương trực tiếp sang hàng đợi thẩm định của Editor/Producer.
-    /// Không bắt buộc phải có phân công việc (Assign) trước đó.
-    /// </summary>
-    [HttpPost("api/chapters/{chapterId:guid}/submit-manuscript")]
-    [RequireWorkspaceRole]
-    [ProducesResponseType(typeof(AssignmentDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SubmitManuscript(
-        [FromRoute] Guid chapterId,
-        [FromQuery] Guid? stageId = null,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await _mediator.Send(new SubmitChapterManuscriptCommand(chapterId, GetCurrentUserId(), stageId), cancellationToken));
 
     [HttpPost("api/chapters/{chapterId:guid}/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]

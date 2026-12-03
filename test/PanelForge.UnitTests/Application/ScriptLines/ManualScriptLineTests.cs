@@ -380,12 +380,15 @@ public class ManualScriptLineTests
         wrongChapter.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
 
-    private void AssignScriptTo(Guid writer, string? cancel = null)
+    /// <summary>Giao kịch bản qua lưới: lô Writer + ô cấp chương; <paramref name="cancel"/> = ô đã huỷ (đổi người).</summary>
+    private void AssignScriptTo(Guid writer, bool cancel = false)
     {
-        var a = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Chapter, _chapter.Id, Guid.NewGuid(),
-            writer, WorkspaceRole.Writer, "Viết kịch bản");
-        if (cancel is not null) a.Cancel(cancel);
-        _db.Assignments.Add(a);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, writer, WorkspaceRole.Writer, Guid.NewGuid(), "Viết kịch bản", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, null);
+        cell.AssignTo(lot.Id);
+        if (cancel) cell.Cancel();
+        _db.AddRange(lot, cell);
         _db.SaveChanges();
     }
 
@@ -401,9 +404,9 @@ public class ManualScriptLineTests
     }
 
     [Fact]
-    public async Task Create_ByAssignedWriter_Succeeds_AndCancelledAssignmentDoesNotLock()
+    public async Task Create_ByAssignedWriter_Succeeds_AndCancelledCellDoesNotLock()
     {
-        AssignScriptTo(Guid.NewGuid(), cancel: "Đổi người");
+        AssignScriptTo(Guid.NewGuid(), cancel: true);
         AssignScriptTo(_writer);
 
         (await Create("Dòng của tôi")).IsSuccess.Should().BeTrue();

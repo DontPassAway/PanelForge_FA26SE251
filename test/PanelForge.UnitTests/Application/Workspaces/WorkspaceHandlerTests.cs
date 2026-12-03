@@ -55,19 +55,24 @@ public class WorkspaceHandlerTests
         var series = Series.Create(workspace.Id, "Series 1", ReadingDirection.LeftToRight);
         series.GetType().GetProperty("WorkspaceId")?.SetValue(series, workspace.Id);
 
-        var pending = Assignment.Create(series.Id, Guid.NewGuid(), WorkflowEntityType.Page, Guid.NewGuid(), Guid.NewGuid(), userId, WorkspaceRole.Artist, "Task 1");
-        pending.GetType().GetProperty("Series")?.SetValue(pending, series);
-
-        var approved = Assignment.Create(series.Id, Guid.NewGuid(), WorkflowEntityType.Page, Guid.NewGuid(), Guid.NewGuid(), userId, WorkspaceRole.Artist, "Task 2");
-        approved.MarkApproved();
-        approved.GetType().GetProperty("Series")?.SetValue(approved, series);
-
-        var deleted = Assignment.Create(series.Id, Guid.NewGuid(), WorkflowEntityType.Page, Guid.NewGuid(), Guid.NewGuid(), userId, WorkspaceRole.Artist, "Task 3");
-        deleted.GetType().GetProperty("IsDeleted")?.SetValue(deleted, true);
-        deleted.GetType().GetProperty("Series")?.SetValue(deleted, series);
+        // Ô lưới giao cho người dùng: một ô chưa xong, một ô đã duyệt, một ô đã huỷ
+        StageTask Cell(StageTaskLot lot)
+        {
+            var cell = StageTask.Create(series.Id, lot.ChapterId, lot.PipelineStageId, Guid.NewGuid());
+            cell.AssignTo(lot.Id);
+            return cell;
+        }
+        var lot = StageTaskLot.Create(series.Id, Guid.NewGuid(), Guid.NewGuid(), userId, WorkspaceRole.Artist, Guid.NewGuid(), "Task", null);
+        var pending = Cell(lot);
+        var approved = Cell(lot);
+        approved.Start(prerequisitesApproved: true);
+        approved.Submit(null, isApprovalGate: false);
+        var cancelled = Cell(lot);
+        cancelled.Cancel();
 
         _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
-        _dbContextMock.Setup(db => db.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment> { pending, approved, deleted }));
+        _dbContextMock.Setup(db => db.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTask> { pending, approved, cancelled }));
+        _dbContextMock.Setup(db => db.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTaskLot> { lot }));
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
         _dbContextMock.Setup(db => db.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter>()));
 
@@ -75,7 +80,7 @@ public class WorkspaceHandlerTests
             .Handle(new GetMyWorkspacesQuery(userId), CancellationToken.None);
 
         var dto = result.Value.Should().ContainSingle().Subject;
-        dto.PendingTasks.Should().Be(1);   // chỉ task chưa duyệt, chưa xóa
+        dto.PendingTasks.Should().Be(1);   // chỉ ô chưa duyệt, chưa huỷ
         dto.MemberCount.Should().Be(1);    // bỏ member đã xóa
         dto.IsOwner.Should().BeTrue();
         dto.CurrentUserRole.Should().Be(WorkspaceRole.Producer);
@@ -111,7 +116,8 @@ public class WorkspaceHandlerTests
         chapter.UpdatedAt = chapterEdited;
 
         _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
-        _dbContextMock.Setup(db => db.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment>()));
+        _dbContextMock.Setup(db => db.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTask>()));
+        _dbContextMock.Setup(db => db.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTaskLot>()));
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { oldest, middle, newer, newest, removed }));
         _dbContextMock.Setup(db => db.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { chapter }));
 

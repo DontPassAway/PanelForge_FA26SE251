@@ -337,20 +337,6 @@ internal static class ChapterScriptSaver
             foreach (var panel in droppedPanels.Where(p => !droppedPageIds.Contains(p.PageId) && startedPageIds.Contains(p.PageId)))
                 blockedPanelIds.Add(panel.Id);
 
-            var allTargets = droppedPageIds.Concat(droppedPanelIds).ToList();
-            if (allTargets.Count > 0)
-            {
-                var legacyAssignedTargets = await db.Assignments.AsNoTracking()
-                    .Where(a => a.EntityType != WorkflowEntityType.Chapter && allTargets.Contains(a.TargetEntityId))
-                    .Select(a => a.TargetEntityId)
-                    .ToListAsync(ct);
-                foreach (var id in legacyAssignedTargets)
-                {
-                    if (droppedPageIds.Contains(id)) blockedPageIds.Add(id);
-                    if (droppedPanelIds.Contains(id)) blockedPanelIds.Add(id);
-                }
-            }
-
             var lineIdsByPanel = existingLines
                 .Where(l => l.PanelId.HasValue)
                 .GroupBy(l => l.PanelId!.Value)

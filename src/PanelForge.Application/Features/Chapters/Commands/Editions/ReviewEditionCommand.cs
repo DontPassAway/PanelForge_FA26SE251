@@ -95,26 +95,8 @@ public sealed class ReviewEditionCommandHandler
                 }
             }
 
-            // Nhận xét luôn lưu trên ấn bản (người được giao thấy ở màn dịch). Ấn bản dịch không gắn việc trên lưới, nên
-            // ChangeRequest (assignment_id bắt buộc) chỉ tạo thêm khi người dịch có Assignment trong chương.
-            var responsibleUserId = edition.AssigneeUserId ?? edition.TranslatorUserId ?? cmd.UserId;
-            var assignmentId = await _db.Assignments.AsNoTracking()
-                .Where(a => a.ChapterId == cmd.ChapterId && a.AssigneeUserId == responsibleUserId)
-                .OrderByDescending(a => a.CreatedAt)
-                .Select(a => (Guid?)a.Id)
-                .FirstOrDefaultAsync(ct);
-
+            // Nhận xét lưu trên ấn bản (người được giao thấy ở màn dịch); ấn bản dịch không gắn ô lưới nên không tạo ChangeRequest.
             edition.ReviewReject(cmd.Comment);
-
-            if (assignmentId is { } aid)
-                _db.ChangeRequests.Add(ChangeRequest.Create(
-                    assignmentId: aid,
-                    chapterId: cmd.ChapterId,
-                    submissionId: null,
-                    responsibleUserId: responsibleUserId,
-                    createdByUserId: cmd.UserId,
-                    description: $"[Bản dịch {normLang}] {cmd.Comment.Trim()}",
-                    languageCode: normLang));
         }
         else
         {

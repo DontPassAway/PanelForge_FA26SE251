@@ -1600,7 +1600,6 @@ public class TaskGridHandlerTests
         pencil.CancelReason.Should().Be(MigrateAssignmentsToGridCommandHandler.CancelReason);
 
         (await Migrate(f)).Value!.Migrated.Should().Be(0, "gọi lại an toàn");
-        (await AssignmentRules.GridActiveReasonAsync(f.Db.Object, f.Chapter.Id, default)).Should().NotBeNull();
     }
 
     [Fact]

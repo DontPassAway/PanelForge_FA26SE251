@@ -230,13 +230,11 @@ public class SeriesPipelineHandlerTests
     }
 
     [Fact]
-    public async Task Delete_StageWithActiveAssignment_ShouldReturnConflict()
+    public async Task Delete_StageWithTaskGridCell_ShouldReturnConflict()
     {
         await using (var db = NewDb())
         {
-            db.Assignments.Add(Assignment.Create(
-                _seriesId, Guid.NewGuid(), WorkflowEntityType.Page, Guid.NewGuid(),
-                _stageIds[1], Guid.NewGuid(), WorkspaceRole.Artist, "Pencil page 3"));
+            db.StageTasks.Add(StageTask.Create(_seriesId, Guid.NewGuid(), _stageIds[1], Guid.NewGuid()));
             await db.SaveChangesAsync();
         }
 

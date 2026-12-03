@@ -12,9 +12,8 @@ internal static class ArtworkWriteRules
 {
     /// <summary>
     /// Lý do bị từ chối (403) hoặc null nếu được ghi. Lưới V3: chương đã giao việc qua lưới thì xét theo ô (trang × công đoạn) —
-    /// chỉ người đang làm ô (InProgress/ReworkRequired, đầu vào còn mới); ô chưa giao chỉ Producer. Chương chưa dùng lưới: luật V2
-    /// theo Assignment (việc cấp Page: ảnh cả trang hoặc khung bất kỳ; việc cấp Panel: chỉ đúng khung đó), hoặc Owner/Producer/Artist
-    /// của Series khi phần đó chưa giao cho ai.
+    /// chỉ người đang làm ô (InProgress/ReworkRequired, đầu vào còn mới); ô chưa giao chỉ Producer. Chương chưa dùng lưới:
+    /// Owner/Producer/Artist của Series.
     /// </summary>
     public static async Task<string?> DeniedReasonAsync(
         IPanelForgeDbContext db, Chapter chapter, Guid workspaceId, Guid stageId, Guid pageId, Guid? panelId, Guid userId,
@@ -39,55 +38,17 @@ internal static class ArtworkWriteRules
                 : "Chỉ người đang làm ô (trang × công đoạn) này trên lưới giao việc mới tải được artwork.";
         }
 
-        var holdsTheWork = false;
-        if (stageId != Guid.Empty)
-        {
-            holdsTheWork = await db.Assignments.AnyAsync(a =>
-                a.ChapterId == chapter.Id && a.PipelineStageId == stageId && a.AssigneeUserId == userId &&
-                a.Status == AssignmentStatus.InProgress &&
-                ((a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId) ||
-                 (a.EntityType == WorkflowEntityType.Panel && panelId != null && a.TargetEntityId == panelId)), ct);
-
-            if (!holdsTheWork && await db.Assignments.AnyAsync(a =>
-                    a.ChapterId == chapter.Id && a.PipelineStageId == stageId && a.AssigneeUserId == userId &&
-                    a.Status == AssignmentStatus.InProgress && a.EntityType == WorkflowEntityType.Chapter, ct))
-            {
-                var carved = await StageProgressRules.CarvedOutAsync(db, chapter.Id, stageId, ct);
-                holdsTheWork = panelId is { } pid
-                    ? !carved.Panels.Contains(pid)
-                    : !carved.Pages.Contains(pageId) &&
-                      !await db.Panels.AsNoTracking().AnyAsync(p => p.PageId == pageId && carved.Panels.Contains(p.Id), ct);
-            }
-        }
-
-        // Owner / Producer Workspace / Artist-Producer của Series ghi trực tiếp khi stage này chưa giao cho ai ở phần đó.
-        // Việc cả chương cũng tính là đã giao, nếu không thành viên khác ghi đè được stage người khác đang giữ.
-        if (!holdsTheWork && userId != Guid.Empty)
-        {
-            var hasSpecificAssignment = await db.Assignments.AnyAsync(a =>
-                a.ChapterId == chapter.Id && a.PipelineStageId == stageId &&
-                (a.EntityType == WorkflowEntityType.Chapter ||
-                 (a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId) ||
-                 (a.EntityType == WorkflowEntityType.Panel && panelId != null && a.TargetEntityId == panelId)), ct);
-
-            if (!hasSpecificAssignment)
-            {
-                holdsTheWork =
-                    (db.StudioWorkspaces != null && await db.StudioWorkspaces.AsNoTracking().AnyAsync(w =>
-                        w.Id == workspaceId && (w.OwnerId == userId || w.CreatedBy == userId.ToString()), ct))
-                    || (db.WorkspaceMembers != null && await db.WorkspaceMembers.AsNoTracking().AnyAsync(m =>
-                        m.WorkspaceId == workspaceId && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active &&
-                        m.Role == WorkspaceRole.Producer, ct)) // D10: Artist chỉ tính theo vai trò Series bên dưới
-                    || (db.SeriesMembers != null && await db.SeriesMembers.AsNoTracking().AnyAsync(sm =>
-                        sm.SeriesId == chapter.SeriesId && sm.UserId == userId &&
-                        (sm.Role == WorkspaceRole.Artist || sm.Role == WorkspaceRole.Producer), ct));
-            }
-        }
-
-        if (holdsTheWork) return null;
-        return panelId is null
-            ? "Chỉ người giữ việc cả trang (InProgress) ở stage này hoặc thành viên Artist/Producer mới được tải artwork cả trang."
-            : "Chỉ người đang làm việc (InProgress) ở stage này cho Page/khung này hoặc thành viên Artist/Producer mới được tải artwork.";
+        // Chương chưa có lưới (trước Gate 1): Owner / Producer Workspace / Artist-Producer của Series ghi trực tiếp.
+        var canWrite = userId != Guid.Empty && (
+            (db.StudioWorkspaces != null && await db.StudioWorkspaces.AsNoTracking().AnyAsync(w =>
+                w.Id == workspaceId && (w.OwnerId == userId || w.CreatedBy == userId.ToString()), ct))
+            || (db.WorkspaceMembers != null && await db.WorkspaceMembers.AsNoTracking().AnyAsync(m =>
+                m.WorkspaceId == workspaceId && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active &&
+                m.Role == WorkspaceRole.Producer, ct)) // D10: Artist chỉ tính theo vai trò Series bên dưới
+            || (db.SeriesMembers != null && await db.SeriesMembers.AsNoTracking().AnyAsync(sm =>
+                sm.SeriesId == chapter.SeriesId && sm.UserId == userId &&
+                (sm.Role == WorkspaceRole.Artist || sm.Role == WorkspaceRole.Producer), ct)));
+        return canWrite ? null : "Chỉ thành viên Artist/Producer của Series mới được tải artwork khi chương chưa giao việc.";
     }
 
     /// <summary>Phiên bản kế tiếp của (Page, Panel, Stage) — chỉ thêm (BR-01); unique index chặn hai lần ghi trùng số.</summary>
