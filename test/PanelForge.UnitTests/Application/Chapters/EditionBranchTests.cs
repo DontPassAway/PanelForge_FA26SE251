@@ -190,6 +190,27 @@ public class EditionBranchTests
         reassigned.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
+    [Fact]
+    public async Task OpenAndAssign_StoreDueDate_KeepItWhenOmitted_AndRejectPastDue()
+    {
+        var past = await new OpenEditionCommandHandler(_db, _pages.Object).Handle(
+            new OpenEditionCommand(_chapter.Id, "en", _lettererId, _producerId, DateTime.UtcNow.AddDays(-1)), default);
+        past.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        var due = DateTime.UtcNow.AddDays(5);
+        var opened = await new OpenEditionCommandHandler(_db, _pages.Object).Handle(
+            new OpenEditionCommand(_chapter.Id, "en", _lettererId, _producerId, due), default);
+        opened.Value!.DueDate.Should().BeCloseTo(due, TimeSpan.FromSeconds(1));
+
+        var assign = new AssignEditionCommandHandler(_db);
+        var reassigned = await assign.Handle(new AssignEditionCommand(_chapter.Id, "en", _otherLettererId, _producerId), default);
+        reassigned.Value!.DueDate.Should().BeCloseTo(due, TimeSpan.FromSeconds(1), "bỏ trống hạn thì giữ hạn cũ");
+
+        var later = DateTime.UtcNow.AddDays(9);
+        var moved = await assign.Handle(new AssignEditionCommand(_chapter.Id, "en", _otherLettererId, _producerId, later), default);
+        moved.Value!.DueDate.Should().BeCloseTo(later, TimeSpan.FromSeconds(1), "cùng người, chỉ đổi hạn");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

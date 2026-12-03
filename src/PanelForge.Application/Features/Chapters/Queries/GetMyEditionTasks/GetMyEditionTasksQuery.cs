@@ -56,7 +56,7 @@ public sealed class GetMyEditionTasksQueryHandler
             return new EditionTaskDto(
                 e.Id, row.Chapter.Id, row.Chapter.ChapterNumber, row.Chapter.Title, row.Series.Id, row.Series.Title,
                 row.Series.WorkspaceId, e.LanguageCode, row.Series.OriginalLanguage, e.Status, e.OpenedAt,
-                e.IsSourceOutdated, e.LastReviewComment, pages.Count, e.AssigneeUserId == q.UserId, mine);
+                e.IsSourceOutdated, e.LastReviewComment, pages.Count, e.AssigneeUserId == q.UserId, mine, e.DueDate);
         }).ToList();
 
         return Result<IReadOnlyList<EditionTaskDto>>.Success(tasks);

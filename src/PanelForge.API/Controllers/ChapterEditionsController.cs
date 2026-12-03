@@ -69,14 +69,14 @@ public sealed class ChapterEditionsController : ControllerBase
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     public async Task<IActionResult> OpenEdition(
         Guid chapterId, string lang, [FromBody] OpenEditionRequest req, CancellationToken ct) =>
-        ToActionResult(await _mediator.Send(new OpenEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId()), ct));
+        ToActionResult(await _mediator.Send(new OpenEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId(), req.DueDate), ct));
 
     /// <summary>PUT /api/chapters/{chapterId}/editions/{lang}/assignee — Producer đổi người làm (ấn bản đã mở, đang Draft).</summary>
     [HttpPut("api/chapters/{chapterId:guid}/editions/{lang}/assignee")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     public async Task<IActionResult> AssignEdition(
         Guid chapterId, string lang, [FromBody] AssignEditionRequest req, CancellationToken ct) =>
-        ToActionResult(await _mediator.Send(new AssignEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId()), ct));
+        ToActionResult(await _mediator.Send(new AssignEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId(), req.DueDate), ct));
 
     /// <summary>
     /// GET /api/chapters/{chapterId}/editions/{lang}/workspace — dữ liệu màn dịch / màn thẩm định: từng trang có bóng gốc

@@ -43,6 +43,8 @@ public class ChapterEdition : BaseEntity
     public Guid? OpenedById { get; private set; }
     /// <summary>Người được giao làm bản dịch (Letterer, Writer hoặc Artist của Series). Chỉ người này (và Producer) sửa lớp dịch.</summary>
     public Guid? AssigneeUserId { get; private set; }
+    /// <summary>Hạn nộp bản dịch Producer đặt khi giao (UTC). Null = chưa đặt hạn.</summary>
+    public DateTime? DueDate { get; private set; }
     /// <summary>Snapshot bản gốc mà ấn bản rẽ nhánh từ đó.</summary>
     public Guid? BaseSnapshotId { get; private set; }
     /// <summary>Chương gốc đã bị mở lại sau khi rẽ nhánh: người làm cần soát lại trước khi nộp.</summary>
@@ -77,7 +79,7 @@ public class ChapterEdition : BaseEntity
     private ChapterEdition() { }
 
     /// <summary>BR-34: Producer mở ấn bản dịch rẽ nhánh từ snapshot bản gốc và giao cho một người.</summary>
-    public void Open(Guid assigneeUserId, Guid? baseSnapshotId, Guid openedById)
+    public void Open(Guid assigneeUserId, Guid? baseSnapshotId, Guid openedById, DateTime? dueDate = null)
     {
         if (IsOpened)
             throw new InvalidOperationException($"Ấn bản '{LanguageCode}' đã được mở.");
@@ -87,16 +89,18 @@ public class ChapterEdition : BaseEntity
         OpenedById = openedById;
         AssigneeUserId = assigneeUserId;
         BaseSnapshotId = baseSnapshotId;
+        DueDate = dueDate;
         Version++;
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Đổi người làm khi ấn bản đã mở và còn ở Draft.</summary>
-    public void Reassign(Guid assigneeUserId)
+    /// <summary>Đổi người làm khi ấn bản đã mở và còn ở Draft. <paramref name="dueDate"/> null = giữ hạn cũ.</summary>
+    public void Reassign(Guid assigneeUserId, DateTime? dueDate = null)
     {
         if (!IsOpened || Status != EditionStatus.Draft)
             throw new InvalidOperationException($"Chỉ đổi người làm khi ấn bản '{LanguageCode}' đã mở và đang ở Draft.");
         AssigneeUserId = assigneeUserId;
+        if (dueDate.HasValue) DueDate = dueDate;
         Version++;
         UpdatedAt = DateTime.UtcNow;
     }

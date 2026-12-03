@@ -11,7 +11,7 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 /// <summary>
 /// BR-34: Producer có thể mở ấn bản trước khi trang sẵn sàng. Lớp dịch mở theo quyền từng trang.
 /// </summary>
-public sealed record OpenEditionCommand(Guid ChapterId, string LanguageCode, Guid AssigneeUserId, Guid UserId)
+public sealed record OpenEditionCommand(Guid ChapterId, string LanguageCode, Guid AssigneeUserId, Guid UserId, DateTime? DueDate = null)
     : IRequest<Result<ChapterEditionDto>>;
 
 public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionCommand, Result<ChapterEditionDto>>
@@ -41,6 +41,8 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
             return Fail($"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, không mở được.", ResultErrorCodes.Conflict);
         if (await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, cmd.AssigneeUserId, ct) is { } assigneeError)
             return Fail(assigneeError, ResultErrorCodes.Validation);
+        if (cmd.DueDate is { } due && due.ToUniversalTime() < DateTime.UtcNow)
+            return Fail("Hạn nộp bản dịch phải ở tương lai.", ResultErrorCodes.Validation);
 
         // Bản gốc mà ấn bản rẽ nhánh: snapshot của ấn bản gốc (tạo khi Producer duyệt khóa chương)
         var original = ctx.Chapter.Series.OriginalLanguage;
@@ -69,7 +71,7 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
             }
         }
 
-        ctx.Edition.Open(cmd.AssigneeUserId, baseSnapshotId, cmd.UserId);
+        ctx.Edition.Open(cmd.AssigneeUserId, baseSnapshotId, cmd.UserId, cmd.DueDate?.ToUniversalTime());
         _db.Notifications.Add(EditionWorkGuard.AssignedNotification(ctx, cmd.AssigneeUserId));
         await _db.SaveChangesAsync(ct);
 

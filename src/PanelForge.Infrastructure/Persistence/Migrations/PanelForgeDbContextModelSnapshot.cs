@@ -1722,6 +1722,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("deleted_by");
 
+                    b.Property<DateTime?>("DueDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_date");
+
                     b.Property<int>("FreePreviewPages")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")

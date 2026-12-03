@@ -8,8 +8,8 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
-/// <summary>BR-34: Producer đổi người làm ấn bản dịch đã mở (chỉ khi đang Draft).</summary>
-public sealed record AssignEditionCommand(Guid ChapterId, string LanguageCode, Guid AssigneeUserId, Guid UserId)
+/// <summary>BR-34: Producer đổi người làm hoặc hạn nộp của ấn bản dịch đã mở (chỉ khi đang Draft).</summary>
+public sealed record AssignEditionCommand(Guid ChapterId, string LanguageCode, Guid AssigneeUserId, Guid UserId, DateTime? DueDate = null)
     : IRequest<Result<ChapterEditionDto>>;
 
 public sealed class AssignEditionCommandHandler : IRequestHandler<AssignEditionCommand, Result<ChapterEditionDto>>
@@ -32,11 +32,19 @@ public sealed class AssignEditionCommandHandler : IRequestHandler<AssignEditionC
             return Fail($"Chỉ đổi người làm khi ấn bản '{ctx.Language}' đã mở và đang ở Draft.", ResultErrorCodes.Conflict);
         if (await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, cmd.AssigneeUserId, ct) is { } assigneeError)
             return Fail(assigneeError, ResultErrorCodes.Validation);
+        var due = cmd.DueDate?.ToUniversalTime();
+        if (due is { } d && d < DateTime.UtcNow)
+            return Fail("Hạn nộp bản dịch phải ở tương lai.", ResultErrorCodes.Validation);
 
-        if (ctx.Edition.AssigneeUserId != cmd.AssigneeUserId)
+        if (ctx.Edition.AssigneeUserId == cmd.AssigneeUserId && due.HasValue && due != ctx.Edition.DueDate)
+        {
+            ctx.Edition.Reassign(cmd.AssigneeUserId, due);
+            await _db.SaveChangesAsync(ct);
+        }
+        else if (ctx.Edition.AssigneeUserId != cmd.AssigneeUserId)
         {
             var oldAssigneeId = ctx.Edition.AssigneeUserId;
-            ctx.Edition.Reassign(cmd.AssigneeUserId);
+            ctx.Edition.Reassign(cmd.AssigneeUserId, due);
             _db.Notifications.Add(EditionWorkGuard.AssignedNotification(ctx, cmd.AssigneeUserId));
             if (oldAssigneeId.HasValue && oldAssigneeId.Value != Guid.Empty && oldAssigneeId.Value != cmd.AssigneeUserId)
             {

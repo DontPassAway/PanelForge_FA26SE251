@@ -150,6 +150,7 @@ internal sealed class ChapterEditionConfiguration : IEntityTypeConfiguration<Cha
         builder.Property(e => e.OpenedAt).HasColumnName("opened_at").HasColumnType("timestamptz");
         builder.Property(e => e.OpenedById).HasColumnName("opened_by_id").HasColumnType("uuid");
         builder.Property(e => e.AssigneeUserId).HasColumnName("assignee_user_id").HasColumnType("uuid");
+        builder.Property(e => e.DueDate).HasColumnName("due_date").HasColumnType("timestamp with time zone");
         builder.Property(e => e.BaseSnapshotId).HasColumnName("base_snapshot_id").HasColumnType("uuid");
         builder.Property(e => e.IsSourceOutdated).HasColumnName("is_source_outdated").HasDefaultValue(false).IsRequired();
         builder.Property(e => e.LastReviewComment).HasColumnName("last_review_comment").HasColumnType("text");

@@ -40,7 +40,9 @@ public sealed record ChapterEditionDto(
     DateTime? ScheduledPublishAt = null,
     // GAP-03: tên chương ở ngôn ngữ ấn bản (null = dùng tên gốc)
     string? LocalizedTitle = null,
-    bool? IsPricingConfigured = null
+    bool? IsPricingConfigured = null,
+    // Hạn nộp bản dịch Producer đặt khi giao (UTC)
+    DateTime? DueDate = null
 );
 
 /// <summary>GAP-01: body hẹn giờ ấn bản dịch. <see cref="PublishAt"/> phải ở tương lai (UTC).</summary>
@@ -50,10 +52,10 @@ public sealed record ScheduleEditionRequest(DateTime PublishAt);
 public sealed record PublishEditionRequest(DateTime? PublishAt);
 
 /// <summary>Producer mở ấn bản dịch và giao cho một Letterer, Writer hoặc Artist của Series.</summary>
-public sealed record OpenEditionRequest(Guid AssigneeUserId);
+public sealed record OpenEditionRequest(Guid AssigneeUserId, DateTime? DueDate = null);
 
-/// <summary>Producer đổi người làm ấn bản dịch (khi đang Draft).</summary>
-public sealed record AssignEditionRequest(Guid AssigneeUserId);
+/// <summary>Producer đổi người làm ấn bản dịch (khi đang Draft). DueDate null = giữ hạn cũ.</summary>
+public sealed record AssignEditionRequest(Guid AssigneeUserId, DateTime? DueDate = null);
 
 /// <summary>Producer chia trang cho người dịch; AssigneeUserId null = trả trang về người phụ trách chính.</summary>
 public sealed record AssignEditionPagesRequest(IReadOnlyList<Guid> PageIds, Guid? AssigneeUserId);
@@ -100,7 +102,7 @@ public sealed record EditionTaskDto(
     Guid EditionId, Guid ChapterId, decimal ChapterNumber, string? ChapterTitle,
     Guid SeriesId, string SeriesTitle, Guid WorkspaceId, string LanguageCode, string OriginalLanguage,
     EditionStatus Status, DateTime? OpenedAt, bool IsSourceOutdated, string? LastReviewComment, int PageCount,
-    bool IsLead = true, IReadOnlyList<int>? MyPageNumbers = null);
+    bool IsLead = true, IReadOnlyList<int>? MyPageNumbers = null, DateTime? DueDate = null);
 
 public sealed record SubmitEditionTranslationRequest();
 
@@ -162,7 +164,8 @@ public static class ChapterEditionMapping
             IsOriginal: originalLanguage is not null && e.LanguageCode == ContentLanguages.Normalize(originalLanguage),
             ScheduledPublishAt: scheduled ? e.PublishedAt : null,
             LocalizedTitle: e.LocalizedTitle,
-            IsPricingConfigured: pageCount is { } pages ? EditionMonetizationGate.PricingIssue(e, pages) is null : null
+            IsPricingConfigured: pageCount is { } pages ? EditionMonetizationGate.PricingIssue(e, pages) is null : null,
+            DueDate: e.DueDate
         );
     }
 }
