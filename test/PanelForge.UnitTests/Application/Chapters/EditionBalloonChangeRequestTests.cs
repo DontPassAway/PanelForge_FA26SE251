@@ -207,6 +207,38 @@ public class EditionBalloonChangeRequestTests
             .Should().Be(PageTranslationStatus.Submitted, "trang không có bóng bị chỉ ra vẫn chờ duyệt");
     }
 
+    private Task<Result<PageTranslationReviewDto>> ReworkPage(Guid pageId, string? note, params EditionBalloonRequestItem[] balloons) =>
+        new ReviewPageTranslationCommandHandler(_db, _pages.Object).Handle(new ReviewPageTranslationCommand(
+            _chapter.Id, "en", pageId, _editorId, PageTranslationReviewAction.ReworkRequired, note, balloons), default);
+
+    [Fact]
+    public async Task ReworkPage_WithoutBalloonsOrWithBalloonOfAnotherPage_Returns400()
+    {
+        await SubmitTranslatedPage(_page1);
+        await SubmitTranslatedPage(_page2);
+
+        (await ReworkPage(_page1.Id, "Sai nhiều chỗ")).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await ReworkPage(_page1.Id, null, new EditionBalloonRequestItem(_page2.Id, LayerBalloon(_page2), null, "Sai")))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "trang thẩm định chỉ nhận bóng của chính nó");
+        _db.EditionBalloonChangeRequests.Should().BeEmpty();
+        _db.PageTranslationReviews.Single(r => r.PageId == _page1.Id).Status.Should().Be(PageTranslationStatus.Submitted);
+    }
+
+    [Fact]
+    public async Task ReworkPage_StoresBalloons_PageNoteFromComments_EditionStaysInReview()
+    {
+        await SubmitTranslatedPage(_page1);
+        await SubmitTranslatedPage(_page2);
+
+        var result = await ReworkPage(_page1.Id, null, new EditionBalloonRequestItem(_page1.Id, LayerBalloon(_page1), null, "Ngắn hơn"));
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.Status.Should().Be(PageTranslationStatus.ReworkRequired);
+        result.Value.ReviewNote.Should().Be("Ngắn hơn");
+        _db.EditionBalloonChangeRequests.Single().ElementId.Should().Be(LayerBalloon(_page1));
+        _edition.Status.Should().Be(EditionStatus.InReview, "trang 2 vẫn được thẩm định tiếp");
+    }
+
     [Fact]
     public async Task Workspace_ShowsOpenRequests_UntilPageIsResubmitted()
     {

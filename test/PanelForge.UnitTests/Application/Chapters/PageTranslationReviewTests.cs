@@ -332,7 +332,8 @@ public class PageTranslationReviewTests
             if (page.Id == _page1.Id)
             {
                 (await review.Handle(new(_chapter.Id, "en", page.Id, _editorId,
-                    PageTranslationReviewAction.ReworkRequired, "Use a shorter greeting"), default)).IsSuccess.Should().BeTrue();
+                    PageTranslationReviewAction.ReworkRequired, null,
+                    [new EditionBalloonRequestItem(page.Id, page.ActiveTranslationLayer("en").Single().ElementId, null, "Use a shorter greeting")]), default)).IsSuccess.Should().BeTrue();
                 var edited = page.ActiveTranslationLayer("en").Single();
                 var corrected = await write.Handle(new(page.Id, "en", edited.ElementId, edited.ElementType,
                     edited.X, edited.Y, edited.Width, edited.Height, edited.Rotation, edited.ZIndex, "Hi.",
@@ -611,7 +612,7 @@ public class PageTranslationReviewTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("nhận xét");
+        result.ErrorMessage.Should().Contain("ít nhất một bóng", "IMP-8.5: trả sửa phải chỉ ra bóng cần sửa");
     }
 
     [Fact]

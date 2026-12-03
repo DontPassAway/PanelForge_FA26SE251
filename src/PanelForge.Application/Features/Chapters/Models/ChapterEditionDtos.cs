@@ -208,9 +208,11 @@ public enum PageTranslationReviewAction
     ReworkRequired = 2
 }
 
+/// <summary>Editor thẩm định một trang dịch. ReworkRequired (IMP-8.5): bắt buộc bóng trong <see cref="Balloons"/>; Note tuỳ chọn.</summary>
 public sealed record ReviewPageTranslationRequest(
     PageTranslationReviewAction Action,
-    string? Note = null
+    string? Note = null,
+    IReadOnlyList<EditionBalloonRequestItem>? Balloons = null
 );
 
 public sealed record PageTranslationReviewDto(

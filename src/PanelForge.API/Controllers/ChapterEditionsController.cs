@@ -219,7 +219,7 @@ public sealed class ChapterEditionsController : ControllerBase
     public async Task<IActionResult> ReviewPageTranslation(
         Guid chapterId, string lang, Guid pageId, [FromBody] ReviewPageTranslationRequest req, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(new ReviewPageTranslationCommand(
-            chapterId, lang, pageId, GetCurrentUserId(), req.Action, req.Note), ct));
+            chapterId, lang, pageId, GetCurrentUserId(), req.Action, req.Note, req.Balloons), ct));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/editions/{lang}/review

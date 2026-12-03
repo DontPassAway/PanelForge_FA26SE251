@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -90,16 +91,20 @@ public sealed class ReviewEditionCommandHandler
         }
         else if (cmd.Action == ReviewEditionAction.RequestChange)
         {
-            var requests = await BuildBalloonRequestsAsync(cmd, edition, normLang, pageIds, existingReviews, ct);
+            var requests = await EditionBalloonRequests.BuildAsync(
+                _pages, cmd.Balloons, pageIds, edition.Id, cmd.ChapterId, normLang, cmd.UserId, ct);
             if (!requests.IsSuccess)
                 return Result<ChapterEditionDto>.Failure(requests.ErrorMessage!, requests.ErrorCode);
 
+            var flaggedPages = requests.Value!.GroupBy(r => r.PageId).ToList();
+            if (flaggedPages.Any(g => !existingReviews.TryGetValue(g.Key, out var r) || r.Status != PageTranslationStatus.Submitted))
+                return Result<ChapterEditionDto>.Failure(
+                    "Chỉ yêu cầu sửa được bóng trên trang đang chờ duyệt (Submitted).", ResultErrorCodes.Conflict);
+
             var overall = string.IsNullOrWhiteSpace(cmd.Comment) ? null : cmd.Comment.Trim();
-            foreach (var pageGroup in requests.Value!.GroupBy(r => r.PageId))
-            {
-                var note = overall ?? string.Join("\n", pageGroup.Select(r => r.Comment));
-                existingReviews[pageGroup.Key].Review(PageTranslationStatus.ReworkRequired, cmd.UserId, note);
-            }
+            foreach (var pageGroup in flaggedPages)
+                existingReviews[pageGroup.Key].Review(
+                    PageTranslationStatus.ReworkRequired, cmd.UserId, EditionBalloonRequests.PageNote(overall, pageGroup));
 
             _db.EditionBalloonChangeRequests.AddRange(requests.Value!);
 
@@ -115,76 +120,5 @@ public sealed class ReviewEditionCommandHandler
         var originalLanguage = await ChapterEditionMapping.OriginalLanguageAsync(_db, cmd.ChapterId, ct);
         return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
             edition, edition.TranslatorUser?.FullName, originalLanguage: originalLanguage));
-    }
-
-    /// <summary>
-    /// Kiểm tra từng bóng Editor chỉ ra: thuộc trang của chương, trang đang chờ duyệt ở ấn bản này,
-    /// đúng một id (bóng lớp dịch, hoặc bóng gốc chưa có bản dịch), có nhận xét và không trùng.
-    /// </summary>
-    private async Task<Result<List<EditionBalloonChangeRequest>>> BuildBalloonRequestsAsync(
-        ReviewEditionCommand cmd, ChapterEdition edition, string lang, List<Guid> chapterPageIds,
-        Dictionary<Guid, PageTranslationReview> reviews, CancellationToken ct)
-    {
-        static Result<List<EditionBalloonChangeRequest>> Invalid(string msg) =>
-            Result<List<EditionBalloonChangeRequest>>.Failure(msg, ResultErrorCodes.Validation);
-
-        var items = cmd.Balloons ?? [];
-        if (items.Count == 0)
-            return Invalid("Yêu cầu sửa bản dịch phải chọn ít nhất một bóng cần sửa.");
-
-        foreach (var item in items)
-        {
-            if (item.ElementId.HasValue == item.SourceElementId.HasValue)
-                return Invalid("Mỗi bóng cần sửa phải có đúng một trong elementId (bóng bản dịch) hoặc sourceElementId (bóng gốc chưa dịch).");
-            if (string.IsNullOrWhiteSpace(item.Comment))
-                return Invalid("Mỗi bóng cần sửa phải có nhận xét riêng.");
-            if (!chapterPageIds.Contains(item.PageId))
-                return Invalid($"Trang {item.PageId} không thuộc chương này.");
-        }
-
-        if (items.GroupBy(i => (i.PageId, i.ElementId, i.SourceElementId)).Any(g => g.Count() > 1))
-            return Invalid("Một bóng chỉ được chọn một lần trong yêu cầu sửa.");
-
-        var targetPages = items.Select(i => i.PageId).Distinct().ToList();
-        foreach (var pageId in targetPages)
-        {
-            if (!reviews.TryGetValue(pageId, out var review) || review.Status != PageTranslationStatus.Submitted)
-                return Result<List<EditionBalloonChangeRequest>>.Failure(
-                    "Chỉ yêu cầu sửa được bóng trên trang đang chờ duyệt (Submitted).", ResultErrorCodes.Conflict);
-        }
-
-        var pageAggs = await _pages.GetManyAsync(targetPages, ct);
-        var result = new List<EditionBalloonChangeRequest>();
-        foreach (var item in items)
-        {
-            if (!pageAggs.TryGetValue(item.PageId, out var page) || page.IsDeleted)
-                return Invalid($"Không đọc được dữ liệu trang {item.PageId}.");
-
-            var sources = page.Elements.Values
-                .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
-                .Select(e => e.ElementId).ToHashSet();
-            var layer = page.ActiveTranslationLayer(lang);
-
-            if (item.ElementId is { } elementId)
-            {
-                // Trang chưa có lớp riêng thì lớp ảo dùng id bóng gốc làm id bóng bản dịch.
-                var onLayer = layer.Count > 0 ? layer.Any(e => e.ElementId == elementId) : sources.Contains(elementId);
-                if (!onLayer)
-                    return Invalid($"Bóng {elementId} không thuộc lớp bản dịch '{lang}' của trang.");
-            }
-            else
-            {
-                var sourceId = item.SourceElementId!.Value;
-                if (!sources.Contains(sourceId))
-                    return Invalid($"Bóng gốc {sourceId} không thuộc trang.");
-                if (layer.Any(e => e.SourceElementId == sourceId))
-                    return Invalid($"Bóng gốc {sourceId} đã có bản dịch; hãy chọn bóng trên lớp bản dịch.");
-            }
-
-            result.Add(EditionBalloonChangeRequest.Create(
-                edition.Id, cmd.ChapterId, item.PageId, lang, item.ElementId, item.SourceElementId, item.Comment!, cmd.UserId));
-        }
-
-        return Result<List<EditionBalloonChangeRequest>>.Success(result);
     }
 }
