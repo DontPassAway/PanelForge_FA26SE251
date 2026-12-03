@@ -259,6 +259,7 @@ internal static class ChapterScriptSaver
                 {
                     line.UpdateContent(null, null, line.NarrationMode, wanted.Kind, speakerLabel, text);
                 }
+                ApplySfxHint(line, wanted.Sfx);
                 line.Reorder(order);
                 if (line.SceneId != scene.Id) line.MoveToScene(scene.Id);
                 line.AssignToPanel(panelId);
@@ -268,6 +269,7 @@ internal static class ChapterScriptSaver
 
             var created = ScriptLine.Create(
                 scene.Id, order, null, null, wanted.Id, scene.DefaultNarrationMode, wanted.Kind, speakerLabel, text);
+            ApplySfxHint(created, wanted.Sfx);
             created.AssignToPanel(panelId);
             db.ScriptLines.Add(created);
             return created;
@@ -276,6 +278,12 @@ internal static class ChapterScriptSaver
         {
             throw new ScriptSaveAbortException($"{label}: {ex.Message}", ResultErrorCodes.Validation);
         }
+    }
+
+    private static void ApplySfxHint(ScriptLine line, ScriptLineSfxHint? hint)
+    {
+        if (hint is null || hint.IsEmpty) line.SetSfxHint(null, null, null);
+        else line.SetSfxHint(hint.EntryId, hint.FontFamily, hint.SizeLevel);
     }
 
     private static readonly StageTaskStatus[] NotStartedTaskStatuses =
