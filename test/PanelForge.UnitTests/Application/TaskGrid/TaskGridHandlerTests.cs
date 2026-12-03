@@ -1450,27 +1450,27 @@ public class TaskGridHandlerTests
         var page = f.Pages[0].Id;
         var otherArtist = Guid.NewGuid();
         f.AddMember(otherArtist, WorkspaceRole.Artist);
-        Task<string?> Deny(Guid user) => WorkScopeGuard.DenyReasonAsync(f.Db.Object, user, page, null, default);
+        async Task<string?> Deny(Guid user) => (await WorkScopeGuard.DenyAsync(f.Db.Object, user, page, null, default))?.Message;
 
         (await Deny(f.ArtistId)).Should().Contain("Bắt đầu");          // ô Pencil mới Assigned
         var pencil = f.Cell(f.Pencil, 0);
         await f.Start(pencil, f.ArtistId);
         (await Deny(f.ArtistId)).Should().BeNull();
-        (await WorkScopeGuard.DenyReasonAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))?.Message
             .Should().BeNull("Pencil là công đoạn vẽ đầu tiên nên được sửa khung");
         (await Deny(otherArtist)).Should().Contain("người khác");
         (await Deny(f.LettererId)).Should().Contain("Bắt đầu");        // Letterer giữ ô Lettering chưa bắt đầu
 
         await f.Submit(f.ArtistId, pencil);                                // Pencil không cổng → Approved; Ink còn Assigned
         (await Deny(f.ArtistId)).Should().Contain("Bắt đầu");
-        (await WorkScopeGuard.DenyReasonAsync(f.Db.Object, otherArtist, f.Pages[1].Id, null, default))
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, otherArtist, f.Pages[1].Id, null, default))?.Message
             .Should().Contain("không có ô việc", "chương đã dùng lưới: trang chưa giao thì không ai ngoài Producer sửa");
 
         // Ink và Color xong → Pencil/Ink/Color của trang 1 đều Approved: Artist không còn sửa được trang đã duyệt
         var ink = f.Cell(f.Ink, 0);
         await f.Start(ink, f.ArtistId);
         (await Deny(f.ArtistId)).Should().BeNull("Ink vẫn vẽ được lên trang");
-        (await WorkScopeGuard.DenyReasonAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))?.Message
             .Should().Contain("Bố cục khung", "Ink không được đổi khung Pencil đã duyệt");
         await f.Submit(f.ArtistId, ink);
         var color = f.Cell(f.Color, 0);
@@ -1482,6 +1482,44 @@ public class TaskGridHandlerTests
             await new ApproveStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId), default);
             (await Deny(f.ArtistId)).Should().Contain("không có ô việc");
         }
+    }
+
+    /// <summary>BC-03: trang đã duyệt thì Producer cũng không sửa trực tiếp (409, cần mở lại); mở lại xong thì sửa được.</summary>
+    [Fact]
+    public async Task WorkScopeGuard_ApprovedPage_BlocksProducerUntilReopen()
+    {
+        var f = new Fixture();
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var page = f.Pages[0].Id;
+        Task<WorkScopeDenial?> Deny(Guid user, bool layout = false) =>
+            WorkScopeGuard.DenyAsync(f.Db.Object, user, page, null, default, layout);
+
+        var colors = await f.SubmitColorBothPages();
+        (await Deny(f.ProducerId)).Should().BeNull("trang chưa duyệt xong thì Producer vẫn sửa được");
+
+        (await f.ApproveMany(f.EditorId, colors)).IsSuccess.Should().BeTrue();
+        f.Tasks.Where(t => t.PageId == page && t.Status != StageTaskStatus.Cancelled)
+            .Should().OnlyContain(t => t.Status == StageTaskStatus.Approved, "Gate 2 duyệt cả nhánh tranh lẫn Lettering của trang");
+
+        foreach (var layout in new[] { false, true })
+        {
+            var blocked = await Deny(f.ProducerId, layout);
+            blocked.Should().NotBeNull();
+            blocked!.Code.Should().Be(ResultErrorCodes.Conflict);
+            blocked.Message.Should().Contain("mở lại trang");
+        }
+        var letterer = await Deny(f.LettererId);
+        letterer!.Code.Should().Be(ResultErrorCodes.Forbidden, "Letterer vẫn theo luật ô lưới như cũ");
+        letterer.Message.Should().Contain("không có ô việc");
+
+        var reopen = await new ReopenStageTaskCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, f.Cell(f.Lettering, 0).Id, f.ProducerId, "Sửa lời thoại"), default);
+        reopen.IsSuccess.Should().BeTrue(reopen.ErrorMessage);
+
+        (await Deny(f.ProducerId)).Should().BeNull("trang đã mở lại");
+        (await Deny(f.LettererId)).Should().BeNull("Letterer giữ ô Lettering vừa mở lại (ReworkRequired)");
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ProducerId, f.Pages[1].Id, null, default))!.Code
+            .Should().Be(ResultErrorCodes.Conflict, "trang khác vẫn đã duyệt");
     }
 
     [Fact]

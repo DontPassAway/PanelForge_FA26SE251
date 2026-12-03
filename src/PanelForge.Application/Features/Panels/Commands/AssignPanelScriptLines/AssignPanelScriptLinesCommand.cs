@@ -30,8 +30,8 @@ public sealed class AssignPanelScriptLinesCommandHandler
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, panel.Page.ChapterId, ct) is { } readOnly)
             return Result<IReadOnlyList<Guid>>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyReasonAsync(_db, command.UserId, panel.PageId, panel.Id, ct) is { } outOfScope)
-            return Result<IReadOnlyList<Guid>>.Failure(outOfScope, ResultErrorCodes.Forbidden);
+        if (await WorkScopeGuard.DenyAsync(_db, command.UserId, panel.PageId, panel.Id, ct) is { } outOfScope)
+            return Result<IReadOnlyList<Guid>>.Failure(outOfScope.Message, outOfScope.Code);
 
         var wanted = command.ScriptLineIds.Distinct().ToList();
         var lines = await _db.ScriptLines

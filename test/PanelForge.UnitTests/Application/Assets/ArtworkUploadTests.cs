@@ -339,8 +339,13 @@ public class ArtworkUploadTests
         var mine = await f.Upload(Png(2), userId: f.OtherId);
         mine.IsSuccess.Should().BeTrue(mine.ErrorMessage);
 
-        cell.Submit(Guid.NewGuid(), isApprovalGate: false);   // ô đã duyệt: không ai ghi đè được nữa
-        (await f.Upload(Png(3), userId: f.OtherId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        cell.Submit(Guid.NewGuid(), isApprovalGate: false);   // BC-03: ô đã duyệt thì không ai ghi đè, phải mở lại trang
+        foreach (var user in new[] { f.OtherId, f.ArtistId })
+        {
+            var approved = await f.Upload(Png(3), userId: user);
+            approved.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            approved.ErrorMessage.Should().Contain("mở lại trang");
+        }
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
@@ -8,18 +9,25 @@ namespace PanelForge.Application.Features.Assignments.Common;
 /// <summary>
 /// Quyền ghi canvas / bố cục Panel của Artist/Letterer theo ô lưới (cùng luật với tải artwork). Trang có ô đang mở của vai trò
 /// người sửa thì chỉ người giữ ô, ở trạng thái đang làm, mới ghi được; đã nộp chờ duyệt thì không ai ghi. Chương chưa có lưới
-/// (trước Gate 1) thì theo vai trò Workspace. Producer luôn được; vai trò khác (Writer, Editor) do luật riêng của chúng.
+/// (trước Gate 1) thì theo vai trò Workspace. Vai trò khác (Producer, Writer, Editor) không theo ô nhưng cũng không sửa được
+/// trang đã duyệt (BC-03): phải mở lại trang trước để bản sửa quay về luồng duyệt.
 /// Tham số panelId giữ cho nơi gọi: ô lưới là cấp Trang nên ghi khung hay cả trang đều xét theo trang.
 /// </summary>
+/// <param name="Code">Forbidden (ngoài phạm vi việc được giao → 403) hoặc Conflict (trang đã duyệt, cần mở lại → 409).</param>
+internal sealed record WorkScopeDenial(string Message, string Code);
+
 internal static class WorkScopeGuard
 {
+    public const string ApprovedPageMessage =
+        "Trang này đã được duyệt nên không sửa trực tiếp được. Hãy mở lại trang (Producer hoặc Editor) rồi sửa, bản sửa sẽ quay về luồng duyệt.";
+
     private static readonly StageTaskStatus[] GridWorking = [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired];
 
     private static readonly StageTaskStatus[] GridOpen =
         [StageTaskStatus.Assigned, StageTaskStatus.InProgress, StageTaskStatus.Submitted, StageTaskStatus.UnderReview, StageTaskStatus.ReworkRequired];
 
-    /// <summary>Lý do chặn (trả 403), hoặc null nếu được ghi.</summary>
-    public static async Task<string?> DenyReasonAsync(
+    /// <summary>Lý do và mã lỗi khi chặn, hoặc null nếu được ghi.</summary>
+    public static async Task<WorkScopeDenial?> DenyAsync(
         IPanelForgeDbContext db, Guid userId, Guid pageId, Guid? panelId, CancellationToken ct, bool layout = false)
     {
         var chapterId = await db.Pages.AsNoTracking().Where(p => p.Id == pageId).Select(p => (Guid?)p.ChapterId).FirstOrDefaultAsync(ct);
@@ -29,12 +37,27 @@ internal static class WorkScopeGuard
         if (seriesId is null) return null;
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
         var role = await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId.Value, userId, ct); // D10
-        if (role is not { } r || !StageProgressRules.IsProductionRole(r)) return null;
+        if (role is not { } r || !StageProgressRules.IsProductionRole(r))
+            return await IsPageApprovedAsync(db, chapterId.Value, pageId, ct)
+                ? new WorkScopeDenial(ApprovedPageMessage, ResultErrorCodes.Conflict)
+                : null;
 
         // Lưới V3: trang có ô đang mở (đã giao, chưa duyệt) của vai trò này thì chỉ người giữ ô, ở trạng thái làm việc và đầu vào
         // còn hiệu lực, mới ghi được. Ô lưới là cấp Trang nên ghi panel hay cả trang đều xét theo trang.
         var grid = await GridDenyReasonAsync(db, userId, r, chapterId.Value, pageId, layout, ct);
-        return string.IsNullOrEmpty(grid) ? null : grid;
+        return string.IsNullOrEmpty(grid) ? null : new WorkScopeDenial(grid, ResultErrorCodes.Forbidden);
+    }
+
+    /// <summary>
+    /// Trang đã duyệt = mọi ô cấp Trang chưa huỷ của trang đều Approved. Mở lại một ô (ReworkRequired) là trang hết "đã duyệt".
+    /// Chương chưa dùng lưới thì không có trạng thái duyệt trang.
+    /// </summary>
+    public static async Task<bool> IsPageApprovedAsync(IPanelForgeDbContext db, Guid chapterId, Guid pageId, CancellationToken ct)
+    {
+        var statuses = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapterId && t.PageId == pageId && t.Status != StageTaskStatus.Cancelled)
+            .Select(t => t.Status).ToListAsync(ct);
+        return statuses.Count > 0 && statuses.All(s => s == StageTaskStatus.Approved);
     }
 
     /// <summary>Chương đã sinh ô lưới (ô chưa huỷ, kể cả chưa giao lô) thì luật lưới thay cho luật V2.</summary>
