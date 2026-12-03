@@ -36,6 +36,10 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
                .HasColumnName("password_hash")
                .HasColumnType("varchar(255)");
 
+        builder.Property(u => u.LastPasswordChangedAt)
+               .HasColumnName("last_password_changed_at")
+               .HasColumnType("timestamptz");
+
         builder.Property(u => u.FullName)
                .HasColumnName("full_name")
                .HasColumnType("varchar(255)")

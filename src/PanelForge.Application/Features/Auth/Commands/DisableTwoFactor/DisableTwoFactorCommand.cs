@@ -11,7 +11,8 @@ namespace PanelForge.Application.Features.Auth.Commands.DisableTwoFactor;
 /// POST /api/auth/disable-2fa — tắt 2FA. Phải chứng minh cả hai yếu tố: mã Authenticator hiện tại và
 /// mật khẩu (nếu tài khoản có mật khẩu). Tắt xong thì xoá khoá bí mật và mọi thiết bị tin cậy.
 /// </summary>
-public sealed record DisableTwoFactorCommand(Guid UserId, string Code, string? CurrentPassword) : IRequest<Result<bool>>;
+public sealed record DisableTwoFactorCommand(
+    Guid UserId, string Code, string? CurrentPassword, string? IpAddress = null, string? UserAgent = null) : IRequest<Result<bool>>;
 
 public sealed class DisableTwoFactorCommandHandler : IRequestHandler<DisableTwoFactorCommand, Result<bool>>
 {
@@ -47,6 +48,8 @@ public sealed class DisableTwoFactorCommandHandler : IRequestHandler<DisableTwoF
             return Unauthorized("Mã xác thực 2FA hoặc mã khôi phục không chính xác, đã hết hạn hoặc đã được dùng.");
 
         user.DisableTwoFactor();
+        _dbContext.AuditLogs.Add(SecurityAudit.Event(
+            SecurityAudit.TwoFactorDisabled, user, "Tắt bảo mật 2 lớp.", command.IpAddress, command.UserAgent));
 
         var devices = await _dbContext.UserRememberedDevices
             .Where(d => d.UserId == user.Id)

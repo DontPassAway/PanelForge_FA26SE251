@@ -49,6 +49,7 @@ public sealed class VerifyEmailCommandHandler : IRequestHandler<VerifyEmailComma
 
         return Result<AuthResponse>.Success(await AuthResponseFactory.SignedInAsync(_dbContext, cancellationToken, 
             user, _jwtTokenGenerator, "Xác thực tài khoản thành công!",
-            deviceName: DeviceDetector.DetectDevice(command.UserAgent), ipAddress: command.IpAddress, userAgent: command.UserAgent));
+            deviceName: DeviceDetector.DetectDevice(command.UserAgent), ipAddress: command.IpAddress, userAgent: command.UserAgent,
+            method: LoginMethod.EmailVerification));
     }
 }

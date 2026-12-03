@@ -8,7 +8,9 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 namespace PanelForge.Application.Features.Auth.Commands.ResetPassword;
 
 /// <summary>POST /api/auth/reset-password — đặt lại mật khẩu bằng OTP đã gửi qua email.</summary>
-public sealed record ResetPasswordCommand(string Email, string Token, string NewPassword) : IRequest<Result<bool>>;
+public sealed record ResetPasswordCommand(
+    string Email, string Token, string NewPassword, string? IpAddress = null, string? UserAgent = null)
+    : IRequest<Result<bool>>, ITransactionalCommand;
 
 public sealed class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordCommand, Result<bool>>
 {
@@ -40,6 +42,8 @@ public sealed class ResetPasswordCommandHandler : IRequestHandler<ResetPasswordC
 
         user.ResetPassword(_passwordHasher.HashPassword(command.NewPassword));
         await RefreshTokenRevocation.RevokeAllAsync(_dbContext, user.Id, cancellationToken, reason: "đặt lại mật khẩu");
+        _dbContext.AuditLogs.Add(SecurityAudit.Event(
+            SecurityAudit.PasswordReset, user, "Đặt lại mật khẩu bằng mã gửi qua email.", command.IpAddress, command.UserAgent));
 
         // Mật khẩu bị đặt lại (có thể vì nghi lộ) → thiết bị tin cậy không còn được bỏ qua 2FA.
         var trustedDevices = await _dbContext.UserRememberedDevices

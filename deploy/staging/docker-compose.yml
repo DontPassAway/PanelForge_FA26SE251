@@ -70,6 +70,8 @@ services:
       SePay__WebhookApiKey: ${MAIN_SEPAY_WEBHOOK_API_KEY:-}
       # FE (Cloudflare Pages) nhánh main gọi sang domain này, cần CORS + cookie SameSite=None.
       Cors__AllowedOrigins__0: ${MAIN_FE_ORIGIN:-https://panelforge-dx3.pages.dev}
+      # FE dự phòng (Netlify). Trống thì lặp lại origin Cloudflare cho vô hại.
+      Cors__AllowedOrigins__1: ${MAIN_FE_ORIGIN_2:-https://panelforge-dx3.pages.dev}
     volumes:
       - assets_main:/data/assets
       # Khoá Data Protection (mã hoá AI key của Studio): mất khoá = không giải mã được key đã lưu.
@@ -113,6 +115,8 @@ services:
       Cors__AllowedOrigins__0: ${DEV_FE_ORIGIN:-https://deploy.panelforge-dx3.pages.dev}
       Cors__AllowedOrigins__1: http://localhost:3000
       Cors__AllowedOrigins__2: https://dev.panelforge-dx3.pages.dev
+      # FE dự phòng (Netlify branch deploy của nhánh deploy). Trống thì lặp lại origin Cloudflare cho vô hại.
+      Cors__AllowedOrigins__3: ${DEV_FE_ORIGIN_2:-https://deploy.panelforge-dx3.pages.dev}
       # Bản test: seed tài khoản đủ vai trò + truyện mẫu (Program.cs). Không bật ở api-main.
       Seed__Demo: "true"
     volumes:

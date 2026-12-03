@@ -1,7 +1,6 @@
 using PanelForge.Application.Features.Auth.Models;
 using PanelForge.Application.Common.Interfaces.Authentication;
 using PanelForge.Application.Common.Interfaces.Persistence;
-using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Identity;
 
 namespace PanelForge.Application.Features.Auth.Common;
@@ -31,7 +30,8 @@ internal static class AuthResponseFactory
         string? rememberDeviceToken = null,
         string? deviceName = null,
         string? ipAddress = null,
-        string? userAgent = null)
+        string? userAgent = null,
+        LoginMethod method = LoginMethod.Password)
     {
         var refreshToken = AuthSecrets.NewRefreshToken();
         var now = DateTime.UtcNow;
@@ -46,14 +46,9 @@ internal static class AuthResponseFactory
             lastActiveAt: now);
         await policy.EnforceMaxSessionsAsync(dbContext, user.Id, session.SessionId, now, cancellationToken);
         dbContext.RefreshTokens.Add(session);
-        dbContext.AuditLogs.Add(AuditLog.Create(
-            action: "LOGIN",
-            entityName: "Session",
-            entityId: session.SessionId.ToString(),
-            userId: user.Id,
-            userEmail: user.Email,
-            ipAddress: ipAddress,
-            details: $"Đăng nhập ({deviceName ?? "Thiết bị không xác định"})."));
+        dbContext.AuditLogs.Add(SecurityAudit.Event(
+            SecurityAudit.Login, user, $"Đăng nhập ({deviceName ?? "Thiết bị không xác định"}).",
+            ipAddress, userAgent, method, sessionId: session.SessionId));
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return Build(user, jwtTokenGenerator, message, rememberDeviceToken, refreshToken, session.SessionId);

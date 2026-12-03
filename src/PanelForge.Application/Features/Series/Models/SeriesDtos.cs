@@ -23,7 +23,8 @@ public sealed record SeriesDto(
     bool IsCompleted = false,
     string OriginalLanguage = ContentLanguages.Original,
     IReadOnlyList<string>? ReleaseLanguages = null,
-    bool AllowSoloCreatorReview = false
+    bool AllowSoloCreatorReview = false,
+    WorkspaceRole? CurrentUserRole = null
 );
 
 public sealed record SeriesChapterSummaryDto(
