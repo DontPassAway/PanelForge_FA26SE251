@@ -1,0 +1,229 @@
+{
+  "description": "Plan 14 §3.2: vector chung cho SfxWarp (BE) và sfxWarp.ts (FE). Sai số cho phép 0.5px / 0.5 độ / 0.005 tỉ lệ.",
+  "width": 400,
+  "height": 100,
+  "cases": [
+    {
+      "warp": "arc",
+      "amount": 0.5,
+      "taper": 0,
+      "glyphs": [
+        {
+          "u": 0,
+          "dy": 0.0,
+          "angleDeg": 26.5651,
+          "scale": 1.0
+        },
+        {
+          "u": 0.25,
+          "dy": 37.5,
+          "angleDeg": 14.0362,
+          "scale": 1.0
+        },
+        {
+          "u": 0.5,
+          "dy": 50.0,
+          "angleDeg": 0.0,
+          "scale": 1.0
+        },
+        {
+          "u": 0.75,
+          "dy": 37.5,
+          "angleDeg": -14.0362,
+          "scale": 1.0
+        },
+        {
+          "u": 1,
+          "dy": 0.0,
+          "angleDeg": -26.5651,
+          "scale": 1.0
+        }
+      ]
+    },
+    {
+      "warp": "arch",
+      "amount": -0.6,
+      "taper": 0,
+      "glyphs": [
+        {
+          "u": 0,
+          "dy": -0.0,
+          "angleDeg": 30.9638,
+          "scale": 1.0
+        },
+        {
+          "u": 0.25,
+          "dy": 45.0,
+          "angleDeg": 16.6992,
+          "scale": 1.0
+        },
+        {
+          "u": 0.5,
+          "dy": 60.0,
+          "angleDeg": 0.0,
+          "scale": 1.0
+        },
+        {
+          "u": 0.75,
+          "dy": 45.0,
+          "angleDeg": -16.6992,
+          "scale": 1.0
+        },
+        {
+          "u": 1,
+          "dy": -0.0,
+          "angleDeg": -30.9638,
+          "scale": 1.0
+        }
+      ]
+    },
+    {
+      "warp": "wave",
+      "amount": 0.8,
+      "taper": 0,
+      "glyphs": [
+        {
+          "u": 0,
+          "dy": 0.0,
+          "angleDeg": 32.1419,
+          "scale": 1.0
+        },
+        {
+          "u": 0.25,
+          "dy": 40.0,
+          "angleDeg": 0.0,
+          "scale": 1.0
+        },
+        {
+          "u": 0.5,
+          "dy": 0.0,
+          "angleDeg": -32.1419,
+          "scale": 1.0
+        },
+        {
+          "u": 0.75,
+          "dy": -40.0,
+          "angleDeg": -0.0,
+          "scale": 1.0
+        },
+        {
+          "u": 1,
+          "dy": -0.0,
+          "angleDeg": 32.1419,
+          "scale": 1.0
+        }
+      ]
+    },
+    {
+      "warp": "flag",
+      "amount": 0.4,
+      "taper": 0.3,
+      "glyphs": [
+        {
+          "u": 0,
+          "dy": 0.0,
+          "angleDeg": 0.0,
+          "scale": 0.85
+        },
+        {
+          "u": 0.25,
+          "dy": 10.0,
+          "angleDeg": 5.7106,
+          "scale": 0.925
+        },
+        {
+          "u": 0.5,
+          "dy": 0.0,
+          "angleDeg": -17.4406,
+          "scale": 1.0
+        },
+        {
+          "u": 0.75,
+          "dy": -30.0,
+          "angleDeg": -5.7106,
+          "scale": 1.075
+        },
+        {
+          "u": 1,
+          "dy": -0.0,
+          "angleDeg": 32.1419,
+          "scale": 1.15
+        }
+      ]
+    },
+    {
+      "warp": "rise",
+      "amount": 1.0,
+      "taper": -0.5,
+      "glyphs": [
+        {
+          "u": 0,
+          "dy": -50.0,
+          "angleDeg": 14.0362,
+          "scale": 1.25
+        },
+        {
+          "u": 0.25,
+          "dy": -25.0,
+          "angleDeg": 14.0362,
+          "scale": 1.125
+        },
+        {
+          "u": 0.5,
+          "dy": 0.0,
+          "angleDeg": 14.0362,
+          "scale": 1.0
+        },
+        {
+          "u": 0.75,
+          "dy": 25.0,
+          "angleDeg": 14.0362,
+          "scale": 0.875
+        },
+        {
+          "u": 1,
+          "dy": 50.0,
+          "angleDeg": 14.0362,
+          "scale": 0.75
+        }
+      ]
+    },
+    {
+      "warp": "bulge",
+      "amount": 0.7,
+      "taper": 0.2,
+      "glyphs": [
+        {
+          "u": 0,
+          "dy": 0,
+          "angleDeg": 0,
+          "scale": 0.9
+        },
+        {
+          "u": 0.25,
+          "dy": 0,
+          "angleDeg": 0,
+          "scale": 1.1994
+        },
+        {
+          "u": 0.5,
+          "dy": 0,
+          "angleDeg": 0,
+          "scale": 1.35
+        },
+        {
+          "u": 0.75,
+          "dy": 0,
+          "angleDeg": 0,
+          "scale": 1.3256
+        },
+        {
+          "u": 1,
+          "dy": 0,
+          "angleDeg": 0,
+          "scale": 1.1
+        }
+      ]
+    }
+  ]
+}
