@@ -111,6 +111,8 @@ services:
       JwtSettings__Secret: ${DEV_JWT_SECRET}
       AiService__ServiceUrl: http://ai-dev:5055
       AiService__ServiceKey: ${DEV_AI_SERVICE_KEY}
+      # Cùng tài khoản SePay với bản chính: thêm webhook thứ 2 trên SePay trỏ về :8443/api/payments/sepay/webhook, cùng API key.
+      SePay__WebhookApiKey: ${MAIN_SEPAY_WEBHOOK_API_KEY:-}
       # FE preview Cloudflare Pages của nhánh deploy và dev, và FE chạy local, đều trỏ vào bản test.
       Cors__AllowedOrigins__0: ${DEV_FE_ORIGIN:-https://deploy.panelforge-dx3.pages.dev}
       Cors__AllowedOrigins__1: http://localhost:3000

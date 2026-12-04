@@ -69,7 +69,7 @@ Cập nhật cấu hình server khi file trong `deploy/staging` đổi: chạy l
 | `DEV_BRANCH` | Nhánh bản test theo dõi, mặc định `deploy`. Đổi xong chạy `sudo ENVS=dev ./deploy.sh --force` |
 | `MAIN_SITE`, `DEV_SITE` | Không có tên miền: `:80` và `:8443` (HTTP). Có tên miền: `ten.mien` và `ten.mien:8443` (HTTPS) |
 | `MAIN_*`, `DEV_*` (`POSTGRES_PASSWORD`, `JWT_SECRET`, `AI_SERVICE_KEY`) | Sinh tự động, riêng từng môi trường. Không đổi `*_POSTGRES_PASSWORD` sau khi DB đã tạo |
-| `MAIN_SEPAY_WEBHOOK_API_KEY` | Webhook SePay trỏ về bản chính thức, xem `docs/setup/SEPAY_SETUP.md` |
+| `MAIN_SEPAY_WEBHOOK_API_KEY` | API key webhook SePay, dùng cho cả 2 môi trường. Trên SePay tạo 2 webhook cùng key: bản chính `https://<host>/api/payments/sepay/webhook` và bản test `https://<host>:8443/api/payments/sepay/webhook`, xem `docs/setup/SEPAY_SETUP.md` |
 | `SMTP_SENDER_EMAIL`, `SMTP_APP_PASSWORD` | Tuỳ chọn: SMTP mặc định khi Admin chưa lưu cấu hình trong app (Gmail App Password, dùng chung 2 môi trường) |
 | `FIREBASE_PROJECT_ID` | Đăng nhập Google; file key chưa được mount |
 | `MAIN_FE_ORIGIN_2` | Origin FE dự phòng (Netlify) được gọi bản chính thức; trống = không có |
