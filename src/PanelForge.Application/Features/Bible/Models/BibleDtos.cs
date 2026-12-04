@@ -105,7 +105,8 @@ public sealed record BibleEntryDto(
     int? LatestDraftVersionNumber = null,
     BibleEntryRevisionDto? PendingReviewRevision = null,
     string? Age = null,
-    string? ArtistNotes = null
+    string? ArtistNotes = null,
+    bool IsPanelStage = false
 )
 {
     /// <summary>Mã hiển thị rút gọn format trực tiếp từ Id</summary>
@@ -251,7 +252,9 @@ public sealed record CreateBibleVariantRequest(
     string? VariantLabel = null,
     string? Subtitle = null,
     BiblePriority Priority = BiblePriority.Standard,
-    bool StrictCheck = true
+    bool StrictCheck = true,
+    Guid? ChapterId = null,
+    string? BindTo = null
 )
 {
     public string EffectiveStageName => (!string.IsNullOrWhiteSpace(StageName) ? StageName : VariantLabel)?.Trim() ?? string.Empty;
@@ -347,6 +350,7 @@ public sealed record BibleDesignQueueItemDto(
     string? ReworkFeedback,
     DateTime CreatedAt,
     DateTime? UpdatedAt,
+    IReadOnlyList<DesignQueuePanelUsageDto> PanelUsages,
     bool IsStub = false,
     Guid? RevisionId = null,
     IReadOnlyList<decimal>? WaitingChapterNumbers = null,
@@ -355,6 +359,12 @@ public sealed record BibleDesignQueueItemDto(
 {
     public BibleRevisionStatus ReviewStatus => Status;
 }
+
+public sealed record DesignQueuePanelUsageDto(
+    decimal ChapterNumber,
+    int PageNumber,
+    int PanelNumber
+);
 
 /// <summary>Một chương mà mục Bible xuất hiện trong kịch bản.</summary>
 public sealed record BibleEntryUsageDto(

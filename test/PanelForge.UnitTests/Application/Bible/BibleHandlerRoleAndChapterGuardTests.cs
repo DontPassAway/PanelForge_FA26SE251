@@ -163,7 +163,7 @@ public class BibleHandlerRoleAndChapterGuardTests
 
         var result = await AddRevisionHandler().Handle(Supersede(_writerId, frozen.Id), default);
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptFrozen);
         (await _db.ChapterBibleBindings.AnyAsync()).Should().BeFalse();
         (await _db.BibleEntryRevisions.CountAsync()).Should().Be(1);
     }

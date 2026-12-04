@@ -224,7 +224,9 @@ public sealed class BibleController : ControllerBase
             StageName: body.EffectiveStageName,
             IsNewVariant: true,
             Age: body.Age,
-            ArtistNotes: body.ArtistNotes
+            ArtistNotes: body.ArtistNotes,
+            ChapterId: body.ChapterId,
+            BindTo: body.BindTo
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -234,7 +236,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.ScriptFrozen => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
