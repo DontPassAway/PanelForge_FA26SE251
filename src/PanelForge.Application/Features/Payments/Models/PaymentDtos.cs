@@ -166,3 +166,28 @@ public sealed record UpdateWorkspaceBankSettingsRequest(
     string? BankAccountName
 );
 
+
+/// <summary>Tài khoản ngân hàng nền tảng (đã liên kết SePay) nhận mọi tiền VietQR. <c>IsConfigured = false</c>: đang dùng <c>SePay:DefaultBank</c>.</summary>
+public sealed record PlatformBankAccountDto(
+    string BankBin,
+    string BankName,
+    string AccountNo,
+    string AccountName,
+    bool IsConfigured,
+    DateTime? ChangedAt,
+    string? ChangedByName
+);
+
+public sealed record PlatformBankAccountResponseDto(
+    PlatformBankAccountDto Current,
+    IReadOnlyList<PlatformBankAccountDto> History
+);
+
+/// <summary>Đổi tài khoản nhận tiền bắt buộc mã 2FA (TOTP hoặc mã khôi phục) của Admin.</summary>
+public sealed record UpdatePlatformBankAccountRequest(
+    string BankBin,
+    string BankName,
+    string AccountNo,
+    string AccountName,
+    string TwoFactorCode
+);
