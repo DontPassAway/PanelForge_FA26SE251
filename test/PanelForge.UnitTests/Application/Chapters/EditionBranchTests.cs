@@ -232,7 +232,7 @@ public class EditionBranchTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TranslationRequiresEditorPencilAndSubmittedOriginalLetter(bool pencilApprovedByEditor)
+    public async Task TranslationOpensOnEditorPencil_WithoutWaitingForOriginalLetter(bool pencilApprovedByEditor)
     {
         var chapter = Chapter.Create(_series.Id, 11, "Đang sản xuất").InProduction();
         var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
@@ -262,19 +262,15 @@ public class EditionBranchTests
         opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
 
         var workspace = new GetTranslationWorkspaceQueryHandler(_db, _pages.Object);
-        var before = await workspace.Handle(new GetTranslationWorkspaceQuery(chapter.Id, "en", _lettererId), default);
-        before.Value!.Pages.Should().ContainSingle().Which.EditLockReason
-            .Should().Be(pencilApprovedByEditor ? "waitingForOriginalLetter" : "waitingForPencil");
         var writer = new UpsertTranslationElementCommandHandler(_db, _pages.Object);
         var edit = new UpsertTranslationElementCommand(page.Id, "en", null, "SPEECH_BALLOON",
             60, 60, 220, 110, 0, 2, "Hi", null, null, null, _lettererId);
-        (await writer.Handle(edit, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
-        letter.Submit(Guid.NewGuid(), isApprovalGate: true);
-        await _db.SaveChangesAsync();
-
+        // Letter bản gốc mới InProgress: bản dịch vẫn mở ngay khi Editor duyệt Pencil.
         var after = await workspace.Handle(new GetTranslationWorkspaceQuery(chapter.Id, "en", _lettererId), default);
-        after.Value!.Pages.Should().ContainSingle().Which.CanEdit.Should().Be(pencilApprovedByEditor);
+        after.Value!.Pages.Should().ContainSingle().Which.EditLockReason
+            .Should().Be(pencilApprovedByEditor ? null : "waitingForPencil");
+        after.Value.Pages.Single().CanEdit.Should().Be(pencilApprovedByEditor);
         var other = await workspace.Handle(new GetTranslationWorkspaceQuery(chapter.Id, "en", _otherLettererId), default);
         other.Value!.Pages.Should().ContainSingle().Which.CanEdit.Should().BeFalse();
         var edited = await writer.Handle(edit, default);
@@ -308,9 +304,7 @@ public class EditionBranchTests
         var pencil1 = Task(pencilStage.Id, page1.Id);
         pencil1.Submit(Guid.NewGuid(), isApprovalGate: false);
         var pencil2 = Task(pencilStage.Id, page2.Id);
-        pencil2.Submit(Guid.NewGuid(), isApprovalGate: false);
         var letter1 = Task(letterStage.Id, page1.Id);
-        letter1.Submit(Guid.NewGuid(), isApprovalGate: true);
         var letter2 = Task(letterStage.Id, page2.Id);
         _db.StageTasks.AddRange(pencil1, pencil2, letter1, letter2);
         await _db.SaveChangesAsync();
@@ -321,7 +315,7 @@ public class EditionBranchTests
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         result.Value!.Pages.Select(p => (p.PageNumber, p.LockReason, p.AwaitingStageName)).Should().Equal(
             (1, (string?)null, (string?)null),
-            (2, "waitingForOriginalLetter", "Đặt chữ"));
+            (2, "waitingForPencil", "Phác hoạ"));
     }
 
     [Fact]

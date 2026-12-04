@@ -222,30 +222,22 @@ internal static class EditionWorkGuard
             ?? stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Artist);
         if (pencil is null) return locks;
 
-        var letteringIds = stages.Where(s => s.AllowedRole == WorkspaceRole.Letterer).Select(s => s.Id).ToHashSet();
         var approvedPencils = tasks.Where(t => t.PipelineStageId == pencil.Id && !t.IsInputOutdated
             && t.Status == StageTaskStatus.Approved).ToList();
         if (approvedPencils.Count == 0) return locks;
         var editors = (await SeriesRoles.UserIdsWithRoleAsync(db, chapter.Series.WorkspaceId,
             chapter.SeriesId, WorkspaceRole.Editor, ct)).ToHashSet();
-        var submittedLetters = tasks.Where(t => letteringIds.Contains(t.PipelineStageId) && !t.IsInputOutdated
-            && t.Status is (StageTaskStatus.Submitted or StageTaskStatus.UnderReview or StageTaskStatus.Approved))
-            .Select(t => t.PageId!.Value).ToHashSet();
 
         // Pencil nay luôn có cổng Editor. Pencil tự duyệt khi series còn tắt cổng (không có người duyệt) vẫn tính là đã duyệt
         // (Kiên chốt 03/12), Pencil có người duyệt thì người đó phải là Editor.
+        // Bản dịch mở ngay khi Pencil được duyệt, chạy song song với Letter bản gốc (Kiên chốt 04/12).
         foreach (var task in approvedPencils.Where(t => t.ReviewerUserId is not { } reviewer || editors.Contains(reviewer)))
-        {
-            var pageId = task.PageId!.Value;
-            locks[pageId] = submittedLetters.Contains(pageId) ? null : "waitingForOriginalLetter";
-        }
+            locks[task.PageId!.Value] = null;
 
         return locks;
     }
 
-    public static string TranslationLockMessage(string reason) => reason == "waitingForOriginalLetter"
-        ? "Chờ Letterer bản gốc nộp trang."
-        : "Chờ Editor duyệt Pencil của trang.";
+    public static string TranslationLockMessage(string reason) => "Chờ Editor duyệt Pencil của trang.";
 
     /// <summary>
     /// Rẽ nhánh lười lớp bản dịch khi trang đủ điều kiện dịch và được ghi/nộp lần đầu.

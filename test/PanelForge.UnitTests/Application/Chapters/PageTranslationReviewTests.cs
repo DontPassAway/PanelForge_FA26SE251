@@ -1216,7 +1216,7 @@ public class PageTranslationReviewTests
     }
 
     [Fact]
-    public async Task ApproveEdition_WhenChapterNotInChapterApproved_Succeeds_TASK168()
+    public async Task ApproveEdition_RequiresOriginalFinal_ButNotChapterApproved_TASK168()
     {
         // 100% trang Approved, nhưng _chapter đang InProduction (chưa ChapterApproved)
         SetPageTranslation(_page1, "Hello");
@@ -1233,8 +1233,15 @@ public class PageTranslationReviewTests
         _edition.Status.Should().Be(EditionStatus.EditorApproved);
         _chapter.Status.Should().Be(ChapterStatus.InProduction);
 
-        // TASK-16.8: bản dịch mở theo trang, nghiệm thu ấn bản chỉ cần mọi trang dịch đã Approved
+        // Kiên chốt 04/12: trang gốc phải qua duyệt Final trước khi nghiệm thu ấn bản dịch
         var approveHandler = new ApproveEditionCommandHandler(_db, _pages.Object);
+        var blocked = await approveHandler.Handle(new ApproveEditionCommand(_chapter.Id, "en", _producerId), default);
+        blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        blocked.ErrorMessage.Should().Contain("Final");
+
+        // TASK-16.8: không đòi chương ChapterApproved, chỉ cần Final từng trang gốc
+        MarkPageGate2Approved(_page1.Id);
+        MarkPageGate2Approved(_page2.Id);
         var res = await approveHandler.Handle(new ApproveEditionCommand(_chapter.Id, "en", _producerId), default);
 
         res.IsSuccess.Should().BeTrue(res.ErrorMessage);
