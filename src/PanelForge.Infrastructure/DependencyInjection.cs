@@ -104,6 +104,7 @@ public static class DependencyInjection
             })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
+        services.AddScoped<AdminAiTranslationKeys>();
         services.AddScoped<ITranslationProvider, AzureTranslationProvider>();
         services.AddScoped<ITranslationProvider, GeminiTranslationProvider>();
         services.AddScoped<ITranslationProvider, OpenAiTranslationProvider>();

@@ -24,12 +24,14 @@ public sealed class TranslationEndpointOptions
     public QuotaResourceType? Meter { get; set; }
 }
 
-internal abstract class TranslationHttpProvider(IHttpClientFactory factory, TranslationEndpointOptions settings)
+internal abstract class TranslationHttpProvider(IHttpClientFactory factory, Func<TranslationEndpointOptions> settings)
     : ITranslationProvider
 {
     internal const string HttpClientName = "TranslationProviders";
     protected static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    protected TranslationEndpointOptions Settings { get; } = settings;
+    // Đọc lúc cần: key có thể lấy từ DB (AdminAiTranslationKeys), không truy vấn khi chỉ dựng provider
+    private readonly Lazy<TranslationEndpointOptions> _settings = new(settings);
+    protected TranslationEndpointOptions Settings => _settings.Value;
     public abstract TranslationProvider Provider { get; }
     public abstract QuotaResourceType Meter { get; }
     public bool HasSecret => !string.IsNullOrWhiteSpace(Settings.ApiKey);

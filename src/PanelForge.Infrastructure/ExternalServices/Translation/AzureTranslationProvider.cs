@@ -7,7 +7,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Infrastructure.ExternalServices.Translation;
 
 internal sealed class AzureTranslationProvider(IHttpClientFactory factory, IOptions<TranslationProviderOptions> options)
-    : TranslationHttpProvider(factory, options.Value.Azure)
+    : TranslationHttpProvider(factory, () => options.Value.Azure)
 {
     public override TranslationProvider Provider => TranslationProvider.Azure;
     public override QuotaResourceType Meter => QuotaResourceType.TranslationCharacters;

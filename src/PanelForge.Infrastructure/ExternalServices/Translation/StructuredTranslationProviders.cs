@@ -3,12 +3,13 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using PanelForge.Application.Features.Translation;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.ExternalServices.Translation;
 
-internal abstract class StructuredTranslationProvider(IHttpClientFactory factory, TranslationEndpointOptions settings)
+internal abstract class StructuredTranslationProvider(IHttpClientFactory factory, Func<TranslationEndpointOptions> settings)
     : TranslationHttpProvider(factory, settings)
 {
     protected const string Instructions =
@@ -145,8 +146,10 @@ internal abstract class StructuredTranslationProvider(IHttpClientFactory factory
     }
 }
 
-internal sealed class GeminiTranslationProvider(IHttpClientFactory factory, IOptions<TranslationProviderOptions> options)
-    : StructuredTranslationProvider(factory, options.Value.Gemini)
+internal sealed class GeminiTranslationProvider(
+    IHttpClientFactory factory, IOptions<TranslationProviderOptions> options, AdminAiTranslationKeys? adminKeys = null)
+    : StructuredTranslationProvider(factory,
+        () => adminKeys?.Apply(options.Value.Gemini, AiProviderCredential.Gemini) ?? options.Value.Gemini)
 {
     public override TranslationProvider Provider => TranslationProvider.Gemini;
     public override QuotaResourceType Meter => QuotaResourceType.TranslationTokens;
@@ -178,8 +181,10 @@ internal sealed class GeminiTranslationProvider(IHttpClientFactory factory, IOpt
     }
 }
 
-internal sealed class OpenAiTranslationProvider(IHttpClientFactory factory, IOptions<TranslationProviderOptions> options)
-    : StructuredTranslationProvider(factory, options.Value.OpenAI)
+internal sealed class OpenAiTranslationProvider(
+    IHttpClientFactory factory, IOptions<TranslationProviderOptions> options, AdminAiTranslationKeys? adminKeys = null)
+    : StructuredTranslationProvider(factory,
+        () => adminKeys?.Apply(options.Value.OpenAI, AiProviderCredential.OpenAi) ?? options.Value.OpenAI)
 {
     public override TranslationProvider Provider => TranslationProvider.OpenAI;
     public override bool IsConfigured => base.IsConfigured
