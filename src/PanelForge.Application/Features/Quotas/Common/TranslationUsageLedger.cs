@@ -52,8 +52,7 @@ public sealed class TranslationUsageLedger(IPanelForgeDbContext db, IUnitOfWork 
                 .SingleOrDefaultAsync(c => c.WorkspaceId == request.WorkspaceId, token);
             var limit = request.Meter == QuotaResourceType.TranslationCharacters
                 ? ai?.MonthlyTranslationCharacterQuota : ai?.MonthlyTranslationTokenQuota;
-            if (limit is null)
-                return TranslationReservationResult.Exhausted;
+            // User chốt 2026-12-04: quota để trống (null) hoặc 0 = không giới hạn; chỉ số dương mới chặn
             if (limit > 0)
             {
                 var meters = await ReadUsageAsync(db, [request.WorkspaceId], now, token);
@@ -114,12 +113,7 @@ public sealed class TranslationUsageLedger(IPanelForgeDbContext db, IUnitOfWork 
 
     internal static TranslationMeterDto Meter(long? quota, (long Used, long Reserved) counts)
     {
-        long? remaining = quota switch
-        {
-            null => 0,
-            0 => null,
-            _ => Math.Max(0, quota.Value - counts.Used - counts.Reserved)
-        };
+        long? remaining = quota is null or 0 ? null : Math.Max(0, quota.Value - counts.Used - counts.Reserved);
         return new(counts.Used, counts.Reserved, quota, remaining, remaining == 0);
     }
 

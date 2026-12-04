@@ -48,7 +48,6 @@ public sealed class TranslationGovernancePostgresTests
                 "Test translation quotas", MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 25);
             var first = new TranslationReservation(workspace.Id, series.Id, chapter.Id, Guid.NewGuid(), 1,
                 TranslationProvider.Azure, QuotaResourceType.TranslationCharacters, 70, TimeSpan.FromMinutes(1));
-            (await ledger.ReserveAsync(first)).Should().Be(TranslationReservationResult.Exhausted);
             var configured = await new UnitOfWork(db).ExecuteInTransactionAsync(ct => allocation.Handle(quotas, ct));
             configured.IsSuccess.Should().BeTrue(configured.ErrorMessage);
             configured.Value!.TranslationCharacters!.Quota.Should().Be(100);
