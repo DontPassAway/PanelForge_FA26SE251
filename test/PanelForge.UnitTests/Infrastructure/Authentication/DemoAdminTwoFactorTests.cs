@@ -38,14 +38,17 @@ public class DemoAdminTwoFactorTests
     public async Task Seed_UpgradesExistingAccountToAdminWithTwoFactor()
     {
         var db = InMemoryDb.Create();
-        db.Users.Add(User.Create(DevUserSeeder.DemoAdminEmail, "Danh", role: SystemRole.User));
+        var bcrypt = new BcryptPasswordHasher();
+        db.Users.Add(User.Create(DevUserSeeder.DemoAdminEmail, "Danh", bcrypt.HashPassword("mat-khau-rieng"), role: SystemRole.User));
         await db.SaveChangesAsync();
 
-        await DevUserSeeder.SeedAsync(db, Hasher());
+        await DevUserSeeder.SeedAsync(db, bcrypt);
 
         var admin = await db.Users.SingleAsync(u => u.Email == DevUserSeeder.DemoAdminEmail);
         admin.Role.Should().Be(SystemRole.Admin);
         admin.TwoFactorEnabled.Should().BeTrue();
+        admin.IsEmailConfirmed.Should().BeTrue();
+        bcrypt.VerifyPassword(DevUserSeeder.DefaultPassword, admin.PasswordHash!).Should().BeTrue("mật khẩu đưa về Bnt123#");
     }
 
     [Fact]

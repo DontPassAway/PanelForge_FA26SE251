@@ -48,15 +48,23 @@ public static class DevUserSeeder
     public static async Task SeedAsync(PanelForgeDbContext dbContext, IPasswordHasher passwordHasher, CancellationToken ct = default)
     {
         await SeedUsersAsync(dbContext, passwordHasher, ct);
-        await EnsureDemoAdminAsync(dbContext, ct);
+        await EnsureDemoAdminAsync(dbContext, passwordHasher, ct);
     }
 
-    /// <summary>Tài khoản có thể đã tồn tại (đăng nhập Google trước đó): vẫn nâng lên Admin và bật 2FA demo.</summary>
-    private static async Task EnsureDemoAdminAsync(PanelForgeDbContext dbContext, CancellationToken ct)
+    /// <summary>
+    /// Tài khoản có thể đã tồn tại với mật khẩu riêng: mỗi lần khởi động vẫn đưa về Admin, 2FA demo và mật khẩu
+    /// <see cref="DefaultPassword"/> để đăng nhập được trên bản test.
+    /// </summary>
+    private static async Task EnsureDemoAdminAsync(PanelForgeDbContext dbContext, IPasswordHasher passwordHasher, CancellationToken ct)
     {
         var admin = await dbContext.Users.FirstOrDefaultAsync(u => u.Email == DemoAdminEmail, ct);
         if (admin is null) return;
-        if (admin.Role == SystemRole.Admin && admin.TwoFactorEnabled && admin.TwoFactorSecret == DemoTwoFactorSecret) return;
+        var passwordOk = admin.PasswordHash is not null && passwordHasher.VerifyPassword(DefaultPassword, admin.PasswordHash);
+        if (passwordOk && admin.IsEmailConfirmed && admin.Role == SystemRole.Admin && admin.TwoFactorEnabled
+            && admin.TwoFactorSecret == DemoTwoFactorSecret) return;
+
+        if (!passwordOk) admin.ResetPassword(passwordHasher.HashPassword(DefaultPassword));
+        if (!admin.IsEmailConfirmed) admin.ConfirmEmail();
 
         admin.AssignSystemRole(SystemRole.Admin);
         if (admin.TwoFactorSecret != DemoTwoFactorSecret) admin.SetTwoFactorSecret(DemoTwoFactorSecret);
