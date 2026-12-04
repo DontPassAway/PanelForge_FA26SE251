@@ -54,17 +54,16 @@ public class PlatformBankAccountTests
     }
 
     [Fact]
-    public void PlatformPaymentsController_PublisherWrites_AdminReadsOnly()
+    public void PlatformPaymentsController_PublisherApproves_AdminAndPublisherSetBankAccount()
     {
         var type = typeof(PlatformPaymentsController);
         type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
-        foreach (var read in new[] { nameof(PlatformPaymentsController.GetPayments), nameof(PlatformPaymentsController.GetBankAccount) })
+        foreach (var read in new[] { nameof(PlatformPaymentsController.GetPayments), nameof(PlatformPaymentsController.GetBankAccount), nameof(PlatformPaymentsController.UpdateBankAccount) })
             type.GetMethod(read)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
         foreach (var write in new[]
         {
             nameof(PlatformPaymentsController.Approve),
             nameof(PlatformPaymentsController.Reject),
-            nameof(PlatformPaymentsController.UpdateBankAccount),
         })
             type.GetMethod(write)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
     }
