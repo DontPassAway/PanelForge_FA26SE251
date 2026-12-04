@@ -5,8 +5,14 @@ namespace PanelForge.Application.Features.Translation;
 
 public sealed record TranslationText(Guid ElementId, string Text);
 
+/// <param name="Glossary">Plan 16 LTD-21: cách viết đã chốt trong Series Bible (khi Series bật "Dùng ngữ cảnh Bible").</param>
+/// <param name="PageContext">Plan 16 LTD-21: các câu gốc khác của trang theo thứ tự, chỉ để hiểu nghĩa, không dịch.</param>
 public sealed record TranslationBatch(
-    string SourceLanguage, string TargetLanguage, IReadOnlyList<TranslationText> Elements);
+    string SourceLanguage, string TargetLanguage, IReadOnlyList<TranslationText> Elements,
+    IReadOnlyList<TranslationTerm>? Glossary = null, IReadOnlyList<string>? PageContext = null);
+
+/// <summary>Một tên/thuật ngữ gốc và cách viết bắt buộc ở ngôn ngữ đích.</summary>
+public sealed record TranslationTerm(string Source, string Target);
 
 public enum TranslationProviderOutcome { Success, RateLimited, TransientFailure, Unavailable, InvalidOutput }
 

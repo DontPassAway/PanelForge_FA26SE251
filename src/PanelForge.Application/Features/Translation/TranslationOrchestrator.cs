@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
@@ -29,6 +30,7 @@ public sealed class TranslationOrchestrator(
             return Fail(TranslationErrors.SourceUnavailable, "Lô thoại hoặc cặp ngôn ngữ dịch không hợp lệ.");
         if (settings.Strategy == TranslationStrategy.Manual || settings.PrimaryProvider is null)
             return Fail(TranslationErrors.Unavailable, "Series chưa bật dịch tự động.");
+        batch = await WithBibleTermsAsync(batch, request.SeriesId, settings, ct);
 
         var characters = batch.Elements.Sum(e => (long)e.Text.EnumerateRunes().Count());
         var run = await RunAsync(request, settings, characters,
@@ -197,6 +199,22 @@ public sealed class TranslationOrchestrator(
         return ordered;
     }
 
+    /// <summary>Plan 16 LTD-21: Series bật "Dùng ngữ cảnh Bible" thì lô dịch mang theo cách viết tên đã chốt.</summary>
+    private async Task<TranslationBatch> WithBibleTermsAsync(
+        TranslationBatch batch, Guid seriesId, TranslationSettings settings, CancellationToken ct)
+    {
+        if (!settings.UseBibleContext) return batch with { Glossary = null };
+        var glossary = await TranslationGlossaryRules.LoadAsync(db, seriesId, batch.TargetLanguage, ct);
+        var terms = TranslationGlossaryRules
+            .TermsMentioned(glossary, batch.Elements.Select(e => e.Text).Concat(batch.PageContext ?? []))
+            .Select(t => new TranslationTerm(t.Source, t.Target))
+            .ToArray();
+        return batch with { Glossary = terms.Length == 0 ? null : terms };
+    }
+
+    private const int MaxContextLines = 40;
+    private const int MaxContextCharacters = 3_000;
+
     private static TranslationBatch? Normalize(TranslationBatch batch)
     {
         if (!ContentLanguages.IsSupported(batch.SourceLanguage) || !ContentLanguages.IsSupported(batch.TargetLanguage)
@@ -210,7 +228,19 @@ public sealed class TranslationOrchestrator(
             if (e is null || e.ElementId == Guid.Empty || string.IsNullOrWhiteSpace(e.Text) || !ids.Add(e.ElementId)) return null;
             characters += e.Text.Length;
         }
-        return source == target || characters > 5_000 ? null : new(source, target, batch.Elements.ToArray());
+        if (source == target || characters > 5_000) return null;
+
+        var context = new List<string>();
+        var contextCharacters = 0;
+        foreach (var line in batch.PageContext ?? [])
+        {
+            var text = line?.Trim();
+            if (string.IsNullOrEmpty(text)) continue;
+            if (context.Count == MaxContextLines || contextCharacters + text.Length > MaxContextCharacters) break;
+            context.Add(text);
+            contextCharacters += text.Length;
+        }
+        return new(source, target, batch.Elements.ToArray(), Glossary: null, PageContext: context.Count == 0 ? null : context);
     }
 
     private static Result<TranslatedBatch> Fail(string code, string message) => Result<TranslatedBatch>.Failure(message, code);

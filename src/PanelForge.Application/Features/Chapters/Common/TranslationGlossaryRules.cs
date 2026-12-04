@@ -57,6 +57,25 @@ public static class TranslationGlossaryRules
         return warnings;
     }
 
+    /// <summary>
+    /// Plan 16 LTD-21: thuật ngữ gửi kèm lô dịch, chỉ các mục được nhắc trong chữ gốc. Nhân vật chưa chốt cách viết
+    /// thì giữ nguyên tên; mục khác chưa chốt thì không gửi (mô hình tự dịch).
+    /// </summary>
+    public static IReadOnlyList<(string Source, string Target)> TermsMentioned(
+        IReadOnlyList<GlossaryEntry> glossary, IEnumerable<string> sourceTexts)
+    {
+        var texts = sourceTexts.Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+        return glossary
+            .Select(g => (g.Name, Target: g.Term ?? (g.Category == BibleEntryCategory.Character ? g.Name : null)))
+            .Where(g => g.Target is not null && texts.Any(t => Mentions(t, g.Name)))
+            .Select(g => (g.Name, g.Target!))
+            .DistinctBy(g => g.Name)
+            .Take(MaxTerms)
+            .ToList();
+    }
+
+    private const int MaxTerms = 40;
+
     /// <summary>Có tên như một từ riêng (không khớp "An" trong "Anh"), không phân biệt hoa thường.</summary>
     private static bool Mentions(string text, string name)
     {

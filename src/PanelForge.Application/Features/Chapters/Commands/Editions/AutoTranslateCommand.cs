@@ -62,9 +62,15 @@ public sealed class AutoTranslateCommandHandler(
         if (selected.Count == 0 || selected.Any(id => !sources.ContainsKey(id)))
             return Fail(TranslationErrors.SourceUnavailable, "Lô dịch có bóng gốc không còn chữ hoặc không thuộc trang.");
         var elements = selected.Select(id => new TranslationText(id, (sources[id].RenderedText ?? sources[id].Content)!.Trim())).ToArray();
+        // Plan 16 LTD-21: dịch lẻ một bóng vẫn thấy các câu khác của trang để hiểu nghĩa
+        var chosen = selected.ToHashSet();
+        var pageContext = sources.Values.Where(e => !chosen.Contains(e.ElementId))
+            .OrderBy(e => e.ZIndex).ThenBy(e => e.ElementId)
+            .Select(e => (e.RenderedText ?? e.Content)!.Trim())
+            .ToArray();
 
         var result = await translator.TranslateAsync(new(ctx.WorkspaceId, ctx.Chapter.SeriesId, ctx.Chapter.Id,
-            cmd.RequestId, new(ctx.Chapter.Series.OriginalLanguage, ctx.Language, elements)), ct);
+            cmd.RequestId, new(ctx.Chapter.Series.OriginalLanguage, ctx.Language, elements, PageContext: pageContext)), ct);
         if (!result.IsSuccess) return Fail(result.ErrorCode!, result.ErrorMessage!);
         var translated = result.Value!;
         var targets = page.ActiveTranslationLayer(ctx.Language).ToLookup(e => e.SourceElementId);
