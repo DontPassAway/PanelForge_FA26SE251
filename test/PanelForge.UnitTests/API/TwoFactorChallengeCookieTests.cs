@@ -50,6 +50,18 @@ public class TwoFactorChallengeCookieTests
         Assert.Equal("user@example.com", TwoFactorChallengeCookie.Read(Context(ChallengeCookie(first))));
     }
 
+    [Fact]
+    public void Set_OverHttps_IsSameSiteNoneAndSecure_SoCrossSiteFrontendSendsItBack()
+    {
+        var ctx = Context();
+        ctx.Request.Scheme = "https";
+        TwoFactorChallengeCookie.Set(ctx, "user@example.com");
+
+        var header = Assert.Single(ctx.Response.Headers.SetCookie.ToArray())!;
+        Assert.Contains("samesite=none", header, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", header, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("pf_2fa=forged-value")]

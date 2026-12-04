@@ -326,7 +326,7 @@ public class AuthController : ControllerBase
             {
                 HttpOnly = true,
                 Secure = Request.IsHttps,
-                SameSite = SameSiteMode.Lax,
+                SameSite = Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax, // FE và API khác site
                 Expires = DateTimeOffset.UtcNow.AddDays(30)
             });
         }
