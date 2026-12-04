@@ -7,6 +7,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.AcknowledgeBalloonCheck;
 using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
+using PanelForge.Application.Features.TaskGrid.Commands.ConfirmChapterReview;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Commands.ReopenStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.RollbackToPencil;
@@ -90,6 +91,13 @@ public sealed class TaskGridController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<StageTaskDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Submit(Guid chapterId, [FromBody] SubmitStageTasksRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new SubmitStageTasksCommand(chapterId, body.TaskIds, CurrentUserId), ct));
+
+    /// <summary>POST /chapter-review/confirm — Editor đọc lại cả chương rồi xác nhận duyệt cấp chương (Q42).</summary>
+    [HttpPost("chapter-review/confirm")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ConfirmChapterReview(Guid chapterId, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ConfirmChapterReviewCommand(chapterId, CurrentUserId), ct));
 
     /// <summary>POST /tasks/{taskId}/approve — Editor/Producer duyệt ô (BR-06: khác người làm).</summary>
     [HttpPost("tasks/{taskId:guid}/approve")]
