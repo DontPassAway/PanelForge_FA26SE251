@@ -154,6 +154,23 @@ public class StageTask : BaseEntity
         Touch();
     }
 
+    /// <summary>
+    /// Duyệt cấp chương (Q42): Editor đọc lại cả chương rồi xác nhận, ô Review cấp chương xong luôn, không qua Nộp/Duyệt.
+    /// </summary>
+    public void ConfirmChapterReview(Guid editorUserId, bool prerequisitesApproved)
+    {
+        if (PageId is not null) throw new InvalidOperationException("Chỉ ô cấp chương mới xác nhận duyệt chương được.");
+        if (Status is StageTaskStatus.Approved or StageTaskStatus.Cancelled) throw Invalid("xác nhận duyệt chương");
+        if (!prerequisitesApproved) throw new InvalidOperationException("Còn trang chưa qua duyệt Final.");
+        EnsureInputCurrent();
+
+        ReviewerUserId = editorUserId;
+        StartedAt ??= DateTime.UtcNow;
+        ReadyAt = null;
+        Status = StageTaskStatus.Approved;
+        Touch();
+    }
+
     public void Withdraw()
     {
         if (Status != StageTaskStatus.Submitted) throw Invalid("rút bài");

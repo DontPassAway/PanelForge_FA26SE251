@@ -12,6 +12,7 @@ using PanelForge.Application.Features.TaskGrid.Commands.UpdateStageTaskLot;
 using PanelForge.Application.Features.TaskGrid.Commands.WithdrawStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.ClaimStageTaskReview;
 using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
+using PanelForge.Application.Features.TaskGrid.Commands.ConfirmChapterReview;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Commands.ReopenStageTask;
@@ -915,6 +916,29 @@ public class TaskGridHandlerTests
         var approved = await f.Approve(letter, f.EditorId);
         approved.IsSuccess.Should().BeTrue(approved.ErrorMessage);
         letter.Status.Should().Be(StageTaskStatus.Approved);
+    }
+
+    /// <summary>Q42: Editor đọc cả chương rồi xác nhận duyệt cấp chương, chỉ khi mọi trang đã qua Final.</summary>
+    [Fact]
+    public async Task ConfirmChapterReview_RequiresAllPagesFinal_AndOnlySeriesEditor()
+    {
+        var f = new Fixture();
+        var colors = await f.SubmitColorBothPages();
+        var handler = new ConfirmChapterReviewCommandHandler(f.Db.Object);
+        var review = f.Tasks.Single(t => t.PipelineStageId == f.Review.Id);
+
+        (await handler.Handle(new(f.Chapter.Id, f.EditorId), default)).ErrorCode
+            .Should().Be(ResultErrorCodes.Conflict, "trang chưa qua Final");
+        (await f.Approve(colors[0], f.EditorId)).IsSuccess.Should().BeTrue();
+        (await f.Approve(colors[1], f.EditorId)).IsSuccess.Should().BeTrue();
+
+        (await handler.Handle(new(f.Chapter.Id, f.ArtistId), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var confirmed = await handler.Handle(new(f.Chapter.Id, f.EditorId), default);
+
+        confirmed.IsSuccess.Should().BeTrue(confirmed.ErrorMessage);
+        review.Status.Should().Be(StageTaskStatus.Approved);
+        review.ReviewerUserId.Should().Be(f.EditorId);
+        (await handler.Handle(new(f.Chapter.Id, f.EditorId), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
     /// <summary>Duyệt Final trả lớp Tranh: chỉ ô Ink (đã tự duyệt) mở lại, Letter giữ bài nộp, không phải nộp lại.</summary>
