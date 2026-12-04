@@ -130,19 +130,12 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
             return Result<TopupResponse>.Failure("Hệ thống chưa có Studio nào nhận thanh toán. Vui lòng thử lại sau.", ResultErrorCodes.Validation);
         workspaceId = ws.Id;
 
-        // Tài khoản thụ hưởng: của Studio nếu đã cấu hình, ngược lại dùng SePay:DefaultBank.
+        // Tiền luôn về tài khoản SePay duy nhất (SePay:DefaultBank) để webhook tự đối soát được.
+        // Ngân hàng Studio tự khai chỉ là thông tin hiển thị, không dùng để sinh QR.
         string bankBin = _defaultBank.Bin;
         string bankName = _defaultBank.Name;
         string accountNo = _defaultBank.AccountNo;
         string accountName = _defaultBank.AccountName;
-
-        if (!string.IsNullOrWhiteSpace(ws.BankBin) && !string.IsNullOrWhiteSpace(ws.BankAccountNo))
-        {
-            bankBin = ws.BankBin;
-            bankName = ws.BankName ?? bankName;
-            accountNo = ws.BankAccountNo;
-            accountName = ws.BankAccountName ?? accountName;
-        }
 
         // Chống spam đơn Pending: độc giả đóng/mở popup QR nhiều lần → dùng lại đơn Pending cùng loại/số tiền/chương
         // còn mới (≤ 15 phút, cùng tài khoản nhận); đơn Pending cũ hơn cùng loại được chuyển Expired để bảng Producer gọn.

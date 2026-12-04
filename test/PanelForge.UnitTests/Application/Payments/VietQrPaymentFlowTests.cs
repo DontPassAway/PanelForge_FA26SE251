@@ -75,6 +75,20 @@ public class VietQrPaymentFlowTests
     }
 
     [Fact]
+    public async Task Order_AlwaysPaysSePayAccount_EvenWhenStudioConfiguredOwnBank()
+    {
+        _studio.UpdateBankInfo("970436", "Vietcombank", "999888777", "STUDIO MOON");
+        await _db.SaveChangesAsync();
+        var sePay = new DefaultBankSettings();
+
+        var result = await CreateOrder(new TopupRequest(AmountVnd: 50000, SeriesId: _series.Id));
+
+        result.Value!.AccountNumber.Should().Be(sePay.AccountNo);
+        result.Value.QrCodeUrl.Should().Contain($"{sePay.Bin}-{sePay.AccountNo}");
+        (await _db.PaymentTransactions.SingleAsync()).BankAccountNo.Should().Be(sePay.AccountNo);
+    }
+
+    [Fact]
     public async Task ChapterUnlockOrder_ForFreeChapter_IsRejected()
     {
         var result = await CreateOrder(new TopupRequest(ChapterId: _freeChapter.Id, Purpose: "ChapterUnlock"));
@@ -103,7 +117,7 @@ public class VietQrPaymentFlowTests
         var result = await CreateOrder(new TopupRequest(AmountVnd: 50000));
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.AccountNumber.Should().Be("999888777");
+        result.Value!.AccountNumber.Should().Be(new DefaultBankSettings().AccountNo, "tiền luôn về tài khoản SePay");
         (await _db.PaymentTransactions.SingleAsync()).WorkspaceId.Should().Be(koma.Id);
     }
 
