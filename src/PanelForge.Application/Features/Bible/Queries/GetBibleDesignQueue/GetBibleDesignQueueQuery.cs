@@ -56,6 +56,19 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
             .Where(b => nonFrozenChapterIds.Contains(b.ChapterId))
             .ToListAsync(ct);
 
+        var panelUsages = await _dbContext.PanelBibleVariants
+            .AsNoTracking()
+            .Where(v => nonFrozenChapterIds.Contains(v.Panel.Page.ChapterId))
+            .Select(v => new
+            {
+                v.RevisionId,
+                ChapterId = v.Panel.Page.ChapterId,
+                v.Panel.Page.Chapter.ChapterNumber,
+                v.Panel.Page.PageNumber,
+                v.Panel.PanelNumber
+            })
+            .ToListAsync(ct);
+
         var queue = new List<BibleDesignQueueItemDto>();
 
         // Mỗi giai đoạn là một việc vẽ riêng: xét bản mới nhất của từng giai đoạn, không chỉ giai đoạn hiện hành,
@@ -73,6 +86,17 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
                     .Where(b => b.BibleEntryId == entry.Id && (b.BoundRevisionId == latestRev.Id || b.BoundRevisionId == null))
                     .Select(b => b.ChapterId)
                     .ToHashSet();
+
+                var revisionPanelUsages = panelUsages
+                    .Where(u => u.RevisionId == latestRev.Id)
+                    .Select(u => new DesignQueuePanelUsageDto(u.ChapterNumber, u.PageNumber, u.PanelNumber))
+                    .OrderBy(u => u.ChapterNumber)
+                    .ThenBy(u => u.PageNumber)
+                    .ThenBy(u => u.PanelNumber)
+                    .ToList();
+
+                foreach (var usage in panelUsages.Where(u => u.RevisionId == latestRev.Id))
+                    waitingChapterIds.Add(usage.ChapterId);
 
                 var waitingNumbers = nonFrozenChapters
                     .Where(c => waitingChapterIds.Contains(c.Id))
@@ -97,7 +121,8 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
                     IsStub: entry.IsStub,
                     RevisionId: latestRev.Id,
                     WaitingChapterNumbers: waitingNumbers,
-                    IsPriorityRework: latestRev.ReviewStatus == BibleRevisionStatus.ReworkRequired
+                    IsPriorityRework: latestRev.ReviewStatus == BibleRevisionStatus.ReworkRequired,
+                    PanelUsages: revisionPanelUsages
                 ));
             }
         }
