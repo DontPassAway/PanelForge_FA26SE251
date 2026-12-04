@@ -1,4 +1,5 @@
 using MediatR;
+using PanelForge.Application.Features.AiImages.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -28,7 +29,8 @@ public sealed record UploadArtworkCommand(
     string? FileName,
     string? ClientSha256,
     string? LayerType,
-    Guid? PanelId = null  // ảnh cho một Panel (khung) của Page; null = artwork cả trang
+    Guid? PanelId = null,  // ảnh cho một Panel (khung) của Page; null = artwork cả trang
+    bool DeclineDownloadedAi = false  // "Tôi không dùng ảnh AI đã tải" (TASK-425.27)
 ) : IRequest<Result<AssetReferenceDto>>;
 
 public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkCommand, Result<AssetReferenceDto>>
@@ -126,6 +128,26 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         // ── Quyền (lưới V3 theo ô, hoặc luật V2 theo Assignment) — dùng chung với khôi phục bản cũ (ART-16) ──
         if (await ArtworkWriteRules.DeniedReasonAsync(_db, chapter, workspaceId, stageId, cmd.PageId, cmd.PanelId, cmd.UserId, ct) is { } denied)
             return Fail(denied, ResultErrorCodes.Forbidden);
+        // KE_HOACH mục 7 "chặn nộp nguyên xi": file trùng hash bất kỳ ảnh AI nào bị chặn. Ảnh tham khảo chỉ để xem (TASK-425.6);
+        // nháp để nộp phải qua "Dùng" để version ghi nguồn AI, không lách được bằng tải về rồi tải lên nguyên file (TASK-425.27)
+        // TASK-425.19: file tải về có nhãn AI của PanelForge thì gỡ nhãn rồi so, ra đúng hash của ảnh nháp trong kho
+        var unlabeled = AiContentLabel.Strip(cmd.Content);
+        var unlabeledHash = unlabeled.Length == cmd.Content.Length ? hash : AssetRules.ComputeSha256(unlabeled);
+        var aiPurpose = await _db.AiImageDrafts.AsNoTracking()
+            .Where(d => d.WorkspaceId == workspaceId && (d.Sha256 == hash || d.Sha256 == unlabeledHash))
+            .Select(d => (AiImageDraftPurpose?)d.Purpose).FirstOrDefaultAsync(ct);
+        if (aiPurpose == AiImageDraftPurpose.Reference)
+            return Fail("Đây là ảnh tham khảo do AI tạo, chỉ để xem, không nộp làm artwork được.", ResultErrorCodes.Validation);
+        if (aiPurpose is not null)
+            return Fail("File này trùng nguyên ảnh nháp AI. Dùng nút \"Dùng ảnh này\" trên nháp để gắn ảnh AI làm version (có ghi nguồn AI).",
+                ResultErrorCodes.Validation);
+
+        // TASK-425.27: lượt "Tải PNG gốc" đang chờ của chính người này ở (trang, bước). Tải lên cả trang thì tính mọi khung của trang,
+        // để không lách được bằng cách đổi sang tải cả trang
+        var pendingDownloads = await _db.AiImageDraftDownloads
+            .Where(d => d.UserId == cmd.UserId && d.PageId == cmd.PageId && d.PipelineStageId == stageId
+                        && d.ConsumedByAssetReferenceId == null && (cmd.PanelId == null || d.PanelId == cmd.PanelId))
+            .OrderBy(d => d.CreatedAt).ToListAsync(ct);
 
         // ── BR-13: dùng lại Asset nếu nội dung đã có; ngược lại giữ chỗ quota rồi lưu ──
         var asset = await _db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == workspaceId && a.Sha256 == hash, ct);
@@ -149,10 +171,13 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         var reference = AssetReference.Create(
             asset.Id, workspaceId, chapter.Id, cmd.PageId, stageId,
             await ArtworkWriteRules.NextVersionAsync(_db, cmd.PageId, cmd.PanelId, stageId, ct),
-            layerType, AssetRules.SanitizeFileName(cmd.FileName), cmd.UserId, cmd.PanelId);
+            layerType, AssetRules.SanitizeFileName(cmd.FileName), cmd.UserId, cmd.PanelId,
+            aiDownloadDraftIds: pendingDownloads.Select(d => d.DraftId).ToList(), aiDownloadDeclined: cmd.DeclineDownloadedAi);
         reference.CreatedBy = cmd.UserId.ToString();
 
         _db.AssetReferences.Add(reference);
+        // Cùng SaveChanges với version: tải lên lỗi / xung đột thì lượt tải vẫn còn chờ
+        foreach (var d in pendingDownloads) d.Consume(reference.Id);
         // ART-06: tranh nét/màu mới (công đoạn vẽ sau Pencil) có thể làm lệch bóng thoại đã đặt → cờ Check Balloon Fit
         if (await ArtworkWriteRules.IsLaterArtStageAsync(_db, chapter.SeriesId, stageId, ct))
             await BalloonFitRules.FlagAsync(_db, _pages, cmd.PageId, cmd.PanelId, ct);

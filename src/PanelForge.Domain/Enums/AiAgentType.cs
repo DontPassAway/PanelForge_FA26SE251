@@ -32,5 +32,7 @@ public enum AiWorkflowType
     /// <summary>Copilot sync (một bước, một dòng thoại). Không nằm trong danh sách workflow batch.</summary>
     Copilot = 8,
     /// <summary>Sinh MỘT ảnh thumbnail cho panel từ prompt ảnh đã duyệt (sync, không nằm trong workflow batch).</summary>
-    Thumbnail = 9
+    Thumbnail = 9,
+    /// <summary>Một job nháp ảnh AI (AiImageDraft) do worker nền chạy.</summary>
+    ImageDraft = 10
 }

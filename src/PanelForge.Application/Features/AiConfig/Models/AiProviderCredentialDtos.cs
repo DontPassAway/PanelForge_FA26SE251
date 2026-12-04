@@ -1,4 +1,5 @@
 using System.Text;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiConfig.Models;
 
@@ -17,11 +18,15 @@ public sealed record AiProviderCredentialDto(
     DateTime? UpdatedAt,
     bool IsDefaultText = false,
     bool IsDefaultImage = false,
-    bool KeyDecryptable = true);
+    bool KeyDecryptable = true,
+    AiKeyDataUse DataUse = AiKeyDataUse.Unknown,   // loại gói: miễn phí có thể huấn luyện / trả phí không huấn luyện (TASK-425.33)
+    int? LogRetentionDays = null,                  // số ngày nhà cung cấp lưu log; null = chưa rõ
+    string? ImageFallbackModel = null);            // model ảnh dự phòng cùng nhà cung cấp (TASK-425.34)
 
 /// <summary>ProviderType: "Gemini" | "Cloudflare" (Cloudflare bắt buộc AccountId).</summary>
 public sealed record CreateAiProviderCredentialRequest(
-    string Name, string ProviderType, string? AccountId, string ApiKey, string TextModel, string? ImageModel)
+    string Name, string ProviderType, string? AccountId, string ApiKey, string TextModel, string? ImageModel,
+    AiKeyDataUse DataUse = AiKeyDataUse.Unknown, int? LogRetentionDays = null, string? ImageFallbackModel = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {
@@ -32,7 +37,9 @@ public sealed record CreateAiProviderCredentialRequest(
 
 /// <summary>ApiKey trống = giữ key cũ. ProviderType không đổi được (tạo credential mới).</summary>
 public sealed record UpdateAiProviderCredentialRequest(
-    string Name, string? AccountId, string? ApiKey, string TextModel, string? ImageModel, bool IsEnabled)
+    string Name, string? AccountId, string? ApiKey, string TextModel, string? ImageModel, bool IsEnabled,
+    AiKeyDataUse? DataUse = null, int? LogRetentionDays = null,   // DataUse null = giữ khai báo cũ (cả số ngày lưu log)
+    string? ImageFallbackModel = null)                             // như ImageModel: gửi lại giá trị hiện có, null = bỏ model dự phòng
 {
     private bool PrintMembers(StringBuilder builder)
     {

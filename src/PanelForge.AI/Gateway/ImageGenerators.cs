@@ -138,7 +138,9 @@ public sealed class CloudflareImageGenerator(HttpClient http, ImageGenOptions op
             }
             : new HttpRequestMessage(HttpMethod.Post, $"{runUrl}/{string.Join('/', req.Model.Split('/').Select(Uri.EscapeDataString))}")
             {
-                Content = JsonContent.Create(new { prompt = req.Prompt, steps = Math.Clamp(options.CloudflareSteps, 1, 8) })
+                Content = JsonContent.Create<object>(req.Seed is { } seed && ImageProviders.SupportsSeed(req.Provider, req.Model)
+                    ? new { prompt = req.Prompt, steps = Math.Clamp(options.CloudflareSteps, 1, 8), seed }
+                    : new { prompt = req.Prompt, steps = Math.Clamp(options.CloudflareSteps, 1, 8) })
             };
         msg.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var res = await http.SendAsync(msg, ct);
@@ -162,8 +164,14 @@ public sealed class CloudflareImageGenerator(HttpClient http, ImageGenOptions op
             return ImageGen.Fail(started, "PROVIDER_ERROR", $"Cloudflare chưa trả ảnh (trạng thái {state}). Thử lại sau.");
 
         var error = json?["errors"]?[0]?["message"]?.GetValue<string>() ?? "";
+        // Bộ lọc của Cloudflare chặn cả prompt lẫn ẢNH vừa sinh; ảnh bị chặn nhầm thì sinh lại (seed khác) thường qua, không cần sửa prompt.
+        // Giữ nguyên câu gốc của Cloudflare trong ngoặc để còn biết bị chặn ở đâu.
+        var promptSide = error.Contains("prompt", StringComparison.OrdinalIgnoreCase) || error.Contains("input", StringComparison.OrdinalIgnoreCase);
         return error.Contains("NSFW", StringComparison.OrdinalIgnoreCase) || error.Contains("safety", StringComparison.OrdinalIgnoreCase)
-            ? ImageGen.Fail(started, "SAFETY_BLOCKED", "Cloudflare chặn nội dung prompt. Sửa prompt rồi sinh lại.", safety: true)
+            ? ImageGen.Fail(started, "SAFETY_BLOCKED", (promptSide
+                    ? "Cloudflare chặn nội dung prompt. Sửa prompt rồi sinh lại."
+                    : "Bộ lọc an toàn của Cloudflare chặn ảnh vừa sinh (có thể chặn nhầm). Bấm sinh lại để thử lần khác.")
+                + $" ({error.Trim()})", safety: true)
             : ImageGen.Fail(started, "PROVIDER_ERROR", res.IsSuccessStatusCode
                 ? "Cloudflare không trả ảnh."
                 : ImageGen.HttpError(res.StatusCode));

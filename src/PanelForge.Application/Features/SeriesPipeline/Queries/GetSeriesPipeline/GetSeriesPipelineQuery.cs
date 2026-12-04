@@ -12,13 +12,20 @@ public sealed record GetSeriesPipelineQuery(Guid SeriesId) : IRequest<Result<Ser
 public sealed class GetSeriesPipelineQueryHandler : IRequestHandler<GetSeriesPipelineQuery, Result<SeriesPipelineDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
-    public GetSeriesPipelineQueryHandler(IPanelForgeDbContext dbContext) => _dbContext = dbContext;
+    private readonly PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? _aiSettings;
+
+    public GetSeriesPipelineQueryHandler(IPanelForgeDbContext dbContext,
+        PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? aiSettings = null)
+    {
+        _dbContext = dbContext;
+        _aiSettings = aiSettings;
+    }
 
     public async Task<Result<SeriesPipelineDto>> Handle(GetSeriesPipelineQuery query, CancellationToken ct)
     {
         var pipeline = await SeriesPipelineStore.LoadAsync(_dbContext, query.SeriesId, ct);
         return pipeline is null
             ? SeriesPipelineStore.NotFound(query.SeriesId)
-            : Result<SeriesPipelineDto>.Success(pipeline.ToDto(query.SeriesId));
+            : Result<SeriesPipelineDto>.Success(pipeline.ToDto(query.SeriesId, _aiSettings));
     }
 }

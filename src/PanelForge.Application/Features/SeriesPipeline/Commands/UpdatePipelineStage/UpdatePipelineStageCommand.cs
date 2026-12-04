@@ -17,13 +17,22 @@ public sealed record UpdatePipelineStageCommand(
     bool IsApprovalGate,
     int? EstimatedDurationDays,
     bool? IsEnabled = null,
-    string? Track = null
+    string? Track = null,
+    AiImageTool? AiImageTool = null,
+    bool? AiPixelsInFinal = null
 ) : IRequest<Result<SeriesPipelineDto>>;
 
 public sealed class UpdatePipelineStageCommandHandler : IRequestHandler<UpdatePipelineStageCommand, Result<SeriesPipelineDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
-    public UpdatePipelineStageCommandHandler(IPanelForgeDbContext dbContext) => _dbContext = dbContext;
+    private readonly PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? _aiSettings;
+
+    public UpdatePipelineStageCommandHandler(IPanelForgeDbContext dbContext,
+        PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? aiSettings = null)
+    {
+        _dbContext = dbContext;
+        _aiSettings = aiSettings;
+    }
 
     public async Task<Result<SeriesPipelineDto>> Handle(UpdatePipelineStageCommand cmd, CancellationToken ct)
     {
@@ -47,11 +56,17 @@ public sealed class UpdatePipelineStageCommandHandler : IRequestHandler<UpdatePi
             await SeriesPipelineStore.StageInUseOnGridReasonAsync(_dbContext, stage.Id, ct) is { } inUse)
             return Result<SeriesPipelineDto>.Failure(inUse, ResultErrorCodes.Conflict);
 
+        // TASK-425.21: chỉ chặn khi đổi SANG công cụ đang tắt; bước đã gắn sẵn vẫn sửa tên / cổng được
+        if (AiImageStageRules.DisabledToolError(cmd.AiImageTool, stage.AiImageTool, _aiSettings?.DisabledImageTools) is { } toolOff)
+            return Result<SeriesPipelineDto>.Failure(toolOff, ResultErrorCodes.Validation);
+
         try
         {
             stage.UpdateDetails(cmd.Name, cmd.ColorCode, cmd.AllowedRole, cmd.IsApprovalGate, cmd.EstimatedDurationDays);
             if (cmd.IsEnabled is { } enabled) stage.SetEnabled(enabled);
             if (cmd.Track is not null) stage.SetTrack(cmd.Track);
+            if (cmd.AiImageTool is not null || cmd.AiPixelsInFinal is not null)
+                stage.SetAiImage(cmd.AiImageTool ?? stage.AiImageTool, cmd.AiPixelsInFinal ?? stage.AiPixelsInFinal);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -59,6 +74,10 @@ public sealed class UpdatePipelineStageCommandHandler : IRequestHandler<UpdatePi
         }
 
         if (cmd.IsEnabled == false) pipeline.MoveGateOffDisabledStage(stage);
+
+        // Luật 3: bật/tắt bước hoặc đổi công cụ phải giữ chuỗi AI hợp lệ
+        if (AiImageStageRules.ChainError(pipeline.Stages) is { } chainError)
+            return Result<SeriesPipelineDto>.Failure(chainError, ResultErrorCodes.Validation);
 
         // Tắt stage: huỷ luôn các ô chưa giao của nó, nếu không cổng duyệt chương đếm chúng là "chưa duyệt" và kẹt mãi.
         // Bật lại thì lần "Sinh / Đồng bộ ô" sau hồi sinh các ô này.
@@ -71,6 +90,6 @@ public sealed class UpdatePipelineStageCommandHandler : IRequestHandler<UpdatePi
         SeriesPipelineStore.RebuildTransitions(_dbContext, pipeline);
         await _dbContext.SaveChangesAsync(ct);
 
-        return Result<SeriesPipelineDto>.Success(pipeline.ToDto(cmd.SeriesId));
+        return Result<SeriesPipelineDto>.Success(pipeline.ToDto(cmd.SeriesId, _aiSettings));
     }
 }

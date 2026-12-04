@@ -55,6 +55,12 @@ public sealed class ApproveAssignmentCommandHandler : IRequestHandler<ApproveAss
         assignment.UpdatedBy = cmd.UserId.ToString();
         _db.Notifications.Add(AssignmentNotifications.Approved(assignment));
         await NotifyReadyDependentsAsync(assignment, ct);
+        // Luật 2 (KE_HOACH_AI_SINH_ANH): bước tự thông qua chỉ vào duyệt vì bản nộp có AI → duyệt xong bàn giao như khi tự thông qua
+        if (!stage.IsApprovalGate)
+        {
+            var chapter = await _db.Chapters.FirstAsync(c => c.Id == assignment.ChapterId, ct);
+            await SubmitAssignment.SubmitAssignmentCommandHandler.HandleAutoHandoffAsync(_db, chapter, stage, assignment, ct);
+        }
 
         await _db.SaveChangesAsync(ct);
         return Result<AssignmentDto>.Success(AssignmentDto.From(assignment));

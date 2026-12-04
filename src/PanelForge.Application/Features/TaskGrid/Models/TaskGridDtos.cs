@@ -61,10 +61,23 @@ public sealed record AssignStageTaskLotsRequest(IReadOnlyList<StageTaskLotReques
 /// <summary>Sửa hạn / brief của lô (Producer). Trường null = giữ nguyên; ClearDueDate = true để bỏ hạn.</summary>
 public sealed record UpdateStageTaskLotRequest(string? Brief, DateTime? DueDate, bool ClearDueDate = false, uint? ExpectedRowVersion = null);
 
-public sealed record SubmitStageTasksRequest(IReadOnlyList<Guid> TaskIds);
+/// <summary>Nộp ô. <c>AiBackgroundAnswers</c>: trả lời "giữ nền AI" cho panel được hỏi (GET ai-background-questions), TASK-425.29.</summary>
+public sealed record SubmitStageTasksRequest(IReadOnlyList<Guid> TaskIds, IReadOnlyList<AiBackgroundAnswerDto>? AiBackgroundAnswers = null);
+
+/// <summary>Kept = true: bản nộp còn giữ điểm ảnh nền do AI sinh → trang bật cờ HasAiInFinal.</summary>
+public sealed record AiBackgroundAnswerDto(Guid PanelId, bool Kept);
 
 /// <summary>Duyệt nhiều ô một lần (N3), tất cả hoặc không.</summary>
 public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds);
+
+/// <summary>Lần nộp có ảnh AI đã cho qua bước không cổng, chờ Editor xác nhận (TASK-425.22).</summary>
+public sealed record AiMarkDto(Guid SubmissionId, Guid TaskId, Guid? PageId, int? PageNumber, Guid PipelineStageId, string StageName,
+    Guid SubmittedByUserId, DateTime SubmittedAt, IReadOnlyList<Guid> ArtworkReferenceIds);
+
+public sealed record AcknowledgeAiMarksRequest(IReadOnlyList<Guid> SubmissionIds);
+
+/// <summary>Version artwork (thường là bản hiện hành của từng panel) để gỡ dấu tải AI, gồm cả các version trước của cùng panel và bước.</summary>
+public sealed record ClearPanelAiMarksRequest(IReadOnlyList<Guid> AssetReferenceIds);
 
 public sealed record RegionCoordinateDto(double X, double Y, double W, double H);
 
@@ -75,7 +88,10 @@ public sealed record StageTaskChangeItemRequest(
     ChangeRequestLayer Layer,
     string Comment,
     RegionCoordinateDto? Region = null,
-    string? RegionJson = null);
+    string? RegionJson = null,
+    // TASK-425.36: lý do có sẵn; AiDeviatesFromPreviousStage chỉ khi trả bản Lên nét / Tô phẳng có AI (lớp Artwork)
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    ChangeRequestReason Reason = ChangeRequestReason.None);
 
 /// <summary>
 /// Q35 / BR-39: Trả sửa theo Panel. Items bắt buộc (panelId, layer, comment), comment tổng tùy chọn.
@@ -87,7 +103,8 @@ public sealed record RequestStageTaskChangesRequest(
 
 public sealed record StageTaskSubmissionDto(Guid Id, int AttemptNumber, string Status, Guid SubmittedByUserId, DateTime SubmittedAt,
     IReadOnlyList<Guid> ArtworkReferenceIds, Guid? DecidedByUserId, DateTime? DecidedAt, string? DecisionComment,
-    string PanelLayoutJson = "[]", string CanvasVersionsJson = "{}", Guid? ScriptVersionId = null);
+    string PanelLayoutJson = "[]", string CanvasVersionsJson = "{}", Guid? ScriptVersionId = null,
+    bool AiMarked = false, Guid? AiReviewedByUserId = null, DateTime? AiReviewedAt = null);
 
 public sealed record UnassignStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 

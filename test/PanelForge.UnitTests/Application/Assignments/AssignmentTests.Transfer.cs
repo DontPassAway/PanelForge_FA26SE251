@@ -42,7 +42,7 @@ public partial class AssignmentTests
             CancellationToken.None);
 
     private static Task<Result<AssignmentDto>> SubmitAs(Fixture f, Assignment a, Guid userId) =>
-        new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<IPageRepository>()).Handle(
+        new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<IPageRepository>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>()).Handle(
             new SubmitAssignmentCommand(f.Chapter.Id, a.Id, userId), CancellationToken.None);
 
     private static Task<Result<AssignmentDto>> Reassign(Fixture f, Assignment a, Guid to) =>

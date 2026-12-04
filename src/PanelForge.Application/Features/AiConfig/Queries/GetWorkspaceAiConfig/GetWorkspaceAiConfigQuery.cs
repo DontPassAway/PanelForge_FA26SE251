@@ -55,6 +55,7 @@ public sealed class GetWorkspaceAiConfigQueryHandler(IPanelForgeDbContext db, IA
                 .Where(c => c.Id == id).Select(c => new { c.ProviderType, c.IsEnabled, c.ApiKeyEncrypted }).FirstOrDefaultAsync(ct)
             : null;
         var decryptable = cred is not null && (protector is null || AiCredentials.Unprotect(protector, cred.ApiKeyEncrypted) is not null);
+        var imagePolicy = await AiCredentials.ImageKeyPolicyAsync(db, config, ct);
 
         return new WorkspaceAiConfigDto(
             Id: config.Id,
@@ -72,6 +73,12 @@ public sealed class GetWorkspaceAiConfigQueryHandler(IPanelForgeDbContext db, IA
             UsedImagesCurrentMonth: config.UsedImagesCurrentMonth,
             ApiKeyUsable: cred?.IsEnabled == true && decryptable,
             ProviderCredentialId: config.ProviderCredentialId,
-            ImageProviderCredentialId: config.ImageProviderCredentialId);
+            ImageProviderCredentialId: config.ImageProviderCredentialId,
+            DailyImageQuota: config.DailyImageQuota,
+            UsedImagesToday: config.ImagesUsedOn(DateTime.UtcNow),
+            ImageQuotaWarning: config.IsImageQuotaNearLimit(DateTime.UtcNow),
+            ImageBlockedTerms: config.ImageBlockedTerms,
+            ImageKeyDataUse: imagePolicy.DataUse,
+            ImageKeyLogRetentionDays: imagePolicy.LogRetentionDays);
     }
 }

@@ -19,7 +19,8 @@ public sealed record UpdateWorkspaceAiConfigCommand(
     bool IsEnabled,
     long? MonthlyTokenQuota,
     IReadOnlyList<string> AllowedModels,
-    long? MonthlyImageQuota = null
+    long? MonthlyImageQuota = null,
+    long? DailyImageQuota = null
 ) : IRequest<Result<WorkspaceAiConfigDto>>;
 
 public sealed class UpdateWorkspaceAiConfigCommandHandler(
@@ -52,6 +53,8 @@ public sealed class UpdateWorkspaceAiConfigCommandHandler(
         // V1.2: null = giữ nguyên quota ảnh hiện tại
         if (request.MonthlyImageQuota.HasValue)
             config.SetMonthlyImageQuota(request.MonthlyImageQuota.Value);
+        if (request.DailyImageQuota.HasValue)
+            config.SetDailyImageQuota(request.DailyImageQuota.Value);
 
         await db.SaveChangesAsync(ct);
 

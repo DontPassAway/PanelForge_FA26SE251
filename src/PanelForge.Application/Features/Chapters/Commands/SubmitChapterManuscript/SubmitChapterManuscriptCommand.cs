@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MediatR;
+using PanelForge.Application.Features.AiImages.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -80,7 +81,10 @@ public sealed class SubmitChapterManuscriptCommandHandler : IRequestHandler<Subm
         }
 
         var stageId = targetStage?.Id ?? Guid.NewGuid();
-        var isAutoApproveStage = targetStage != null && !targetStage.IsApprovalGate;
+        // Luật 2 (KE_HOACH_AI_SINH_ANH): bước tự thông qua nhưng chương có ảnh AI ở bước đó → vào duyệt để Editor thấy
+        // ponytail: luồng V2 luôn giữ chờ duyệt, bỏ qua Series.AiReviewMode (PassWithMark chỉ có ở lưới V3, TASK-425.22); thêm khi V2 còn dùng rộng
+        var isAutoApproveStage = targetStage != null && !targetStage.IsApprovalGate && !await AiImageProvenanceRules.HasAiArtworkAsync(
+            _db, targetStage.Id, await _db.Pages.AsNoTracking().Where(p => p.ChapterId == cmd.ChapterId).Select(p => p.Id).ToListAsync(ct), ct);
 
         // 1. Tìm assignment tương ứng hoặc tạo mới
         var existingAssignment = await _db.Assignments

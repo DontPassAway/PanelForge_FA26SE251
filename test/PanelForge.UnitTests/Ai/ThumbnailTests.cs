@@ -20,7 +20,7 @@ public sealed class ThumbnailTests
     private sealed record Ctx(AiHarness H, Mock<IAssetStorage> Storage, Panel Panel, Guid StageId);
 
     /// <summary>Script + layout + prompt ảnh đã Accept; Artist đang giữ việc InProgress cho trang của panel đầu.</summary>
-    private static async Task<Ctx> SetupAsync(bool assign = true)
+    private static async Task<Ctx> SetupAsync(bool assign = true, AiImageTool tool = AiImageTool.TextToImage)
     {
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
@@ -31,7 +31,13 @@ public sealed class ThumbnailTests
         h.AiClient.Setup(c => c.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
             .Returns((ImageGenRequest r, CancellationToken ct) => new MockImageGenerator().GenerateAsync(r, ct));
         var panel = await h.Db.Panels.OrderBy(p => p.ReadingOrder).FirstAsync();
-        var stageId = Guid.NewGuid();
+        // Bước Pencil thật của pipeline, Producer gắn công cụ AI (KE_HOACH mục 4)
+        var pipeline = PipelineDefinition.CreateDefaultMangaPipeline(AiDemoSeeder.WorkspaceId, AiDemoSeeder.SeriesId);
+        var pencil = pipeline.Stages.Single(s => s.Slug == "pencil");
+        pencil.SetAiImage(tool, false);
+        h.Db.PipelineDefinitions.Add(pipeline);
+        await h.Db.SaveChangesAsync();
+        var stageId = pencil.Id;
         if (assign)
         {
             var a = Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, panel.PageId,
@@ -72,6 +78,7 @@ public sealed class ThumbnailTests
         var refs = await c.H.Db.AssetReferences.Where(r => r.PanelId == c.Panel.Id).OrderBy(r => r.VersionNumber).ToListAsync();
         refs.Select(r => r.VersionNumber).Should().Equal(1, 2);
         refs.Should().OnlyContain(r => r.PipelineStageId == c.StageId);
+        refs.Select(r => r.SourceAiSuggestionId).Should().Equal(first.Value.Id, second.Value.Id); // truy vết nguồn AI trên version
         (await c.H.Db.Assets.CountAsync()).Should().Be(1);
         (await c.H.Db.Chapters.SingleAsync()).VersionVector.Should().Be(versionBefore, "artwork không phải nội dung có version");
     }
@@ -165,6 +172,44 @@ public sealed class ThumbnailTests
         var accept = await c.H.ReviewAsync(result.Value!.Id, AiSuggestionStatus.Accepted, AiHarness.Artist, chapterVersion: null);
 
         accept.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    [Fact]
+    public async Task StageWithoutTextToImageTool_BlocksGeneration_BeforeCallingAi()
+    {
+        var c = await SetupAsync(tool: AiImageTool.None);
+
+        (await RunAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+
+        c.H.AiClient.Verify(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SeriesAiImageLevelOff_BlocksGeneration_BeforeCallingAi()
+    {
+        var c = await SetupAsync();
+        (await c.H.Db.Series.SingleAsync()).SetAiImageLevel(AiImageLevel.Off);
+        await c.H.Db.SaveChangesAsync();
+
+        (await RunAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+
+        c.H.AiClient.Verify(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SeriesAiImageLevelSuggestOnly_AllowsViewingButNotAttaching()
+    {
+        var c = await SetupAsync();
+        (await c.H.Db.Series.SingleAsync()).SetAiImageLevel(AiImageLevel.SuggestOnly);
+        await c.H.Db.SaveChangesAsync();
+
+        var result = await RunAsync(c);
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+
+        var accept = await c.H.ReviewAsync(result.Value!.Id, AiSuggestionStatus.Accepted, AiHarness.Artist, chapterVersion: null);
+
+        accept.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await c.H.Db.AssetReferences.CountAsync()).Should().Be(0, "mức Chỉ gợi ý không gắn ảnh AI vào bản nộp");
     }
 
     [Theory]

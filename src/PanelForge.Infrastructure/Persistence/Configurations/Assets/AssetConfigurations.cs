@@ -55,6 +55,21 @@ internal sealed class AssetReferenceConfiguration : IEntityTypeConfiguration<Ass
         builder.Property(r => r.LayerType).HasColumnName("layer_type").HasColumnType("varchar(40)");
         builder.Property(r => r.FileName).HasColumnName("file_name").HasColumnType("varchar(255)").IsRequired();
         builder.Property(r => r.UploadedByUserId).HasColumnName("uploaded_by_user_id").HasColumnType("uuid").IsRequired();
+        // Nguồn AI của version (không khoá ngoại, như các cột tham chiếu chéo aggregate khác)
+        builder.Property(r => r.SourceAiSuggestionId).HasColumnName("source_ai_suggestion_id").HasColumnType("uuid");
+        builder.Property(r => r.SourceAiImageDraftId).HasColumnName("source_ai_image_draft_id").HasColumnType("uuid");
+        builder.Property(r => r.AiDownloadDraftIds).HasColumnName("ai_download_draft_ids").HasColumnType("uuid[]")
+               .HasDefaultValueSql("'{}'::uuid[]").IsRequired();
+        builder.Property(r => r.AiDownloadDeclined).HasColumnName("ai_download_declined").HasColumnType("boolean")
+               .HasDefaultValue(false).IsRequired();
+        builder.Property(r => r.AiMarkClearedByUserId).HasColumnName("ai_mark_cleared_by_user_id").HasColumnType("uuid");
+        builder.Property(r => r.AiMarkClearedAt).HasColumnName("ai_mark_cleared_at").HasColumnType("timestamptz");
+        builder.Property(r => r.AiBackgroundKept).HasColumnName("ai_background_kept").HasColumnType("boolean");
+        builder.Property(r => r.AiBackgroundAnsweredByUserId).HasColumnName("ai_background_answered_by_user_id").HasColumnType("uuid");
+        builder.Property(r => r.AiBackgroundAnsweredAt).HasColumnName("ai_background_answered_at").HasColumnType("timestamptz");
+        builder.Ignore(r => r.IsAiSourced);
+        builder.Ignore(r => r.HasAiLineage);
+        builder.Ignore(r => r.CanClearAiMark);
 
         builder.Property(r => r.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
         builder.Property(r => r.UpdatedAt).HasColumnName("updated_at").HasColumnType("timestamptz");

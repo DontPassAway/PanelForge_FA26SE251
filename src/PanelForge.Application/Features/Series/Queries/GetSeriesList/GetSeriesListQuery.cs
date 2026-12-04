@@ -73,7 +73,9 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 s.IsCompleted,
                 s.OriginalLanguage,
                 s.ReleaseLanguages,
-                s.AllowSoloCreatorReview
+                s.AllowSoloCreatorReview,
+                s.AiImageLevel,
+                s.AiReviewMode
             ))
             .ToListAsync(cancellationToken);
 

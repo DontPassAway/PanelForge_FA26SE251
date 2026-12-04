@@ -155,7 +155,10 @@ public sealed class SeriesController : ControllerBase
             ReleaseScheduleJson: body.ReleaseScheduleJson,
             StoryArc: body.StoryArc,
             IsCompleted: body.IsCompleted,
-            AllowSoloCreatorReview: body.AllowSoloCreatorReview
+            AllowSoloCreatorReview: body.AllowSoloCreatorReview,
+            AiImageLevel: body.AiImageLevel,
+            AiReviewMode: body.AiReviewMode,
+            ResetAiImageModelPin: body.ResetAiImageModelPin
         );
 
         var result = await _mediator.Send(command, cancellationToken);

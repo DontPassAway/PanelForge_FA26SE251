@@ -23,7 +23,9 @@ public sealed class UpdateAiProviderCredentialCommandHandler(
             return Result<AiProviderCredentialDto>.Failure("Không tìm thấy API AI này.", ResultErrorCodes.NotFound);
 
         var r = command.Request;
-        if (AiCredentials.Validate(r.Name, credential.ProviderType, r.AccountId, r.TextModel, r.ImageModel) is { } error)
+        if (r.DataUse is { } use && AiCredentials.DataPolicyError(use, r.LogRetentionDays) is { } policyError)
+            return Result<AiProviderCredentialDto>.Failure(policyError, ResultErrorCodes.Validation);
+        if (AiCredentials.Validate(r.Name, credential.ProviderType, r.AccountId, r.TextModel, r.ImageModel, r.ImageFallbackModel) is { } error)
             return Result<AiProviderCredentialDto>.Failure(error, ResultErrorCodes.Validation);
         if (!r.IsEnabled && (credential.IsDefaultText || credential.IsDefaultImage))
             return Result<AiProviderCredentialDto>.Failure(
@@ -48,7 +50,9 @@ public sealed class UpdateAiProviderCredentialCommandHandler(
                 return Result<AiProviderCredentialDto>.Failure(check.ErrorMessage!, ResultErrorCodes.Validation);
         }
 
-        credential.Update(r.Name, r.AccountId, newKey is null ? null : protector.Protect(newKey), r.TextModel, r.ImageModel, r.IsEnabled);
+        credential.Update(r.Name, r.AccountId, newKey is null ? null : protector.Protect(newKey), r.TextModel, r.ImageModel, r.IsEnabled,
+            r.ImageFallbackModel);
+        if (r.DataUse is { } dataUse) credential.SetDataPolicy(dataUse, r.LogRetentionDays);
         await db.SaveChangesAsync(ct);
 
         var count = await db.WorkspaceAiConfigs.CountAsync(w => w.ProviderCredentialId == credential.Id || w.ImageProviderCredentialId == credential.Id, ct);

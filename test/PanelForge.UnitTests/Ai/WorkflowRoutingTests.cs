@@ -38,7 +38,7 @@ public class WorkflowRoutingTests
             AiWorkflowType.Editor => ["Producer", "Editor"],
             _ => ["Producer"]
         };
-        foreach (var type in Enum.GetValues<AiWorkflowType>().Where(t => t is not (AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.Letterer or AiWorkflowType.Producer)))
+        foreach (var type in Enum.GetValues<AiWorkflowType>().Where(t => t is not (AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.ImageDraft or AiWorkflowType.Letterer or AiWorkflowType.Producer)))
             foreach (var user in AllUsers)
             {
                 var allowedRole = RolesOf(type).Contains(user);

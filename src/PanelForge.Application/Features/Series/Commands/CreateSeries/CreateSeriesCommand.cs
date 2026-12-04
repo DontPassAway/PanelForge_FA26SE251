@@ -37,10 +37,13 @@ public sealed record CreateSeriesCommand(
 public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCommand, Result<SeriesDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
+    private readonly PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? _aiSettings;
 
-    public CreateSeriesCommandHandler(IPanelForgeDbContext dbContext)
+    public CreateSeriesCommandHandler(IPanelForgeDbContext dbContext,
+        PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? aiSettings = null)
     {
         _dbContext = dbContext;
+        _aiSettings = aiSettings;
     }
 
     public async Task<Result<SeriesDto>> Handle(CreateSeriesCommand command, CancellationToken cancellationToken)
@@ -109,7 +112,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 .FirstOrDefaultAsync(t => t.IsDefault && t.IsActive, cancellationToken);
         }
 
-        var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template);
+        var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template,
+            _aiSettings?.DisabledImageTools);
 
         series.SetPipelineDefinition(pipeline.Id);
         _dbContext.PipelineDefinitions.Add(pipeline);

@@ -7,12 +7,14 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiConfig.Models;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Workspaces;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiConfig.Common;
 
 /// <summary>Provider/model/key thực sự dùng cho một lần gọi AI. ApiKey đã giải mã: chỉ giữ trong bộ nhớ, không log.</summary>
 public sealed record ResolvedAiCredential(
-    string Provider, string TextModel, string? ImageModel, string? ApiKey, string? AccountId, bool FromCredential)
+    string Provider, string TextModel, string? ImageModel, string? ApiKey, string? AccountId, bool FromCredential,
+    string? ImageFallbackModel = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {
@@ -43,7 +45,8 @@ public static class AiCredentials
         var c = await db.AiProviderCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.IsEnabled, ct);
         return c is null
             ? new(AiProtocol.ProviderGemini, defaultTextModel, null, null, null, true)
-            : new(c.ProviderType, c.TextModel, c.ImageModel, Unprotect(protector, c.ApiKeyEncrypted), c.AccountId, true);
+            : new(c.ProviderType, c.TextModel, c.ImageModel, Unprotect(protector, c.ApiKeyEncrypted), c.AccountId, true,
+                c.ImageFallbackModel);
     }
 
     /// <summary>
@@ -63,7 +66,32 @@ public static class AiCredentials
         var c = await db.AiProviderCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.IsEnabled, ct);
         return c is null || c.ImageModel is null
             ? new(c?.ProviderType ?? AiProtocol.ProviderGemini, defaultTextModel, null, null, null, true)
-            : new(c.ProviderType, c.TextModel, c.ImageModel, Unprotect(protector, c.ApiKeyEncrypted), c.AccountId, true);
+            : new(c.ProviderType, c.TextModel, c.ImageModel, Unprotect(protector, c.ApiKeyEncrypted), c.AccountId, true,
+                c.ImageFallbackModel);
+    }
+
+    /// <summary>Lỗi khai báo loại gói / số ngày lưu log (TASK-425.33); null = hợp lệ.</summary>
+    public static string? DataPolicyError(AiKeyDataUse dataUse, int? logRetentionDays) =>
+        !Enum.IsDefined(dataUse) ? "Loại gói của khoá API không hợp lệ."
+        : logRetentionDays is < 0 or > AiProviderCredential.MaxLogRetentionDays
+            ? $"Số ngày lưu log cần trong 0–{AiProviderCredential.MaxLogRetentionDays}."
+            : null;
+
+    /// <summary>
+    /// Khai báo dữ liệu của khoá sinh ảnh Studio đang dùng (cùng thứ tự chọn với <see cref="ResolveImageAsync"/>), TASK-425.33.
+    /// Chưa có cấu hình AI thì xét API ảnh mặc định. Không có khoá nào → (Unknown, null).
+    /// </summary>
+    public static async Task<(AiKeyDataUse DataUse, int? LogRetentionDays)> ImageKeyPolicyAsync(IPanelForgeDbContext db,
+        WorkspaceAiConfig? config, CancellationToken ct)
+    {
+        var id = config?.ImageProviderCredentialId
+                 ?? await db.AiProviderCredentials.AsNoTracking().Where(x => x.IsDefaultImage && x.IsEnabled)
+                     .Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct)
+                 ?? (config is null ? null : await EffectiveTextIdAsync(db, config, ct));
+        if (id is null) return (AiKeyDataUse.Unknown, null);
+        var c = await db.AiProviderCredentials.AsNoTracking().Where(x => x.Id == id)
+            .Select(x => new { x.DataUse, x.LogRetentionDays }).FirstOrDefaultAsync(ct);
+        return c is null ? (AiKeyDataUse.Unknown, null) : (c.DataUse, c.LogRetentionDays);
     }
 
     public static string? Unprotect(IAiKeyProtector protector, string? encrypted) =>
@@ -74,7 +102,8 @@ public static class AiCredentials
         string.IsNullOrEmpty(rawKey) ? "" : "••••" + rawKey[^Math.Min(4, rawKey.Length)..];
 
     /// <summary>Lỗi nhập liệu đầu tiên, null nếu hợp lệ.</summary>
-    public static string? Validate(string? name, string? providerType, string? accountId, string? textModel, string? imageModel)
+    public static string? Validate(string? name, string? providerType, string? accountId, string? textModel, string? imageModel,
+        string? imageFallbackModel = null)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 100) return "Tên không được trống (tối đa 100 ký tự).";
         if (!AiProviderCredential.IsKnownProvider(providerType)) return "ProviderType phải là 'Gemini' hoặc 'Cloudflare'.";
@@ -83,6 +112,15 @@ public static class AiCredentials
         if (accountId?.Trim().Length > 100) return "Account ID tối đa 100 ký tự.";
         if (string.IsNullOrWhiteSpace(textModel) || textModel.Trim().Length > 200) return "Model văn bản không được trống (tối đa 200 ký tự).";
         if (imageModel?.Trim().Length > 200) return "Model ảnh tối đa 200 ký tự.";
+        // TASK-425.34: ghim đúng version model, tên tự cập nhật (…latest) làm phong cách ảnh trôi
+        if (ImageProviders.IsFloatingAlias(imageModel) || ImageProviders.IsFloatingAlias(imageFallbackModel))
+            return "Model ảnh cần tên version cụ thể, không dùng tên tự cập nhật (…latest).";
+        if (!string.IsNullOrWhiteSpace(imageFallbackModel))
+        {
+            if (string.IsNullOrWhiteSpace(imageModel)) return "Cần model ảnh chính trước khi khai model dự phòng.";
+            if (imageFallbackModel.Trim().Length > 200) return "Model ảnh dự phòng tối đa 200 ký tự.";
+            if (imageFallbackModel.Trim() == imageModel.Trim()) return "Model dự phòng phải khác model chính.";
+        }
         return null;
     }
 
@@ -110,6 +148,7 @@ public static class AiCredentials
         var raw = Unprotect(protector, c.ApiKeyEncrypted);
         return new(c.Id, c.Name, c.ProviderType, c.AccountId, KeyHint(raw), c.TextModel,
             c.ImageModel, c.IsEnabled, workspaceCount, c.CreatedAt, c.UpdatedAt, c.IsDefaultText, c.IsDefaultImage,
-            KeyDecryptable: raw is not null);
+            KeyDecryptable: raw is not null, DataUse: c.DataUse, LogRetentionDays: c.LogRetentionDays,
+            ImageFallbackModel: c.ImageFallbackModel);
     }
 }

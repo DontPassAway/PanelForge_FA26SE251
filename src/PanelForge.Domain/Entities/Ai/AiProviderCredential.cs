@@ -1,4 +1,5 @@
 using PanelForge.Domain.Common;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Domain.Entities.Ai;
 
@@ -20,11 +21,17 @@ public class AiProviderCredential : BaseEntity
     public string TextModel { get; private set; } = default!;
     /// <summary>Model sinh ảnh (tuỳ chọn), vd. @cf/black-forest-labs/flux-1-schnell. Null = dùng cấu hình ảnh mặc định của hệ thống.</summary>
     public string? ImageModel { get; private set; }
+    /// <summary>Model ảnh dự phòng cùng nhà cung cấp, đã thử ở Đợt 0; chạy khi model chính lỗi (TASK-425.34). Null = không có.</summary>
+    public string? ImageFallbackModel { get; private set; }
     public bool IsEnabled { get; private set; } = true;
     /// <summary>TASK-355: API chữ dùng cho Studio chưa tự chọn API. Tối đa một credential (unique index lọc).</summary>
     public bool IsDefaultText { get; private set; }
     /// <summary>TASK-355: API ảnh dùng cho Studio chưa tự chọn API ảnh. Tối đa một credential.</summary>
     public bool IsDefaultImage { get; private set; }
+    /// <summary>Loại gói Admin khai báo: nhà cung cấp có dùng dữ liệu để huấn luyện không (TASK-425.33).</summary>
+    public AiKeyDataUse DataUse { get; private set; }
+    /// <summary>Số ngày nhà cung cấp lưu log yêu cầu (Admin khai báo theo điều khoản gói); null = chưa rõ.</summary>
+    public int? LogRetentionDays { get; private set; }
 
     private AiProviderCredential() { }
 
@@ -34,7 +41,7 @@ public class AiProviderCredential : BaseEntity
     public static bool IsKnownProvider(string? p) => p is Gemini or Cloudflare;
 
     public static AiProviderCredential Create(string name, string providerType, string? accountId, string apiKeyEncrypted,
-        string textModel, string? imageModel) => new()
+        string textModel, string? imageModel, string? imageFallbackModel = null) => new()
     {
         Name = name.Trim(),
         ProviderType = providerType,
@@ -42,19 +49,34 @@ public class AiProviderCredential : BaseEntity
         ApiKeyEncrypted = apiKeyEncrypted,
         TextModel = textModel.Trim(),
         ImageModel = Clean(imageModel),
+        ImageFallbackModel = Clean(imageModel) is null ? null : Clean(imageFallbackModel),
         CreatedAt = DateTime.UtcNow,
         UpdatedAt = DateTime.UtcNow
     };
 
     /// <summary><paramref name="apiKeyEncrypted"/> null = giữ key cũ.</summary>
-    public void Update(string name, string? accountId, string? apiKeyEncrypted, string textModel, string? imageModel, bool isEnabled)
+    public void Update(string name, string? accountId, string? apiKeyEncrypted, string textModel, string? imageModel, bool isEnabled,
+        string? imageFallbackModel = null)
     {
         Name = name.Trim();
         AccountId = Clean(accountId);
         if (apiKeyEncrypted is not null) ApiKeyEncrypted = apiKeyEncrypted;
         TextModel = textModel.Trim();
         ImageModel = Clean(imageModel);
+        ImageFallbackModel = ImageModel is null ? null : Clean(imageFallbackModel);
         IsEnabled = isEnabled;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public const int MaxLogRetentionDays = 3650;
+
+    /// <summary>Khai báo loại gói và thời gian lưu log (TASK-425.33); thông tin cho Producer, không chặn việc gọi AI.</summary>
+    public void SetDataPolicy(AiKeyDataUse dataUse, int? logRetentionDays)
+    {
+        if (!Enum.IsDefined(dataUse)) throw new ArgumentOutOfRangeException(nameof(dataUse));
+        if (logRetentionDays is < 0 or > MaxLogRetentionDays) throw new ArgumentOutOfRangeException(nameof(logRetentionDays));
+        DataUse = dataUse;
+        LogRetentionDays = logRetentionDays;
         UpdatedAt = DateTime.UtcNow;
     }
 

@@ -29,6 +29,11 @@ public class WorkspaceAiConfig : BaseEntity
     /// <summary>V1.2: quota ảnh sinh ra mỗi tháng, cùng bộ giới hạn và cùng chu kỳ reset với token. 0 = không giới hạn (giống token).</summary>
     public long MonthlyImageQuota { get; private set; } = 0;
     public long UsedImagesCurrentMonth { get; private set; } = 0;
+    /// <summary>Quota ảnh theo ngày UTC (0 = không giới hạn): chặn một ngày dùng hết quota tháng.</summary>
+    public long DailyImageQuota { get; private set; } = 0;
+    /// <summary>Số ảnh đã sinh trong ngày <see cref="ImageDay"/>; sang ngày khác coi như 0.</summary>
+    public long UsedImagesToday { get; private set; } = 0;
+    public DateTime? ImageDay { get; private set; }
 
     /// <summary>Số lượt gọi AI tối đa mỗi tháng (cùng chu kỳ reset với token). 0 = không giới hạn.</summary>
     public long MonthlyRequestQuota { get; private set; } = 0;
@@ -50,6 +55,11 @@ public class WorkspaceAiConfig : BaseEntity
         "[\"gemini-3.8-flash\",\"gemini-3.1-pro-preview\",\"gemini-2.5-flash\",\"gemini-2.5-pro\",\"gemini-2.5-flash-image\"]";
 
     public string AllowedModelsJson { get; private set; } = DefaultAllowedModelsJson;
+    /// <summary>
+    /// Từ cấm phía mình cho prompt sinh ảnh (TASK-425.32, KE_HOACH mục 11, 14): tên hoạ sĩ... do Producer đặt. Kiểm ở yêu cầu thêm và
+    /// prompt sửa tay trước khi xếp hàng gọi nhà cung cấp; là hàng rào tối thiểu, kèm cam kết sử dụng của Studio.
+    /// </summary>
+    public List<string> ImageBlockedTerms { get; private set; } = [];
     public DateTime? LastResetAt { get; private set; }
 
     public StudioWorkspace Workspace { get; private set; } = default!;
@@ -98,6 +108,13 @@ public class WorkspaceAiConfig : BaseEntity
         {
             AllowedModelsJson = allowedModelsJson.Trim();
         }
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetImageBlockedTerms(IEnumerable<string> terms)
+    {
+        ImageBlockedTerms = terms.Select(t => t.Trim()).Where(t => t.Length > 0)
+            .DistinctBy(t => t.ToLowerInvariant()).ToList();
         UpdatedAt = DateTime.UtcNow;
     }
 
@@ -202,6 +219,21 @@ public class WorkspaceAiConfig : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    public void SetDailyImageQuota(long quota)
+    {
+        DailyImageQuota = Math.Max(0, quota);
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Số ảnh đã sinh trong ngày UTC của <paramref name="utcNow"/>.</summary>
+    public long ImagesUsedOn(DateTime utcNow) => ImageDay == utcNow.Date ? UsedImagesToday : 0;
+
+    /// <summary>Đã dùng từ 80% quota ảnh tháng hoặc ngày (quota 0 = không giới hạn thì không cảnh báo).</summary>
+    public bool IsImageQuotaNearLimit(DateTime utcNow) =>
+        NearLimit(UsedImagesCurrentMonth, MonthlyImageQuota) || NearLimit(ImagesUsedOn(utcNow), DailyImageQuota);
+
+    private static bool NearLimit(long used, long quota) => quota > 0 && used * 5 >= quota * 4;
+
     public void SetMonthlyImageQuota(long quota)
     {
         MonthlyImageQuota = Math.Max(0, quota);
@@ -212,6 +244,7 @@ public class WorkspaceAiConfig : BaseEntity
     public bool HasImageQuotaFor(long count)
     {
         if (!IsEnabled) return false;
+        if (DailyImageQuota > 0 && ImagesUsedOn(DateTime.UtcNow) + count > DailyImageQuota) return false;
         if (MonthlyImageQuota <= 0) return true; // unlimited
         return UsedImagesCurrentMonth + count <= MonthlyImageQuota;
     }
@@ -221,6 +254,9 @@ public class WorkspaceAiConfig : BaseEntity
     {
         if (count > 0)
         {
+            var today = DateTime.UtcNow.Date;
+            if (ImageDay != today) (ImageDay, UsedImagesToday) = (today, 0);
+            UsedImagesToday += count;
             UsedImagesCurrentMonth += count;
             UpdatedAt = DateTime.UtcNow;
         }

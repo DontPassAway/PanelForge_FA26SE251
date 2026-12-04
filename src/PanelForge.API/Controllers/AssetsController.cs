@@ -37,7 +37,8 @@ public sealed class AssetsController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/chapters/{chapterId}/pages/{pageId}/artwork (multipart/form-data): file, stageId?, clientSha256?, layerType?, panelId?.
+    /// POST /api/chapters/{chapterId}/pages/{pageId}/artwork (multipart/form-data): file, stageId?, clientSha256?, layerType?, panelId?,
+    /// declineDownloadedAi? (lượt "Tải PNG gốc" đang chờ của người tải lên ở trang và bước này được ghi làm nguồn AI, TASK-425.27).
     /// Server tính lại SHA-256 và từ chối nếu lệch (BR-04). Hỗ trợ Artist / Producer tải artwork trực tiếp hoặc theo assignment InProgress.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/pages/{pageId:guid}/artwork")]
@@ -57,7 +58,7 @@ public sealed class AssetsController : ControllerBase
 
         var result = await _mediator.Send(new UploadArtworkCommand(
             chapterId, pageId, form.StageId ?? Guid.Empty, GetCurrentUserId(), buffer.ToArray(),
-            form.File.FileName, form.ClientSha256, form.LayerType, form.PanelId), ct);
+            form.File.FileName, form.ClientSha256, form.LayerType, form.PanelId, form.DeclineDownloadedAi), ct);
 
         return result.IsSuccess
             ? CreatedAtAction(nameof(GetPageArtwork), new { chapterId, pageId }, result.Value)
@@ -151,4 +152,6 @@ public sealed class UploadArtworkForm
     public string? LayerType { get; set; }
     /// <summary>Tuỳ chọn: ảnh cho một Panel của Page; bỏ trống = artwork cả trang.</summary>
     public Guid? PanelId { get; set; }
+    /// <summary>"Tôi không dùng ảnh AI đã tải" (TASK-425.27): bản không mang nguồn AI, chỉ dấu nhỏ "từng tải AI" cho Editor.</summary>
+    public bool DeclineDownloadedAi { get; set; }
 }

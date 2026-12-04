@@ -145,3 +145,9 @@ THBMinh  ──PR (review)──▶  dev  ──merge──▶  stg  ──(stg 
   2. Khi người dùng yêu cầu: `git push origin THBMinh`, rồi mở Pull Request `THBMinh` → `dev` (`gh pr create --base dev --head THBMinh`, hoặc trang `https://github.com/<owner>/<repo>/compare/dev...THBMinh`). Mô tả PR ghi việc đã làm, API/DB/enum thay đổi, kết quả build/test.
   3. Chờ review; sửa theo góp ý bằng commit mới trên `THBMinh` rồi push lại (PR tự cập nhật). Không tự merge PR.
   4. Dọn dẹp: `git worktree remove <path>` và `git branch -d THBMinh-<task>`.
+
+<!-- groma:start -->
+## Groma
+
+This project uses Groma. Before you scan, inspect, or curate architecture, or change files for a Backlog task, run `groma agent-instructions` and read the guide it names for that job. When it reports a first scan, ask the user whether they want you to curate the architecture. Do not edit Groma-owned architecture files directly.
+<!-- groma:end -->

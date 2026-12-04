@@ -63,6 +63,13 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                    v => Enum.Parse<ChangeRequestLayer>(v))
                .IsRequired();
 
+        builder.Property(c => c.Reason)
+               .HasColumnName("reason")
+               .HasColumnType("varchar(40)")
+               .HasConversion<string>()
+               .HasDefaultValue(ChangeRequestReason.None)
+               .IsRequired();
+
         // Không khóa ngoại tới scene/script_line: Writer có thể xoá dòng khi sửa, yêu cầu sửa vẫn phải giữ làm lịch sử
         // (BR-01); quoted_text lưu nguyên văn tại lần nộp.
         builder.Property(c => c.SceneId)

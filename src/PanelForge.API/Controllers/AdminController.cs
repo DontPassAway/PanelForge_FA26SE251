@@ -418,7 +418,8 @@ public class AdminController : ControllerBase
             IsEnabled: request.IsEnabled,
             MonthlyTokenQuota: request.MonthlyTokenQuota,
             AllowedModels: request.AllowedModels,
-            MonthlyImageQuota: request.MonthlyImageQuota
+            MonthlyImageQuota: request.MonthlyImageQuota,
+            DailyImageQuota: request.DailyImageQuota
         );
 
         var result = await _mediator.Send(command, cancellationToken);

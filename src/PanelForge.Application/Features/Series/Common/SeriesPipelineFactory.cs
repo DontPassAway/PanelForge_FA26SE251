@@ -7,7 +7,8 @@ namespace PanelForge.Application.Features.Series.Common;
 /// <summary>Dựng PipelineDefinition riêng của Series từ template, dùng chung cho tạo Series và dữ liệu demo.</summary>
 public static class SeriesPipelineFactory
 {
-    public static PipelineDefinition Create(Guid workspaceId, Guid seriesId, string seriesTitle, string formatUpper, PipelineTemplate? template)
+    public static PipelineDefinition Create(Guid workspaceId, Guid seriesId, string seriesTitle, string formatUpper, PipelineTemplate? template,
+        IReadOnlyCollection<AiImageTool>? disabledAiTools = null)
     {
         var pipelineName = template != null
             ? $"{seriesTitle} — {template.Name}"
@@ -61,6 +62,9 @@ public static class SeriesPipelineFactory
                 "letter" or "lettering" => "B",
                 _ => null
             });
+
+        // AI sinh ảnh (KE_HOACH mục 4): công cụ mặc định theo template; Producer đổi được trong cấu hình pipeline
+        PanelForge.Application.Features.SeriesPipeline.Common.AiImageStageRules.ApplyDefaults(pipeline.Stages, disabledAiTools);
 
         // F-02 / RF-11: Manga trắng đen → Color tắt mặc định (template chuẩn vẫn có Color); Webtoon/Comic giữ bật.
         // Template cũ còn cổng ở Color thì cổng chuyển sang Ink; template hiện tại không có cổng ở nhánh tranh nên không đổi gì.

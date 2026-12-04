@@ -117,7 +117,10 @@ public sealed class UpdateSeriesLanguagesCommandHandler
             BannerUrl: SetSeriesImageCommandHandler.ImageUrl(series.Id, SeriesImageKind.Banner, series.BannerImageSha256),
             IsCompleted: series.IsCompleted,
             OriginalLanguage: series.OriginalLanguage,
-            ReleaseLanguages: series.ReleaseLanguages
+            ReleaseLanguages: series.ReleaseLanguages,
+            AllowSoloCreatorReview: series.AllowSoloCreatorReview,
+            AiImageLevel: series.AiImageLevel,
+            AiReviewMode: series.AiReviewMode
         ));
     }
 }

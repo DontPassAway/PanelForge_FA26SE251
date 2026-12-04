@@ -13,11 +13,12 @@ public sealed record ImageGenRequest(
     string Prompt,
     IReadOnlyList<ImageReference> References,
     int SchemaVersion = AiProtocol.SchemaVersion,
-    string? AccountId = null)
+    string? AccountId = null,
+    int? Seed = null)   // TASK-425.34: chỉ gửi tới model có trong ImageProviders.SupportsSeed
 {
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, References = {References.Count}");
+        builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, References = {References.Count}, Seed = {Seed}");
         return true;
     }
 }
@@ -56,6 +57,22 @@ public static class ImageProviders
     public const string Cloudflare = AiProtocol.ProviderCloudflare;
 
     public static bool IsKnown(string? p) => p is Gemini or Cloudflare;
+
+    /// <summary>
+    /// Model nhận tham số <c>seed</c> theo schema trên trang tài liệu Cloudflare (đã đọc 2026-12-04, TASK-425.34). FLUX schnell không có
+    /// <c>seed</c> trong schema; Gemini ảnh chưa xác nhận. Model khác chỉ thêm vào sau khi thử ở Đợt 0 (TASK-425.1): gửi trường lạ có thể bị 400.
+    /// </summary>
+    private static readonly HashSet<string> SeedModels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "@cf/stabilityai/stable-diffusion-xl-base-1.0", "@cf/bytedance/stable-diffusion-xl-lightning", "@cf/runwayml/stable-diffusion-v1-5-inpainting"
+    };
+
+    public static bool SupportsSeed(string? provider, string? model) =>
+        provider == Cloudflare && model is not null && SeedModels.Contains(model.Trim());
+
+    /// <summary>Tên model tự trỏ sang bản mới (vd. "...-latest"): không dùng để ghim vì phong cách ảnh sẽ trôi (TASK-425.34).</summary>
+    public static bool IsFloatingAlias(string? model) =>
+        model is not null && model.Contains("latest", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Backend → AI service: so MỘT ảnh panel với character sheet của MỘT nhân vật (vision). ApiKey không log.</summary>

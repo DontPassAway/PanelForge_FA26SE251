@@ -1,8 +1,10 @@
 using System.Text.Json;
 using MediatR;
+using PanelForge.Application.Features.AiImages.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Domain.Entities.Workflow;
@@ -21,11 +23,15 @@ public sealed class SubmitAssignmentCommandHandler : IRequestHandler<SubmitAssig
 {
     private readonly IPanelForgeDbContext _db;
     private readonly IPageRepository _pages;
+    private readonly IAssetStorage _storage;
+    private readonly IImageThumbnailer _images;
 
-    public SubmitAssignmentCommandHandler(IPanelForgeDbContext db, IPageRepository pages)
+    public SubmitAssignmentCommandHandler(IPanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, IImageThumbnailer images)
     {
         _db = db;
         _pages = pages;
+        _storage = storage;
+        _images = images;
     }
 
     public async Task<Result<AssignmentDto>> Handle(SubmitAssignmentCommand cmd, CancellationToken ct)
@@ -66,8 +72,16 @@ public sealed class SubmitAssignmentCommandHandler : IRequestHandler<SubmitAssig
         // Đầu vào có thể đã đổi trong lúc làm (stage trước / việc tiền đề bị mở lại): kiểm lại, không chỉ lúc bắt đầu
         if (await StageProgressRules.InputBlockReasonAsync(_db, assignment, stage, panels, ct) is { } inputBlocked)
             return Fail(inputBlocked, ResultErrorCodes.Conflict);
+        // Ảnh AI phải đúng chất liệu của bước: khung mang ảnh AI có màu ở bước phác/nét thì không cho nộp
+        if (await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, stage.Id,
+                panels.Select(p => p.PageId).Distinct().ToList(), ct) is { } coloredAi)
+            return Fail(coloredAi, ResultErrorCodes.Conflict);
 
-        var isAutoApproveStage = !stage.IsApprovalGate;
+        // Luật 2 (KE_HOACH_AI_SINH_ANH): bước tự thông qua nhưng bản nộp có ảnh AI → vào duyệt để Editor thấy
+        // ponytail: luồng V2 luôn giữ chờ duyệt, bỏ qua Series.AiReviewMode (PassWithMark chỉ có ở lưới V3, TASK-425.22); thêm khi V2 còn dùng rộng
+        // ponytail: V2 chưa hỏi khai báo "giữ nền AI" (TASK-425.29, chỉ Lưới V3); thêm khi V2 còn dùng cho bước vẽ cuối
+        var isAutoApproveStage = !stage.IsApprovalGate && !await AiImageProvenanceRules.HasAiArtworkAsync(
+            _db, stage.Id, panels.Select(p => p.PageId).Distinct().ToList(), ct);
 
         try
         {
@@ -157,7 +171,8 @@ public sealed class SubmitAssignmentCommandHandler : IRequestHandler<SubmitAssig
         return Result<AssignmentDto>.Success(AssignmentDto.From(assignment));
     }
 
-    private static async Task HandleAutoHandoffAsync(
+    /// <summary>Bàn giao tự động sang stage kế tiếp. Cũng gọi khi Editor duyệt bản nộp có AI ở bước tự thông qua (luật 2).</summary>
+    internal static async Task HandleAutoHandoffAsync(
         IPanelForgeDbContext db,
         Domain.Entities.Content.Chapter chapter,
         PipelineStage currentStage,

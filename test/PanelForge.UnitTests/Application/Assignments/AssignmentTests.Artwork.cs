@@ -167,7 +167,7 @@ public partial class AssignmentTests
 
         var pages = new Mock<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>();
         pages.Setup(p => p.GetStreamVersionAsync(f.Page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(106);
-        (await new SubmitAssignmentCommandHandler(f.Db.Object, pages.Object).Handle(
+        (await new SubmitAssignmentCommandHandler(f.Db.Object, pages.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>()).Handle(
             new SubmitAssignmentCommand(f.Chapter.Id, a.Id, f.ArtistId), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         // Lớp chữ của Letter được duyệt lại đúng tại version này dù sau đó canvas còn đổi (BR-01)

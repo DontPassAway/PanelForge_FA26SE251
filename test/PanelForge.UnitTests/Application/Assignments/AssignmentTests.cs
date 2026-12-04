@@ -579,7 +579,7 @@ public partial class AssignmentTests
         f.AddPanel(f.Page, 1);
         (await Start(f, a, f.ArtistId)).IsSuccess.Should().BeTrue();
         f.UploadArtworkFor(a);
-        var handler = new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>());
+        var handler = new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>());
 
         var other = await handler.Handle(new SubmitAssignmentCommand(f.Chapter.Id, a.Id, f.ProducerId), CancellationToken.None);
         other.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
@@ -595,7 +595,7 @@ public partial class AssignmentTests
         var f = new Fixture();
         var a = f.Seed();
 
-        var result = await new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>()).Handle(
+        var result = await new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>()).Handle(
             new SubmitAssignmentCommand(Guid.NewGuid(), a.Id, f.ArtistId), CancellationToken.None);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
@@ -611,7 +611,7 @@ public partial class AssignmentTests
     }
 
     private static Task<Result<AssignmentDto>> SubmitWithoutArtwork(Fixture f, Assignment a) =>
-        new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>()).Handle(
+        new SubmitAssignmentCommandHandler(f.Db.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>()).Handle(
             new SubmitAssignmentCommand(f.Chapter.Id, a.Id, f.ArtistId), CancellationToken.None);
 
     [Fact]

@@ -35,6 +35,17 @@ public class Series : BaseEntity
 
     /// <summary>Cho phép một người vừa vẽ Concept vừa khoá Canon (nới lỏng BR-06 cho solo-creator, mặc định false).</summary>
     public bool AllowSoloCreatorReview { get; private set; }
+    /// <summary>Mức AI sinh ảnh của Series (Tắt / Chỉ gợi ý / Nháp theo bước); Producer đặt, mặc định Tắt.</summary>
+    public AiImageLevel AiImageLevel { get; private set; } = AiImageLevel.Off;
+    /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt: giữ chờ duyệt (mặc định) hay cho qua kèm dấu (TASK-425.22).</summary>
+    public AiReviewMode AiReviewMode { get; private set; } = AiReviewMode.HoldForReview;
+    /// <summary>
+    /// TASK-425.34: model ảnh ghim cho Series (ghim lúc có ảnh AI đầu tiên) để phong cách không trôi khi Admin đổi model của Studio.
+    /// Null = chưa ghim. Producer bỏ ghim thì ảnh kế tiếp ghim lại theo model hiện tại.
+    /// </summary>
+    public string? AiImageProvider { get; private set; }
+    public string? AiImageModel { get; private set; }
+    public string? AiImageFallbackModel { get; private set; }
 
     /// <summary>Ngôn ngữ kịch bản gốc (BR-34, mặc định 'vi').</summary>
     public string OriginalLanguage { get; private set; } = ContentLanguages.Original;
@@ -84,6 +95,39 @@ public class Series : BaseEntity
     {
         if (IsCompleted == isCompleted) return;
         IsCompleted = isCompleted;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetAiImageLevel(AiImageLevel level)
+    {
+        if (!Enum.IsDefined(level)) throw new ArgumentException($"Mức AI sinh ảnh '{level}' không hợp lệ.", nameof(level));
+        if (AiImageLevel == level) return;
+        AiImageLevel = level;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void PinAiImageModel(string provider, string model, string? fallbackModel)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(model);
+        AiImageProvider = provider;
+        AiImageModel = model;
+        AiImageFallbackModel = string.IsNullOrWhiteSpace(fallbackModel) || fallbackModel == model ? null : fallbackModel;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void ClearAiImageModelPin()
+    {
+        if (AiImageModel is null) return;
+        AiImageProvider = AiImageModel = AiImageFallbackModel = null;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetAiReviewMode(AiReviewMode mode)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentException($"Chế độ duyệt ảnh AI '{mode}' không hợp lệ.", nameof(mode));
+        if (AiReviewMode == mode) return;
+        AiReviewMode = mode;
         UpdatedAt = DateTime.UtcNow;
     }
 

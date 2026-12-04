@@ -148,6 +148,247 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("ai_agent_steps", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiImageDraft", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("AssetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("asset_id");
+
+                    b.Property<bool>("BackgroundOnly")
+                        .HasColumnType("boolean")
+                        .HasColumnName("background_only");
+
+                    b.Property<string>("BibleRevisionIdsJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("bible_revision_ids_json");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("ContentFingerprint")
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("content_fingerprint");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("decided_at");
+
+                    b.Property<Guid?>("DecidedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("decided_by_user_id");
+
+                    b.Property<string>("ErrorCode")
+                        .HasColumnType("varchar(50)")
+                        .HasColumnName("error_code");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasColumnType("varchar(1000)")
+                        .HasColumnName("error_message");
+
+                    b.Property<Guid?>("InputAssetReferenceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("input_asset_reference_id");
+
+                    b.Property<string>("Instruction")
+                        .HasColumnType("varchar(2000)")
+                        .HasColumnName("instruction");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("model");
+
+                    b.Property<Guid>("PageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_id");
+
+                    b.Property<Guid>("PanelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("panel_id");
+
+                    b.Property<Guid?>("ParentDraftId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_draft_id");
+
+                    b.Property<Guid?>("PipelineStageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pipeline_stage_id");
+
+                    b.Property<Guid?>("PreviousPanelAssetReferenceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("previous_panel_asset_reference_id");
+
+                    b.Property<string>("Prompt")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("prompt");
+
+                    b.Property<string>("PromptTemplate")
+                        .IsRequired()
+                        .HasColumnType("varchar(50)")
+                        .HasColumnName("prompt_template");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("varchar(30)")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("purpose");
+
+                    b.Property<string>("ReferenceEntryIdsJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reference_entry_ids_json");
+
+                    b.Property<Guid>("RequestedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("requested_by_user_id");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<Guid?>("RunId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("run_id");
+
+                    b.Property<int?>("Seed")
+                        .HasColumnType("integer")
+                        .HasColumnName("seed");
+
+                    b.Property<Guid>("SeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("series_id");
+
+                    b.Property<string>("Sha256")
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("sha256");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Tool")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("tool");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid?>("UsedAssetReferenceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("used_asset_reference_id");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PanelId", "Status")
+                        .HasDatabaseName("ix_ai_image_drafts_panel_status");
+
+                    b.HasIndex("Status", "CreatedAt")
+                        .HasDatabaseName("ix_ai_image_drafts_status_created");
+
+                    b.HasIndex("WorkspaceId", "Sha256")
+                        .HasDatabaseName("ix_ai_image_drafts_workspace_sha256");
+
+                    b.ToTable("ai_image_drafts", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiImageDraftDownload", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("ConsumedByAssetReferenceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("consumed_by_asset_reference_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("DraftId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("draft_id");
+
+                    b.Property<Guid>("PageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_id");
+
+                    b.Property<Guid>("PanelId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("panel_id");
+
+                    b.Property<Guid>("PipelineStageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pipeline_stage_id");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "PageId", "PipelineStageId", "ConsumedByAssetReferenceId")
+                        .HasDatabaseName("ix_ai_image_draft_downloads_pending");
+
+                    b.ToTable("ai_image_draft_downloads", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiProviderCredential", b =>
                 {
                     b.Property<Guid>("Id")
@@ -171,6 +412,13 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("created_by");
 
+                    b.Property<string>("DataUse")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("Unknown")
+                        .HasColumnName("data_use");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("deleted_at");
@@ -178,6 +426,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<string>("DeletedBy")
                         .HasColumnType("text")
                         .HasColumnName("deleted_by");
+
+                    b.Property<string>("ImageFallbackModel")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("image_fallback_model");
 
                     b.Property<string>("ImageModel")
                         .HasColumnType("varchar(200)")
@@ -204,6 +456,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("is_enabled");
+
+                    b.Property<int?>("LogRetentionDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("log_retention_days");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -775,6 +1031,39 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTime?>("AiBackgroundAnsweredAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("ai_background_answered_at");
+
+                    b.Property<Guid?>("AiBackgroundAnsweredByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ai_background_answered_by_user_id");
+
+                    b.Property<bool?>("AiBackgroundKept")
+                        .HasColumnType("boolean")
+                        .HasColumnName("ai_background_kept");
+
+                    b.Property<bool>("AiDownloadDeclined")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("ai_download_declined");
+
+                    b.PrimitiveCollection<List<Guid>>("AiDownloadDraftIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasColumnName("ai_download_draft_ids")
+                        .HasDefaultValueSql("'{}'::uuid[]");
+
+                    b.Property<DateTime?>("AiMarkClearedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("ai_mark_cleared_at");
+
+                    b.Property<Guid?>("AiMarkClearedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ai_mark_cleared_by_user_id");
+
                     b.Property<Guid>("AssetId")
                         .HasColumnType("uuid")
                         .HasColumnName("asset_id");
@@ -823,6 +1112,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("PipelineStageId")
                         .HasColumnType("uuid")
                         .HasColumnName("pipeline_stage_id");
+
+                    b.Property<Guid?>("SourceAiImageDraftId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_ai_image_draft_id");
+
+                    b.Property<Guid?>("SourceAiSuggestionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_ai_suggestion_id");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamptz")
@@ -3468,6 +3765,28 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(10)")
                         .HasColumnName("age_rating");
 
+                    b.Property<string>("AiImageFallbackModel")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("ai_image_fallback_model");
+
+                    b.Property<string>("AiImageLevel")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("ai_image_level");
+
+                    b.Property<string>("AiImageModel")
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("ai_image_model");
+
+                    b.Property<string>("AiImageProvider")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("ai_image_provider");
+
+                    b.Property<string>("AiReviewMode")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("ai_review_mode");
+
                     b.Property<bool>("AllowSoloCreatorReview")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -5739,6 +6058,13 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("quoted_text");
 
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(40)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("reason");
+
                     b.Property<string>("RegionJson")
                         .HasColumnType("jsonb")
                         .HasColumnName("region_json");
@@ -5979,6 +6305,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<string>("AiImageTool")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("ai_image_tool");
+
+                    b.Property<bool>("AiPixelsInFinal")
+                        .HasColumnType("boolean")
+                        .HasColumnName("ai_pixels_in_final");
 
                     b.Property<string>("AllowedRole")
                         .HasColumnType("varchar(30)")
@@ -6389,6 +6724,20 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<bool>("AiMarked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("ai_marked");
+
+                    b.Property<DateTime?>("AiReviewedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("ai_reviewed_at");
+
+                    b.Property<Guid?>("AiReviewedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ai_reviewed_by_user_id");
 
                     b.PrimitiveCollection<List<Guid>>("ArtworkReferenceIds")
                         .IsRequired()
@@ -7138,6 +7487,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("created_by");
 
+                    b.Property<long>("DailyImageQuota")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("daily_image_quota");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("deleted_at");
@@ -7145,6 +7500,17 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<string>("DeletedBy")
                         .HasColumnType("text")
                         .HasColumnName("deleted_by");
+
+                    b.PrimitiveCollection<List<string>>("ImageBlockedTerms")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasColumnName("image_blocked_terms")
+                        .HasDefaultValueSql("'{}'::text[]");
+
+                    b.Property<DateTime?>("ImageDay")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("image_day");
 
                     b.Property<Guid?>("ImageProviderCredentialId")
                         .HasColumnType("uuid")
@@ -7230,6 +7596,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasDefaultValue(0L)
                         .HasColumnName("used_images_current_month");
+
+                    b.Property<long>("UsedImagesToday")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("used_images_today");
 
                     b.Property<long>("UsedRequestsCurrentMonth")
                         .ValueGeneratedOnAdd()
