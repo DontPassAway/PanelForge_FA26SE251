@@ -87,7 +87,11 @@ internal static class StageProgressRules
             var bound = page.Elements.Values.Where(e => !e.IsRemoved && e.ScriptLineId.HasValue)
                 .Select(e => e.ScriptLineId!.Value).ToHashSet();
             var anchored = await db.ScriptLines.AsNoTracking()
-                .Where(l => l.PanelId != null && l.DialogueText != null && l.DialogueText.Trim() != "" &&
+                .Where(l => l.PanelId != null &&
+                            ((l.DialogueText != null && l.DialogueText.Trim() != "") ||
+                             // SFX trong kịch bản cũng phải được đặt (chữ ở Text/StageDirection, không ở DialogueText)
+                             (l.Kind == ScriptLineKind.Sfx &&
+                              ((l.Text != null && l.Text.Trim() != "") || (l.StageDirection != null && l.StageDirection.Trim() != "")))) &&
                             db.Panels.Any(p => p.Id == l.PanelId && p.PageId == pageId))
                 .Select(l => l.Id).ToListAsync(ct);
             var unlettered = anchored.Count(id => !bound.Contains(id));

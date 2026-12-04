@@ -80,6 +80,26 @@ public class LetteringGateAndSeriesProgressTests
     }
 
     [Fact]
+    public async Task LetteringGate_BlocksWhenAnchoredScriptSfxHasNoElement()
+    {
+        // Writer lưu SFX theo Kind, chữ ở Text/StageDirection, DialogueText rỗng
+        var scene = Scene.Create(_chapter.Id, 3);
+        var sfx = ScriptLine.Create(scene.Id, 1, stageDirection: "BÙM!", kind: ScriptLineKind.Sfx, text: "BÙM!");
+        sfx.AssignToPanel(_panel.Id);
+        _db.Scenes.Add(scene);
+        _db.ScriptLines.Add(sfx);
+        await _db.SaveChangesAsync();
+
+        (await GateAsync()).Should().Contain("1 dòng thoại").And.Contain("chưa có balloon");
+
+        var added = await new AddElementCommandHandler(_repo.Object, _db).Handle(
+            new AddElementCommand(_page.Id, "SOUND_EFFECT", 0, 0, 200, 120, 1, null, null, Guid.NewGuid(), sfx.Id),
+            CancellationToken.None);
+        added.IsSuccess.Should().BeTrue();
+        (await GateAsync()).Should().BeNull();
+    }
+
+    [Fact]
     public async Task LetteringGate_IgnoresLinesNotAnchoredToThisPage()
     {
         var scene = Scene.Create(_chapter.Id, 2);
