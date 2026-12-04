@@ -8,13 +8,13 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Chapters.Queries.GetEditionReadiness;
 
 /// <summary>
-/// BR-34: trang nào của chương đã dịch được. Điều kiện không phụ thuộc ngôn ngữ (Editor duyệt Pencil của trang
-/// và Letterer bản gốc đã nộp trang), nên Producer xem được trước khi mở ấn bản dịch.
+/// BR-34: trang nào của chương đã dịch được. Điều kiện không phụ thuộc ngôn ngữ (Editor duyệt Pencil của trang),
+/// nên Producer xem được trước khi mở ấn bản dịch.
 /// </summary>
 public sealed record GetEditionReadinessQuery(Guid ChapterId) : IRequest<Result<EditionReadinessDto>>;
 
-/// <param name="LockReason">null = dịch được; <c>waitingForPencil</c> hoặc <c>waitingForOriginalLetter</c>.</param>
-/// <param name="AwaitingStageName">Tên công đoạn của Series mà trang đang chờ (Pencil hoặc Letter), để thẻ việc hiện "Chờ …".</param>
+/// <param name="LockReason">null = dịch được; <c>waitingForPencil</c>.</param>
+/// <param name="AwaitingStageName">Tên công đoạn Pencil của Series mà trang đang chờ, để thẻ việc hiện "Chờ …".</param>
 public sealed record EditionPageReadinessDto(Guid PageId, int PageNumber, string? LockReason, string? AwaitingStageName);
 
 public sealed record EditionReadinessDto(Guid ChapterId, IReadOnlyList<EditionPageReadinessDto> Pages);
@@ -41,17 +41,15 @@ public sealed class GetEditionReadinessQueryHandler
 
         var locks = await EditionWorkGuard.PageTranslationLocksAsync(_db, chapter, pages.Select(p => p.Id).ToList(), ct);
 
-        // Cùng cách chọn công đoạn với PageTranslationLocksAsync: Pencil (hoặc công đoạn Artist đầu) và công đoạn Letterer đầu.
+        // Cùng cách chọn công đoạn với PageTranslationLocksAsync: Pencil (hoặc công đoạn Artist đầu).
         var stages = (await TaskGrid.Common.TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct))
             .Where(s => s.IsEnabled).OrderBy(s => s.StageOrder).ToList();
         var pencilName = (stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Artist
                 && string.Equals(s.Slug, "pencil", StringComparison.OrdinalIgnoreCase))
             ?? stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Artist))?.Name;
-        var letterName = stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Letterer)?.Name;
         string? StageFor(string? reason) => reason switch
         {
             "waitingForPencil" => pencilName,
-            "waitingForOriginalLetter" => letterName,
             _ => null,
         };
 

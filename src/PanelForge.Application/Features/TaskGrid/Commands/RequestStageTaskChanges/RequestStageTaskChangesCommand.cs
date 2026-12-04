@@ -143,7 +143,19 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         var stageById = stages.ToDictionary(s => s.Id);
         var returned = new List<StageTask>();
 
-        if (await ReturnAsync(task) is { } error) return error;
+        // Trả về theo lớp (Kiên chốt 04/12): chỉ ô chịu lớp lỗi phải nộp lại. Ô đang duyệt chỉ bị trả khi có mục thuộc lớp của nó;
+        // không thì giữ bài nộp, chờ nhánh kia nộp lại (AwaitingSiblingBranch chặn duyệt tới lúc đó).
+        if (items.Any(i => (TargetFor(i.Layer) ?? task) == task))
+        {
+            if (await ReturnAsync(task) is { } error) return error;
+        }
+        else
+        {
+            if (task.Status is not (StageTaskStatus.Submitted or StageTaskStatus.UnderReview))
+                return Fail("Ô này không ở trạng thái chờ duyệt.", ResultErrorCodes.Conflict);
+            if (HolderOf(task) == cmd.UserId)
+                return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+        }
 
         // ── Q35 / BR-39: Mỗi mục sinh đúng 1 ChangeRequest cho panelId đó ──
         foreach (var item in items)

@@ -80,12 +80,12 @@ internal static class TaskGridRules
         return null;
     }
 
-    /// <summary>Editor có thể duyệt Letter đã nộp trên nền Pencil; Ink và Color được kiểm theo bài nộp của chúng.</summary>
+    /// <summary>
+    /// Duyệt Final chờ đủ nhánh tranh (Ink/Color) lẫn Letter của trang (Kiên chốt 04/12): Letter không còn được duyệt riêng
+    /// trên nền Pencil.
+    /// </summary>
     private static IEnumerable<PipelineStage> RequiredReviewSiblings(PipelineStage stage, IReadOnlyList<PipelineStage> stages) =>
-        StageDependencies.SiblingBranchEnds(stage, stages).Where(sibling =>
-            stage.AllowedRole != WorkspaceRole.Letterer || sibling.AllowedRole != WorkspaceRole.Artist ||
-            !(string.Equals(sibling.Slug, "ink", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(sibling.Slug, "color", StringComparison.OrdinalIgnoreCase)));
+        StageDependencies.SiblingBranchEnds(stage, stages);
 
     /// <summary>
     /// Ô hạ nguồn (bắc cầu theo BR-19) của <paramref name="task"/>, chưa huỷ: cùng trang, hoặc một bên là ô cấp Chương.

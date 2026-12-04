@@ -11,8 +11,9 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
 /// BR-34: Producer cho phép phát hành / nghiệm thu ấn bản ngôn ngữ dịch.
-/// Điều kiện: ấn bản đã được Editor duyệt (EditorApproved) và mọi trang dịch đều Approved. Không đòi chương ChapterApproved:
-/// bản dịch mở theo từng trang (chốt 02/12), nên ấn bản có thể nghiệm thu trước chương gốc (TASK-16.8).
+/// Điều kiện: ấn bản đã được Editor duyệt (EditorApproved), mọi trang dịch đều Approved và mọi trang bản gốc đã qua duyệt Final
+/// (Kiên chốt 04/12). Không đòi chương ChapterApproved: bản dịch mở theo từng trang (chốt 02/12), nên ấn bản có thể nghiệm thu
+/// trước khi Producer duyệt chương gốc (TASK-16.8).
 /// Tạo Snapshot riêng của ấn bản lưu SHA-256.
 /// </summary>
 public sealed record ApproveEditionCommand(
@@ -70,6 +71,13 @@ public sealed class ApproveEditionCommandHandler
                     ResultErrorCodes.Conflict);
             }
         }
+
+        // Ảnh hoàn thiện của ấn bản là Ink/Color bản gốc: trang gốc phải qua duyệt Final trước.
+        var finals = await EditionWorkGuard.BatchCheckPageGate2Async(_db, chapter, pageIds, ct);
+        var notFinal = finals.Count(f => !f.Value);
+        if (notFinal > 0)
+            return Result<ChapterEditionDto>.Failure(
+                $"Chưa thể nghiệm thu ấn bản: còn {notFinal} trang bản gốc chưa qua duyệt Final.", ResultErrorCodes.Conflict);
 
         // Tạo Snapshot cho ấn bản ngôn ngữ này
         var snapshot = await ChapterSnapshotBuilder.CreateAsync(_db, _pages, chapter, cmd.UserId, ct, normLang);

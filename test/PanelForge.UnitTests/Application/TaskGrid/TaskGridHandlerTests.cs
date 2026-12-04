@@ -876,7 +876,7 @@ public class TaskGridHandlerTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ApproveLetter_AfterPencil_DoesNotWaitForInkOrColor(bool colorEnabled)
+    public async Task ApproveLetter_WaitsForInkAndColor_ThenFinalPasses(bool colorEnabled)
     {
         var f = new Fixture();
         f.Pencil.UpdateDetails("Pencil", null, WorkspaceRole.Artist, true, 1);
@@ -901,10 +901,58 @@ public class TaskGridHandlerTests
         var ink = f.Cell(f.Ink, 0);
         (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
 
+        (await f.Approve(letter, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "Final chờ đủ Ink/Color và Letter");
+
+        (await f.Submit(f.ArtistId, ink)).IsSuccess.Should().BeTrue();
+        if (colorEnabled)
+        {
+            var color = f.Cell(f.Color, 0);
+            (await f.Approve(letter, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "Color chưa nộp");
+            (await f.Start(color, f.ArtistId)).IsSuccess.Should().BeTrue();
+            (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
+        }
+
         var approved = await f.Approve(letter, f.EditorId);
         approved.IsSuccess.Should().BeTrue(approved.ErrorMessage);
         letter.Status.Should().Be(StageTaskStatus.Approved);
-        ink.Status.Should().Be(StageTaskStatus.InProgress);
+    }
+
+    /// <summary>Duyệt Final trả lớp Tranh: chỉ ô Ink (đã tự duyệt) mở lại, Letter giữ bài nộp, không phải nộp lại.</summary>
+    [Fact]
+    public async Task RequestChanges_ArtworkLayerOnLetterFinal_ReturnsOnlyInk_LetterKeepsSubmission()
+    {
+        var f = new Fixture();
+        f.Pencil.UpdateDetails("Pencil", null, WorkspaceRole.Artist, true, 1);
+        f.Lettering.UpdateDetails("Lettering", null, WorkspaceRole.Letterer, true, 4);
+        f.Color.SetEnabled(false);
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        (await f.Assign(false, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)),
+            f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)),
+            f.Lot(f.Lettering, f.LettererId, f.Cell(f.Lettering, 0)))).IsSuccess.Should().BeTrue();
+        var pencil = f.Cell(f.Pencil, 0);
+        (await f.Start(pencil, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+        (await f.Approve(pencil, f.EditorId)).IsSuccess.Should().BeTrue();
+        var ink = f.Cell(f.Ink, 0);
+        (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, ink)).IsSuccess.Should().BeTrue();
+        ink.Status.Should().Be(StageTaskStatus.Approved, "Ink không có cổng: nộp là duyệt");
+        await f.SubmitLettering(0);
+        var letter = f.Cell(f.Lettering, 0);
+        var panel = f.Panels.First(p => p.PageId == letter.PageId);
+
+        var result = await RequestChanges(f, letter, new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Nét mực đứt"));
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.ChangeRequests.Should().ContainSingle().Which.StageTaskId.Should().Be(ink.Id);
+        ink.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        letter.Status.Should().Be(StageTaskStatus.Submitted, "trả lớp Tranh không bắt Letterer nộp lại");
+        f.Notifications.Should().NotContain(n => n.UserId == f.LettererId && n.Type == NotificationType.AssignmentChangesRequested);
+        (await f.Approve(letter, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "chờ Ink nộp lại");
+
+        (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, ink)).IsSuccess.Should().BeTrue();
+        (await f.Approve(letter, f.EditorId)).IsSuccess.Should().BeTrue();
     }
 
     private static async Task<(StageTask Pencil, StageTask Ink, StageTask Lettering)> PencilDoneInkAndLetteringStarted(Fixture f)
@@ -1892,7 +1940,7 @@ public class TaskGridHandlerTests
 
     /// <summary>Lỗi lớp Chữ khi duyệt ô Color: phiếu sang ô Lettering cùng trang (đã tự duyệt thì mở lại), Letterer chịu trách nhiệm.</summary>
     [Fact]
-    public async Task RequestChanges_LetteringLayer_RoutesToLetteringCell_AndBlocksApproveUntilLettererResubmits()
+    public async Task RequestChanges_LetteringLayer_ReturnsOnlyLetteringCell_AndBlocksApproveUntilLettererResubmits()
     {
         var f = new Fixture();
         var color = (await f.SubmitColorBothPages())[0];
@@ -1907,10 +1955,9 @@ public class TaskGridHandlerTests
         cr.StageTaskId.Should().Be(lettering.Id);
         cr.ResponsibleUserId.Should().Be(f.LettererId);
         lettering.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        color.Status.Should().Be(StageTaskStatus.Submitted, "trả lớp Chữ không bắt Artist nộp lại Color");
         f.Notifications.Should().Contain(n => n.UserId == f.LettererId && n.Type == NotificationType.AssignmentChangesRequested);
 
-        (await f.Start(color, f.ArtistId)).IsSuccess.Should().BeTrue();
-        (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
         (await f.Approve(color, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "Gate 2: Lettering chưa nộp lại");
 
         await f.SubmitLettering(0);
