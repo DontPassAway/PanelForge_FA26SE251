@@ -73,7 +73,7 @@ public sealed class SuggestSfxCommandHandler(
     {
         if (source.PanelId is not { } panelId) return null;
         var lines = await db.ScriptLines.AsNoTracking()
-            .Where(l => l.PanelId == panelId && l.Kind == ScriptLineKind.Action && l.Text != null)
+            .Where(l => l.PanelId == panelId && (l.Kind == ScriptLineKind.Action || l.Kind == ScriptLineKind.Narration) && l.Text != null)
             .OrderBy(l => l.LineOrder).Select(l => l.Text!).ToListAsync(ct);
         var action = string.Join(" ", lines.Select(l => l.Trim())).Trim();
         return action.Length == 0 ? null : action.Length > MaxActionContextLength ? action[..MaxActionContextLength] : action;
