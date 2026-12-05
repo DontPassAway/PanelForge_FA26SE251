@@ -42,8 +42,9 @@ public sealed record BibleEntryRevisionDto(
     int ReworkRound = 0
 )
 {
-    public string? Age => BibleDetailsParser.Parse(SnapshotJson).Age;
-    public string? ArtistNotes => BibleDetailsParser.Parse(SnapshotJson).ArtistNotes;
+    // Tuổi/ghi chú nằm trong DetailsJson của snapshot; parse cả snapshot sẽ biến các trường Id/Name/... thành ghi chú.
+    public string? Age => BibleDetailsParser.Parse(BibleDetailsParser.DetailsJsonOfSnapshot(SnapshotJson, SnapshotJson)).Age;
+    public string? ArtistNotes => BibleDetailsParser.Parse(BibleDetailsParser.DetailsJsonOfSnapshot(SnapshotJson, SnapshotJson)).ArtistNotes;
 
     /// <summary>Events chỉ có khi revision được tải kèm Events (Include) hoặc vừa tạo trong request.</summary>
     public static BibleEntryRevisionDto From(BibleEntryRevision r, IReadOnlyDictionary<Guid, string>? userNames = null)
