@@ -1,0 +1,55 @@
+# Xuất bản đồ kiến trúc Groma (groma/) thành trang tĩnh và deploy lên GitHub Pages.
+# Bật một lần: Settings → Pages → Build and deployment → Source: GitHub Actions.
+# Trang: https://dontpassaway.github.io/PanelForge_FA26SE251/
+name: Architecture map (GitHub Pages)
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "groma/**"
+      - ".github/workflows/architecture-map.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Export & deploy Groma map
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Configure Pages
+      id: pages
+      uses: actions/configure-pages@v5
+
+    # export chỉ đọc Markdown trong groma/, không cần scanner hay .NET.
+    - name: Export Groma map
+      run: npx --yes groma.md@0.8.0 export _site --url "${{ steps.pages.outputs.base_url }}/"
+
+    - name: Upload Pages artifact
+      uses: actions/upload-pages-artifact@v3
+      with:
+        path: _site
+
+    - name: Deploy to GitHub Pages
+      id: deployment
+      uses: actions/deploy-pages@v4
