@@ -50,6 +50,12 @@ public class BibleEntryRevision : BaseEntity
     public DateTime? WriterEndorsedAt { get; private set; }
     public int? WriterEndorsedConceptVersion { get; private set; }
 
+    /// <summary>Người vẽ Editor giao riêng cho thời kỳ này; ưu tiên hơn người giao cho cả mục (BibleEntry).</summary>
+    public Guid? AssignedArtistUserId { get; private set; }
+    public Guid? AssignedById { get; private set; }
+    public DateTime? AssignedAt { get; private set; }
+    public DateOnly? AssignmentDueDate { get; private set; }
+
     public int? CurrentConceptVersionNumber =>
         CurrentConceptEventId.HasValue
             ? Events.FirstOrDefault(e => e.Id == CurrentConceptEventId.Value)?.ConceptVersionNumber
@@ -224,6 +230,32 @@ public class BibleEntryRevision : BaseEntity
     /// <summary>Bản khoá này vừa bị một phiên bản mới thay thế; chỉ ghi sự kiện, nội dung và khoá giữ nguyên.</summary>
     public void MarkSuperseded(Guid userId, int byVersionNumber, string reason) =>
         Events.Add(BibleRevisionEvent.Create(Id, BibleRevisionEventType.Superseded, userId, $"Bị thay bởi v{byVersionNumber}: {reason}"));
+
+    /// <summary>
+    /// Giao (hoặc bỏ giao khi artistUserId = null) người vẽ cho riêng thời kỳ này. Chỉ giao bản đang chờ vẽ
+    /// (Draft / ReworkRequired); bản đã khoá Canon không giao hay bỏ giao được nữa. Yêu cầu vẽ lại giữ nguyên người được giao.
+    /// </summary>
+    public void SetDesignAssignee(Guid? artistUserId, DateOnly? dueDate, Guid byUserId)
+    {
+        if (IsLocked)
+            throw new InvalidOperationException("Phiên bản đã khoá Canon, không giao người vẽ được nữa.");
+        if (artistUserId is not null && ReviewStatus is not (BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired))
+            throw new InvalidOperationException("Chỉ giao người vẽ cho bản đang chờ vẽ (Nháp hoặc Cần vẽ lại).");
+
+        AssignedArtistUserId = artistUserId;
+        AssignmentDueDate = artistUserId is null ? null : dueDate;
+        AssignedById = artistUserId is null ? null : byUserId;
+        AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
+    }
+
+    internal void CarryDesignAssigneeFrom(BibleEntryRevision previous)
+    {
+        if (previous.AssignedArtistUserId is null || IsLocked) return;
+        AssignedArtistUserId = previous.AssignedArtistUserId;
+        AssignmentDueDate = previous.AssignmentDueDate;
+        AssignedById = previous.AssignedById;
+        AssignedAt = previous.AssignedAt;
+    }
 
     public void RequestRework(Guid reviewerId, string feedback)
     {

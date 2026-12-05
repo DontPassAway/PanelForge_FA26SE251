@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using MediatR;
 using PanelForge.Application.Features.Bible.Commands.SubmitBibleConcept;
+using PanelForge.Application.Features.Bible.Commands.AssignBibleDesign;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
@@ -395,6 +396,59 @@ public sealed class BibleController : ControllerBase
 
         return Ok(result.Value);
     }
+
+    /// <summary>PUT .../entries/{entryId}/assignee — Editor giao (hoặc bỏ giao khi artistUserId null) người vẽ cho cả mục.</summary>
+    [HttpPut("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/assignee")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(BibleDesignAssignmentDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AssignEntryDesign(
+        [FromRoute] Guid seriesId,
+        [FromRoute] Guid entryId,
+        [FromBody] AssignBibleDesignRequest body,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new AssignBibleDesignCommand(seriesId, GetCurrentUserId(),
+            [new BibleDesignAssignmentItem(entryId, null, body.ArtistUserId, body.DueDate)]), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value![0]) : AssignmentFailure(result);
+    }
+
+    /// <summary>PUT .../entries/{entryId}/revisions/{revisionId}/assignee — Editor giao người vẽ riêng cho một thời kỳ.</summary>
+    [HttpPut("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}/assignee")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(BibleDesignAssignmentDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AssignRevisionDesign(
+        [FromRoute] Guid seriesId,
+        [FromRoute] Guid entryId,
+        [FromRoute] Guid revisionId,
+        [FromBody] AssignBibleDesignRequest body,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new AssignBibleDesignCommand(seriesId, GetCurrentUserId(),
+            [new BibleDesignAssignmentItem(entryId, revisionId, body.ArtistUserId, body.DueDate)]), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value![0]) : AssignmentFailure(result);
+    }
+
+    /// <summary>POST .../bible/assignments — Editor giao nhiều mục/thời kỳ một lần; một dòng lỗi thì không lưu dòng nào.</summary>
+    [HttpPost("api/series/{seriesId:guid}/bible/assignments")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(IReadOnlyList<BibleDesignAssignmentDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AssignDesignBulk(
+        [FromRoute] Guid seriesId,
+        [FromBody] AssignBibleDesignBulkRequest body,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new AssignBibleDesignCommand(seriesId, GetCurrentUserId(), body.Items ?? []), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : AssignmentFailure(result);
+    }
+
+    private IActionResult AssignmentFailure<T>(Result<T> result) => result.ErrorCode switch
+    {
+        ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+        ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
+        ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+        _ => BadRequest(new { error = result.ErrorMessage })
+    };
 
     /// <summary>
     /// POST /api/series/{seriesId}/bible/entries/{entryId}/revisions/{revisionId}/supersede

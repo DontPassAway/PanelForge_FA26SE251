@@ -118,6 +118,7 @@ internal static class BibleWorkCellBuilder
                 var rev = stage.Revision;
                 BibleWorkCellKind kind;
                 bool isMine;
+                Guid? assignee = null;
 
                 if (entry.IsStub)
                 {
@@ -127,7 +128,9 @@ internal static class BibleWorkCellBuilder
                 else if (rev!.ReviewStatus is BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired)
                 {
                     kind = BibleWorkCellKind.ArtistDesign;
-                    isMine = roles.Contains((s.Id, WorkspaceRole.Artist));
+                    // Đã giao thì chỉ là việc của người được giao; chưa giao thì của mọi Artist trong Series.
+                    assignee = entry.AssignedArtistFor(rev);
+                    isMine = assignee is null ? roles.Contains((s.Id, WorkspaceRole.Artist)) : assignee == userId;
                 }
                 else if (rev.ReviewStatus == BibleRevisionStatus.ConceptSubmitted && !rev.IsLocked)
                 {
@@ -165,7 +168,23 @@ internal static class BibleWorkCellBuilder
                     ChapterTitle: null,
                     BlockerCount: null,
                     EarliestWaitingDueDate: stage.EarliestWaitingDueDate,
-                    UpdatedAt: rev?.UpdatedAt ?? rev?.CreatedAt ?? entry.UpdatedAt ?? entry.CreatedAt));
+                    UpdatedAt: rev?.UpdatedAt ?? rev?.CreatedAt ?? entry.UpdatedAt ?? entry.CreatedAt,
+                    AssignedArtistUserId: assignee,
+                    AssignmentDueDate: assignee is null ? null : entry.AssignmentDueDateFor(rev)));
+            }
+        }
+
+        var assigneeIds = cells.Where(c => c.AssignedArtistUserId.HasValue)
+            .Select(c => c.AssignedArtistUserId!.Value).Distinct().ToList();
+        if (assigneeIds.Count > 0)
+        {
+            var names = await db.Users.AsNoTracking()
+                .Where(u => assigneeIds.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+            for (var i = 0; i < cells.Count; i++)
+            {
+                if (cells[i].AssignedArtistUserId is { } id && names.TryGetValue(id, out var name))
+                    cells[i] = cells[i] with { AssignedArtistName = name };
             }
         }
 

@@ -39,7 +39,10 @@ public sealed record BibleEntryRevisionDto(
     Guid? CurrentConceptEventId = null,
     int? CurrentConceptVersionNumber = null,
     WriterEndorsementDto? WriterEndorsement = null,
-    int ReworkRound = 0
+    int ReworkRound = 0,
+    // Người vẽ giao riêng cho thời kỳ này (null = theo người giao của cả mục)
+    Guid? AssignedArtistUserId = null,
+    DateOnly? AssignmentDueDate = null
 )
 {
     // Tuổi/ghi chú nằm trong DetailsJson của snapshot; parse cả snapshot sẽ biến các trường Id/Name/... thành ghi chú.
@@ -70,7 +73,9 @@ public sealed record BibleEntryRevisionDto(
             r.CurrentConceptEventId,
             currentConceptVer,
             endorsement,
-            r.ReworkRound);
+            r.ReworkRound,
+            r.AssignedArtistUserId,
+            r.AssignmentDueDate);
     }
 }
 
@@ -107,7 +112,10 @@ public sealed record BibleEntryDto(
     BibleEntryRevisionDto? PendingReviewRevision = null,
     string? Age = null,
     string? ArtistNotes = null,
-    bool IsPanelStage = false
+    bool IsPanelStage = false,
+    // Người vẽ giao cho cả mục; thời kỳ có người giao riêng thì xem EffectiveRevision/PendingReviewRevision
+    Guid? AssignedArtistUserId = null,
+    DateOnly? AssignmentDueDate = null
 )
 {
     /// <summary>Mã hiển thị rút gọn format trực tiếp từ Id</summary>
@@ -150,7 +158,9 @@ public sealed record BibleEntryDto(
             latestDraftVersionNumber,
             pendingReview != null ? BibleEntryRevisionDto.From(pendingReview, userNames) : null,
             parsedDetails.Age,
-            parsedDetails.ArtistNotes
+            parsedDetails.ArtistNotes,
+            AssignedArtistUserId: entry.AssignedArtistUserId,
+            AssignmentDueDate: entry.AssignmentDueDate
         );
     }
 }
@@ -355,7 +365,10 @@ public sealed record BibleDesignQueueItemDto(
     bool IsStub = false,
     Guid? RevisionId = null,
     IReadOnlyList<decimal>? WaitingChapterNumbers = null,
-    bool IsPriorityRework = false
+    bool IsPriorityRework = false,
+    Guid? AssignedArtistUserId = null,
+    string? AssignedArtistName = null,
+    DateOnly? AssignmentDueDate = null
 )
 {
     public BibleRevisionStatus ReviewStatus => Status;
@@ -408,7 +421,10 @@ public sealed record BibleWorkCellDto(
     string? ChapterTitle,
     int? BlockerCount,
     DateOnly? EarliestWaitingDueDate,
-    DateTime UpdatedAt
+    DateTime UpdatedAt,
+    Guid? AssignedArtistUserId = null,
+    string? AssignedArtistName = null,
+    DateOnly? AssignmentDueDate = null
 );
 
 /// <summary>Một chương mà mục Bible xuất hiện trong kịch bản.</summary>
@@ -419,4 +435,27 @@ public sealed record BibleEntryUsageDto(
     int LineCount,
     bool IsScriptFrozen,
     bool IsCanonSatisfied
+);
+
+/// <summary>Một dòng giao vẽ: RevisionId null = giao cả mục; ArtistUserId null = bỏ giao.</summary>
+public sealed record BibleDesignAssignmentItem(
+    Guid EntryId,
+    Guid? RevisionId,
+    Guid? ArtistUserId,
+    DateOnly? DueDate
+);
+
+public sealed record AssignBibleDesignRequest(Guid? ArtistUserId, DateOnly? DueDate);
+
+public sealed record AssignBibleDesignBulkRequest(IReadOnlyList<BibleDesignAssignmentItem> Items);
+
+/// <summary>Người vẽ đang được giao sau khi lưu. Mục: giá trị của mục; thời kỳ: giá trị riêng của thời kỳ (null = theo mục).</summary>
+public sealed record BibleDesignAssignmentDto(
+    Guid EntryId,
+    Guid? RevisionId,
+    Guid? AssignedArtistUserId,
+    string? AssignedArtistName,
+    DateOnly? AssignmentDueDate,
+    Guid? AssignedById,
+    DateTime? AssignedAt
 );

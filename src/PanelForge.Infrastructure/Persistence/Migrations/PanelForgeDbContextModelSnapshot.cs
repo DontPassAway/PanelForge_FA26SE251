@@ -1355,6 +1355,22 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<Guid?>("AssignedArtistUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assigned_artist_user_id");
+
+                    b.Property<DateTime?>("AssignedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("assigned_at");
+
+                    b.Property<Guid?>("AssignedById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assigned_by_id");
+
+                    b.Property<DateOnly?>("AssignmentDueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("assignment_due_date");
+
                     b.Property<string>("Category")
                         .IsRequired()
                         .HasColumnType("varchar(30)")
@@ -1460,6 +1476,22 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ArtistUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("artist_user_id");
+
+                    b.Property<Guid?>("AssignedArtistUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assigned_artist_user_id");
+
+                    b.Property<DateTime?>("AssignedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("assigned_at");
+
+                    b.Property<Guid?>("AssignedById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("assigned_by_id");
+
+                    b.Property<DateOnly?>("AssignmentDueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("assignment_due_date");
 
                     b.Property<Guid?>("AssociatedChapterId")
                         .HasColumnType("uuid")

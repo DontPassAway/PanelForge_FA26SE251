@@ -65,9 +65,23 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
                     RevisionId: latestRev.Id,
                     WaitingChapterNumbers: stage.WaitingChapterNumbers,
                     IsPriorityRework: latestRev.ReviewStatus == BibleRevisionStatus.ReworkRequired,
-                    PanelUsages: stage.PanelUsages
+                    PanelUsages: stage.PanelUsages,
+                    AssignedArtistUserId: entry.AssignedArtistFor(latestRev),
+                    AssignmentDueDate: entry.AssignedArtistFor(latestRev) is null ? null : entry.AssignmentDueDateFor(latestRev)
                 ));
             }
+        }
+
+        var assigneeIds = queue.Where(q => q.AssignedArtistUserId.HasValue)
+            .Select(q => q.AssignedArtistUserId!.Value).Distinct().ToList();
+        if (assigneeIds.Count > 0)
+        {
+            var names = await _dbContext.Users.AsNoTracking()
+                .Where(u => assigneeIds.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+            queue = queue.Select(q => q.AssignedArtistUserId is { } id && names.TryGetValue(id, out var name)
+                ? q with { AssignedArtistName = name }
+                : q).ToList();
         }
 
         // Ưu tiên ReworkRequired lên trước, sau đó tới Draft, rồi tới ConceptSubmitted
