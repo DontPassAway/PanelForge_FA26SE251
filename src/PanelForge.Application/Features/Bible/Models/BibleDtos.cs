@@ -367,6 +367,50 @@ public sealed record DesignQueuePanelUsageDto(
     int PanelNumber
 );
 
+/// <summary>Plan 18 §3: bốn loại ô việc Bible, suy ra từ trạng thái mục Bible, không phải phân công.</summary>
+public enum BibleWorkCellKind
+{
+    /// <summary>Artist: bản Draft hoặc ReworkRequired cần vẽ concept.</summary>
+    ArtistDesign,
+    /// <summary>Editor (không phải người vẽ bản đó, Q20): bản ConceptSubmitted chờ khoá Canon.</summary>
+    EditorLock,
+    /// <summary>Writer: mục nháp tự tạo từ kịch bản (IsStub, BR-35/36) cần hoàn thiện.</summary>
+    WriterComplete,
+    /// <summary>Chỉ xem: chương Tiền sản xuất đang bị Bible chặn Gate 1.</summary>
+    GateBlock
+}
+
+/// <summary>
+/// Một ô việc Bible (plan 18 §4). Trường mục/bản rỗng với GateBlock; trường chương chỉ có ở GateBlock.
+/// IsMine = vai Series của người gọi làm được việc này.
+/// </summary>
+public sealed record BibleWorkCellDto(
+    BibleWorkCellKind Kind,
+    bool IsMine,
+    Guid WorkspaceId,
+    Guid SeriesId,
+    string SeriesTitle,
+    Guid? EntryId,
+    Guid? RevisionId,
+    string? EntryName,
+    BibleEntryCategory? Category,
+    string? StageName,
+    BibleRevisionStatus? Status,
+    int? VersionNumber,
+    string? ReworkFeedback,
+    Guid? ConceptEventId,
+    Guid? ConceptArtistUserId,
+    string? ConceptImageUrl,
+    IReadOnlyList<decimal> WaitingChapterNumbers,
+    IReadOnlyList<DesignQueuePanelUsageDto> PanelUsages,
+    Guid? ChapterId,
+    decimal? ChapterNumber,
+    string? ChapterTitle,
+    int? BlockerCount,
+    DateOnly? EarliestWaitingDueDate,
+    DateTime UpdatedAt
+);
+
 /// <summary>Một chương mà mục Bible xuất hiện trong kịch bản.</summary>
 public sealed record BibleEntryUsageDto(
     Guid ChapterId,
