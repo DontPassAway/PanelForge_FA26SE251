@@ -103,6 +103,11 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
                 "Vui lòng tải lại nội dung mới nhất rồi gửi lại.",
                 ResultErrorCodes.Conflict);
 
+        // Chốt 2026-12-05: đã có người được giao (thời kỳ trước, rồi tới cả mục) thì chỉ người đó được nộp; chưa giao thì Artist nào cũng được.
+        if (entry.AssignedArtistFor(target) is { } assignee && assignee != cmd.ArtistUserId)
+            return Result<BibleEntryRevisionDto>.Failure(
+                "Thiết kế này đã giao cho Artist khác; chỉ người được giao được nộp bản vẽ.", ResultErrorCodes.Forbidden);
+
         // Mục chưa có phiên bản nào: tạo bản đầu kèm ảnh, nội dung lấy nguyên từ định nghĩa của Writer.
         if (target is null)
             return await _sender.Send(new AddBibleEntryRevisionCommand(
