@@ -8033,81 +8033,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         });
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.StudioPublisherGrant", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<DateTime>("GrantedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("granted_at");
-
-                    b.Property<Guid>("GrantedByUserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("granted_by_user_id");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<Guid>("PublisherUserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("publisher_user_id");
-
-                    b.Property<DateTime?>("RevokedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("revoked_at");
-
-                    b.Property<Guid?>("RevokedByUserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("revoked_by_user_id");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("workspace_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("GrantedByUserId");
-
-                    b.HasIndex("PublisherUserId")
-                        .HasDatabaseName("ix_studio_publisher_grants_publisher");
-
-                    b.HasIndex("RevokedByUserId");
-
-                    b.HasIndex("WorkspaceId", "PublisherUserId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_studio_publisher_grants_active")
-                        .HasFilter("revoked_at IS NULL AND is_deleted = false");
-
-                    b.ToTable("studio_publisher_grants", (string)null);
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.StudioResourcePool", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9948,34 +9873,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ChangedByUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
-                });
-
-            modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.StudioPublisherGrant", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
-                        .WithMany()
-                        .HasForeignKey("GrantedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
-                        .WithMany()
-                        .HasForeignKey("PublisherUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
-                        .WithMany()
-                        .HasForeignKey("RevokedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("PanelForge.Domain.Entities.Workspaces.StudioWorkspace", "Workspace")
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Workspace");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.StudioResourcePool", b =>

@@ -170,7 +170,7 @@ public class WalletController : ControllerBase
         var userId = GetCurrentUserId();
         if (userId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
 
-        var isPrivileged = User.IsInRole("Publisher") || User.IsInRole("Admin");
+        var isPrivileged = User.IsInRole("Admin");
         var result = await _mediator.Send(new GetTransactionStatusQuery(orderCode, userId, isPrivileged), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : NotFound(new { message = result.ErrorMessage });
     }

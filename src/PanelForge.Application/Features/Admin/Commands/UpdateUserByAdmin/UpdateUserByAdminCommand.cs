@@ -32,7 +32,7 @@ public sealed class UpdateUserByAdminCommandHandler
             return Result<AdminUserDto>.Failure("Không tìm thấy người dùng.", ResultErrorCodes.NotFound);
 
         if (!Enum.IsDefined(command.Role))
-            return Result<AdminUserDto>.Failure("Vai trò hệ thống không hợp lệ. Hợp lệ: Admin, User, Publisher.");
+            return Result<AdminUserDto>.Failure("Vai trò hệ thống không hợp lệ. Hợp lệ: Admin, User.");
 
 
         if ((command.Role != SystemRole.Admin || !command.IsActive)

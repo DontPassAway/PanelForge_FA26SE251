@@ -552,7 +552,7 @@ public sealed class ChaptersController : ControllerBase
     /// </summary>
     [HttpPost("api/editions/{editionId:guid}/publish")]
     [Authorize(Roles = "Publisher")]
-    [RequirePublisherGrant]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(ChapterReviewDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> PublishEdition(
         [FromRoute] Guid editionId, [FromBody] PublishChapterRequest? body, CancellationToken cancellationToken) =>
@@ -564,7 +564,7 @@ public sealed class ChaptersController : ControllerBase
     /// </summary>
     [HttpPost("api/editions/{editionId:guid}/schedule")]
     [Authorize(Roles = "Publisher")]
-    [RequirePublisherGrant]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(ChapterReviewDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> ScheduleEdition(
         [FromRoute] Guid editionId, [FromBody] PublishChapterRequest? body, CancellationToken cancellationToken) =>

@@ -229,16 +229,17 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         return wsMember?.Role == WorkspaceRole.Producer ? WorkspaceRole.Producer : null;
     }
 
-    public async Task<bool> HasPublisherGrantAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default)
-        => await ActivePublisherGrants(publisherUserId).AnyAsync(g => g.WorkspaceId == workspaceId, cancellationToken);
+    public async Task<bool> IsStudioPublisherAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default)
+        => await ActivePublisherMemberships(publisherUserId).AnyAsync(m => m.WorkspaceId == workspaceId, cancellationToken);
 
     public async Task<IReadOnlyList<Guid>> GetPublisherWorkspaceIdsAsync(Guid publisherUserId, CancellationToken cancellationToken = default)
-        => await ActivePublisherGrants(publisherUserId).Select(g => g.WorkspaceId).Distinct().ToListAsync(cancellationToken);
+        => await ActivePublisherMemberships(publisherUserId).Select(m => m.WorkspaceId).Distinct().ToListAsync(cancellationToken);
 
-    // Quyền chỉ còn hiệu lực khi tài khoản vẫn là Publisher đang hoạt động (Admin đổi vai trò hoặc khoá thì mất quyền).
-    private IQueryable<PanelForge.Domain.Entities.Workspaces.StudioPublisherGrant> ActivePublisherGrants(Guid publisherUserId)
-        => _dbContext.StudioPublisherGrants.Where(g => g.PublisherUserId == publisherUserId && g.RevokedAt == null
-            && _dbContext.Users.Any(u => u.Id == publisherUserId && u.Role == SystemRole.Publisher && u.IsActive));
+    // Spec Q44: Publisher là thành viên Studio; tài khoản bị khoá thì mất quyền ở mọi Studio.
+    private IQueryable<PanelForge.Domain.Entities.Workspaces.WorkspaceMember> ActivePublisherMemberships(Guid publisherUserId)
+        => _dbContext.WorkspaceMembers.Where(m => m.UserId == publisherUserId && m.Role == WorkspaceRole.Publisher
+            && m.Status == WorkspaceMemberStatus.Active
+            && _dbContext.Users.Any(u => u.Id == publisherUserId && u.IsActive));
 
     // BR-07: Administrator không bao giờ có quyền cấp Workspace.
     private Task<bool> IsAdminAsync(Guid userId, CancellationToken cancellationToken)

@@ -35,10 +35,10 @@ public sealed class UpdateMemberRoleCommandHandler : IRequestHandler<UpdateMembe
             return Result<WorkspaceMemberDto>.Failure(
                 $"Vai trò không hợp lệ. Các vai trò hợp lệ: {string.Join(", ", Enum.GetNames<WorkspaceRole>())}.");
 
-        // Spec D10: ở cấp Studio chỉ có Producer hoặc Member; vai trò chuyên môn gán khi thêm vào Series
-        if (command.NewRole is not (WorkspaceRole.Producer or WorkspaceRole.Member))
+        // Spec D10, Q44: ở cấp Studio chỉ có Producer, Publisher hoặc Member; vai trò chuyên môn gán khi thêm vào Series
+        if (command.NewRole is not (WorkspaceRole.Producer or WorkspaceRole.Publisher or WorkspaceRole.Member))
             return Result<WorkspaceMemberDto>.Failure(
-                "Vai trò trong Studio chỉ là Producer hoặc Member. Vai trò Writer/Artist/Letterer/Editor gán khi thêm vào từng Series.",
+                "Vai trò trong Studio chỉ là Producer, Publisher hoặc Member. Vai trò Writer/Artist/Letterer/Editor gán khi thêm vào từng Series.",
                 ResultErrorCodes.Validation);
 
         var workspace = await _dbContext.StudioWorkspaces
@@ -64,6 +64,13 @@ public sealed class UpdateMemberRoleCommandHandler : IRequestHandler<UpdateMembe
                 is var open and > 0)
             return Result<WorkspaceMemberDto>.Failure(
                 $"Thành viên còn {open} việc chưa xong theo vai trò {member.Role}. Hãy giao lại hoặc hoàn tất các việc đó trước khi đổi vai trò.",
+                ResultErrorCodes.Conflict);
+
+        // Spec Q44: Publisher không giữ vai sản xuất trong Series, nên phải gỡ khỏi các Series trước khi đổi sang Publisher.
+        if (command.NewRole == WorkspaceRole.Publisher && member.Role != WorkspaceRole.Publisher
+            && await _dbContext.SeriesMembers.AnyAsync(sm => sm.UserId == command.TargetUserId && seriesIds.Contains(sm.SeriesId), cancellationToken))
+            return Result<WorkspaceMemberDto>.Failure(
+                "Thành viên đang có vai trong Series của Studio. Hãy gỡ khỏi các Series trước khi đổi sang Publisher.",
                 ResultErrorCodes.Conflict);
 
         if (member.Role == WorkspaceRole.Editor && command.NewRole != WorkspaceRole.Editor)

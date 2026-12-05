@@ -18,7 +18,7 @@ namespace PanelForge.API.Controllers;
 [ApiController]
 [Route("api/workspaces/{workspaceId:guid}/payments")]
 [Authorize]
-[RequirePublisherGrant]
+[RequireStudioPublisher]
 public class WorkspacePaymentsController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -36,7 +36,7 @@ public class WorkspacePaymentsController : ControllerBase
 
     /// <summary>
     /// GET /api/workspaces/{workspaceId}/payments
-    /// Lấy danh sách giao dịch thanh toán VietQR và KPI tổng quan của Studio (Publisher &amp; Admin chỉ đọc — BR-32).
+    /// Lấy danh sách giao dịch thanh toán VietQR và KPI tổng quan của Studio (Publisher của Studio &amp; Admin chỉ đọc — BR-32, Q44).
     /// </summary>
     [HttpGet]
     [Authorize(Roles = "Publisher,Admin")]
@@ -59,10 +59,10 @@ public class WorkspacePaymentsController : ControllerBase
 
     /// <summary>
     /// POST /api/workspaces/{workspaceId}/payments/{transactionId}/approve
-    /// Chỉ Publisher đối soát và duyệt giao dịch VietQR đã nhận tiền (Q13 / BR-33).
+    /// Chỉ Admin đối soát và duyệt giao dịch VietQR đã nhận tiền (Q13, Q44).
     /// </summary>
     [HttpPost("{transactionId:guid}/approve")]
-    [Authorize(Roles = "Publisher")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> ApprovePayment(
         [FromRoute] Guid workspaceId,
@@ -79,10 +79,10 @@ public class WorkspacePaymentsController : ControllerBase
 
     /// <summary>
     /// POST /api/workspaces/{workspaceId}/payments/{transactionId}/reject
-    /// Chỉ Publisher từ chối giao dịch kèm lý do (Q13 / BR-33).
+    /// Chỉ Admin từ chối giao dịch kèm lý do (Q13, Q44).
     /// </summary>
     [HttpPost("{transactionId:guid}/reject")]
-    [Authorize(Roles = "Publisher")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> RejectPayment(
         [FromRoute] Guid workspaceId,

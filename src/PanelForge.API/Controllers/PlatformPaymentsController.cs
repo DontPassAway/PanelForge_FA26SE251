@@ -14,7 +14,7 @@ namespace PanelForge.API.Controllers;
 
 /// <summary>
 /// Thanh toán ở cấp nền tảng (Q13, BR-32): tài khoản ngân hàng nền tảng nhận mọi tiền VietQR, đối soát và duyệt giao dịch
-/// của mọi Studio (kể cả đơn nạp Ví không thuộc Studio nào). Duyệt / từ chối giao dịch: chỉ Publisher. Tài khoản ngân hàng: Publisher và Admin (Q43).
+/// của mọi Studio (kể cả đơn nạp Ví không thuộc Studio nào). Duyệt / từ chối giao dịch và tài khoản ngân hàng: chỉ Admin (Q43, Q44).
 /// </summary>
 [ApiController]
 [Route("api/platform/payments")]
@@ -33,7 +33,7 @@ public class PlatformPaymentsController : ControllerBase
 
     /// <summary>GET /api/platform/payments — KPI và danh sách giao dịch toàn nền tảng.</summary>
     [HttpGet]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(WorkspacePaymentsResponseDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetPayments(
         [FromQuery] string? status,
@@ -45,18 +45,18 @@ public class PlatformPaymentsController : ControllerBase
         => ToActionResult(await _mediator.Send(
             new GetWorkspacePaymentsQuery(null, status, seriesId, search, pageIndex, pageSize), cancellationToken));
 
-    /// <summary>POST /api/platform/payments/{transactionId}/approve — Publisher duyệt tay giao dịch VietQR đã nhận tiền.</summary>
+    /// <summary>POST /api/platform/payments/{transactionId}/approve — Admin duyệt tay (Q44) giao dịch VietQR đã nhận tiền.</summary>
     [HttpPost("{transactionId:guid}/approve")]
-    [Authorize(Roles = "Publisher")]
+    [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Approve([FromRoute] Guid transactionId, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new ApprovePaymentCommand(null, transactionId, GetCurrentUserId()), cancellationToken);
         return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
     }
 
-    /// <summary>POST /api/platform/payments/{transactionId}/reject — Publisher từ chối giao dịch kèm lý do.</summary>
+    /// <summary>POST /api/platform/payments/{transactionId}/reject — Admin từ chối giao dịch kèm lý do.</summary>
     [HttpPost("{transactionId:guid}/reject")]
-    [Authorize(Roles = "Publisher")]
+    [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Reject(
         [FromRoute] Guid transactionId,
         [FromBody] RejectPaymentRequest request,
@@ -69,14 +69,14 @@ public class PlatformPaymentsController : ControllerBase
 
     /// <summary>GET /api/platform/payments/bank-account — tài khoản nhận tiền đang dùng và lịch sử thay đổi.</summary>
     [HttpGet("bank-account")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(PlatformBankAccountResponseDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetBankAccount(CancellationToken cancellationToken)
         => ToActionResult(await _mediator.Send(new GetPlatformBankAccountQuery(), cancellationToken));
 
-    /// <summary>PUT /api/platform/payments/bank-account — Publisher hoặc Admin đổi tài khoản nhận tiền (Q43), bắt buộc mã 2FA.</summary>
+    /// <summary>PUT /api/platform/payments/bank-account — Admin đổi tài khoản nhận tiền (Q43, Q44), bắt buộc mã 2FA.</summary>
     [HttpPut("bank-account")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(PlatformBankAccountDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]

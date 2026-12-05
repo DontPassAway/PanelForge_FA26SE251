@@ -34,11 +34,9 @@ public class EditionHandoverTests
     {
         var studio = StudioWorkspace.Create("Studio Moon", _producerId);
         _db.StudioWorkspaces.Add(studio);
-#pragma warning disable CS0618 // Publisher cũ ghi ở cấp Workspace vẫn nhận thông báo bàn giao
         _db.WorkspaceMembers.AddRange(
             WorkspaceMember.Create(studio.Id, _producerId, WorkspaceRole.Producer),
             WorkspaceMember.Create(studio.Id, _publisherId, WorkspaceRole.Publisher));
-#pragma warning restore CS0618
 
         var series = DomainSeries.Create(studio.Id, "Moon Blade", ReadingDirection.RightToLeft, genre: "Fantasy");
         series.SetLanguages("vi", ["vi", "en"]);

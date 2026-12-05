@@ -133,12 +133,6 @@ public class BibleWorkflowPostgresIntegrationTests
             gateResult.CanStart.Should().BeTrue();
             gateResult.Blockers.Should().BeEmpty();
 
-            // IMP-0.4: nền tảng cho phép nhiều tài khoản Publisher đang hoạt động
-            var pub1 = User.Create("pub1.pg@panelforge.local", "Publisher 1", role: SystemRole.Publisher);
-            var pub2 = User.Create("pub2.pg@panelforge.local", "Publisher 2", role: SystemRole.Publisher);
-            db.Users.AddRange(pub1, pub2);
-            await db.SaveChangesAsync();
-
             // AUD-BE-10: Concurrent unlock of the same paid edition must never double-deduct wallet
             var reader = User.Create("reader.pg@panelforge.local", "Reader PG");
             db.Users.Add(reader);
@@ -149,7 +143,7 @@ public class BibleWorkflowPostgresIntegrationTests
             paidChapter.Publish(DateTime.UtcNow.AddMinutes(-1));
             db.Chapters.Add(paidChapter);
             var paidEdition = ChapterEdition.Create(paidChapter.Id, "vi", EditionStatus.Approved);
-            paidEdition.SetMonetization(true, 15000m, 0, pub2.Id);
+            paidEdition.SetMonetization(true, 15000m, 0, writer.Id);
             paidEdition.Publish();
             db.ChapterEditions.Add(paidEdition);
             await db.SaveChangesAsync();

@@ -39,7 +39,7 @@ public static class ChapterReadAccess
 
     public const string LanguageUnavailableMessage = "Bản ngôn ngữ này của chương chưa phát hành.";
 
-    /// <summary>Người xem có quyền đọc mọi chương của Studio mà không cần mua (Admin, Publisher được Studio cấp quyền, thành viên Studio).</summary>
+    /// <summary>Người xem có quyền đọc mọi chương của Studio mà không cần mua (Admin, thành viên Studio gồm cả Publisher, Q44).</summary>
     public static async Task<bool> IsStaffAsync(
         IPanelForgeDbContext db, Guid? userId, Guid workspaceId, CancellationToken ct)
     {
@@ -50,11 +50,6 @@ public static class ChapterReadAccess
             .Select(u => (SystemRole?)u.Role)
             .FirstOrDefaultAsync(ct);
         if (systemRole is SystemRole.Admin) return true;
-        if (systemRole is SystemRole.Publisher)
-        {
-            return await db.StudioPublisherGrants.AsNoTracking()
-                .AnyAsync(g => g.PublisherUserId == userId.Value && g.WorkspaceId == workspaceId && g.RevokedAt == null, ct);
-        }
 
         return await db.WorkspaceMembers.AsNoTracking()
             .AnyAsync(m => m.UserId == userId.Value

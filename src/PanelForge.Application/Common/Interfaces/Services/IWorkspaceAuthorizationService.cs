@@ -42,9 +42,9 @@ public interface IWorkspaceAuthorizationService
     Task<bool> HasSeriesRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default);
     Task<WorkspaceRole?> GetSeriesMemberRoleAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default);
 
-    /// <summary>Publisher đang được Studio cấp quyền phát hành (IMP-0.4). Quyền phủ mọi Series của Studio.</summary>
-    Task<bool> HasPublisherGrantAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default);
+    /// <summary>Thành viên Active vai Publisher của Studio (spec Q44). Quyền phủ mọi Series của Studio.</summary>
+    Task<bool> IsStudioPublisherAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default);
 
-    /// <summary>Các Studio đang cấp quyền phát hành cho Publisher (lọc hàng đợi, dashboard của Publisher Portal).</summary>
+    /// <summary>Các Studio mà người dùng là Publisher (lọc hàng đợi phát hành, dashboard doanh thu).</summary>
     Task<IReadOnlyList<Guid>> GetPublisherWorkspaceIdsAsync(Guid publisherUserId, CancellationToken cancellationToken = default);
 }

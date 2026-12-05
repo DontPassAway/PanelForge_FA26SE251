@@ -148,8 +148,6 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
             return;
         }
 
-        bool isPublisher = user.IsInRole("Publisher") ||
-            user.HasClaim(c => (c.Type == ClaimTypes.Role || c.Type == "role") && c.Value == "Publisher");
         bool isAdmin = user.IsInRole("Admin") ||
             user.HasClaim(c => (c.Type == ClaimTypes.Role || c.Type == "role") && (c.Value == "Admin" || c.Value == "Administrator"));
 
@@ -172,9 +170,9 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
             return;
         }
 
-        // BR-32: Publisher là vai trò hệ thống, không phải thành viên Studio. Chỉ cho qua khi endpoint
+        // Spec Q44 / BR-32: Publisher là thành viên Studio nhưng không có quyền sản xuất. Chỉ cho qua khi endpoint
         // khai báo rõ WorkspaceRole.Publisher, hoặc là GET/HEAD được đánh dấu [AllowPublisherRead].
-        if (isPublisher)
+        if (await _authorizationService.IsStudioPublisherAsync(userId, workspaceId, context.HttpContext.RequestAborted))
         {
             var method = context.HttpContext.Request.Method;
             bool isReadMethod = HttpMethods.IsGet(method) || HttpMethods.IsHead(method);
@@ -183,16 +181,6 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
             if (_allowedRoles.Contains(WorkspaceRole.Publisher) || (isReadMethod && markedReadable))
             {
-                // IMP-0.4: Publisher chỉ thao tác trên Studio đã cấp quyền phát hành cho mình
-                if (!await _authorizationService.HasPublisherGrantAsync(userId, workspaceId, context.HttpContext.RequestAborted))
-                {
-                    context.Result = new ObjectResult(new { message = "Studio này chưa cấp quyền phát hành cho tài khoản Publisher của bạn." })
-                    {
-                        StatusCode = StatusCodes.Status403Forbidden
-                    };
-                    return;
-                }
-
                 await next();
                 return;
             }

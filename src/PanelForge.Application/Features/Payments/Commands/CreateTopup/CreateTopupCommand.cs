@@ -11,7 +11,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Payments.Commands.CreateTopup;
 
 /// <summary>
-/// Tạo đơn chuyển khoản VietQR ở trạng thái Pending vào tài khoản ngân hàng nền tảng (Q13); Publisher đối soát và duyệt.
+/// Tạo đơn chuyển khoản VietQR ở trạng thái Pending vào tài khoản ngân hàng nền tảng (Q13); Admin đối soát và duyệt (Q44).
 /// Purpose: Topup (nạp ví) | ChapterUnlock (mở chương trực tiếp). Gói VIP đã gỡ (Q4, OPS-11).
 /// Với ChapterUnlock, số tiền và Workspace do server quyết định — không tin giá client gửi.
 /// </summary>

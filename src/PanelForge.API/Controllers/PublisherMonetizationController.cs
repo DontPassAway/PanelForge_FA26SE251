@@ -16,7 +16,7 @@ namespace PanelForge.API.Controllers;
 /// </summary>
 [ApiController]
 [Authorize]
-[RequirePublisherGrant]
+[RequireStudioPublisher]
 [Route("api/publisher")]
 public sealed class PublisherMonetizationController : ControllerBase
 {

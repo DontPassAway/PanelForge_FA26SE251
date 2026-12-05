@@ -283,14 +283,14 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
-    public async Task HandOff_AddsWorkspacePublishersToSeries_SoTheyCanPublish()
+    public async Task HandOff_NotifiesStudioPublishers_WithoutAddingThemToSeries()
     {
         await Approve();
         await HandOff();
-        await HandOff(); // bàn giao lại không thêm trùng (đã bàn giao → 409, không ghi gì)
 
-        _db.SeriesMembers.Where(m => m.SeriesId == _chapter.SeriesId && m.UserId == _publisherId)
-            .Should().ContainSingle().Which.Role.Should().Be(WorkspaceRole.Publisher);
+        // Spec Q44: Publisher là vai cấp Studio, quyền phủ mọi Series nên không cần dòng series_members
+        _db.SeriesMembers.Where(m => m.SeriesId == _chapter.SeriesId && m.UserId == _publisherId).Should().BeEmpty();
+        _db.Notifications.Should().Contain(n => n.UserId == _publisherId && n.Type == NotificationType.ChapterHandedOff);
     }
 
     [Fact]
@@ -550,19 +550,19 @@ public class ChapterPublishFlowTests
         var scheduleAttr = scheduleMethod!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
         scheduleAttr.Should().NotBeNull();
 
-        // 4. WorkspacePaymentsController role rules (BR-33 / Q13: writes are Publisher-only)
+        // 4. WorkspacePaymentsController role rules (Q13, Q44: writes are Admin-only)
         var payCtrlAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
         payCtrlAttr.Should().NotBeNull();
 
         var approveMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.ApprovePayment));
         var approveAttr = approveMethod!.GetCustomAttribute<AuthorizeAttribute>();
         approveAttr.Should().NotBeNull();
-        approveAttr!.Roles.Should().Be("Publisher");
+        approveAttr!.Roles.Should().Be("Admin");
 
         var rejectMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.RejectPayment));
         var rejectAttr = rejectMethod!.GetCustomAttribute<AuthorizeAttribute>();
         rejectAttr.Should().NotBeNull();
-        rejectAttr!.Roles.Should().Be("Publisher");
+        rejectAttr!.Roles.Should().Be("Admin");
     }
 
     [Fact]

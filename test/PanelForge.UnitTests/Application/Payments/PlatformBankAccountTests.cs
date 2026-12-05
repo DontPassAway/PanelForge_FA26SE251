@@ -26,7 +26,7 @@ public class PlatformBankAccountTests
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
 
     [Fact]
-    public void WorkspacePaymentsController_EnforcesPublisherOnlyWrites_AndAdminDashboardRead()
+    public void WorkspacePaymentsController_EnforcesAdminOnlyWrites_AndPublisherAdminRead()
     {
         // Class-level [Authorize] without Roles so BR-32 read endpoint can allow Admin while writes are Publisher-only
         var controllerAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
@@ -40,7 +40,7 @@ public class PlatformBankAccountTests
         getPaymentsAttr.Should().NotBeNull();
         getPaymentsAttr!.Roles.Should().Be("Publisher,Admin");
 
-        // Q13 / BR-32: VietQR approve / reject are strictly Publisher-only (Admin -> 403)
+        // Q44: VietQR approve / reject move to Admin (platform-level, not a studio role)
         foreach (var methodName in new[]
         {
             nameof(WorkspacePaymentsController.ApprovePayment),
@@ -48,26 +48,26 @@ public class PlatformBankAccountTests
         })
         {
             var attr = typeof(WorkspacePaymentsController).GetMethod(methodName)!.GetCustomAttribute<AuthorizeAttribute>();
-            attr.Should().NotBeNull($"{methodName} must declare [Authorize(Roles = \"Publisher\")]");
-            attr!.Roles.Should().Be("Publisher");
+            attr.Should().NotBeNull($"{methodName} must declare [Authorize(Roles = \"Admin\")]");
+            attr!.Roles.Should().Be("Admin");
         }
     }
 
     [Fact]
-    public void PlatformPaymentsController_PublisherReviewsPayments_PublisherAndAdminSetBankAccount()
+    public void PlatformPaymentsController_IsAdminOnly()
     {
         var type = typeof(PlatformPaymentsController);
         type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
-        // Q43: Publisher và Admin cùng xem và đổi tài khoản ngân hàng nền tảng.
+        // Q43, Q44: chỉ Admin xem và đổi tài khoản ngân hàng nền tảng, duyệt / từ chối giao dịch.
         foreach (var method in new[]
         {
             nameof(PlatformPaymentsController.GetPayments),
             nameof(PlatformPaymentsController.GetBankAccount),
             nameof(PlatformPaymentsController.UpdateBankAccount),
         })
-            type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+            type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Admin");
         foreach (var write in new[] { nameof(PlatformPaymentsController.Approve), nameof(PlatformPaymentsController.Reject) })
-            type.GetMethod(write)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
+            type.GetMethod(write)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Admin");
     }
 
     [Fact]
@@ -113,9 +113,9 @@ public class PlatformBankAccountTests
         }
     }
 
-    private User Publisher(bool twoFactor)
+    private User Admin(bool twoFactor)
     {
-        var user = User.Create("publisher@panelforge.vn", "Phát Hành", role: SystemRole.Publisher);
+        var user = User.Create("admin@panelforge.vn", "Quản Trị", role: SystemRole.Admin);
         if (twoFactor)
         {
             user.SetTwoFactorSecret("JBSWY3DPEHPK3PXP");
@@ -152,7 +152,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithValidCode_AppendsRecordAndAudit()
     {
-        var publisher = Publisher(twoFactor: true);
+        var publisher = Admin(twoFactor: true);
 
         (await Update(publisher.Id)).IsSuccess.Should().BeTrue();
         (await new UpdatePlatformBankAccountCommandHandler(_db, Totp(step: 1001))
@@ -173,7 +173,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithoutTwoFactor_IsForbidden()
     {
-        var publisher = Publisher(twoFactor: false);
+        var publisher = Admin(twoFactor: false);
 
         var result = await Update(publisher.Id);
 
@@ -185,7 +185,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithWrongOrReusedCode_IsRejected()
     {
-        var publisher = Publisher(twoFactor: true);
+        var publisher = Admin(twoFactor: true);
 
         (await Update(publisher.Id, code: "000000")).IsSuccess.Should().BeFalse();
         (await Update(publisher.Id)).IsSuccess.Should().BeTrue();
@@ -197,7 +197,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithInvalidAccountNo_IsValidationError()
     {
-        var publisher = Publisher(twoFactor: true);
+        var publisher = Admin(twoFactor: true);
 
         var result = await Update(publisher.Id, accountNo: "12-34");
 

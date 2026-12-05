@@ -126,6 +126,13 @@ builder.Services.AddAuthentication(options =>
             if (!Guid.TryParse(sub, out var userId)
                 || !await AccessTokenGuard.IsValidAsync(db, userId, sessionId, DateTime.UtcNow, context.HttpContext.RequestAborted))
                 context.Fail("Tài khoản không tồn tại, đã bị vô hiệu hóa hoặc phiên đăng nhập đã kết thúc.");
+            // Spec Q44: Publisher là vai cấp Studio. Thêm vai "Publisher" khi người dùng là Publisher ở ít nhất một
+            // Studio, để [Authorize(Roles = "Publisher")] chạy theo dữ liệu hiện tại; phạm vi Studio do filter kiểm tra.
+            else if (await db.WorkspaceMembers.AnyAsync(m => m.UserId == userId
+                         && m.Role == PanelForge.Domain.Enums.WorkspaceRole.Publisher
+                         && m.Status == PanelForge.Domain.Enums.WorkspaceMemberStatus.Active, context.HttpContext.RequestAborted))
+                context.Principal!.AddIdentity(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Publisher")]));
         }
     };
 });

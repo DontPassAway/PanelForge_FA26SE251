@@ -89,13 +89,14 @@ public class PaidChapterAccessTests
         (await Read(vip)).Value!.IsUnlocked.Should().BeFalse("Q4: chỉ mở chương bằng Ví hoặc VietQR");
     }
 
-    // IMP-0.4: Publisher chỉ đọc miễn phí truyện của Studio đã cấp quyền phát hành cho mình.
+    // Spec Q44: Publisher chỉ đọc miễn phí truyện của Studio mình là thành viên vai Publisher.
     [Fact]
-    public async Task Publisher_GrantedByStudio_CanRead_OtherPublisherCannot()
+    public async Task StudioPublisher_CanRead_PublisherOfOtherStudioCannot()
     {
-        var granted = AddUser(SystemRole.Publisher);
-        var outsider = AddUser(SystemRole.Publisher);
-        _db.StudioPublisherGrants.Add(StudioPublisherGrant.Grant(_studio.Id, granted, Guid.NewGuid()));
+        var granted = AddUser();
+        var outsider = AddUser();
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, granted, WorkspaceRole.Publisher));
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(Guid.NewGuid(), outsider, WorkspaceRole.Publisher));
         await _db.SaveChangesAsync();
 
         (await Read(granted)).Value!.IsUnlocked.Should().BeTrue();

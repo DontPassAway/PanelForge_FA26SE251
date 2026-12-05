@@ -127,40 +127,21 @@ public class AdminUserCommandTests
         result.Value.Items.Should().HaveCount(2);
     }
 
-    // ─── IMP-0.4: nhiều tài khoản Publisher, mỗi Studio tự cấp quyền phát hành ─────────
+    // ─── Spec Q44: Publisher là vai cấp Studio, Admin không gán Publisher như vai hệ thống ─────────
 
     [Fact]
-    public async Task MultipleActivePublishers_CreateAssignUpdateAndReactivate_Succeed()
+    public async Task AssignUserRole_Publisher_IsRejectedAsSystemRole()
     {
         await using var db = InMemoryDb.Create();
-        var pub1 = User.Create("pub1@test.com", "Publisher 1", role: SystemRole.Publisher);
         var other = User.Create("other@test.com", "Other User", role: SystemRole.User);
-        var third = User.Create("third@test.com", "Third User", role: SystemRole.User);
-        var inactivePub = User.Create("oldpub@test.com", "Old Publisher", role: SystemRole.Publisher);
-        inactivePub.Deactivate();
-        db.Users.AddRange(pub1, other, third, inactivePub);
+        db.Users.Add(other);
         await db.SaveChangesAsync();
-
-        var hasher = new Mock<IPasswordHasher>();
-        hasher.Setup(h => h.HashPassword(It.IsAny<string>())).Returns("hash");
-
-        var createRes = await new CreateUserByAdminCommandHandler(db, hasher.Object).Handle(
-            new CreateUserByAdminCommand("pub2@test.com", "Pub 2", "secret1", null, SystemRole.Publisher, true),
-            CancellationToken.None);
-        createRes.IsSuccess.Should().BeTrue();
 
         var assignRes = await new AssignUserRoleCommandHandler(db)
             .Handle(new AssignUserRoleCommand(other.Id, "Publisher"), CancellationToken.None);
-        assignRes.IsSuccess.Should().BeTrue();
 
-        var updateRes = await new PanelForge.Application.Features.Admin.Commands.UpdateUserByAdmin.UpdateUserByAdminCommandHandler(db)
-            .Handle(new(third.Id, "Third User", null, SystemRole.Publisher, true), CancellationToken.None);
-        updateRes.IsSuccess.Should().BeTrue();
-
-        var toggleRes = await new ToggleUserStatusCommandHandler(db)
-            .Handle(new ToggleUserStatusCommand(inactivePub.Id), CancellationToken.None);
-        toggleRes.IsSuccess.Should().BeTrue();
-        toggleRes.Value!.IsActive.Should().BeTrue();
+        assignRes.IsSuccess.Should().BeFalse();
+        db.Users.Single(u => u.Id == other.Id).Role.Should().Be(SystemRole.User);
     }
 
     [Fact]

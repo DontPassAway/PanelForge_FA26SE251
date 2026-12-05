@@ -37,9 +37,6 @@ using PanelForge.API.Common;
 using PanelForge.Application.Features.Workspaces.Commands.SetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceReaderStats;
-using PanelForge.Application.Features.Workspaces.Queries.GetStudioPublishers;
-using PanelForge.Application.Features.Workspaces.Commands.GrantStudioPublisher;
-using PanelForge.Application.Features.Workspaces.Commands.RevokeStudioPublisher;
 using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest;
 using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
@@ -550,43 +547,6 @@ public class WorkspacesController : ControllerBase
 
         var result = await _mediator.Send(new UpdateAutomationSettingsCommand(userId, workspaceId, request), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : this.ConflictOrNull(result) ?? ToError(result);
-    }
-
-    /// <summary>GET /api/workspaces/{id}/publishers — IMP-0.4: các tài khoản Publisher và trạng thái cấp quyền phát hành của Studio.</summary>
-    [HttpGet("{id:guid}/publishers")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(IReadOnlyList<StudioPublisherDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetStudioPublishers(Guid id, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetStudioPublishersQuery(id), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>POST /api/workspaces/{id}/publishers/{publisherUserId} — IMP-0.4: cấp quyền phát hành mọi Series của Studio. 409 nếu đã cấp.</summary>
-    [HttpPost("{id:guid}/publishers/{publisherUserId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> GrantStudioPublisher(Guid id, Guid publisherUserId, CancellationToken cancellationToken)
-    {
-        if (GetCurrentUserId() is not { } actorId)
-            return Unauthorized(new { message = "Chưa xác thực danh tính người dùng." });
-
-        var result = await _mediator.Send(new GrantStudioPublisherCommand(id, publisherUserId, actorId), cancellationToken);
-        return result.IsSuccess ? NoContent() : this.ConflictOrNull(result) ?? ToError(result);
-    }
-
-    /// <summary>DELETE /api/workspaces/{id}/publishers/{publisherUserId} — IMP-0.4: thu hồi quyền phát hành của Publisher.</summary>
-    [HttpDelete("{id:guid}/publishers/{publisherUserId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<IActionResult> RevokeStudioPublisher(Guid id, Guid publisherUserId, CancellationToken cancellationToken)
-    {
-        if (GetCurrentUserId() is not { } actorId)
-            return Unauthorized(new { message = "Chưa xác thực danh tính người dùng." });
-
-        var result = await _mediator.Send(new RevokeStudioPublisherCommand(id, publisherUserId, actorId), cancellationToken);
-        return result.IsSuccess ? NoContent() : ToError(result);
     }
 
     private Guid? GetCurrentUserId()

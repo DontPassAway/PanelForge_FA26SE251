@@ -8,22 +8,22 @@ using PanelForge.Application.Common.Interfaces.Services;
 namespace PanelForge.API.Common.Attributes;
 
 /// <summary>
-/// IMP-0.4: endpoint của Publisher Portal gắn với một Studio (qua <c>workspaceId</c>, <c>seriesId</c>, <c>chapterId</c>
-/// hoặc <c>editionId</c> trên đường dẫn). Publisher chỉ qua khi Studio đó đang cấp quyền phát hành cho mình.
+/// Spec Q44: endpoint phát hành gắn với một Studio (qua <c>workspaceId</c>, <c>seriesId</c>, <c>chapterId</c>
+/// hoặc <c>editionId</c> trên đường dẫn). Publisher chỉ qua khi là thành viên vai Publisher của Studio đó.
 /// Admin không bị lọc ở đây: vai trò được phép vẫn do <c>[Authorize(Roles = ...)]</c> quyết định.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, AllowMultiple = false)]
-public sealed class RequirePublisherGrantAttribute : TypeFilterAttribute
+public sealed class RequireStudioPublisherAttribute : TypeFilterAttribute
 {
-    public RequirePublisherGrantAttribute() : base(typeof(RequirePublisherGrantFilter)) { }
+    public RequireStudioPublisherAttribute() : base(typeof(RequireStudioPublisherFilter)) { }
 }
 
-public sealed class RequirePublisherGrantFilter : IAsyncActionFilter
+public sealed class RequireStudioPublisherFilter : IAsyncActionFilter
 {
     private readonly IWorkspaceAuthorizationService _authorization;
     private readonly IPanelForgeDbContext _db;
 
-    public RequirePublisherGrantFilter(IWorkspaceAuthorizationService authorization, IPanelForgeDbContext db)
+    public RequireStudioPublisherFilter(IWorkspaceAuthorizationService authorization, IPanelForgeDbContext db)
     {
         _authorization = authorization;
         _db = db;
@@ -52,9 +52,9 @@ public sealed class RequirePublisherGrantFilter : IAsyncActionFilter
             return;
         }
 
-        if (!await _authorization.HasPublisherGrantAsync(userId, workspaceId.Value, ct))
+        if (!await _authorization.IsStudioPublisherAsync(userId, workspaceId.Value, ct))
         {
-            context.Result = new ObjectResult(new { message = "Studio này chưa cấp quyền phát hành cho tài khoản Publisher của bạn." })
+            context.Result = new ObjectResult(new { message = "Bạn không phải Publisher của Studio này." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };

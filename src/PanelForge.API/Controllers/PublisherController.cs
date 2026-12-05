@@ -31,8 +31,8 @@ public sealed class PublisherController : ControllerBase
     }
 
     /// <summary>
-    /// IMP-0.4: Publisher chỉ thấy các Studio đang cấp quyền phát hành cho mình; Admin không bị giới hạn (null).
-    /// Lọc theo một <paramref name="workspaceId"/> chưa cấp quyền trả 403.
+    /// Spec Q44: Publisher chỉ thấy các Studio mình là thành viên vai Publisher; Admin không bị giới hạn (null).
+    /// Lọc theo một <paramref name="workspaceId"/> ngoài phạm vi đó trả 403.
     /// </summary>
     private async Task<(IReadOnlyCollection<Guid>? Scope, IActionResult? Denied)> ResolvePublisherScopeAsync(
         Guid? workspaceId, CancellationToken ct)
@@ -47,7 +47,7 @@ public sealed class PublisherController : ControllerBase
         if (workspaceId is { } wsId && wsId != Guid.Empty && !scope.Contains(wsId))
         {
             return (null, StatusCode(StatusCodes.Status403Forbidden,
-                new { message = "Studio này chưa cấp quyền phát hành cho tài khoản Publisher của bạn." }));
+                new { message = "Bạn không phải Publisher của Studio này." }));
         }
 
         return (scope, null);
@@ -119,7 +119,7 @@ public sealed class PublisherController : ControllerBase
     /// </summary>
     [HttpGet("series/{seriesId:guid}")]
     [Authorize(Roles = "Publisher")]
-    [RequirePublisherGrant]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(PublisherSeriesDetailDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSeriesDetail(

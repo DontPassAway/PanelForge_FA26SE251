@@ -53,10 +53,10 @@ public sealed class AddWorkspaceMemberCommandHandler
             return Result<WorkspaceMemberDto>.Failure(
                 $"Vai trò không hợp lệ. Các vai trò hợp lệ: {string.Join(", ", Enum.GetNames<WorkspaceRole>())}.");
 
-        // Spec D10: ở cấp Studio chỉ có Producer hoặc Member; vai trò chuyên môn gán khi thêm vào Series
-        if (command.Role is not (WorkspaceRole.Producer or WorkspaceRole.Member))
+        // Spec D10, Q44: ở cấp Studio chỉ có Producer, Publisher hoặc Member; vai trò chuyên môn gán khi thêm vào Series
+        if (command.Role is not (WorkspaceRole.Producer or WorkspaceRole.Publisher or WorkspaceRole.Member))
             return Result<WorkspaceMemberDto>.Failure(
-                "Vai trò trong Studio chỉ là Producer hoặc Member. Vai trò Writer/Artist/Letterer/Editor gán khi thêm vào từng Series.",
+                "Vai trò trong Studio chỉ là Producer, Publisher hoặc Member. Vai trò Writer/Artist/Letterer/Editor gán khi thêm vào từng Series.",
                 ResultErrorCodes.Validation);
 
         var workspace = await _dbContext.StudioWorkspaces

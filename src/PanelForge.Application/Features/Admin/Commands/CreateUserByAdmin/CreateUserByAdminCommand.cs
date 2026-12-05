@@ -36,7 +36,7 @@ public sealed class CreateUserByAdminCommandHandler
         CancellationToken cancellationToken)
     {
         if (!Enum.IsDefined(command.Role))
-            return Result<AdminUserDto>.Failure("Vai trò hệ thống không hợp lệ. Hợp lệ: Admin, User, Publisher.");
+            return Result<AdminUserDto>.Failure("Vai trò hệ thống không hợp lệ. Hợp lệ: Admin, User.");
 
 
         var normalizedEmail = command.Email.Trim().ToLowerInvariant();
