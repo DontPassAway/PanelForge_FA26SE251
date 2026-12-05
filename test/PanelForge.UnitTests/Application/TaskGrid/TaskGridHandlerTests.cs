@@ -327,6 +327,28 @@ public class TaskGridHandlerTests
             .Which.Message.Should().Contain("2 ô Ink để trống").And.Contain("Lettering");
     }
 
+    // ── IMP-2.3: đọc lại trạng thái chương sau khi giữ khoá ──
+
+    [Fact]
+    public async Task GridCommands_RecheckChapterAfterLock_WhenApprovedWhileWaiting()
+    {
+        var f = new Fixture();
+        await f.FinishPencilOnly();
+        (await f.Assign(false, f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)))).IsSuccess.Should().BeTrue();
+        var ink = f.Cell(f.Ink, 0);
+
+        // Lượt duyệt chương chạy xong trong lúc lệnh lưới đứng chờ khoá chương (SELECT ... FOR UPDATE)
+        f.Db.Setup(d => d.LockChapterAsync(f.Chapter.Id, It.IsAny<CancellationToken>()))
+            .Callback(() => { if (f.Chapter.Status == ChapterStatus.InProduction) f.Chapter.Approve(); })
+            .Returns(Task.CompletedTask);
+
+        var start = await f.Start(ink, f.ArtistId);
+
+        start.IsSuccess.Should().BeFalse("chương đã duyệt khi lệnh giữ được khoá (BR-12)");
+        start.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        ink.Status.Should().Be(StageTaskStatus.Assigned, "ô không được bắt đầu trên chương đã khoá");
+    }
+
     // ── ASG-10: R1 theo kế hoạch chia việc của chương ──
 
     private static void SetPlan(Fixture f, params ProductionStageAssignmentRequest[] plan) =>

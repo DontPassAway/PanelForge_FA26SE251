@@ -68,7 +68,8 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
         if (AssignmentRules.ProductionNotStartedReason(chapter) is { } notStarted) return Fail(notStarted, ResultErrorCodes.Conflict);
 
-        if (!cmd.DryRun) await _db.LockChapterAsync(chapter.Id, ct);
+        if (!cmd.DryRun && await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
