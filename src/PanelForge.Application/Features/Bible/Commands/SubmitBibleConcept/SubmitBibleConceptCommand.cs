@@ -14,9 +14,10 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Bible.Commands.SubmitBibleConcept;
 
 /// <summary>
-/// Artist nộp bản vẽ Concept cho phiên bản hiện hành của mục Bible. Chỉ nộp ảnh → thêm sự kiện ConceptSubmitted vào chính
-/// phiên bản đó (không tăng VersionNumber). Artist sửa cả nội dung (mô tả/đặc tả/giai đoạn/chương hiệu lực) → đó là
-/// thay đổi nội dung thật, đi đường thêm phiên bản như cũ. Phiên bản đã khoá Canon → 409, phải Supersede.
+/// Artist nộp bản vẽ Concept cho phiên bản hiện hành của mục Bible: thêm sự kiện ConceptSubmitted vào chính phiên bản
+/// đó (không tăng VersionNumber). TASK-41.6 #2 (Q19): Writer định nghĩa mục, Artist chỉ vẽ, nên tên/mô tả/đặc tả/
+/// giai đoạn gửi kèm bị bỏ qua, nội dung của Writer giữ nguyên. TASK-41.6 #4: nộp lại khi bản đang chờ Editor được
+/// phép (thay ảnh, thêm sự kiện mới); Editor khoá theo conceptEventId cũ sẽ nhận 409. Bản đã khoá Canon → 409.
 /// </summary>
 public sealed record SubmitBibleConceptCommand(
     Guid SeriesId,
@@ -102,22 +103,21 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
                 "Vui lòng tải lại nội dung mới nhất rồi gửi lại.",
                 ResultErrorCodes.Conflict);
 
-        if (target is null || ChangesContent(entry, target, body))
+        // Mục chưa có phiên bản nào: tạo bản đầu kèm ảnh, nội dung lấy nguyên từ định nghĩa của Writer.
+        if (target is null)
             return await _sender.Send(new AddBibleEntryRevisionCommand(
                 SeriesId: cmd.SeriesId,
                 BibleEntryId: cmd.BibleEntryId,
                 UserId: cmd.ArtistUserId,
                 Summary: body.EffectiveSummary,
-                Name: body.Name,
-                Description: body.Description,
-                DetailsJson: body.EffectiveDetailsJson,
+                Name: null,
+                Description: null,
+                DetailsJson: null,
                 ReferenceImageUrl: body.EffectiveImageUrl,
-                StageName: body.EffectiveStageName,
+                StageName: null,
                 ExpectedVersionNumber: body.ExpectedVersionNumber,
                 ArtistUserId: cmd.ArtistUserId,
-                TargetRevisionId: target?.Id,
-                Age: body.Age,
-                ArtistNotes: body.ArtistNotes), ct);
+                TargetRevisionId: null), ct);
 
         if (target.IsLocked)
             return Result<BibleEntryRevisionDto>.Failure(
@@ -137,21 +137,5 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
         await _db.SaveChangesAsync(ct);
 
         return Result<BibleEntryRevisionDto>.Success(BibleEntryRevisionDto.From(target));
-    }
-
-    /// <summary>
-    /// Artist có gửi kèm nội dung khác snapshot của phiên bản đích không (trường null/rỗng = giữ nguyên).
-    /// </summary>
-    private static bool ChangesContent(BibleEntry entry, BibleEntryRevision target, SubmitConceptArtRequest b)
-    {
-        static bool Differs(string? sent, string? current) =>
-            !string.IsNullOrWhiteSpace(sent) && sent.Trim() != (current ?? "").Trim();
-
-        var snapshot = BibleEntrySnapshot.From(entry, target);
-
-        return Differs(b.Name, entry.Name)
-            || Differs(b.Description, snapshot.Description)
-            || Differs(b.DetailsJson, snapshot.DetailsJson)
-            || Differs(b.EffectiveStageName, target.StageName);
     }
 }
