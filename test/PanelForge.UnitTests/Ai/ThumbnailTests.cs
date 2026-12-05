@@ -94,6 +94,27 @@ public sealed class ThumbnailTests
     }
 
     [Fact]
+    public async Task Accept_OnApprovedCell_IsConflict_AndAttachesNothing()
+    {
+        var c = await SetupAsync();
+        var run = await RunAsync(c);
+        run.IsSuccess.Should().BeTrue(run.ErrorMessage);
+        var cell = await c.H.Db.StageTasks.SingleAsync(t => t.PageId == c.Panel.PageId && t.PipelineStageId == c.StageId);
+        cell.Submit(Guid.NewGuid(), isApprovalGate: true);
+        cell.OpenReview(AiHarness.Editor);
+        cell.Approve();
+        await c.H.Db.SaveChangesAsync();
+
+        foreach (var user in new[] { AiHarness.Artist, AiHarness.Producer })
+        {
+            var accepted = await c.H.ReviewAsync(run.Value!.Id, AiSuggestionStatus.Accepted, user, chapterVersion: null);
+            accepted.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
+            accepted.ErrorMessage.Should().Contain("mở lại trang");
+        }
+        (await c.H.Db.AssetReferences.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
     public async Task SafetyBlocked_StoresNothing_RunFailed_NoImageCounted()
     {
         var c = await SetupAsync();

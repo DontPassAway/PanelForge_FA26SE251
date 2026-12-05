@@ -133,7 +133,7 @@ public sealed class TaskGridController : ControllerBase
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)] // REV-09 (Q27): Editor chính, Producer dự phòng
     [ProducesResponseType(typeof(ReopenStageTaskResultDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> Reopen(Guid chapterId, Guid taskId, [FromBody] ReopenStageTaskRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ReopenStageTaskCommand(chapterId, taskId, CurrentUserId, body.Reason, body.PanelIds), ct));
+        ToResult(await _mediator.Send(new ReopenStageTaskCommand(chapterId, taskId, CurrentUserId, body.Reason, body.PanelIds, body.Items), ct));
 
     /// <summary>POST /tasks/{taskId}/rollback-to-pencil — Artist giữ ô Pencil tự quay lại sửa khi trang chưa vào duyệt (BR-27.1).</summary>
     [HttpPost("tasks/{taskId:guid}/rollback-to-pencil")]

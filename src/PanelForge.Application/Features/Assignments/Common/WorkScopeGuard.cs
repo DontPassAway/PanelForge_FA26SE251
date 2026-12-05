@@ -36,11 +36,11 @@ internal static class WorkScopeGuard
         var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => (Guid?)c.SeriesId).FirstOrDefaultAsync(ct);
         if (seriesId is null) return null;
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
+        // BC-03: trang đã duyệt thì không ai sửa thẳng, kể cả người từng giữ ô; trả 409 để giao diện chỉ lối mở lại trang
+        if (await IsPageApprovedAsync(db, chapterId.Value, pageId, ct))
+            return new WorkScopeDenial(ApprovedPageMessage, ResultErrorCodes.PageApproved);
         var role = await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId.Value, userId, ct); // D10
-        if (role is not { } r || !StageProgressRules.IsProductionRole(r))
-            return await IsPageApprovedAsync(db, chapterId.Value, pageId, ct)
-                ? new WorkScopeDenial(ApprovedPageMessage, ResultErrorCodes.Conflict)
-                : null;
+        if (role is not { } r || !StageProgressRules.IsProductionRole(r)) return null;
 
         // Lưới V3: trang có ô đang mở (đã giao, chưa duyệt) của vai trò này thì chỉ người giữ ô, ở trạng thái làm việc và đầu vào
         // còn hiệu lực, mới ghi được. Ô lưới là cấp Trang nên ghi panel hay cả trang đều xét theo trang.
