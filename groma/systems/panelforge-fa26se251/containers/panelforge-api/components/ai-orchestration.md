@@ -148,6 +148,79 @@ groma:
     - scanner: csharp
       file: src/PanelForge.API/Controllers/InternalAiController.cs
       symbol: InternalAiController
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/ExternalServices/Translation/AdminAiTranslationKeys.cs
+      symbol: AdminAiTranslationKeys
+    - scanner: csharp
+      file: src/PanelForge.API/Controllers/AdminTranslationProvidersController.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Common/AiContentLabel.cs
+      symbol: AiContentLabel
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Models/AiImageDraftDtos.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Common/AiImageDraftRules.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Controllers/AiImageDraftsController.cs
+      symbol: AiImageDraftsController
+    - scanner: csharp
+      file: src/PanelForge.API/Common/AiImageDraftWorker.cs
+      symbol: AiImageDraftWorker
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Common/AiImageModels.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Common/AiImageProvenanceRules.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Common/AiImageRegressionRunner.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Common/AiPromptBlocklist.cs
+      symbol: AiPromptBlocklist
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/ExternalServices/Translation/AzureTranslationProvider.cs
+      symbol: AzureTranslationProvider
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/CleanupAiImageDraftFiles/CleanupAiImageDraftFilesCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/CreateAiImageDraft/CreateAiImageDraftCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/DiscardAiImageDraft/DiscardAiImageDraftCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/DownloadAiImageDraft/DownloadAiImageDraftCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/DownloadAiImageDraftPage/DownloadAiImageDraftPageCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/ExpireStaleAiImageDrafts/ExpireStaleAiImageDraftsCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Queries/GetAiImageDraftImage/GetAiImageDraftImageQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Queries/GetAiImageDraft/GetAiImageDraftQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Queries/GetAiImageUsage/GetAiImageUsageQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Queries/GetPanelAiVersionGraph/GetPanelAiVersionGraphQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Queries/ListPanelAiImageDrafts/ListPanelAiImageDraftsQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/ProcessNextAiImageDraft/ProcessNextAiImageDraftCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiConfig/Commands/SetAiImageBlockedTerms/SetAiImageBlockedTermsCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/ExternalServices/Translation/StructuredTranslationProviders.cs
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/ExternalServices/Translation/TranslationHttpProvider.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Translation/TranslationOrchestrator.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Translation/TranslationProviderAvailability.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Translation/TranslationProviderContracts.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Translation/TranslationProviderHealthCheck.cs
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Services/TranslationSuggestionTokens.cs
+      symbol: TranslationSuggestionTokens
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/AiImages/Commands/UseAiImageDraft/UseAiImageDraftCommand.cs
 description: Cấu hình AI theo workspace, gửi việc tới PanelForge AI, lưu gợi ý và chi phí sử dụng.
 ---
 

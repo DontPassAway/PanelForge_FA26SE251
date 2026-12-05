@@ -432,6 +432,111 @@ groma:
     - scanner: csharp
       file: src/PanelForge.Domain/Enums/WorkspaceRole.cs
       symbol: WorkspaceRole
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Ai/AiImageDraft.cs
+      symbol: AiImageDraft
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Ai/AiImageDraftDownload.cs
+      symbol: AiImageDraftDownload
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/AiImageDraftEnums.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/AiImageLevel.cs
+      symbol: AiImageLevel
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/AiImageTool.cs
+      symbol: AiImageTool
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/AiKeyDataUse.cs
+      symbol: AiKeyDataUse
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/AiReviewMode.cs
+      symbol: AiReviewMode
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/ChangeRequestReason.cs
+      symbol: ChangeRequestReason
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/ChapterRating.cs
+      symbol: ChapterRating
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/ChapterReadershipMetric.cs
+      symbol: ChapterReadershipMetric
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/ChapterReadSession.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/EditionBalloonChangeRequest.cs
+      symbol: EditionBalloonChangeRequest
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Platform/EmailDeliveryLog.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/FontCatalog.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/HandoverReason.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/PageTranslationReview.cs
+      symbol: PageTranslationReview
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/PageTranslationStatus.cs
+      symbol: PageTranslationStatus
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Payments/PlatformBankAccount.cs
+      symbol: PlatformBankAccount
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Platform/PlatformEmailSettings.cs
+      symbol: PlatformEmailSettings
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Platform/PlatformEmailTemplate.cs
+      symbol: PlatformEmailTemplate
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/ProductionSplitMode.cs
+      symbol: ProductionSplitMode
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Workspaces/QuotaIncreaseRequest.cs
+      symbol: QuotaIncreaseRequest
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/QuotaIncreaseRequestStatus.cs
+      symbol: QuotaIncreaseRequestStatus
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Workspaces/QuotaPolicy.cs
+      symbol: QuotaPolicy
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/QuotaResourceType.cs
+      symbol: QuotaResourceType
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/SeriesLocalization.cs
+      symbol: SeriesLocalization
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/SeriesTranslationConfig.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/SfxSizeLevel.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/SfxWarp.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Payments/StudioPackagePrice.cs
+      symbol: StudioPackagePrice
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Payments/StudioPlan.cs
+      symbol: StudioPlan
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Workspaces/StudioResourcePool.cs
+      symbol: StudioResourcePool
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Payments/StudioResourcePrice.cs
+      symbol: StudioResourcePrice
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Content/SubmittedScriptManifest.cs
+      symbol: SubmittedScriptManifest
+    - scanner: csharp
+      file: src/PanelForge.Domain/Enums/TranslationDisposition.cs
+      symbol: TranslationDisposition
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Platform/TranslationProviderFlag.cs
+      symbol: TranslationProviderFlag
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Workspaces/TranslationUsageEntry.cs
+    - scanner: csharp
+      file: src/PanelForge.Domain/Entities/Workspaces/UploadLimitPolicy.cs
+      symbol: UploadLimitPolicy
   technology: C#
 description: Entity, enum và domain event dùng chung cho mọi tính năng.
 ---

@@ -33,6 +33,11 @@ groma:
     - scanner: csharp
       file: src/PanelForge.API/Services/NotificationSignalPublisher.cs
       symbol: NotificationSignalPublisher
+    - scanner: csharp
+      file: src/PanelForge.Application/Common/Email/EmailTemplateCatalog.cs
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/ExternalServices/Email/SmtpFailureClassifier.cs
+      symbol: SmtpFailureClassifier
   technology: SignalR, SMTP
 description: Thông báo trong ứng dụng, đẩy realtime qua SignalR và gửi email.
 ---

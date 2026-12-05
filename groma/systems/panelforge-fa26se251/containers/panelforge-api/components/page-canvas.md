@@ -181,6 +181,13 @@ groma:
       symbol: PanelsController
     - scanner: python
       file: src/PanelForge.PanelSplitter/app.py
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Fonts/FontCatalogDtos.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Controllers/FontsController.cs
+      symbol: FontsController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Fonts/GetFontCatalogQuery.cs
   technology: OpenCvSharp
 description: Trang, panel, element trên canvas, template khung, preset chữ và bình luận trang.
 ---

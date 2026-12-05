@@ -44,7 +44,32 @@ groma:
     - scanner: csharp
       file: src/PanelForge.API/Controllers/SeriesRatingsController.cs
       symbol: SeriesRatingsController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Readership/ChapterRatings.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Controllers/ChapterRatingsController.cs
+      symbol: ChapterRatingsController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Publisher/Localization/EditionMetadata.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Readership/FlushReadHeartbeatsCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Readership/GetReadershipDashboardQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Common/Interfaces/Services/IReadHeartbeatBuffer.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Readership/ReadershipMetrics.cs
+      symbol: ReadershipMetrics
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Services/ReadHeartbeatBuffer.cs
+      symbol: ReadHeartbeatBuffer
+    - scanner: csharp
+      file: src/PanelForge.API/Common/ReadHeartbeatFlushWorker.cs
+      symbol: ReadHeartbeatFlushWorker
+    - scanner: csharp
+      file: src/PanelForge.API/Common/ReadHeartbeatRateLimit.cs
+      symbol: ReadHeartbeatRateLimit
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Readership/RecordReadHeartbeatCommand.cs
 description: Màn hình Publisher (phát hành, kiếm tiền, doanh thu) và catalog công khai cho Reader.
 ---
-
-

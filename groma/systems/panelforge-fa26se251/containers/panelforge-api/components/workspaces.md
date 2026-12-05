@@ -91,6 +91,50 @@ groma:
     - scanner: csharp
       file: src/PanelForge.API/Controllers/WorkspacesController.cs
       symbol: WorkspacesController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/ApproveQuotaIncreaseRequest/ApproveQuotaIncreaseRequestCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/DeleteOrphanFiles/DeleteOrphanFilesCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Queries/GetAdminResources/GetAdminResourcesQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Queries/GetQuotaIncreaseRequests/GetQuotaIncreaseRequestsQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Queries/GetQuotaPolicy/GetQuotaPolicyQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Queries/GetUploadLimits/GetUploadLimitsQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Models/QuotaDtos.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Common/QuotaLabels.cs
+      symbol: QuotaLabels
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Common/QuotaPolicies.cs
+      symbol: QuotaPolicies
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/ReconcileStorage/ReconcileStorageCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/RejectQuotaIncreaseRequest/RejectQuotaIncreaseRequestCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Common/StorageScan.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/SubmitQuotaIncreaseRequest/SubmitQuotaIncreaseRequestCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Common/TranslationUsageLedger.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/UpdateQuotaPolicy/UpdateQuotaPolicyCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/UpdateUploadLimits/UpdateUploadLimitsCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Commands/UpdateWorkspaceResources/UpdateWorkspaceResourcesCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Common/UploadLimits.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Workspaces/Models/WorkspaceDefaultsSettings.cs
+      symbol: WorkspaceDefaultsSettings
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Quotas/Common/WorkspaceQuotas.cs
+      symbol: WorkspaceQuotas
 description: Tạo workspace, mời thành viên, gán vai trò và chính sách phiên.
 ---
 

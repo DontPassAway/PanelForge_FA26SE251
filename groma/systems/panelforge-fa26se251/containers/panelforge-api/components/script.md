@@ -65,6 +65,8 @@ groma:
     - scanner: csharp
       file: src/PanelForge.API/Controllers/ScriptLinesController.cs
       symbol: ScriptLinesController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/ScriptLines/Commands/ScriptWorkingCopy/ScriptWorkingCopyCommands.cs
 description: Dòng kịch bản, cảnh, bình luận và phiên bản kịch bản của chương.
 ---
 

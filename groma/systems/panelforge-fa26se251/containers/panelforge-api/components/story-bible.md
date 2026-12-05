@@ -78,6 +78,16 @@ groma:
       file: src/PanelForge.Application/Features/Bible/Commands/UploadBibleReferenceImage/UploadBibleReferenceImageCommand.cs
     - scanner: csharp
       file: src/PanelForge.API/Controllers/BibleController.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Bible/Commands/AssignBibleDesign/AssignBibleDesignCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Bible/Common/BibleDesignItems.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Bible/Commands/SetChapterCastRevision/ChapterCastRevisionChange.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Bible/Queries/GetBibleWorkCells/GetBibleWorkCellsQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Bible/Queries/PreviewChapterCastRevision/PreviewChapterCastRevisionQuery.cs
 description: Hồ sơ nhân vật, địa điểm, đạo cụ cùng các revision và ảnh tham chiếu.
 ---
 

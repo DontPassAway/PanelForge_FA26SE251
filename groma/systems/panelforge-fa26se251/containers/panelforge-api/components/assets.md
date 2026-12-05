@@ -41,6 +41,9 @@ groma:
       file: src/PanelForge.Application/Features/Assets/Commands/UploadArtwork/UploadArtworkCommand.cs
     - scanner: csharp
       file: src/PanelForge.API/Controllers/AssetsController.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Assets/Common/StorageQuota.cs
+      symbol: StorageQuota
 description: Tải lên, lưu trữ, tạo thumbnail và ký link tải ảnh artwork.
 ---
 

@@ -614,6 +614,226 @@ groma:
     - scanner: csharp
       file: src/PanelForge.Infrastructure/Persistence/Migrations/20261130034912_AddBibleGlossaryTerms.cs
       symbol: AddBibleGlossaryTerms
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128035047_AddWorkspaceAiConfigConcurrencyToken.cs
+      symbol: AddWorkspaceAiConfigConcurrencyToken
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128035356_ReclassifyAdminRefundTransactions.cs
+      symbol: ReclassifyAdminRefundTransactions
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128040129_AddPaymentProviderReference.cs
+      symbol: AddPaymentProviderReference
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128041122_AddPlatformBankAccounts.cs
+      symbol: AddPlatformBankAccounts
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128041210_AddQuotaPoliciesAndIncreaseRequests.cs
+      symbol: AddQuotaPoliciesAndIncreaseRequests
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128042048_DropStudioBankColumns.cs
+      symbol: DropStudioBankColumns
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128054339_AddQuotaPolicyAiDefaultAndWarning.cs
+      symbol: AddQuotaPolicyAiDefaultAndWarning
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128055922_AddAiWorkflowRunReservedTokens.cs
+      symbol: AddAiWorkflowRunReservedTokens
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128062957_AddAiRequestLimits.cs
+      symbol: AddAiRequestLimits
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128064236_AddUploadLimitPolicies.cs
+      symbol: AddUploadLimitPolicies
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128065641_AddStudioPackagePrices.cs
+      symbol: AddStudioPackagePrices
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128083317_AddStudioResourcePools.cs
+      symbol: AddStudioResourcePools
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128091610_AddPlatformEmailSettings.cs
+      symbol: AddPlatformEmailSettings
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128095114_AddEmailDeliveryLogs.cs
+      symbol: AddEmailDeliveryLogs
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128100036_AddPlatformEmailTemplates.cs
+      symbol: AddPlatformEmailTemplates
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128125401_SplitEmailTemplateIntoPlainTextParts.cs
+      symbol: SplitEmailTemplateIntoPlainTextParts
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128162655_AddSubmittedScriptManifests.cs
+      symbol: AddSubmittedScriptManifests
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128163222_AddStudioPlans.cs
+      symbol: AddStudioPlans
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261128171428_MakeWorkingCopyBaseVersionNullable.cs
+      symbol: MakeWorkingCopyBaseVersionNullable
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261130112302_AddReadershipMetricsAndChapterRatings.cs
+      symbol: AddReadershipMetricsAndChapterRatings
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261130112830_AddEditionLocalizedMetadata.cs
+      symbol: AddEditionLocalizedMetadata
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261130120441_AddChangeRequestDisputeRoundAndKeep.cs
+      symbol: AddChangeRequestDisputeRoundAndKeep
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261130124728_AddPageTranslationReview.cs
+      symbol: AddPageTranslationReview
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261130145142_AddEditionLocalizedCover.cs
+      symbol: AddEditionLocalizedCover
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261130153516_AddChapterArchive.cs
+      symbol: AddChapterArchive
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261201035829_AddPageTranslationAssignee.cs
+      symbol: AddPageTranslationAssignee
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261202032909_AddTranslationGovernance.cs
+      symbol: AddTranslationGovernance
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261202044904_AddTranslationProviderFlags.cs
+      symbol: AddTranslationProviderFlags
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203090600_AddSeriesAiImageLevelAndArtworkAiSource.cs
+      symbol: AddSeriesAiImageLevelAndArtworkAiSource
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203091558_AddPipelineStageAiImageTool.cs
+      symbol: AddPipelineStageAiImageTool
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203093248_AddAiImageDrafts.cs
+      symbol: AddAiImageDrafts
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203094839_AddAiImageDailyQuotaAndPreviousPanel.cs
+      symbol: AddAiImageDailyQuotaAndPreviousPanel
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203115845_AddAccountSecurity.cs
+      symbol: AddAccountSecurity
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203120000_EnforcePencilApprovalGate.cs
+      symbol: EnforcePencilApprovalGate
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203130000_AddChapterSplitPlan.cs
+      symbol: AddChapterSplitPlan
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203131323_UniquePageArtworkVersion.cs
+      symbol: UniquePageArtworkVersion
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203140000_AddChapterEditionDueDate.cs
+      symbol: AddChapterEditionDueDate
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203160000_AddScriptLineSfxHint.cs
+      symbol: AddScriptLineSfxHint
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203173000_AddEditionHandover.cs
+      symbol: AddEditionHandover
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203190000_AddStudioPublisherGrants.cs
+      symbol: AddStudioPublisherGrants
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261203200000_AddEditionBalloonChangeRequests.cs
+      symbol: AddEditionBalloonChangeRequests
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204021722_AddAiImageDraftDownloads.cs
+      symbol: AddAiImageDraftDownloads
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204030152_AddAiReviewMode.cs
+      symbol: AddAiReviewMode
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204034613_AddAssetReferenceAiMarkClearance.cs
+      symbol: AddAssetReferenceAiMarkClearance
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204035907_AddAssetReferenceAiBackgroundKept.cs
+      symbol: AddAssetReferenceAiBackgroundKept
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204041252_AddAiImageDraftContentFingerprint.cs
+      symbol: AddAiImageDraftContentFingerprint
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204042024_AddWorkspaceAiImageBlockedTerms.cs
+      symbol: AddWorkspaceAiImageBlockedTerms
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204042948_AddAiProviderCredentialDataPolicy.cs
+      symbol: AddAiProviderCredentialDataPolicy
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204044429_AddAiImageModelPinFallbackSeed.cs
+      symbol: AddAiImageModelPinFallbackSeed
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261204050336_AddChangeRequestReason.cs
+      symbol: AddChangeRequestReason
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261205040823_ChapterEditionXminConcurrency.cs
+      symbol: ChapterEditionXminConcurrency
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261205084851_PublisherStudioMemberRole.cs
+      symbol: PublisherStudioMemberRole
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Migrations/20261205091733_AddBibleArtistAssignment.cs
+      symbol: AddBibleArtistAssignment
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Ai/AiImageDraftConfiguration.cs
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Content/ChapterRatingConfiguration.cs
+      symbol: ChapterRatingConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Content/ChapterReadershipMetricConfiguration.cs
+      symbol: ChapterReadershipMetricConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Content/ChapterReadSessionConfiguration.cs
+      symbol: ChapterReadSessionConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Content/EditionBalloonChangeRequestConfiguration.cs
+      symbol: EditionBalloonChangeRequestConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Platform/EmailDeliveryLogConfiguration.cs
+      symbol: EmailDeliveryLogConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Content/PageTranslationReviewConfiguration.cs
+      symbol: PageTranslationReviewConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Payments/PlatformBankAccountConfiguration.cs
+      symbol: PlatformBankAccountConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Platform/PlatformEmailSettingsConfiguration.cs
+      symbol: PlatformEmailSettingsConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Platform/PlatformEmailTemplateConfiguration.cs
+      symbol: PlatformEmailTemplateConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Workspaces/QuotaIncreaseRequestConfiguration.cs
+      symbol: QuotaIncreaseRequestConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Workspaces/QuotaPolicyConfiguration.cs
+      symbol: QuotaPolicyConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Content/SeriesLocalizationConfiguration.cs
+      symbol: SeriesLocalizationConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Payments/StudioPackagePriceConfiguration.cs
+      symbol: StudioPackagePriceConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Payments/StudioPlanConfiguration.cs
+      symbol: StudioPlanConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Workspaces/StudioResourcePoolConfiguration.cs
+      symbol: StudioResourcePoolConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Payments/StudioResourcePriceConfiguration.cs
+      symbol: StudioResourcePriceConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Content/SubmittedScriptManifestConfiguration.cs
+      symbol: SubmittedScriptManifestConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Platform/TranslationProviderFlagConfiguration.cs
+      symbol: TranslationProviderFlagConfiguration
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Workspaces/TranslationUsageEntryConfiguration.cs
+    - scanner: csharp
+      file: src/PanelForge.Infrastructure/Persistence/Configurations/Workspaces/UploadLimitPolicyConfiguration.cs
+      symbol: UploadLimitPolicyConfiguration
   technology: EF Core (Npgsql), Marten
 description: DbContext, cấu hình bảng, migration, event store và seed dữ liệu.
 ---

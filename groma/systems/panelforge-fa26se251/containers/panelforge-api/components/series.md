@@ -81,6 +81,11 @@ groma:
     - scanner: csharp
       file: src/PanelForge.API/Controllers/SeriesPipelineController.cs
       symbol: SeriesPipelineController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/SeriesPipeline/Common/AiImageStageRules.cs
+      symbol: AiImageStageRules
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Series/TranslationConfig/SeriesTranslationSettings.cs
 description: Quản lý series, thành viên series và pipeline công đoạn sản xuất.
 ---
 

@@ -86,8 +86,6 @@ groma:
       file: src/PanelForge.Application/Features/Chapters/Services/IChapterCastGate.cs
       symbol: IChapterCastGate
     - scanner: csharp
-      file: src/PanelForge.Application/Common/Interfaces/Services/ITranslationService.cs
-    - scanner: csharp
       file: src/PanelForge.Infrastructure/Services/LibreTranslateService.cs
     - scanner: csharp
       file: src/PanelForge.Application/Features/Chapters/Commands/Editions/OpenEditionCommand.cs
@@ -120,10 +118,6 @@ groma:
     - scanner: csharp
       file: src/PanelForge.Application/Features/Chapters/Services/SpeakerResolver.cs
     - scanner: csharp
-      file: src/PanelForge.Application/Features/Chapters/Commands/SubmitChapterManuscript/SubmitChapterManuscriptCommand.cs
-    - scanner: csharp
-      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/SubmitEditionTranslationCommand.cs
-    - scanner: csharp
       file: src/PanelForge.Application/Features/Chapters/Common/TranslationGlossaryRules.cs
     - scanner: csharp
       file: src/PanelForge.Application/Features/Chapters/Commands/UpdateChapter/UpdateChapterCommand.cs
@@ -136,6 +130,51 @@ groma:
       file: src/PanelForge.API/Controllers/ChaptersController.cs
     - scanner: csharp
       file: src/PanelForge.API/Controllers/TranslationsController.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/ArchiveChapter/ArchiveChapterCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/AssignEditionPagesCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/AutoTranslateCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Queries/CanJoinChapterStream/CanJoinChapterStreamQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Hubs/ChapterChangeBroadcastFilter.cs
+      symbol: ChapterChangeBroadcastFilter
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Common/EditionBalloonRequests.cs
+      symbol: EditionBalloonRequests
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Queries/GetEditionPages/GetEditionPagesQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Queries/GetEditionReadiness/GetEditionReadinessQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/HandOverEditionCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Hubs/ProductionHub.cs
+      symbol: ProductionHub
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Common/PublisherHandoverNotifier.cs
+      symbol: PublisherHandoverNotifier
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/RecallPageTranslationCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/RestoreChapter/RestoreChapterCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/ReviewPageTranslationCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/SendBackEditionCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Common/SfxGloss.cs
+      symbol: SfxGloss
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/SubmitPageTranslationCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Common/SubmittedScriptManifestBuilder.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/SuggestSfxCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Chapters/Commands/Editions/UnscheduleEditionCommand.cs
 description: 'Vòng đời chương: tạo, nộp, duyệt, khoá, tiến độ và ấn bản ngôn ngữ.'
 ---
 

@@ -213,6 +213,37 @@ groma:
       symbol: TwoFactorChallengeCookie
     - scanner: csharp
       file: src/PanelForge.API/Controllers/UsersController.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Controllers/AccountController.cs
+      symbol: AccountController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Common/AccountScope.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Common/AccountSecurityEvents.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Queries/GetAccountOverview/GetAccountOverviewQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Queries/GetAccountRoles/GetAccountRolesQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Queries/GetAccountStatistics/GetAccountStatisticsQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Queries/GetLoginHistory/GetLoginHistoryQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Queries/GetMySeries/GetMySeriesQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Queries/GetRecentProjects/GetRecentProjectsQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Account/Queries/GetSecurityActivities/GetSecurityActivitiesQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Users/Queries/GetUserAvatar/GetUserAvatarQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Common/Attributes/RequireStudioPublisherAttribute.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Auth/Commands/RevokeSessions/RevokeSessionsCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Auth/Common/SecurityAudit.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Users/Commands/SetMyAvatar/SetMyAvatarCommand.cs
   technology: JWT, BCrypt, Otp.NET, Firebase Admin
 description: Đăng ký, đăng nhập, 2FA, phiên, hồ sơ người dùng và kiểm tra quyền theo vai trò workspace.
 ---

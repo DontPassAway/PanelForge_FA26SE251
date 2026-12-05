@@ -20,8 +20,6 @@ groma:
     - scanner: csharp
       file: src/PanelForge.Application/Features/Payments/Queries/GetTransactionStatus/GetTransactionStatusQuery.cs
     - scanner: csharp
-      file: src/PanelForge.Application/Features/Payments/Queries/GetWorkspaceBankSettings/GetWorkspaceBankSettingsQuery.cs
-    - scanner: csharp
       file: src/PanelForge.Application/Features/Payments/Queries/GetWorkspacePayments/GetWorkspacePaymentsQuery.cs
     - scanner: csharp
       file: src/PanelForge.Infrastructure/ExternalServices/GooglePlay/GooglePlayPurchaseVerifier.cs
@@ -43,11 +41,7 @@ groma:
     - scanner: csharp
       file: src/PanelForge.Application/Features/Payments/Commands/ReportTransactionIssue/ReportTransactionIssueCommand.cs
     - scanner: csharp
-      file: src/PanelForge.Application/Features/Payments/Commands/SubscribeVip/SubscribeVipCommand.cs
-    - scanner: csharp
       file: src/PanelForge.Application/Features/Payments/Commands/UnlockChapter/UnlockChapterCommand.cs
-    - scanner: csharp
-      file: src/PanelForge.Application/Features/Payments/Commands/UpdateWorkspaceBankSettings/UpdateWorkspaceBankSettingsCommand.cs
     - scanner: csharp
       file: src/PanelForge.Application/Features/Payments/Commands/VerifyGooglePlayPurchase/VerifyGooglePlayPurchaseCommand.cs
     - scanner: csharp
@@ -59,6 +53,40 @@ groma:
     - scanner: csharp
       file: src/PanelForge.API/Controllers/WorkspacePaymentsController.cs
       symbol: WorkspacePaymentsController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioResources/Commands/AllocateStudioResources/AllocateStudioResourcesCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioPlans/Queries/GetAdminStudioPlans/GetAdminStudioPlansQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioResources/Queries/GetAdminStudioResourcePrice/GetAdminStudioResourcePriceQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioResources/Queries/GetMyStudioResources/GetMyStudioResourcesQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Payments/Queries/GetPlatformBankAccount/GetPlatformBankAccountQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioPlans/Queries/GetStudioPlans/GetStudioPlansQuery.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Payments/Common/PlatformBank.cs
+    - scanner: csharp
+      file: src/PanelForge.API/Controllers/PlatformPaymentsController.cs
+      symbol: PlatformPaymentsController
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioPlans/Commands/PurchaseStudioPlan/PurchaseStudioPlanCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioResources/Commands/PurchaseStudioResources/PurchaseStudioResourcesCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioPlans/Commands/SaveStudioPlan/SaveStudioPlanCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioResources/Commands/SetStudioResourcePrice/SetStudioResourcePriceCommand.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioPlans/Models/StudioPlanDtos.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioResources/Models/StudioResourceDtos.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/StudioResources/Common/StudioResourceLedger.cs
+      symbol: StudioResourceLedger
+    - scanner: csharp
+      file: src/PanelForge.Application/Features/Payments/Commands/UpdatePlatformBankAccount/UpdatePlatformBankAccountCommand.cs
 description: Ví, nạp tiền, mua chương và đối soát thanh toán.
 ---
 

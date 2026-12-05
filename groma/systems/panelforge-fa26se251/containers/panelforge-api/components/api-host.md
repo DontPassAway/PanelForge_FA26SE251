@@ -36,6 +36,9 @@ groma:
       file: src/PanelForge.API/Program.cs
     - scanner: csharp
       file: src/PanelForge.API/Common/Attributes/ServiceKeyAuthAttribute.cs
+    - scanner: csharp
+      file: src/PanelForge.Application/Common/DbErrors.cs
+      symbol: DbErrors
   technology: ASP.NET Core, MediatR
 description: Khởi động ứng dụng, cấu hình xác thực, CORS, rate limit, Swagger và pipeline MediatR.
 ---
