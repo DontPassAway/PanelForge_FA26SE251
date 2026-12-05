@@ -1,4 +1,3 @@
-using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -165,21 +164,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             var responsible = HolderOf(target) ?? HolderOf(task);
             if (responsible is null) return Fail("Ô nhận yêu cầu sửa chưa có người làm.", ResultErrorCodes.Conflict);
 
-            string? regionJson = null;
-            if (item.Region is not null)
-            {
-                regionJson = JsonSerializer.Serialize(new
-                {
-                    x = item.Region.X,
-                    y = item.Region.Y,
-                    w = item.Region.W,
-                    h = item.Region.H
-                });
-            }
-            else if (!string.IsNullOrWhiteSpace(item.RegionJson))
-            {
-                regionJson = item.RegionJson;
-            }
+            var regionJson = StageTaskChangeRegions.ToJson(item);
 
             _db.ChangeRequests?.Add(ChangeRequest.CreateForStageTask(
                 target.Id,

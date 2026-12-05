@@ -34,6 +34,8 @@ public static class ResultErrorCodes
     /// <summary>D9b: ấn bản ngôn ngữ chưa phát hành → HTTP 404, không fallback về ngôn ngữ gốc.</summary>
     public const string EditionNotPublished = "EDITION_NOT_PUBLISHED";
     public const string Conflict = "CONFLICT";
+    /// <summary>BC-03: trang/ô đã duyệt, phải mở lại trước khi sửa → HTTP 409 (khác CONFLICT để giao diện chỉ lối mở lại).</summary>
+    public const string PageApproved = "PAGE_APPROVED";
     public const string ScriptFrozen = "SCRIPT_FROZEN";
     /// <summary>AUD-BE-10: giá ấn bản thay đổi so với giá kỳ vọng client gửi lên → HTTP 409.</summary>
     public const string PriceChanged = "PRICE_CHANGED";

@@ -123,7 +123,7 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
                 t.ChapterId == chapter.Id && t.PageId == cmd.PageId && t.PipelineStageId == stageId &&
                 t.Status == StageTaskStatus.Approved, ct))
             return Fail("Trang đã được duyệt ở công đoạn này. Cần Editor/Producer mở lại trang trước khi tải ảnh mới.",
-                ResultErrorCodes.Conflict);
+                ResultErrorCodes.PageApproved);
 
         // ── Quyền (lưới V3 theo ô, hoặc luật V2 theo Assignment) — dùng chung với khôi phục bản cũ (ART-16) ──
         if (await ArtworkWriteRules.DeniedReasonAsync(_db, chapter, workspaceId, stageId, cmd.PageId, cmd.PanelId, cmd.UserId, ct) is { } denied)

@@ -118,7 +118,8 @@ public sealed record UnassignStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 
 /// <summary>Reason bắt buộc; ghi vào OutdatedReason của các ô hạ nguồn bị gắn cờ.</summary>
 /// <param name="PanelIds">Q27/REV-09: chỉ các Panel lỗi của trang cần sửa; bỏ trống = cả trang.</param>
-public sealed record ReopenStageTaskRequest(string Reason, IReadOnlyList<Guid>? PanelIds = null);
+public sealed record ReopenStageTaskRequest(string Reason, IReadOnlyList<Guid>? PanelIds = null,
+    IReadOnlyList<StageTaskChangeItemRequest>? Items = null);
 
 /// <summary>Keep = giữ bài hiện tại; false = đưa ô về ReworkRequired.</summary>
 public sealed record ResolveStageTaskImpactRequest(bool Keep);

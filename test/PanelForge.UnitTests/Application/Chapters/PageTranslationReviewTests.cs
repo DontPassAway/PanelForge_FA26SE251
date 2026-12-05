@@ -769,7 +769,7 @@ public class PageTranslationReviewTests
         var updateHandler = new UpdateElementTextCommandHandler(_pages.Object, _db);
         var updateResult = await updateHandler.Handle(new UpdateElementTextCommand(_page1.Id, sourceId, "Chữ mới sửa", null, _producerId), default);
 
-        updateResult.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        updateResult.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
 
         review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
@@ -793,7 +793,7 @@ public class PageTranslationReviewTests
         var updateHandler = new UpdateElementTextCommandHandler(_pages.Object, _db);
         var res = await updateHandler.Handle(new UpdateElementTextCommand(_page1.Id, sourceId, "Chữ mới sửa", null, _producerId), default);
 
-        res.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        res.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);
         _edition.Status.Should().Be(EditionStatus.EditorApproved);
@@ -817,7 +817,7 @@ public class PageTranslationReviewTests
         var removeHandler = new RemoveElementCommandHandler(_pages.Object, _db);
         var res = await removeHandler.Handle(new RemoveElementCommand(_page1.Id, sourceId, "Xóa bóng", _producerId), default);
 
-        res.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        res.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
         _page1.Elements.Should().ContainKey(sourceId);
         var review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);
         review.Status.Should().Be(PageTranslationStatus.Approved);

@@ -1526,6 +1526,41 @@ public class TaskGridHandlerTests
         ink.FlaggedPanelIds.Should().Equal(panel.Id);
     }
 
+    /// <summary>TASK-16.13 AC#1: vùng khoanh khi mở lại đi theo ChangeRequest của ô, người làm thấy đúng vùng như khi bị trả sửa.</summary>
+    [Fact]
+    public async Task Reopen_WithMarkedRegion_CreatesChangeRequestForHolder_AndScopesPanels()
+    {
+        var f = new Fixture();
+        var (pencil, _, _) = await PencilDoneInkAndLetteringStarted(f);
+        var panel = f.Panels.Single(p => p.PageId == pencil.PageId);
+        var item = new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Tay trái lệch", new RegionCoordinateDto(0.1, 0.2, 0.3, 0.25));
+
+        var reopen = await new ReopenStageTaskCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, pencil.Id, f.EditorId, "Sửa tay", Items: [item]), default);
+
+        reopen.IsSuccess.Should().BeTrue(reopen.ErrorMessage);
+        pencil.FlaggedPanelIds.Should().Equal(panel.Id);
+        var cr = f.ChangeRequests.Should().ContainSingle().Subject;
+        cr.StageTaskId.Should().Be(pencil.Id);
+        cr.PanelId.Should().Be(panel.Id);
+        cr.ResponsibleUserId.Should().Be(f.ArtistId);
+        cr.RegionJson.Should().Be("{\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.25}");
+    }
+
+    [Fact]
+    public async Task Reopen_WithRegionOutsidePage_IsValidationError()
+    {
+        var f = new Fixture();
+        var (pencil, _, _) = await PencilDoneInkAndLetteringStarted(f);
+        var panel = f.Panels.Single(p => p.PageId == pencil.PageId);
+        var item = new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Lệch", new RegionCoordinateDto(0.5, 0.5, 1.4, 0.2));
+
+        (await new ReopenStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, pencil.Id, f.EditorId, "Sửa", Items: [item]), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        pencil.Status.Should().Be(StageTaskStatus.Approved);
+        f.ChangeRequests.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Reopen_WithPanelOfAnotherPage_IsValidationError()
     {
@@ -1665,7 +1700,7 @@ public class TaskGridHandlerTests
             await f.Submit(f.ArtistId, color);
             await f.SubmitLettering(0);
             await new ApproveStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId), default);
-            (await Deny(f.ArtistId)).Should().Contain("không có ô việc");
+            (await Deny(f.ArtistId)).Should().Contain("mở lại trang", "trang đã duyệt: báo lối mở lại thay vì thiếu ô việc");
         }
     }
 
@@ -1690,12 +1725,12 @@ public class TaskGridHandlerTests
         {
             var blocked = await Deny(f.ProducerId, layout);
             blocked.Should().NotBeNull();
-            blocked!.Code.Should().Be(ResultErrorCodes.Conflict);
+            blocked!.Code.Should().Be(ResultErrorCodes.PageApproved);
             blocked.Message.Should().Contain("mở lại trang");
         }
         var letterer = await Deny(f.LettererId);
-        letterer!.Code.Should().Be(ResultErrorCodes.Forbidden, "Letterer vẫn theo luật ô lưới như cũ");
-        letterer.Message.Should().Contain("không có ô việc");
+        letterer!.Code.Should().Be(ResultErrorCodes.PageApproved, "trang đã duyệt thì Letterer cũng phải chờ mở lại");
+        letterer.Message.Should().Contain("mở lại trang");
 
         var reopen = await new ReopenStageTaskCommandHandler(f.Db.Object)
             .Handle(new(f.Chapter.Id, f.Cell(f.Lettering, 0).Id, f.ProducerId, "Sửa lời thoại"), default);
@@ -1704,7 +1739,7 @@ public class TaskGridHandlerTests
         (await Deny(f.ProducerId)).Should().BeNull("trang đã mở lại");
         (await Deny(f.LettererId)).Should().BeNull("Letterer giữ ô Lettering vừa mở lại (ReworkRequired)");
         (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ProducerId, f.Pages[1].Id, null, default))!.Code
-            .Should().Be(ResultErrorCodes.Conflict, "trang khác vẫn đã duyệt");
+            .Should().Be(ResultErrorCodes.PageApproved, "trang khác vẫn đã duyệt");
     }
 
     [Fact]

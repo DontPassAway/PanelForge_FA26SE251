@@ -361,7 +361,7 @@ public class ArtworkUploadTests
         foreach (var user in new[] { f.OtherId, f.ArtistId })
         {
             var approved = await f.Upload(Png(3), userId: user);
-            approved.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            approved.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
             approved.ErrorMessage.Should().Contain("mở lại trang");
         }
     }
@@ -801,7 +801,7 @@ public class ArtworkUploadTests
 
         var result = await Restore(f, v1.Id);
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
         f.References.Should().HaveCount(2);
     }
 
