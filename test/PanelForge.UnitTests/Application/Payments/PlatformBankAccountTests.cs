@@ -19,7 +19,7 @@ namespace PanelForge.UnitTests.Application.Payments;
 
 /// <summary>
 /// Q13 / BR-32 (đổi 2026-11-26, chốt lại 2026-11-28): tiền VietQR vào tài khoản ngân hàng của nền tảng,
-/// Publisher cấu hình (bắt buộc 2FA, append-only, có audit) và duyệt / từ chối giao dịch. Admin chỉ đọc.
+/// Publisher và Admin cấu hình (Q43; bắt buộc 2FA, append-only, có audit); chỉ Publisher duyệt / từ chối giao dịch.
 /// </summary>
 public class PlatformBankAccountTests
 {
@@ -54,18 +54,19 @@ public class PlatformBankAccountTests
     }
 
     [Fact]
-    public void PlatformPaymentsController_PublisherWrites_AdminReadsOnly()
+    public void PlatformPaymentsController_PublisherReviewsPayments_PublisherAndAdminSetBankAccount()
     {
         var type = typeof(PlatformPaymentsController);
         type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
-        foreach (var read in new[] { nameof(PlatformPaymentsController.GetPayments), nameof(PlatformPaymentsController.GetBankAccount) })
-            type.GetMethod(read)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
-        foreach (var write in new[]
+        // Q43: Publisher và Admin cùng xem và đổi tài khoản ngân hàng nền tảng.
+        foreach (var method in new[]
         {
-            nameof(PlatformPaymentsController.Approve),
-            nameof(PlatformPaymentsController.Reject),
+            nameof(PlatformPaymentsController.GetPayments),
+            nameof(PlatformPaymentsController.GetBankAccount),
             nameof(PlatformPaymentsController.UpdateBankAccount),
         })
+            type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+        foreach (var write in new[] { nameof(PlatformPaymentsController.Approve), nameof(PlatformPaymentsController.Reject) })
             type.GetMethod(write)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
     }
 

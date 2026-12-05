@@ -14,7 +14,7 @@ namespace PanelForge.API.Controllers;
 
 /// <summary>
 /// Thanh toán ở cấp nền tảng (Q13, BR-32): tài khoản ngân hàng nền tảng nhận mọi tiền VietQR, đối soát và duyệt giao dịch
-/// của mọi Studio (kể cả đơn nạp Ví không thuộc Studio nào). Ghi: chỉ Publisher. Đọc: Publisher và Admin.
+/// của mọi Studio (kể cả đơn nạp Ví không thuộc Studio nào). Duyệt / từ chối giao dịch: chỉ Publisher. Tài khoản ngân hàng: Publisher và Admin (Q43).
 /// </summary>
 [ApiController]
 [Route("api/platform/payments")]
@@ -74,9 +74,9 @@ public class PlatformPaymentsController : ControllerBase
     public async Task<IActionResult> GetBankAccount(CancellationToken cancellationToken)
         => ToActionResult(await _mediator.Send(new GetPlatformBankAccountQuery(), cancellationToken));
 
-    /// <summary>PUT /api/platform/payments/bank-account — Publisher đổi tài khoản nhận tiền, bắt buộc mã 2FA.</summary>
+    /// <summary>PUT /api/platform/payments/bank-account — Publisher hoặc Admin đổi tài khoản nhận tiền (Q43), bắt buộc mã 2FA.</summary>
     [HttpPut("bank-account")]
-    [Authorize(Roles = "Publisher")]
+    [Authorize(Roles = "Publisher,Admin")]
     [ProducesResponseType(typeof(PlatformBankAccountDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
