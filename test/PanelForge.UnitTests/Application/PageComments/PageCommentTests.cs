@@ -341,6 +341,47 @@ public class PageCommentTests
         fx.Notifications.Count.Should().Be(notificationsBefore + 1);
     }
 
+    /// <summary>TASK-16.13: ghim trên Panel thành vùng khoanh của yêu cầu sửa, ở cả ô đã duyệt (mở lại) và ô đang chờ duyệt.</summary>
+    [Theory]
+    [InlineData(StageTaskStatus.Approved)]
+    [InlineData(StageTaskStatus.Submitted)]
+    public async Task ReworkHandler_PinnedPanelComment_BecomesMarkedRegion(StageTaskStatus status)
+    {
+        var fx = new Fixture(ChapterStatus.InProduction);
+        var pencilTask = fx.AddTask(fx.Pencil, fx.Page1.Id, status, fx.Artist.Id);
+        var pinned = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Tay lệch", fx.Page1.Id, fx.PanelOnPage1.Id,
+            pinX: 0.98, pinY: 0.3);
+        fx.Comments.Add(pinned);
+
+        var result = await new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>()).Handle(
+            new ConvertPageCommentToReworkCommand(fx.Chapter.Id, pinned.Id, fx.Producer.Id, pencilTask.Id, "Sửa tay"), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        pencilTask.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        pencilTask.FlaggedPanelIds.Should().Equal(fx.PanelOnPage1.Id);
+        var cr = fx.ChangeRequests.Should().ContainSingle().Subject;
+        cr.StageTaskId.Should().Be(pencilTask.Id);
+        cr.PanelId.Should().Be(fx.PanelOnPage1.Id);
+        cr.ResponsibleUserId.Should().Be(fx.Artist.Id);
+        cr.RegionJson.Should().Be("{\"x\":0.9,\"y\":0.25,\"w\":0.1,\"h\":0.1}", "vùng quanh ghim, cắt trong trang");
+    }
+
+    [Fact]
+    public async Task ReworkHandler_PinWithoutPanel_KeepsWholePageWithoutRegion()
+    {
+        var fx = new Fixture(ChapterStatus.InProduction);
+        var pencilTask = fx.AddTask(fx.Pencil, fx.Page1.Id, StageTaskStatus.Approved, fx.Artist.Id);
+        var pinned = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Nền lệch", fx.Page1.Id, pinX: 0.5, pinY: 0.5);
+        fx.Comments.Add(pinned);
+
+        (await new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>()).Handle(
+            new ConvertPageCommentToReworkCommand(fx.Chapter.Id, pinned.Id, fx.Producer.Id, pencilTask.Id, "Chỉnh nền"), default))
+            .IsSuccess.Should().BeTrue();
+
+        pencilTask.FlaggedPanelIds.Should().BeEmpty();
+        fx.ChangeRequests.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ReworkHandler_WhenCommentAlreadyConverted_ReturnsConflict()
     {
