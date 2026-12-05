@@ -36,7 +36,8 @@ public sealed class ConfirmChapterReviewCommandHandler : IRequestHandler<Confirm
         if (!editors.Contains(cmd.UserId))
             return Fail("Chỉ Editor của series mới xác nhận duyệt chương.", ResultErrorCodes.Forbidden);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         var reviewStageIds = stages.Where(s => s.IsEnabled && s.AllowedRole == WorkspaceRole.Editor).Select(s => s.Id).ToHashSet();

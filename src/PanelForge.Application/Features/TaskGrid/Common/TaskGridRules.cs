@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Workflow;
@@ -8,6 +9,17 @@ namespace PanelForge.Application.Features.TaskGrid.Common;
 
 internal static class TaskGridRules
 {
+    /// <summary>
+    /// IMP-2.3 (BR-12): lấy khoá chương rồi đọc lại trạng thái. Chương có thể vừa được duyệt/khoá trong lúc lượt này chờ
+    /// khoá, nên lần kiểm trước khi khoá không đủ. Trả lý do khi chương không còn sửa được.
+    /// </summary>
+    public static async Task<string?> LockEditableChapterAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
+    {
+        await db.LockChapterAsync(chapterId, ct);
+        var chapter = await db.Chapters.AsNoTracking().FirstAsync(c => c.Id == chapterId, ct);
+        return AssignmentRules.ChapterNotEditableReason(chapter);
+    }
+
     /// <summary>Công đoạn (đang bật và đã tắt) của pipeline Series, theo thứ tự.</summary>
     /// <summary>Công đoạn vẽ sau công đoạn vẽ đầu tiên (Ink, Color…): trước nó đã có công đoạn Artist đang bật cùng quy trình.</summary>
     public static bool IsLaterArtStage(PipelineStage stage, IEnumerable<PipelineStage> stages) =>
