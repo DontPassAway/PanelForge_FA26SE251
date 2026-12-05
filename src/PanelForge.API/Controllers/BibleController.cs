@@ -27,6 +27,7 @@ using PanelForge.Application.Features.Bible.Queries.GetBibleEntryUsages;
 using PanelForge.Application.Features.Bible.Queries.GetSeriesBible;
 using PanelForge.Application.Features.Bible.Commands.ReviewBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Queries.GetBibleDesignQueue;
+using PanelForge.Application.Features.Bible.Queries.GetBibleWorkCells;
 using PanelForge.Application.Features.Bible.Commands.Glossary;
 using PanelForge.Application.Features.Bible.Queries.GetBibleGlossary;
 using PanelForge.Domain.Enums;
@@ -298,6 +299,28 @@ public sealed class BibleController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new GetBibleDesignQueueQuery(seriesId), cancellationToken);
+        if (!result.IsSuccess)
+            return NotFound(new { error = result.ErrorMessage });
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// GET /api/series/{seriesId}/bible/work-cells?mine=true
+    /// Plan 18 (BWC-BE): ô việc Bible suy ra từ trạng thái (ArtistDesign, EditorLock, WriterComplete, GateBlock).
+    /// mine=true chỉ trả ô mà vai Series của người gọi làm được (không có GateBlock).
+    /// </summary>
+    [HttpGet("api/series/{seriesId:guid}/bible/work-cells")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<BibleWorkCellDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetBibleWorkCells(
+        [FromRoute] Guid seriesId,
+        [FromQuery] bool mine,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetBibleWorkCellsQuery(seriesId, GetCurrentUserId(), mine), cancellationToken);
         if (!result.IsSuccess)
             return NotFound(new { error = result.ErrorMessage });
 

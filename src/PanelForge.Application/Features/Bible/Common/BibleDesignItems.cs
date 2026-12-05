@@ -1,0 +1,132 @@
+using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Bible.Models;
+using PanelForge.Domain.Entities.Bible;
+using PanelForge.Domain.Enums;
+
+namespace PanelForge.Application.Features.Bible.Common;
+
+/// <summary>Một mục Bible có hình (Nhân vật, Bối cảnh, Đạo cụ) cùng các chương chưa đóng băng đang chờ nó.</summary>
+internal sealed record BibleDesignEntry(
+    Guid SeriesId,
+    BibleEntry Entry,
+    IReadOnlyList<BibleDesignStage> Stages);
+
+/// <summary>
+/// Bản mới nhất của một giai đoạn. Với mục nháp (IsStub) chỉ có một phần tử, Revision có thể null
+/// khi mục chưa có bản nào.
+/// </summary>
+internal sealed record BibleDesignStage(
+    BibleEntryRevision? Revision,
+    IReadOnlyList<Guid> WaitingChapterIds,
+    IReadOnlyList<decimal> WaitingChapterNumbers,
+    IReadOnlyList<DesignQueuePanelUsageDto> PanelUsages,
+    DateOnly? EarliestWaitingDueDate);
+
+/// <summary>
+/// Nguồn chung cho hàng đợi vẽ (design-queue) và ô việc Bible (plan 18 BWC): một lượt truy vấn cố định cho
+/// nhiều Series, để mọi bề mặt đếm cùng một tập mục và cùng tính "chương đang chờ".
+/// </summary>
+internal static class BibleDesignItems
+{
+    public static async Task<IReadOnlyList<BibleDesignEntry>> LoadAsync(
+        IPanelForgeDbContext db, IReadOnlyCollection<Guid> seriesIds, bool includeStubs, CancellationToken ct)
+    {
+        if (seriesIds.Count == 0) return [];
+
+        var bibles = await db.SeriesBibles.AsNoTracking()
+            .Where(b => seriesIds.Contains(b.SeriesId))
+            .Select(b => new { b.Id, b.SeriesId })
+            .ToListAsync(ct);
+        var seriesOfBible = bibles.ToDictionary(b => b.Id, b => b.SeriesId);
+        var bibleIds = bibles.Select(b => b.Id).ToList();
+
+        var entries = await db.BibleEntries.AsNoTracking()
+            .Where(e => bibleIds.Contains(e.SeriesBibleId)
+                && (includeStubs || !e.IsStub)
+                && !e.IsCrowd
+                && (e.Category == BibleEntryCategory.Character
+                    || e.Category == BibleEntryCategory.Location
+                    || e.Category == BibleEntryCategory.Prop))
+            .Include(e => e.Revisions)
+            .ToListAsync(ct);
+
+        // BIB-13: chỉ chương chưa Frozen mới còn "chờ" mục Bible
+        var nonFrozenChapters = await db.Chapters.AsNoTracking()
+            .Where(c => seriesIds.Contains(c.SeriesId) && c.ScriptStatus != ScriptStatus.Frozen && !c.IsScriptFrozen)
+            .Select(c => new { c.Id, c.ChapterNumber, c.TargetReleaseDate })
+            .ToListAsync(ct);
+        var nonFrozenChapterIds = nonFrozenChapters.Select(c => c.Id).ToList();
+
+        var bindings = await db.ChapterBibleBindings.AsNoTracking()
+            .Where(b => nonFrozenChapterIds.Contains(b.ChapterId))
+            .Select(b => new { b.ChapterId, b.BibleEntryId, b.BoundRevisionId })
+            .ToListAsync(ct);
+
+        var panelUsages = await db.PanelBibleVariants.AsNoTracking()
+            .Where(v => nonFrozenChapterIds.Contains(v.Panel.Page.ChapterId))
+            .Select(v => new
+            {
+                v.RevisionId,
+                ChapterId = v.Panel.Page.ChapterId,
+                v.Panel.Page.Chapter.ChapterNumber,
+                v.Panel.Page.PageNumber,
+                v.Panel.PanelNumber
+            })
+            .ToListAsync(ct);
+
+        BibleDesignStage Stage(BibleEntryRevision? revision, HashSet<Guid> waitingChapterIds)
+        {
+            var usages = revision is null
+                ? []
+                : panelUsages.Where(u => u.RevisionId == revision.Id).ToList();
+            foreach (var usage in usages)
+                waitingChapterIds.Add(usage.ChapterId);
+
+            var waiting = nonFrozenChapters
+                .Where(c => waitingChapterIds.Contains(c.Id))
+                .OrderBy(c => c.ChapterNumber)
+                .ToList();
+
+            return new BibleDesignStage(
+                revision,
+                waiting.Select(c => c.Id).ToList(),
+                waiting.Select(c => c.ChapterNumber).ToList(),
+                usages
+                    .Select(u => new DesignQueuePanelUsageDto(u.ChapterNumber, u.PageNumber, u.PanelNumber))
+                    .OrderBy(u => u.ChapterNumber)
+                    .ThenBy(u => u.PageNumber)
+                    .ThenBy(u => u.PanelNumber)
+                    .ToList(),
+                waiting.Where(c => c.TargetReleaseDate.HasValue).Select(c => c.TargetReleaseDate).Min());
+        }
+
+        var result = new List<BibleDesignEntry>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var entryBindings = bindings.Where(b => b.BibleEntryId == entry.Id).ToList();
+            List<BibleDesignStage> stages;
+
+            if (entry.IsStub)
+            {
+                // Mục nháp chưa có định nghĩa: mọi chương chưa đóng băng có nhắc tới nó đều đang chờ Writer.
+                stages = [Stage(entry.GetLatestRevision(), entryBindings.Select(b => b.ChapterId).ToHashSet())];
+            }
+            else
+            {
+                // Mỗi giai đoạn là một việc vẽ riêng: xét bản mới nhất của từng giai đoạn, không chỉ giai đoạn
+                // hiện hành, để giai đoạn cũ (vd. "Lúc nhỏ") cũng được vẽ và khoá.
+                stages = entry.LatestRevisionPerStage()
+                    .Select(rev => Stage(rev, entryBindings
+                        .Where(b => b.BoundRevisionId == rev.Id || b.BoundRevisionId == null)
+                        .Select(b => b.ChapterId)
+                        .ToHashSet()))
+                    .ToList();
+            }
+
+            result.Add(new BibleDesignEntry(seriesOfBible[entry.SeriesBibleId], entry, stages));
+        }
+
+        return result;
+    }
+}
