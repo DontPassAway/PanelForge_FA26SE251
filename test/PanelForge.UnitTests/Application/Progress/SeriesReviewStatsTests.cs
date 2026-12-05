@@ -33,15 +33,25 @@ public class SeriesReviewStatsTests
         _db.SaveChanges();
     }
 
-    private Assignment NewAssignment() => Assignment.Create(
-        _series.Id, _chapter.Id, WorkflowEntityType.Page, Guid.NewGuid(), Guid.NewGuid(), _artist, WorkspaceRole.Artist, "Vẽ");
+    /// <summary>Ô lưới đã nộp ở công đoạn có cổng duyệt, giao cho Artist qua <paramref name="lot"/>.</summary>
+    private StageTask SubmittedCell(StageTaskLot lot)
+    {
+        var cell = StageTask.Create(_series.Id, _chapter.Id, lot.PipelineStageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        cell.Submit(null, isApprovalGate: true);
+        return cell;
+    }
 
     [Fact]
     public async Task ReviewStats_CountsQueueChangeRequestsFindingsAndDecisions()
     {
-        var waiting = NewAssignment(); waiting.StartWork(); waiting.SubmitForReview();
-        var reviewing = NewAssignment(); reviewing.StartWork(); reviewing.SubmitForReview(); reviewing.OpenReview();
-        _db.Assignments.AddRange(waiting, reviewing);
+        var pencil = PipelineStage.Create(Guid.NewGuid(), "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, pencil.Id, _artist, WorkspaceRole.Artist, _editor, "Vẽ", null);
+        var waiting = SubmittedCell(lot);
+        var reviewing = SubmittedCell(lot);
+        reviewing.OpenReview(_editor);
+        _db.AddRange(pencil, lot, waiting, reviewing);
 
         var open = ChangeRequest.Create(waiting.Id, _chapter.Id, null, _artist, _editor, "Sửa mắt", dueDate: DateTime.UtcNow.AddDays(-1));
         var resolved = ChangeRequest.Create(waiting.Id, _chapter.Id, null, _artist, _editor, "Sửa tóc");
@@ -52,13 +62,12 @@ public class SeriesReviewStatsTests
             ConsistencyFinding.Create(_chapter.Id, "SPEAKER_MISSING", ConsistencyFindingSeverity.Blocking, "Thiếu người nói", "fp-1"),
             ConsistencyFinding.Create(_chapter.Id, "RULE_PATTERN", ConsistencyFindingSeverity.Warning, "Sai tên", "fp-2"));
 
-        var firstPass = Submission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1);
+        var firstPass = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: false);
         firstPass.Approve(_editor);
-        var rejected = Submission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1);
+        var rejected = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: false);
         rejected.Reject(_editor, "Sai bố cục");
-        var selfApproved = Submission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1);
-        selfApproved.Approve(_artist);
-        _db.Submissions.AddRange(firstPass, rejected, selfApproved);
+        var selfApproved = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: true);
+        _db.StageTaskSubmissions.AddRange(firstPass, rejected, selfApproved);
         await _db.SaveChangesAsync();
 
         var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);

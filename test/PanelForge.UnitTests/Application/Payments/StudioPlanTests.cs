@@ -206,12 +206,10 @@ public class StudioPlanTests
         _db.StudioResourcePools.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData(SystemRole.Admin)]
-    [InlineData(SystemRole.Publisher)]
-    public async Task Purchase_ByAdminOrPublisher_IsForbidden(SystemRole role)
+    [Fact]
+    public async Task Purchase_ByAdmin_IsForbidden()
     {
-        var staff = User.Create($"{role}@pf.test", $"{role} Staff", role: role);
+        var staff = User.Create("admin@pf.test", "Admin Staff", role: SystemRole.Admin);
         _db.Users.Add(staff);
         var id = await CreatePlan(Plan());
         FundWallet(staff.Id, 500_000m);

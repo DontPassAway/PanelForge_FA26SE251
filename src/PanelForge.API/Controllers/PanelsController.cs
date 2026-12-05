@@ -280,7 +280,7 @@ public sealed class PanelsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
             _ => BadRequest(new { error = result.ErrorMessage })
         };

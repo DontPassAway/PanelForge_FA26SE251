@@ -39,9 +39,9 @@ public sealed class PurchaseStudioPlanCommandHandler
         if (user is null || !user.IsActive)
             return Failure("Người dùng không tồn tại hoặc đã bị vô hiệu hóa.", ResultErrorCodes.Unauthorized);
 
-        // BR-07: Admin không giữ Studio; Publisher là tài khoản phát hành duy nhất (Q12), không mở Studio.
+        // BR-07: Admin không giữ Studio.
         if (user.Role != SystemRole.User)
-            return Failure("Tài khoản Admin / Publisher không mua được gói Studio.", ResultErrorCodes.Forbidden);
+            return Failure("Tài khoản Admin không mua được gói Studio.", ResultErrorCodes.Forbidden);
 
         var plan = await _db.StudioPlans.AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == command.PlanId && p.IsActive && !p.IsDeleted, ct);

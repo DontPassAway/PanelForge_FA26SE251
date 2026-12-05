@@ -45,13 +45,33 @@ public sealed class GetTranslationWorkspaceQueryHandler
                           .FirstOrDefaultAsync(e => e.ChapterId == q.ChapterId && e.LanguageCode == lang, ct)
                       ?? ChapterEdition.Create(q.ChapterId, lang); // chưa có hàng: trả trạng thái "chưa mở", không lưu
 
-        var canEdit = (await EditionWorkGuard.ForWriteAsync(_db, q.ChapterId, lang, q.UserId, ct)).IsSuccess;
-
         var glossary = await TranslationGlossaryRules.LoadAsync(_db, chapter.SeriesId, lang, ct);
-        var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId)
+        var pageRows = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == q.ChapterId && !p.IsDeleted)
             .OrderBy(p => p.PageNumber).Select(p => p.Id).ToListAsync(ct);
 
+        // Sửa được một trang khi ấn bản còn sửa được và người gọi là người dịch của trang đó (người được chia trang hoặc phụ trách chính).
+        var editable = (await EditionWorkGuard.ForEditableEditionAsync(_db, q.ChapterId, lang, ct)) is { IsSuccess: true } guard
+            ? (await EditionWorkGuard.PageTranslatorsAsync(_db, guard.Value!.Edition, pageRows, ct))
+                .Where(kv => kv.Value == q.UserId).Select(kv => kv.Key).ToHashSet()
+            : new HashSet<Guid>();
+        var locks = await EditionWorkGuard.PageTranslationLocksAsync(_db, chapter, pageRows, ct);
+        var canEdit = editable.Any(id => locks[id] is null);
+
         var pageAggs = await _pages.GetManyAsync(pageRows, ct);
+
+        // IMP-8.5: bóng Editor yêu cầu sửa còn mở, để màn dịch tô sáng và cho nhảy tới từng bóng.
+        var requestRows = await _db.EditionBalloonChangeRequests.AsNoTracking()
+            .Where(r => r.EditionId == edition.Id && r.ResolvedAt == null)
+            .OrderBy(r => r.CreatedAt)
+            .ToListAsync(ct);
+        var requesterIds = requestRows.Select(r => r.RequestedByUserId).Distinct().ToList();
+        var requesterNames = await _db.Users.AsNoTracking()
+            .Where(u => requesterIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+        var openRequests = requestRows
+            .Select(r => new EditionBalloonChangeRequestDto(r.Id, r.PageId, r.ElementId, r.SourceElementId, r.Comment,
+                r.RequestedByUserId, requesterNames.GetValueOrDefault(r.RequestedByUserId), r.CreatedAt))
+            .ToLookup(d => d.PageId);
 
         var pages = new List<TranslationWorkspacePageDto>();
         foreach (var pageId in pageRows)
@@ -74,7 +94,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
             }
             else
             {
-                // Quyết định 13: Mọi trang của ấn bản đã mở đều dịch được → chiếu "lớp ảo" từ bóng gốc
+                // Chiếu lớp ảo từ bóng gốc trước khi tạo lớp riêng, kể cả khi trang chỉ đọc.
                 // với SourceText = chữ gốc hiện tại, không ghi event Marten.
                 // Lớp ảo dùng khoá tất định: ElementId = SourceElementId (id bóng gốc).
                 layerDtos = sources.Select(e =>
@@ -98,7 +118,8 @@ public sealed class GetTranslationWorkspaceQueryHandler
                         SourceText: sourceText,
                         IsSourceChanged: false,
                         OverflowAckReason: null,
-                        Version: 0
+                        Version: 0,
+                        Disposition: text is null ? TranslationDisposition.Pending : TranslationDisposition.Translated
                     );
                 }).ToList();
 
@@ -113,10 +134,16 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 // Tràn chữ (BR-20) + dùng sai tên trong Series Bible (TASK-401); cả hai chỉ cảnh báo
                 [.. EditionWorkGuard.LayerWarnings(page, lang, chapter.Series.ReadingDirection),
                     .. TranslationGlossaryRules.Evaluate(realLayer, glossary)],
-                uncoveredSourceIds));
+                uncoveredSourceIds,
+                editable.Contains(page.Id) && locks[page.Id] is null,
+                locks[page.Id],
+                openRequests[page.Id].ToList()));
         }
 
+        var strategy = await _db.SeriesTranslationConfigs.AsNoTracking()
+            .Where(c => c.SeriesId == chapter.SeriesId).Select(c => c.Strategy).SingleOrDefaultAsync(ct);
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(
-            ChapterEditionMapping.ToDto(edition), chapter.Series.OriginalLanguage, canEdit, pages));
+            ChapterEditionMapping.ToDto(edition, originalLanguage: chapter.Series.OriginalLanguage),
+            chapter.Series.OriginalLanguage, canEdit, pages, strategy));
     }
 }

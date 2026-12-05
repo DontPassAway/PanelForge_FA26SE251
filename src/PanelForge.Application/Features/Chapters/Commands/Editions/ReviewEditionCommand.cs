@@ -2,9 +2,9 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Domain.Entities.Content;
-using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
@@ -12,21 +12,28 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 /// <summary>
 /// BR-34: Editor thẩm định bản dịch của ấn bản ngôn ngữ.
 /// Luật 4 mắt (BR-06): Editor thẩm định phải khác với người dịch (TranslatorUserId).
+/// IMP-8.5: yêu cầu sửa phải chỉ ra từng bóng cần sửa, mỗi bóng một nhận xét; chỉ trang có bóng bị chỉ ra mới trả sửa.
 /// </summary>
 public sealed record ReviewEditionCommand(
     Guid ChapterId,
     string LanguageCode,
     Guid UserId,
     ReviewEditionAction Action,
-    string? Comment = null
+    string? Comment = null,
+    IReadOnlyList<EditionBalloonRequestItem>? Balloons = null
 ) : IRequest<Result<ChapterEditionDto>>;
 
 public sealed class ReviewEditionCommandHandler
     : IRequestHandler<ReviewEditionCommand, Result<ChapterEditionDto>>
 {
     private readonly IPanelForgeDbContext _db;
+    private readonly IPageRepository _pages;
 
-    public ReviewEditionCommandHandler(IPanelForgeDbContext db) => _db = db;
+    public ReviewEditionCommandHandler(IPanelForgeDbContext db, IPageRepository pages)
+    {
+        _db = db;
+        _pages = pages;
+    }
 
     public async Task<Result<ChapterEditionDto>> Handle(
         ReviewEditionCommand cmd, CancellationToken ct)
@@ -48,7 +55,8 @@ public sealed class ReviewEditionCommandHandler
                 ResultErrorCodes.Conflict);
 
         // Luật 4 mắt (BR-06): Editor thẩm định phải khác với người dịch
-        if (edition.TranslatorUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId)
+        if (edition.TranslatorUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId
+            || await _db.PageTranslationReviews.AnyAsync(r => r.EditionId == edition.Id && r.AssigneeUserId == cmd.UserId, ct))
             return Result<ChapterEditionDto>.Failure(
                 "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch.",
                 ResultErrorCodes.Forbidden);
@@ -83,37 +91,25 @@ public sealed class ReviewEditionCommandHandler
         }
         else if (cmd.Action == ReviewEditionAction.RequestChange)
         {
-            if (string.IsNullOrWhiteSpace(cmd.Comment))
-                return Result<ChapterEditionDto>.Failure("Yêu cầu sửa bản dịch bắt buộc phải có nhận xét.", ResultErrorCodes.Validation);
+            var requests = await EditionBalloonRequests.BuildAsync(
+                _pages, cmd.Balloons, pageIds, edition.Id, cmd.ChapterId, normLang, cmd.UserId, ct);
+            if (!requests.IsSuccess)
+                return Result<ChapterEditionDto>.Failure(requests.ErrorMessage!, requests.ErrorCode);
 
-            foreach (var pageId in pageIds)
-            {
-                if (existingReviews.TryGetValue(pageId, out var review) && review.Status == PageTranslationStatus.Submitted)
-                {
-                    review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Comment.Trim());
-                }
-            }
+            var flaggedPages = requests.Value!.GroupBy(r => r.PageId).ToList();
+            if (flaggedPages.Any(g => !existingReviews.TryGetValue(g.Key, out var r) || r.Status != PageTranslationStatus.Submitted))
+                return Result<ChapterEditionDto>.Failure(
+                    "Chỉ yêu cầu sửa được bóng trên trang đang chờ duyệt (Submitted).", ResultErrorCodes.Conflict);
 
-            // Nhận xét luôn lưu trên ấn bản (người được giao thấy ở màn dịch). Ấn bản dịch không gắn việc trên lưới, nên
-            // ChangeRequest (assignment_id bắt buộc) chỉ tạo thêm khi người dịch có Assignment trong chương.
-            var responsibleUserId = edition.AssigneeUserId ?? edition.TranslatorUserId ?? cmd.UserId;
-            var assignmentId = await _db.Assignments.AsNoTracking()
-                .Where(a => a.ChapterId == cmd.ChapterId && a.AssigneeUserId == responsibleUserId)
-                .OrderByDescending(a => a.CreatedAt)
-                .Select(a => (Guid?)a.Id)
-                .FirstOrDefaultAsync(ct);
+            var overall = string.IsNullOrWhiteSpace(cmd.Comment) ? null : cmd.Comment.Trim();
+            foreach (var pageGroup in flaggedPages)
+                existingReviews[pageGroup.Key].Review(
+                    PageTranslationStatus.ReworkRequired, cmd.UserId, EditionBalloonRequests.PageNote(overall, pageGroup));
 
-            edition.ReviewReject(cmd.Comment);
+            _db.EditionBalloonChangeRequests.AddRange(requests.Value!);
 
-            if (assignmentId is { } aid)
-                _db.ChangeRequests.Add(ChangeRequest.Create(
-                    assignmentId: aid,
-                    chapterId: cmd.ChapterId,
-                    submissionId: null,
-                    responsibleUserId: responsibleUserId,
-                    createdByUserId: cmd.UserId,
-                    description: $"[Bản dịch {normLang}] {cmd.Comment.Trim()}",
-                    languageCode: normLang));
+            // Nhận xét lưu trên ấn bản (người được giao thấy ở màn dịch); ấn bản dịch không gắn ô lưới nên không tạo ChangeRequest.
+            edition.ReviewReject(overall ?? $"{requests.Value!.Count} bóng cần sửa.");
         }
         else
         {
@@ -121,6 +117,8 @@ public sealed class ReviewEditionCommandHandler
         }
 
         await _db.SaveChangesAsync(ct);
-        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(edition, edition.TranslatorUser?.FullName));
+        var originalLanguage = await ChapterEditionMapping.OriginalLanguageAsync(_db, cmd.ChapterId, ct);
+        return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
+            edition, edition.TranslatorUser?.FullName, originalLanguage: originalLanguage));
     }
 }

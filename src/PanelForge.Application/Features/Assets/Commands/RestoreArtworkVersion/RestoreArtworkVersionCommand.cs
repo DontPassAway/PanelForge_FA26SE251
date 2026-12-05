@@ -57,7 +57,7 @@ public sealed class RestoreArtworkVersionCommandHandler
                 t.ChapterId == chapter.Id && t.PageId == source.PageId && t.PipelineStageId == source.PipelineStageId &&
                 t.Status == StageTaskStatus.Approved, ct))
             return Fail("Trang đã được duyệt ở công đoạn này. Cần Editor/Producer mở lại trang trước khi khôi phục ảnh cũ.",
-                ResultErrorCodes.Conflict);
+                ResultErrorCodes.PageApproved);
 
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);

@@ -27,6 +27,9 @@ internal sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
                .HasColumnType("uuid");
         builder.HasIndex(a => a.UserId)
                .HasDatabaseName("ix_audit_logs_user_id");
+        // Lịch sử đăng nhập / hoạt động bảo mật của một tài khoản, và lần đăng nhập gần nhất
+        builder.HasIndex(a => new { a.UserId, a.Action, a.TimestampUtc })
+               .HasDatabaseName("ix_audit_logs_user_id_action_timestamp_utc");
 
         builder.Property(a => a.UserEmail)
                .HasColumnName("user_email")

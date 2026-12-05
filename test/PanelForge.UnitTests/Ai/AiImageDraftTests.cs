@@ -55,10 +55,13 @@ public sealed class AiImageDraftTests
         var pencil = pipeline.Stages.Single(s => s.Slug == "pencil");
         pencil.SetAiImage(tool, false);
         h.Db.PipelineDefinitions.Add(pipeline);
-        var a = Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, panel.PageId,
-            pencil.Id, AiHarness.Artist, WorkspaceRole.Artist, "Vẽ trang");
-        a.StartWork();
-        h.Db.Assignments.Add(a);
+        // Artist giữ ô lưới (trang × Pencil) InProgress: quyền sinh/dùng ảnh AI theo ô, như tải artwork
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, pencil.Id, AiHarness.Artist, WorkspaceRole.Artist,
+            AiHarness.Producer, "Vẽ trang", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, pencil.Id, panel.PageId);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
         return new Ctx(h, new Mock<IAssetStorage>(), panel, pencil.Id);
     }

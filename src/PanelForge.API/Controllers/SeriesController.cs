@@ -2,6 +2,7 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Features.ConsistencyRules.Models;
 using PanelForge.Application.Features.ConsistencyRules.Commands.CreateConsistencyRule;
@@ -19,6 +20,8 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Application.Features.Series.Commands.UpdateSeries;
 using PanelForge.Application.Features.Series.Commands.UpdateSeriesLanguages;
 using PanelForge.Application.Features.Series.Models;
+using PanelForge.Application.Features.Series.TranslationConfig;
+using PanelForge.Application.Features.Translation;
 using PanelForge.Application.Features.Series.Queries.GetSeriesById;
 using PanelForge.Application.Features.Series.Queries.GetSeriesList;
 using PanelForge.Application.Features.TypographyPresets.Commands.CreateTypographyPreset;
@@ -41,6 +44,46 @@ public sealed class SeriesController : ControllerBase
     public SeriesController(IMediator mediator)
     {
         _mediator = mediator;
+    }
+
+    [HttpGet("api/series/{seriesId:guid}/translation-config")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> ReadTranslationConfig(Guid seriesId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetSeriesTranslationSettingsQuery(seriesId), ct);
+        return result.IsSuccess ? Ok(result.Value) : NotFound(new { message = result.ErrorMessage });
+    }
+
+    public sealed record SaveTranslationConfigRequest(TranslationSettings Settings, uint? ExpectedVersion);
+    public sealed record TranslationProbeRequest(TranslationProvider Provider);
+
+    [HttpPost("api/series/{seriesId:guid}/translation-config/test")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [EnableRateLimiting("translation-probe")]
+    public async Task<IActionResult> TestTranslationProvider(
+        Guid seriesId, TranslationProbeRequest request, [FromServices] TranslationProviderAvailability availability,
+        [FromServices] TranslationProviderHealthCheck health, CancellationToken ct)
+    {
+        var series = await _mediator.Send(new GetSeriesTranslationSettingsQuery(seriesId), ct);
+        if (!series.IsSuccess) return NotFound(new { message = series.ErrorMessage });
+        if (!(await availability.ListAsync(ct)).Any(p => p.Provider == request.Provider && p.Available))
+            return BadRequest(new { message = "Nhà cung cấp dịch chưa khả dụng." });
+        return Ok(await health.CheckAsync(request.Provider, ct, includeDisabled: true));
+    }
+
+    [HttpPut("api/series/{seriesId:guid}/translation-config")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> SaveTranslationConfig(Guid seriesId, SaveTranslationConfigRequest request, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new UpdateSeriesTranslationSettingsCommand(seriesId, request.Settings, request.ExpectedVersion), ct);
+        if (result.IsSuccess) return Ok(result.Value);
+        var body = new { message = result.ErrorMessage, code = result.ErrorCode };
+        return result.ErrorCode switch
+        {
+            ResultErrorCodes.Conflict => Conflict(body),
+            ResultErrorCodes.NotFound => NotFound(body),
+            _ => BadRequest(body)
+        };
     }
 
     private Guid GetCurrentUserId()
@@ -93,6 +136,7 @@ public sealed class SeriesController : ControllerBase
     /// </summary>
     [HttpGet("api/workspaces/{workspaceId:guid}/series")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(IReadOnlyList<SeriesDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSeriesList(
         [FromRoute] Guid workspaceId,
@@ -256,6 +300,7 @@ public sealed class SeriesController : ControllerBase
     /// </summary>
     [HttpGet("api/series/{seriesId:guid}/cover")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCover([FromRoute] Guid seriesId, CancellationToken cancellationToken)

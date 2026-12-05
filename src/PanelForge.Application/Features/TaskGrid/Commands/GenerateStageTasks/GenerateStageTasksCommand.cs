@@ -30,7 +30,8 @@ public sealed class GenerateStageTasksCommandHandler : IRequestHandler<GenerateS
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var allStages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         // Công đoạn cuối không có cổng duyệt (vd. "Approved") là trạng thái đích, không phải việc: không sinh ô (ô thừa kẹt duyệt chương).

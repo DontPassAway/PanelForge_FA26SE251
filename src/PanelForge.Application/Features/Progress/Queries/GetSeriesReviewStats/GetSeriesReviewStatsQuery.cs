@@ -75,11 +75,6 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                       && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
                 select new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
-        var assignmentStatuses = await _db.Assignments.AsNoTracking()
-            .Where(a => a.SeriesId == q.SeriesId
-                        && (a.Status == AssignmentStatus.Submitted || a.Status == AssignmentStatus.UnderReview))
-            .Select(a => new { a.ChapterId, InReview = a.Status == AssignmentStatus.UnderReview })
-            .ToListAsync(ct);
         // Luật 2 (KE_HOACH_AI_SINH_ANH, TASK-425.25): ô ở bước không cổng bị giữ duyệt vì có ảnh AI vẫn là việc chờ Editor.
         // Cùng điều kiện lúc nộp (SubmitStageTasks): bước đó của trang (hoặc cả chương khi ô không gắn trang) có version mang dòng AI
         var heldCandidates = await (
@@ -103,18 +98,15 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
         }
         // Chế độ PassWithMark (TASK-425.22): bản AI đã cho qua, Editor chưa xác nhận. Đếm riêng vì ô đã Approved, không nằm ở Bàn duyệt
         var aiMarks = await AiImageProvenanceRules.UnreviewedAiMarksAsync(_db, s => chapterIds.Contains(s.ChapterId), ct);
-        var queue = taskStatuses.Concat(assignmentStatuses).ToList();
+        var queue = taskStatuses;
 
-        // Mọi việc đã giao (ô lưới V3 qua lô + Assignment V2) để tính tiến độ sản xuất của chương
+        // Mọi ô lưới đã giao (qua lô) để tính tiến độ sản xuất của chương
         var gridTasks = await (from t in _db.StageTasks.AsNoTracking()
                                join l in _db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
                                where t.SeriesId == q.SeriesId && t.Status != StageTaskStatus.Unassigned && t.Status != StageTaskStatus.Cancelled
                                select new { t.ChapterId, Status = t.Status.ToString(), l.DueDate })
                               .ToListAsync(ct);
-        var legacyTasks = await _db.Assignments.AsNoTracking().Where(a => a.SeriesId == q.SeriesId)
-            .Select(a => new { a.ChapterId, Status = a.Status.ToString(), a.DueDate })
-            .ToListAsync(ct);
-        var work = gridTasks.Concat(legacyTasks).ToList();
+        var work = gridTasks;
 
         var changeRequests = await _db.ChangeRequests.AsNoTracking()
             .Where(cr => chapterIds.Contains(cr.ChapterId))
@@ -133,17 +125,11 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .ToListAsync(ct);
 
         // Lần nộp tự duyệt (công đoạn không có cổng) có DecidedBy = người nộp: không phải quyết định của Editor
-        var decisions = (await _db.Submissions.AsNoTracking()
+        var decisions = await _db.StageTaskSubmissions.AsNoTracking()
                 .Where(s => chapterIds.Contains(s.ChapterId) && s.DecidedAt != null && s.DecidedByUserId != s.SubmittedByUserId
                             && (s.Status == SubmissionStatus.Approved || s.Status == SubmissionStatus.Rejected))
                 .Select(s => new Decision(s.ChapterId, s.Status, s.AttemptNumber, s.SubmittedAt, s.DecidedAt!.Value))
-                .ToListAsync(ct))
-            .Concat(await _db.StageTaskSubmissions.AsNoTracking()
-                .Where(s => chapterIds.Contains(s.ChapterId) && s.DecidedAt != null && s.DecidedByUserId != s.SubmittedByUserId
-                            && (s.Status == SubmissionStatus.Approved || s.Status == SubmissionStatus.Rejected))
-                .Select(s => new Decision(s.ChapterId, s.Status, s.AttemptNumber, s.SubmittedAt, s.DecidedAt!.Value))
-                .ToListAsync(ct))
-            .ToList();
+                .ToListAsync(ct);
 
         var chapterDtos = chapters.Select(c =>
         {

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MediatR;
+using PanelForge.Application.Features.Readership;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -209,6 +210,7 @@ public class WorkspacesController : ControllerBase
     /// </summary>
     [HttpGet("{id:guid}/cover")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCover([FromRoute] Guid id, CancellationToken cancellationToken)
@@ -248,11 +250,12 @@ public class WorkspacesController : ControllerBase
             : ToError(result, notFoundStatus: StatusCodes.Status400BadRequest);
     }
 
-    /// <summary>Gửi lại OTP kích hoạt cho thành viên được mời nhưng chưa kích hoạt tài khoản.</summary>
+    /// <summary>Gửi lại email mời cho thành viên chưa chấp nhận lời mời / chưa kích hoạt tài khoản (503 khi không gửi được mail).</summary>
     [HttpPost("{id:guid}/members/{userId:guid}/resend-invitation")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(WorkspaceMemberDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> ResendInvitation(Guid id, Guid userId, CancellationToken cancellationToken)
     {
         if (GetCurrentUserId() is not { } actorId)
@@ -393,6 +396,32 @@ public class WorkspacesController : ControllerBase
     public async Task<IActionResult> GetReaderStats(Guid id, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new GetWorkspaceReaderStatsQuery(id), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/workspaces/{id}/readership-dashboard?seriesId&amp;chapterId&amp;language&amp;from&amp;to
+    /// RDR-06 Owner 360° Dashboard (BR-32): lượt xem, độc giả thực, tỷ lệ đọc hết, thời gian đọc TB, Web/Mobile,
+    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Producer của Studio; Publisher và Admin chỉ xem.
+    /// </summary>
+    [HttpGet("{id:guid}/readership-dashboard")]
+    [AllowAdminOversight]
+    [AllowPublisherRead]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(ReadershipDashboardDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReadershipDashboard(
+        Guid id,
+        [FromQuery] Guid? seriesId = null,
+        [FromQuery] Guid? chapterId = null,
+        [FromQuery] string? language = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(
+            new GetReadershipDashboardQuery(id, seriesId, chapterId, language, from, to), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -573,6 +602,7 @@ public class WorkspacesController : ControllerBase
             ResultErrorCodes.NotFound => StatusCode(notFoundStatus, body),
             ResultErrorCodes.FileTooLarge => StatusCode(StatusCodes.Status413PayloadTooLarge, new { message = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.InsufficientStudioResources => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.EmailDeliveryFailed => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(body)
         };
     }

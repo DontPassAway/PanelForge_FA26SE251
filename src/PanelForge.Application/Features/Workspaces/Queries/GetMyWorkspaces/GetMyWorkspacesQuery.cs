@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.TaskGrid.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -35,19 +36,23 @@ public sealed class GetMyWorkspacesQueryHandler
             .ToListAsync(cancellationToken);
 
         var workspaceIds = workspaces.Select(w => w.Id).ToList();
-        var pendingByWorkspace = await _dbContext.Assignments
-            .Where(a => !a.IsDeleted && a.AssigneeUserId == userId && a.Status != AssignmentStatus.Approved
-                        && workspaceIds.Contains(a.Series.WorkspaceId))
-            .GroupBy(a => a.Series.WorkspaceId)
-            .Select(g => new { WorkspaceId = g.Key, Count = g.Count() })
+        // Ô lưới của người dùng chưa xong / ô người khác đã nộp đang chờ duyệt, theo Studio
+        var pendingByWorkspace = await (
+                from t in TaskGridRules.UnfinishedCellsOf(_dbContext, userId, null)
+                join s in _dbContext.Series on t.SeriesId equals s.Id
+                where workspaceIds.Contains(s.WorkspaceId)
+                group t by s.WorkspaceId into g
+                select new { WorkspaceId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.WorkspaceId, x => x.Count, cancellationToken);
 
-        var pendingReviewsByWorkspace = await _dbContext.Assignments
-            .Where(a => !a.IsDeleted && (a.Status == AssignmentStatus.Submitted || a.Status == AssignmentStatus.UnderReview)
-                        && a.AssigneeUserId != userId
-                        && workspaceIds.Contains(a.Series.WorkspaceId))
-            .GroupBy(a => a.Series.WorkspaceId)
-            .Select(g => new { WorkspaceId = g.Key, Count = g.Count() })
+        var pendingReviewsByWorkspace = await (
+                from t in _dbContext.StageTasks
+                join l in _dbContext.StageTaskLots on t.LotId equals (Guid?)l.Id
+                join s in _dbContext.Series on t.SeriesId equals s.Id
+                where (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
+                      && l.AssigneeUserId != userId && workspaceIds.Contains(s.WorkspaceId)
+                group t by s.WorkspaceId into g
+                select new { WorkspaceId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.WorkspaceId, x => x.Count, cancellationToken);
 
         // Hoạt động của Studio: series (kèm ảnh bìa), chương và việc được tạo/cập nhật gần nhất
@@ -62,10 +67,13 @@ public sealed class GetMyWorkspacesQueryHandler
             .Select(g => new { WorkspaceId = g.Key, At = g.Max(c => c.UpdatedAt ?? c.CreatedAt) })
             .ToDictionaryAsync(x => x.WorkspaceId, x => x.At, cancellationToken);
 
-        var assignmentActivity = await _dbContext.Assignments
-            .Where(a => !a.IsDeleted && workspaceIds.Contains(a.Series.WorkspaceId))
-            .GroupBy(a => a.Series.WorkspaceId)
-            .Select(g => new { WorkspaceId = g.Key, At = g.Max(a => a.UpdatedAt ?? a.CreatedAt) })
+        var assignmentActivity = await (
+                from l in _dbContext.StageTaskLots
+                join c in _dbContext.Chapters on l.ChapterId equals c.Id
+                join s in _dbContext.Series on c.SeriesId equals s.Id
+                where workspaceIds.Contains(s.WorkspaceId)
+                group l by s.WorkspaceId into g
+                select new { WorkspaceId = g.Key, At = g.Max(l => l.UpdatedAt ?? l.CreatedAt) })
             .ToDictionaryAsync(x => x.WorkspaceId, x => x.At, cancellationToken);
 
         WorkspaceMapper.WorkspaceActivity ActivityOf(Guid workspaceId)

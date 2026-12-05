@@ -70,9 +70,6 @@ internal sealed record AiWorkflowFacts(
     string? ScriptLockReason,
     int LinkedLineCount)
 {
-    private static readonly AssignmentStatus[] WorkingStatuses =
-        [AssignmentStatus.Assigned, AssignmentStatus.InProgress, AssignmentStatus.ReworkRequired];
-
     private static readonly StageTaskStatus[] GridWorkingStatuses = [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired];
 
     public static async Task<AiWorkflowFacts> LoadAsync(
@@ -115,8 +112,8 @@ internal sealed record AiWorkflowFacts(
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
 
     /// <summary>
-    /// Nếu Chapter đã giao việc cho vai trò này thì người gọi phải là người được giao và assignment phải đang ở trạng thái làm việc,
-    /// stage hiện tại phải dành cho vai trò đó. Chapter chưa giao việc cho vai trò này → việc mở cho mọi thành viên cùng vai trò.
+    /// Chương đã có lưới thì xét theo ô (xem EvaluateGridAssignmentAsync). Chương chưa có lưới (trước Gate 1) → việc mở cho mọi
+    /// thành viên cùng vai trò.
     /// </summary>
     internal static async Task<AssignmentGate> EvaluateAssignmentAsync(
         IPanelForgeDbContext db, Guid userId, Chapter chapter, WorkspaceRole role, CancellationToken ct)
@@ -124,32 +121,11 @@ internal sealed record AiWorkflowFacts(
         if (await WorkScopeGuard.UsesGridAsync(db, chapter.Id, ct))
             return await EvaluateGridAssignmentAsync(db, userId, chapter.Id, role, ct);
 
-        var all = await db.Assignments.AsNoTracking()
-            .Where(a => a.SeriesId == chapter.SeriesId && a.ChapterId == chapter.Id && a.AssignedRole == role)
-            .ToListAsync(ct);
-        if (all.Count == 0) return AssignmentGate.Open;
-
-        var mine = all.Where(a => a.AssigneeUserId == userId).ToList();
-        if (mine.Count == 0)
-            return new AssignmentGate(true, $"Chapter đã giao việc vai trò {role} cho thành viên khác; bạn chưa được giao assignment nào.");
-
-        var working = mine.Where(a => WorkingStatuses.Contains(a.Status)).ToList();
-        if (working.Count == 0)
-            return new AssignmentGate(true,
-                $"Assignment của bạn không ở trạng thái làm việc (hiện: {string.Join(", ", mine.Select(a => a.Status).Distinct())}).");
-
-        var stageIds = working.Select(a => a.PipelineStageId).Distinct().ToList();
-        var stages = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id)).ToListAsync(ct);
-        // Stage không đọc được (không xảy ra khi FK còn nguyên) thì không đủ căn cứ để chặn; stage có AllowedRole khác vai trò → chặn
-        var stageOk = working.Any(a => stages.FirstOrDefault(s => s.Id == a.PipelineStageId) is not { } s
-                                       || s.CanBeHeldBy(role));
-        return stageOk
-            ? new AssignmentGate(true, null)
-            : new AssignmentGate(true, $"Stage hiện tại của assignment không dành cho vai trò {role}.");
+        return AssignmentGate.Open;
     }
 
     /// <summary>
-    /// Chương dùng lưới V3: luật lưới thay luật V2, giống <see cref="WorkScopeGuard"/>. Artist/Letterer phải giữ ô đang làm, đầu vào còn hiệu lực.
+    /// Chương dùng lưới: giống <see cref="WorkScopeGuard"/>. Artist/Letterer phải giữ ô đang làm, đầu vào còn hiệu lực.
     /// Writer/Editor chỉ cần là người được giao; chưa giao lô nào cho hai vai trò này thì việc vẫn mở.
     /// </summary>
     private static async Task<AssignmentGate> EvaluateGridAssignmentAsync(

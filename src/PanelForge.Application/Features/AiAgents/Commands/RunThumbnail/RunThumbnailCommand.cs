@@ -299,14 +299,14 @@ internal static class ThumbnailRules
         : (null, "");
 
     /// <summary>
-    /// Stage mà user đang giữ việc InProgress phủ panel này: việc cấp Panel, cấp Page, hoặc cả Chapter (cùng phạm vi với UploadArtwork).
+    /// Stage mà user đang giữ ô InProgress/ReworkRequired trên trang của panel này (cùng phạm vi với UploadArtwork).
     /// <paramref name="stageId"/> khác null = chỉ chấp nhận đúng stage đó (khi Accept).
-    /// ponytail: việc cả Chapter không trừ phần đã tách sang việc Page/Panel của người khác; chặt hơn thì dùng StageProgressRules.CarvedOutAsync.
     /// </summary>
     public static async Task<Guid?> HeldStageAsync(IPanelForgeDbContext db, Guid userId, Guid chapterId, Guid pageId, Guid panelId,
         Guid? stageId, CancellationToken ct)
     {
-        // Lưới V3: quyền theo ô (trang × công đoạn), cùng luật tải artwork; ô có đầu vào lỗi thời không được gắn ảnh
+        // Quyền theo ô (trang × công đoạn), cùng luật tải artwork; ô có đầu vào lỗi thời không được gắn ảnh.
+        // Chương chưa có lưới thì chưa ai giữ việc.
         if (await WorkScopeGuard.UsesGridAsync(db, chapterId, ct))
             return await (from t in db.StageTasks.AsNoTracking()
                           join l in db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
@@ -315,15 +315,7 @@ internal static class ThumbnailRules
                                 && (stageId == null || t.PipelineStageId == stageId)
                           select (Guid?)t.PipelineStageId).FirstOrDefaultAsync(ct);
 
-        var held = await db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapterId && a.AssigneeUserId == userId && a.Status == AssignmentStatus.InProgress
-                        && (stageId == null || a.PipelineStageId == stageId)
-                        && ((a.EntityType == WorkflowEntityType.Panel && a.TargetEntityId == panelId)
-                            || (a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId)
-                            || a.EntityType == WorkflowEntityType.Chapter))
-            .Select(a => new { a.EntityType, a.PipelineStageId }).ToListAsync(ct);
-        return held.OrderBy(a => a.EntityType == WorkflowEntityType.Panel ? 0 : a.EntityType == WorkflowEntityType.Page ? 1 : 2)
-            .Select(a => (Guid?)a.PipelineStageId).FirstOrDefault();
+        return null;
     }
 
     /// <summary>Stage chưa giao cho ai ở phần này: Producer mới được gắn ảnh, cùng luật tải artwork.</summary>
@@ -333,9 +325,6 @@ internal static class ThumbnailRules
             return !await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
                 && t.PipelineStageId == stageId && t.LotId != null && t.Status != StageTaskStatus.Cancelled, ct);
 
-        return !await db.Assignments.AsNoTracking().AnyAsync(a => a.ChapterId == chapterId && a.PipelineStageId == stageId
-            && (a.EntityType == WorkflowEntityType.Chapter
-                || (a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId)
-                || (a.EntityType == WorkflowEntityType.Panel && a.TargetEntityId == panelId)), ct);
+        return true;
     }
 }

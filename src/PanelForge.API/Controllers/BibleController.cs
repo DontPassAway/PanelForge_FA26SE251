@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using MediatR;
 using PanelForge.Application.Features.Bible.Commands.SubmitBibleConcept;
+using PanelForge.Application.Features.Bible.Commands.AssignBibleDesign;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
@@ -12,6 +13,7 @@ using PanelForge.Application.Features.Bible.Commands.DefineBibleEntry;
 using PanelForge.Application.Features.Bible.Commands.EndorseBibleRevision;
 using PanelForge.Application.Features.Bible.Commands.SetBibleEntryCrowd;
 using PanelForge.Application.Features.Bible.Commands.SetChapterCastRevision;
+using PanelForge.Application.Features.Bible.Queries.PreviewChapterCastRevision;
 using PanelForge.Application.Features.Bible.Commands.ConceptComments;
 using PanelForge.Application.Features.Bible.Commands.DeleteBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.CreateBibleEntry;
@@ -26,6 +28,7 @@ using PanelForge.Application.Features.Bible.Queries.GetBibleEntryUsages;
 using PanelForge.Application.Features.Bible.Queries.GetSeriesBible;
 using PanelForge.Application.Features.Bible.Commands.ReviewBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Queries.GetBibleDesignQueue;
+using PanelForge.Application.Features.Bible.Queries.GetBibleWorkCells;
 using PanelForge.Application.Features.Bible.Commands.Glossary;
 using PanelForge.Application.Features.Bible.Queries.GetBibleGlossary;
 using PanelForge.Domain.Enums;
@@ -131,6 +134,9 @@ public sealed class BibleController : ControllerBase
         var result = await _mediator.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            if (result.ErrorCode == ResultErrorCodes.Forbidden)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
+
             if (result.ErrorCode == ResultErrorCodes.NotFound || result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
 
@@ -183,6 +189,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -219,7 +226,9 @@ public sealed class BibleController : ControllerBase
             StageName: body.EffectiveStageName,
             IsNewVariant: true,
             Age: body.Age,
-            ArtistNotes: body.ArtistNotes
+            ArtistNotes: body.ArtistNotes,
+            ChapterId: body.ChapterId,
+            BindTo: body.BindTo
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -228,7 +237,8 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.ScriptFrozen => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -297,6 +307,28 @@ public sealed class BibleController : ControllerBase
     }
 
     /// <summary>
+    /// GET /api/series/{seriesId}/bible/work-cells?mine=true
+    /// Plan 18 (BWC-BE): ô việc Bible suy ra từ trạng thái (ArtistDesign, EditorLock, WriterComplete, GateBlock).
+    /// mine=true chỉ trả ô mà vai Series của người gọi làm được (không có GateBlock).
+    /// </summary>
+    [HttpGet("api/series/{seriesId:guid}/bible/work-cells")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<BibleWorkCellDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetBibleWorkCells(
+        [FromRoute] Guid seriesId,
+        [FromQuery] bool mine,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetBibleWorkCellsQuery(seriesId, GetCurrentUserId(), mine), cancellationToken);
+        if (!result.IsSuccess)
+            return NotFound(new { error = result.ErrorMessage });
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
     /// POST /api/series/{seriesId}/bible/entries/{entryId}/revisions/{revisionId}/request-rework
     /// Writer/Editor (khi duyệt) hoặc Producer (thay vì khoá) yêu cầu Artist vẽ lại kèm nhận xét (-> ReworkRequired).
     /// </summary>
@@ -356,6 +388,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -363,6 +396,59 @@ public sealed class BibleController : ControllerBase
 
         return Ok(result.Value);
     }
+
+    /// <summary>PUT .../entries/{entryId}/assignee — Editor giao (hoặc bỏ giao khi artistUserId null) người vẽ cho cả mục.</summary>
+    [HttpPut("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/assignee")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(BibleDesignAssignmentDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AssignEntryDesign(
+        [FromRoute] Guid seriesId,
+        [FromRoute] Guid entryId,
+        [FromBody] AssignBibleDesignRequest body,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new AssignBibleDesignCommand(seriesId, GetCurrentUserId(),
+            [new BibleDesignAssignmentItem(entryId, null, body.ArtistUserId, body.DueDate)]), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value![0]) : AssignmentFailure(result);
+    }
+
+    /// <summary>PUT .../entries/{entryId}/revisions/{revisionId}/assignee — Editor giao người vẽ riêng cho một thời kỳ.</summary>
+    [HttpPut("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}/assignee")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(BibleDesignAssignmentDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AssignRevisionDesign(
+        [FromRoute] Guid seriesId,
+        [FromRoute] Guid entryId,
+        [FromRoute] Guid revisionId,
+        [FromBody] AssignBibleDesignRequest body,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new AssignBibleDesignCommand(seriesId, GetCurrentUserId(),
+            [new BibleDesignAssignmentItem(entryId, revisionId, body.ArtistUserId, body.DueDate)]), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value![0]) : AssignmentFailure(result);
+    }
+
+    /// <summary>POST .../bible/assignments — Editor giao nhiều mục/thời kỳ một lần; một dòng lỗi thì không lưu dòng nào.</summary>
+    [HttpPost("api/series/{seriesId:guid}/bible/assignments")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(IReadOnlyList<BibleDesignAssignmentDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AssignDesignBulk(
+        [FromRoute] Guid seriesId,
+        [FromBody] AssignBibleDesignBulkRequest body,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new AssignBibleDesignCommand(seriesId, GetCurrentUserId(), body.Items ?? []), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : AssignmentFailure(result);
+    }
+
+    private IActionResult AssignmentFailure<T>(Result<T> result) => result.ErrorCode switch
+    {
+        ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+        ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
+        ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+        _ => BadRequest(new { error = result.ErrorMessage })
+    };
 
     /// <summary>
     /// POST /api/series/{seriesId}/bible/entries/{entryId}/revisions/{revisionId}/supersede
@@ -405,6 +491,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -512,10 +599,10 @@ public sealed class BibleController : ControllerBase
 
     /// <summary>
     /// POST /api/series/{seriesId}/bible/entries/{entryId}/crowd
-    /// Bật/tắt cờ Quần chúng cho mục Bible (BIB-13, 7A, Q19).
+    /// Bật/tắt cờ Quần chúng cho mục Bible (BIB-13, 7A, Q19). Chỉ Writer của Series (chốt 2026-12-03).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/crowd")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
     [ProducesResponseType(typeof(BibleEntryDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -615,6 +702,40 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
+                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                _ => BadRequest(new { error = result.ErrorMessage })
+            };
+        }
+
+        return Ok(result.Value);
+    }
+
+    /// <summary>
+    /// GET /api/chapters/{chapterId}/cast/{entryId}/revision/preview?revisionId=
+    /// Xem trước việc đổi bản (Q23 điểm 6): trả các chương sau sẽ kế thừa và cảnh báo chương đã đóng băng, không lưu.
+    /// Bỏ trống revisionId = xem trước việc trả về bản kế thừa.
+    /// </summary>
+    [HttpGet("api/chapters/{chapterId:guid}/cast/{entryId:guid}/revision/preview")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(SetChapterCastRevisionResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> PreviewChapterCastRevision(
+        [FromRoute] Guid chapterId,
+        [FromRoute] Guid entryId,
+        [FromQuery] Guid? revisionId,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new PreviewChapterCastRevisionQuery(chapterId, entryId, revisionId, GetCurrentUserId()),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return result.ErrorCode switch
+            {
+                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
@@ -734,7 +855,7 @@ public sealed class BibleController : ControllerBase
     /// Xóa một bản sửa đổi (revision) của mục Bible (chỉ cho phép nếu chưa khóa Canon và không phải bản gốc ban đầu).
     /// </summary>
     [HttpDelete("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)] // TASK-41.6 #3: Producer chỉ đọc Bible (Q19)
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

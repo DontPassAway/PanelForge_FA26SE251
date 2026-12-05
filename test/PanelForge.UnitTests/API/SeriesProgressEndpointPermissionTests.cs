@@ -40,11 +40,4 @@ public class SeriesProgressEndpointPermissionTests
         GetAllowedRoles(typeof(TaskGridController), nameof(TaskGridController.ActiveTasks))
             .Should().BeEquivalentTo(AllSeriesRoles);
     }
-
-    [Fact]
-    public void AssignmentPlanTemplate_StaysProducerOnly()
-    {
-        GetAllowedRoles(typeof(AssignmentsController), nameof(AssignmentsController.PlanTemplate))
-            .Should().BeEquivalentTo(new[] { WorkspaceRole.Producer });
-    }
 }

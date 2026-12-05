@@ -19,7 +19,7 @@ public sealed class ThumbnailTests
 {
     private sealed record Ctx(AiHarness H, Mock<IAssetStorage> Storage, Panel Panel, Guid StageId);
 
-    /// <summary>Script + layout + prompt ảnh đã Accept; Artist đang giữ việc InProgress cho trang của panel đầu.</summary>
+    /// <summary>Script + layout + prompt ảnh đã Accept; Artist đang giữ ô lưới InProgress cho trang của panel đầu.</summary>
     private static async Task<Ctx> SetupAsync(bool assign = true, AiImageTool tool = AiImageTool.TextToImage)
     {
         var h = await AiHarness.CreateAsync();
@@ -40,10 +40,12 @@ public sealed class ThumbnailTests
         var stageId = pencil.Id;
         if (assign)
         {
-            var a = Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, panel.PageId,
-                stageId, AiHarness.Artist, WorkspaceRole.Artist, "Vẽ trang");
-            a.StartWork();
-            h.Db.Assignments.Add(a);
+            var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, AiHarness.Artist, WorkspaceRole.Artist,
+                AiHarness.Producer, "Vẽ trang", null);
+            var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, panel.PageId);
+            cell.AssignTo(lot.Id, prerequisitesApproved: true);
+            cell.Start(prerequisitesApproved: true);
+            h.Db.AddRange(lot, cell);
             await h.Db.SaveChangesAsync();
         }
         return new Ctx(h, new Mock<IAssetStorage>(), panel, stageId);
@@ -84,7 +86,7 @@ public sealed class ThumbnailTests
     }
 
     [Fact]
-    public async Task WrongRole_NoAssignment_LockedChapter_AreBlockedBeforeCallingAi()
+    public async Task WrongRole_NoHeldCell_LockedChapter_AreBlockedBeforeCallingAi()
     {
         var c = await SetupAsync(assign: false);
 
@@ -96,6 +98,27 @@ public sealed class ThumbnailTests
         (await RunAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
         c.H.AiClient.Verify(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Accept_OnApprovedCell_IsConflict_AndAttachesNothing()
+    {
+        var c = await SetupAsync();
+        var run = await RunAsync(c);
+        run.IsSuccess.Should().BeTrue(run.ErrorMessage);
+        var cell = await c.H.Db.StageTasks.SingleAsync(t => t.PageId == c.Panel.PageId && t.PipelineStageId == c.StageId);
+        cell.Submit(Guid.NewGuid(), isApprovalGate: true);
+        cell.OpenReview(AiHarness.Editor);
+        cell.Approve();
+        await c.H.Db.SaveChangesAsync();
+
+        foreach (var user in new[] { AiHarness.Artist, AiHarness.Producer })
+        {
+            var accepted = await c.H.ReviewAsync(run.Value!.Id, AiSuggestionStatus.Accepted, user, chapterVersion: null);
+            accepted.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
+            accepted.ErrorMessage.Should().Contain("mở lại trang");
+        }
+        (await c.H.Db.AssetReferences.CountAsync()).Should().Be(0);
     }
 
     [Fact]

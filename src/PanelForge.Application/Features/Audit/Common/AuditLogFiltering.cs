@@ -6,6 +6,13 @@ namespace PanelForge.Application.Features.Audit.Common;
 
 internal static class AuditLogFiltering
 {
+    private static readonly string[] ContentEntities =
+    [
+        "ScriptLine", "Scene", "ChapterScript", "ChapterScriptWorkingCopy", "ScriptVersion",
+        "BibleEntry", "BibleRevisionEvent", "AiWorkflowRun", "AiAgentStep", "AiWorkflowStep",
+        "AiSuggestion", "AiSuggestionDecision", "TranslationElement", "TranslationElementUpsertedEvent"
+    ];
+
     public static readonly System.Linq.Expressions.Expression<Func<AuditLog, AuditLogDto>> ToDto = a => new AuditLogDto(
         a.Id,
         a.WorkspaceId,
@@ -18,6 +25,11 @@ internal static class AuditLogFiltering
         a.TimestampUtc,
         a.IpAddress,
         a.Details);
+
+    public static readonly System.Linq.Expressions.Expression<Func<AuditLog, AuditLogDto>> ToAdminDto = a => new AuditLogDto(
+        a.Id, a.WorkspaceId, a.UserId, a.UserEmail, a.Action, a.EntityName, a.EntityId,
+        ContentEntities.Contains(a.EntityName) ? null : a.ChangesJson,
+        a.TimestampUtc, a.IpAddress, ContentEntities.Contains(a.EntityName) ? null : a.Details);
 
     public static IQueryable<AuditLog> ApplyFilter(this IQueryable<AuditLog> query, GetAuditLogsQuery f)
     {

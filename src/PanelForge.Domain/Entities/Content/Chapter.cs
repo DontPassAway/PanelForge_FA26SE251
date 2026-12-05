@@ -9,6 +9,10 @@ public class Chapter : BaseEntity
     public decimal ChapterNumber { get; private set; }
     public string? Title { get; private set; }
     public DateOnly? TargetReleaseDate { get; private set; }
+    /// <summary>ASG-10: mode chia việc Producer chọn ở Gate 1.</summary>
+    public ProductionSplitMode? SplitMode { get; private set; }
+    /// <summary>ASG-10: kế hoạch chia việc ở Gate 1 (JSON danh sách công đoạn, người, dải trang, hạn); R1 giao công đoạn sau theo đây.</summary>
+    public string? SplitPlanJson { get; private set; }
     /// <summary>V1.2: outline của chương (Producer/Writer ghi), đưa vào input Writer Agent.</summary>
     public string? Outline { get; private set; }
 
@@ -19,6 +23,11 @@ public class Chapter : BaseEntity
     /// <summary>E-02: chương mới là PreProduction (đang viết kịch bản); Gate 1 chuyển sang InProduction.</summary>
     public ChapterStatus Status { get; private set; } = ChapterStatus.PreProduction;
     public DateTime? PublishedAt { get; private set; }
+
+    // REL-11 (D3): lưu trữ thay cho xoá cứng khi chương đã có dữ liệu
+    public DateTime? ArchivedAt { get; private set; }
+    public Guid? ArchivedById { get; private set; }
+    public ChapterStatus? StatusBeforeArchive { get; private set; }
 
     /// <summary>Producer đã nghiệm thu Gate 3 và kích hoạt bàn giao cho Publisher.</summary>
     public bool IsHandedOff { get; private set; } = false;
@@ -74,6 +83,37 @@ public class Chapter : BaseEntity
         Title = title?.Trim();
         TargetReleaseDate = targetReleaseDate;
         if (outline != null) Outline = string.IsNullOrWhiteSpace(outline) ? null : outline.Trim();
+    }
+
+    /// <summary>SCR-43 (D9a): chỉ đổi số chương khi còn PreProduction; từ InProduction trở đi số chương khoá cứng.</summary>
+    public void Renumber(decimal chapterNumber)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chapterNumber);
+        RequireStatus(ChapterStatus.PreProduction, "đổi số chương");
+        ChapterNumber = chapterNumber;
+    }
+
+    /// <summary>REL-11: ẩn chương khỏi danh sách làm việc; lịch sử, audit và provenance giữ nguyên.</summary>
+    public void Archive(Guid userId, DateTime nowUtc)
+    {
+        if (Status == ChapterStatus.Archived)
+            throw new InvalidOperationException("Chương đã được lưu trữ.");
+        if (Status == ChapterStatus.HandedOffAndPublished)
+            throw new InvalidOperationException("Chương đã phát hành, không lưu trữ được.");
+        StatusBeforeArchive = Status;
+        Status = ChapterStatus.Archived;
+        ArchivedAt = nowUtc;
+        ArchivedById = userId;
+    }
+
+    /// <summary>REL-11: đưa chương về đúng trạng thái trước khi lưu trữ.</summary>
+    public void RestoreFromArchive()
+    {
+        RequireStatus(ChapterStatus.Archived, "khôi phục");
+        Status = StatusBeforeArchive ?? ChapterStatus.PreProduction;
+        StatusBeforeArchive = null;
+        ArchivedAt = null;
+        ArchivedById = null;
     }
 
     /// <summary>Producer/Writer ghi outline chương; chuỗi rỗng = xoá.</summary>
@@ -148,6 +188,14 @@ public class Chapter : BaseEntity
         IncrementVersion();
     }
 
+    /// <summary>ASG-10: lưu kế hoạch chia việc khi qua Gate 1. Kịch bản đã khoá nên trang không đổi, kế hoạch không cần cập nhật lại.</summary>
+    public void SetSplitPlan(ProductionSplitMode mode, string planJson)
+    {
+        RequireStatus(ChapterStatus.InProduction, "lưu kế hoạch chia việc");
+        SplitMode = mode;
+        SplitPlanJson = planJson;
+    }
+
     /// <summary>Producer duyệt bản hoàn chỉnh (InProduction → ChapterApproved), sẵn sàng bàn giao cho Publisher.</summary>
     public void Approve()
     {
@@ -156,6 +204,7 @@ public class Chapter : BaseEntity
         IsHandedOff = false;
         HandedOffAt = null;
         HandedOffById = null;
+        IncrementVersion();
     }
 
     /// <summary>Producer kích hoạt bàn giao chương đã nghiệm thu cho Publisher phát hành.</summary>
@@ -165,6 +214,16 @@ public class Chapter : BaseEntity
         IsHandedOff = true;
         HandedOffAt = DateTime.UtcNow;
         HandedOffById = producerUserId;
+        IncrementVersion();
+    }
+
+    /// <summary>Publisher trả lại chương đã bàn giao, chưa phát hành (trả lại ấn bản gốc).</summary>
+    public void RevokeHandOff()
+    {
+        RequireStatus(ChapterStatus.ChapterApproved, "trả lại");
+        IsHandedOff = false;
+        HandedOffAt = null;
+        HandedOffById = null;
         IncrementVersion();
     }
 

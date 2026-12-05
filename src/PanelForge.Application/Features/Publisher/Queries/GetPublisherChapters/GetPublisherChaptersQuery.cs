@@ -16,7 +16,8 @@ public sealed record GetPublisherChaptersQuery(
     Guid? SeriesId = null,
     string? Search = null,
     int PageIndex = 1,
-    int PageSize = 50
+    int PageSize = 50,
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null
 ) : IRequest<Result<PagedResult<PublisherChapterDto>>>;
 
 public sealed class GetPublisherChaptersQueryHandler
@@ -41,7 +42,7 @@ public sealed class GetPublisherChaptersQueryHandler
             .Include(c => c.Series)
             .ThenInclude(s => s.Workspace)
             .Where(c =>
-                c.IsHandedOff &&
+                (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) &&
                 (c.Status == ChapterStatus.ChapterApproved ||
                  c.Status == ChapterStatus.HandedOffAndPublished));
 
@@ -52,6 +53,11 @@ public sealed class GetPublisherChaptersQueryHandler
             {
                 baseQuery = baseQuery.Where(c => c.Status == parsedStatus);
             }
+        }
+
+        if (query.ScopeWorkspaceIds is { } scope)
+        {
+            baseQuery = baseQuery.Where(c => scope.Contains(c.Series.WorkspaceId));
         }
 
         // Filter workspace

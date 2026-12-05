@@ -41,8 +41,8 @@ public sealed class UpdateElementTextCommandHandler
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Result<UpdateElementTextResponse>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyReasonAsync(_db, cmd.UserId, page.Id, page.Elements.TryGetValue(cmd.ElementId, out var scoped) ? scoped.PanelId : null, ct) is { } outOfScope)
-            return Result<UpdateElementTextResponse>.Failure(outOfScope, ResultErrorCodes.Forbidden);
+        if (await WorkScopeGuard.DenyAsync(_db, cmd.UserId, page.Id, page.Elements.TryGetValue(cmd.ElementId, out var scoped) ? scoped.PanelId : null, ct) is { } outOfScope)
+            return Result<UpdateElementTextResponse>.Failure(outOfScope.Message, outOfScope.Code);
         if (!page.Elements.TryGetValue(cmd.ElementId, out var element) || element.IsRemoved)
             return Fail($"Element {cmd.ElementId} không tồn tại trên Page {cmd.PageId}.");
         try { page.EnsureElementVersion(cmd.ElementId, cmd.ExpectedElementVersion); }
@@ -66,11 +66,6 @@ public sealed class UpdateElementTextCommandHandler
             return Fail("Content không được rỗng khi element không gắn ScriptLine.");
         }
 
-        // 1. Kiểm tra nghiệp vụ + chuẩn bị thay đổi EF trước
-        await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
-            _db, cmd.PageId, "Nội dung bóng gốc đã thay đổi, cần dịch và kiểm tra lại.", ct);
-
-        // 2. Ghi Marten
         try
         {
             page.UpdateElementText(cmd.ElementId, content, cmd.UserId, lineId, speakerId, sourceText);
@@ -80,10 +75,6 @@ public sealed class UpdateElementTextCommandHandler
         {
             return Fail(ex.Message);
         }
-
-        // 3. Sau khi Marten lưu thành công: lưu EF (retry 1 lần nếu gặp xung đột concurrency xmin)
-        await Chapters.Common.EditionSourceInvalidation.SaveWithRetryAsync(
-            _db, cmd.PageId, "Nội dung bóng gốc đã thay đổi, cần dịch và kiểm tra lại.", ct);
 
         return Result<UpdateElementTextResponse>.Success(
             new UpdateElementTextResponse(cmd.ElementId, content?.Trim(), lineId, speakerId,

@@ -62,11 +62,7 @@ public sealed class RemoveSeriesMemberCommandHandler
             return Result<bool>.Failure("Thành viên này không có trong đội ngũ của Series.", ResultErrorCodes.NotFound);
 
         // Kiểm tra xem thành viên có công việc nào chưa hoàn tất trong Series không
-        var hasActiveAssignments = await _dbContext.Assignments
-            .AnyAsync(a => a.SeriesId == command.SeriesId &&
-                           a.AssigneeUserId == command.TargetUserId &&
-                           a.Status != AssignmentStatus.Approved, cancellationToken)
-            || await TaskGrid.Common.TaskGridRules.UnfinishedCellsOf(_dbContext, command.TargetUserId, [command.SeriesId])
+        var hasActiveAssignments = await TaskGrid.Common.TaskGridRules.UnfinishedCellsOf(_dbContext, command.TargetUserId, [command.SeriesId])
                 .AnyAsync(cancellationToken);
 
         if (hasActiveAssignments)

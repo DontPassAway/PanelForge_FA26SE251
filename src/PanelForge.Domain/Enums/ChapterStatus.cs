@@ -11,5 +11,7 @@ public enum ChapterStatus
     PreProduction = 0,
     InProduction = 1,
     ChapterApproved = 2,
-    HandedOffAndPublished = 3
+    HandedOffAndPublished = 3,
+    /// <summary>REL-11 (D3): chương có dữ liệu bị ẩn khỏi danh sách làm việc, giữ nguyên lịch sử; khôi phục được.</summary>
+    Archived = 5
 }

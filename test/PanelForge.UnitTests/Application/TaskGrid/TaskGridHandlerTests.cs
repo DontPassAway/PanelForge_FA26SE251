@@ -12,6 +12,7 @@ using PanelForge.Application.Features.TaskGrid.Commands.UpdateStageTaskLot;
 using PanelForge.Application.Features.TaskGrid.Commands.WithdrawStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.ClaimStageTaskReview;
 using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
+using PanelForge.Application.Features.TaskGrid.Commands.ConfirmChapterReview;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Commands.ReopenStageTask;
@@ -71,6 +72,7 @@ public class TaskGridHandlerTests
         public readonly List<User> Users = [];
         public readonly List<SeriesMember> SeriesMembers = [];
         public readonly List<AssetReference> Artwork;
+        public readonly List<PanelForge.Domain.Entities.Audit.AuditLog> AuditLogs = [];
         public readonly List<AiImageDraft> AiDrafts = [];
         public readonly Mock<IPanelForgeDbContext> Db = new();
         public readonly Mock<IPageRepository> PageRepo = new();
@@ -103,6 +105,9 @@ public class TaskGridHandlerTests
             var series = Series.Create(workspaceId, "Series", ReadingDirection.RightToLeft);
             SeriesEntity = series;
             Chapter = Chapter.Create(series.Id, 1);
+            // ASG-07: lưới chỉ giao việc sau Gate 1
+            Chapter.SubmitScript(Guid.NewGuid());
+            Chapter.StartProduction(Guid.NewGuid(), null);
             var def = PipelineDefinition.Create(workspaceId, "Pipeline", seriesId: series.Id);
 
             // Pencil → (A: Ink → Color) ∥ (B: Lettering) → Review (cấp Chương)
@@ -164,6 +169,7 @@ public class TaskGridHandlerTests
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
             Db.Setup(d => d.WorkspaceAutomationSettings).Returns(DbSetMockHelper.CreateDbSetMock(AutomationSettings));
+            Db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(AuditLogs));
         }
 
         public void EnableReviewRouting()
@@ -328,6 +334,91 @@ public class TaskGridHandlerTests
         f.Cell(f.Lettering, 0).Status.Should().Be(StageTaskStatus.Unassigned);
         f.Notifications.Should().ContainSingle(n => n.UserId == f.ProducerId && n.Type == NotificationType.AssignmentUpdated)
             .Which.Message.Should().Contain("2 ô Ink để trống").And.Contain("Lettering");
+    }
+
+    // ── IMP-2.3: đọc lại trạng thái chương sau khi giữ khoá ──
+
+    [Fact]
+    public async Task GridCommands_RecheckChapterAfterLock_WhenApprovedWhileWaiting()
+    {
+        var f = new Fixture();
+        await f.FinishPencilOnly();
+        (await f.Assign(false, f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)))).IsSuccess.Should().BeTrue();
+        var ink = f.Cell(f.Ink, 0);
+
+        // Lượt duyệt chương chạy xong trong lúc lệnh lưới đứng chờ khoá chương (SELECT ... FOR UPDATE)
+        f.Db.Setup(d => d.LockChapterAsync(f.Chapter.Id, It.IsAny<CancellationToken>()))
+            .Callback(() => { if (f.Chapter.Status == ChapterStatus.InProduction) f.Chapter.Approve(); })
+            .Returns(Task.CompletedTask);
+
+        var start = await f.Start(ink, f.ArtistId);
+
+        start.IsSuccess.Should().BeFalse("chương đã duyệt khi lệnh giữ được khoá (BR-12)");
+        start.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        ink.Status.Should().Be(StageTaskStatus.Assigned, "ô không được bắt đầu trên chương đã khoá");
+    }
+
+    // ── ASG-10: R1 theo kế hoạch chia việc của chương ──
+
+    private static void SetPlan(Fixture f, params ProductionStageAssignmentRequest[] plan) =>
+        f.Chapter.SetSplitPlan(ProductionSplitMode.Combined, ChapterSplitPlan.Write(plan));
+
+    [Fact]
+    public async Task R1_FollowsChapterSplitPlan_WithPlannedDueDates_OverStudioMode()
+    {
+        var f = new Fixture();
+        var second = Guid.NewGuid();
+        f.AddMember(second, WorkspaceRole.Artist);
+        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
+        var due = DateTime.UtcNow.Date.AddDays(9);
+        SetPlan(f,
+            new ProductionStageAssignmentRequest(f.Pencil.Id, f.ArtistId, 1, 2),
+            new ProductionStageAssignmentRequest(f.Ink.Id, second, 1, 1, due),
+            new ProductionStageAssignmentRequest(f.Ink.Id, f.ArtistId, 2, 2, due),
+            new ProductionStageAssignmentRequest(f.Lettering.Id, f.ArtistId, 1, 2)); // A6: Artist nhận Letter khi Producer chọn
+
+        await f.FinishPencilOnly();
+
+        var ink1 = f.LotOf(f.Cell(f.Ink, 0));
+        ink1.AssigneeUserId.Should().Be(second, "kế hoạch đi trước Giữ người làm trang");
+        ink1.DueDate.Should().Be(due);
+        ink1.AutoAssignReason.Should().Contain("kế hoạch");
+        f.LotOf(f.Cell(f.Ink, 1)).AssigneeUserId.Should().Be(f.ArtistId);
+        f.LotOf(f.Cell(f.Lettering, 0)).AssigneeUserId.Should().Be(f.ArtistId, "kế hoạch giao Letter cho Artist dù có Letterer");
+    }
+
+    [Fact]
+    public async Task R1_PlannedPersonLeftSeries_FallsBackToStudioMode()
+    {
+        var f = new Fixture();
+        var second = Guid.NewGuid();
+        f.AddMember(second, WorkspaceRole.Artist);
+        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
+        SetPlan(f, new ProductionStageAssignmentRequest(f.Ink.Id, second, 1, 2));
+
+        await f.FinishPencilOnly(() => f.RemoveMember(second));
+
+        var lot = f.LotOf(f.Cell(f.Ink, 0));
+        lot.AssigneeUserId.Should().Be(f.ArtistId);
+        lot.AutoAssignReason.Should().Contain("Giữ người đã làm trang");
+    }
+
+    [Fact]
+    public async Task R1_KeepStageHolder_GivesRestOfStageToCurrentHolder()
+    {
+        var f = new Fixture();
+        var inker = Guid.NewGuid();
+        f.AddMember(inker, WorkspaceRole.Artist);
+        f.EnableAutoNextStage(AutoAssignMode.KeepStageHolder);
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        // Mode Theo công đoạn: Ink trang 1 đã giao cho người chuyên đi nét
+        (await f.Assign(false, f.Lot(f.Ink, inker, f.Cell(f.Ink, 0)))).IsSuccess.Should().BeTrue();
+
+        await f.FinishPencilOnly();
+
+        var lot = f.LotOf(f.Cell(f.Ink, 1));
+        lot.AssigneeUserId.Should().Be(inker, "không phải người vẽ Pencil trang 2");
+        lot.AutoAssignReason.Should().Contain("công đoạn này");
     }
 
     // ── Assign Automation Bước 2 (R2) và Bước 3 (N3) ──
@@ -676,6 +767,25 @@ public class TaskGridHandlerTests
     }
 
     [Fact]
+    public async Task AutoAssignPlan_FollowsChapterSplitPlan_AndAlwaysSuggestsDueDate()
+    {
+        var f = new Fixture();
+        var plannedDue = new DateTime(2027, 2, 1, 16, 59, 0, DateTimeKind.Utc);
+        // ASG-10 + A6: kế hoạch Gate 1 giao Lettering cho Artist; phương án giao tự động phải theo kế hoạch, không theo vai trò chính
+        f.Chapter.SetSplitPlan(ProductionSplitMode.Combined, ChapterSplitPlan.Write(
+            [new ProductionStageAssignmentRequest(f.Lettering.Id, f.ArtistId, 1, 99, plannedDue)]));
+        await f.Generate();
+
+        var plan = (await f.Plan()).Value!;
+
+        var lettering = plan.Lots.Where(l => l.PipelineStageId == f.Lettering.Id).ToList();
+        lettering.Should().ContainSingle().Which.AssigneeUserId.Should().Be(f.ArtistId);
+        lettering[0].SuggestedDueDate.Should().Be(plannedDue);
+        // Chương không có ngày phát hành vẫn có hạn gợi ý (ASG-09: mọi lô có hạn)
+        plan.Lots.Should().OnlyContain(l => l.SuggestedDueDate != null);
+    }
+
+    [Fact]
     public async Task AutoAssignPlan_BalancesByPanelCount()
     {
         var f = new Fixture();
@@ -787,6 +897,24 @@ public class TaskGridHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.TaskCount.Should().Be(2);
+        f.Lots.Should().BeEmpty();
+        f.Tasks.Should().OnlyContain(t => t.Status == StageTaskStatus.Unassigned);
+    }
+
+    /// <summary>ASG-07 (A10): chương chưa qua Gate 1 thì không giao lô được, kể cả thử trước (dryRun).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AssignLots_BeforeGate1_IsConflict_AndChangesNothing(bool dryRun)
+    {
+        var f = new Fixture();
+        await f.Generate();
+        typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(f.Chapter, ChapterStatus.PreProduction);
+
+        var result = await f.Assign(dryRun, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)));
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Gate 1");
         f.Lots.Should().BeEmpty();
         f.Tasks.Should().OnlyContain(t => t.Status == StageTaskStatus.Unassigned);
     }
@@ -981,6 +1109,111 @@ public class TaskGridHandlerTests
 
     // ---- Lát cắt 2: yêu cầu sửa, mở lại + Impact Review, bỏ gán ----
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApproveLetter_WaitsForInkAndColor_ThenFinalPasses(bool colorEnabled)
+    {
+        var f = new Fixture();
+        f.Pencil.UpdateDetails("Pencil", null, WorkspaceRole.Artist, true, 1);
+        f.Lettering.UpdateDetails("Lettering", null, WorkspaceRole.Letterer, true, 4);
+        f.Color.SetEnabled(colorEnabled);
+        if (colorEnabled)
+            await f.AssignPageOne();
+        else
+        {
+            (await f.Generate()).IsSuccess.Should().BeTrue();
+            (await f.Assign(false, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)),
+                f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)),
+                f.Lot(f.Lettering, f.LettererId, f.Cell(f.Lettering, 0)))).IsSuccess.Should().BeTrue();
+        }
+        var pencil = f.Cell(f.Pencil, 0);
+        (await f.Start(pencil, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+        (await f.Approve(pencil, f.EditorId)).IsSuccess.Should().BeTrue();
+        await f.SubmitLettering(0);
+
+        var letter = f.Cell(f.Lettering, 0);
+        var ink = f.Cell(f.Ink, 0);
+        (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
+
+        (await f.Approve(letter, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "Final chờ đủ Ink/Color và Letter");
+
+        (await f.Submit(f.ArtistId, ink)).IsSuccess.Should().BeTrue();
+        if (colorEnabled)
+        {
+            var color = f.Cell(f.Color, 0);
+            (await f.Approve(letter, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "Color chưa nộp");
+            (await f.Start(color, f.ArtistId)).IsSuccess.Should().BeTrue();
+            (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
+        }
+
+        var approved = await f.Approve(letter, f.EditorId);
+        approved.IsSuccess.Should().BeTrue(approved.ErrorMessage);
+        letter.Status.Should().Be(StageTaskStatus.Approved);
+    }
+
+    /// <summary>Q42: Editor đọc cả chương rồi xác nhận duyệt cấp chương, chỉ khi mọi trang đã qua Final.</summary>
+    [Fact]
+    public async Task ConfirmChapterReview_RequiresAllPagesFinal_AndOnlySeriesEditor()
+    {
+        var f = new Fixture();
+        var colors = await f.SubmitColorBothPages();
+        var handler = new ConfirmChapterReviewCommandHandler(f.Db.Object);
+        var review = f.Tasks.Single(t => t.PipelineStageId == f.Review.Id);
+
+        (await handler.Handle(new(f.Chapter.Id, f.EditorId), default)).ErrorCode
+            .Should().Be(ResultErrorCodes.Conflict, "trang chưa qua Final");
+        (await f.Approve(colors[0], f.EditorId)).IsSuccess.Should().BeTrue();
+        (await f.Approve(colors[1], f.EditorId)).IsSuccess.Should().BeTrue();
+
+        (await handler.Handle(new(f.Chapter.Id, f.ArtistId), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var confirmed = await handler.Handle(new(f.Chapter.Id, f.EditorId), default);
+
+        confirmed.IsSuccess.Should().BeTrue(confirmed.ErrorMessage);
+        review.Status.Should().Be(StageTaskStatus.Approved);
+        review.ReviewerUserId.Should().Be(f.EditorId);
+        (await handler.Handle(new(f.Chapter.Id, f.EditorId), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    /// <summary>Duyệt Final trả lớp Tranh: chỉ ô Ink (đã tự duyệt) mở lại, Letter giữ bài nộp, không phải nộp lại.</summary>
+    [Fact]
+    public async Task RequestChanges_ArtworkLayerOnLetterFinal_ReturnsOnlyInk_LetterKeepsSubmission()
+    {
+        var f = new Fixture();
+        f.Pencil.UpdateDetails("Pencil", null, WorkspaceRole.Artist, true, 1);
+        f.Lettering.UpdateDetails("Lettering", null, WorkspaceRole.Letterer, true, 4);
+        f.Color.SetEnabled(false);
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        (await f.Assign(false, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)),
+            f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)),
+            f.Lot(f.Lettering, f.LettererId, f.Cell(f.Lettering, 0)))).IsSuccess.Should().BeTrue();
+        var pencil = f.Cell(f.Pencil, 0);
+        (await f.Start(pencil, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+        (await f.Approve(pencil, f.EditorId)).IsSuccess.Should().BeTrue();
+        var ink = f.Cell(f.Ink, 0);
+        (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, ink)).IsSuccess.Should().BeTrue();
+        ink.Status.Should().Be(StageTaskStatus.Approved, "Ink không có cổng: nộp là duyệt");
+        await f.SubmitLettering(0);
+        var letter = f.Cell(f.Lettering, 0);
+        var panel = f.Panels.First(p => p.PageId == letter.PageId);
+
+        var result = await RequestChanges(f, letter, new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Nét mực đứt"));
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.ChangeRequests.Should().ContainSingle().Which.StageTaskId.Should().Be(ink.Id);
+        ink.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        letter.Status.Should().Be(StageTaskStatus.Submitted, "trả lớp Tranh không bắt Letterer nộp lại");
+        f.Notifications.Should().NotContain(n => n.UserId == f.LettererId && n.Type == NotificationType.AssignmentChangesRequested);
+        (await f.Approve(letter, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "chờ Ink nộp lại");
+
+        (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, ink)).IsSuccess.Should().BeTrue();
+        (await f.Approve(letter, f.EditorId)).IsSuccess.Should().BeTrue();
+    }
+
     private static async Task<(StageTask Pencil, StageTask Ink, StageTask Lettering)> PencilDoneInkAndLetteringStarted(Fixture f)
     {
         await f.AssignPageOne();
@@ -1048,19 +1281,125 @@ public class TaskGridHandlerTests
         (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true,
                 new Dictionary<Guid, uint> { [pencil.Id] = pencil.RowVersion + 1 }), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict, "ô đã đổi so với lúc xem");
+        (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "ASG-11: chuyển ô đang làm dở cần lý do");
+        (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen, HandoverReason.Other, " "), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "lý do Khác cần ghi chú");
         pencil.Status.Should().Be(StageTaskStatus.InProgress, "các lần bị từ chối không đổi gì");
-        var moved = await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen), default);
+        var moved = await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen, HandoverReason.Absent, "Nghỉ ốm"), default);
 
         moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
         pencil.Status.Should().Be(StageTaskStatus.Assigned, "người mới bấm Bắt đầu lại");
         pencil.LotId.Should().Be(moved.Value!.Lots.Single().Id);
-        f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentUnassigned);
+        f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentUnassigned
+                                              && n.Message.Contains("Nghỉ ốm"));
+        f.Notifications.Should().Contain(n => n.UserId == helper && n.Title.Contains("bàn giao"));
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "HANDOVER_STAGE_TASKS");
 
         var due = DateTime.UtcNow.AddDays(3);
         var updated = await new UpdateStageTaskLotCommandHandler(f.Db.Object)
             .Handle(new(f.Chapter.Id, pencil.LotId!.Value, f.ProducerId, "Vẽ gấp", due, false), default);
         updated.Value!.DueDate.Should().Be(due);
         updated.Value.Brief.Should().Be("Vẽ gấp");
+    }
+
+    /// <summary>Đổi hạn ô đang làm qua lô mới mà vẫn người cũ: không phải bàn giao, không cần xác nhận/lý do, ô vẫn đang làm.</summary>
+    [Fact]
+    public async Task Relot_StartedCellToSameHolder_KeepsProgress_WithoutHandover()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        var pencil = f.Cell(f.Pencil, 0);
+        await f.Start(pencil, f.ArtistId);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var handler = new AssignStageTaskLotsCommandHandler(f.Db.Object);
+        var due = DateTime.UtcNow.AddDays(5);
+
+        var check = await handler.Handle(new(f.Chapter.Id, f.ProducerId,
+            [new(f.Pencil.Id, f.ArtistId, [pencil.Id], DueDate: due)], true, Reassign: true), default);
+        check.Value!.Cells!.Single().Outcome.Should().Be(StageTaskCheckOutcome.Change);
+
+        var result = await handler.Handle(new(f.Chapter.Id, f.ProducerId,
+            [new(f.Pencil.Id, f.ArtistId, [pencil.Id], DueDate: due)], false, Reassign: true), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        pencil.Status.Should().Be(StageTaskStatus.InProgress);
+        f.LotOf(pencil).DueDate.Should().Be(due);
+        f.AuditLogs.Should().NotContain(a => a.Action == "HANDOVER_STAGE_TASKS");
+    }
+
+    /// <summary>ASG-08: đổi người ô Cần sửa giữ trạng thái và panel cần sửa; yêu cầu sửa còn mở đi theo sang người mới,
+    /// yêu cầu người cũ đã báo sửa về lại Open; yêu cầu đã đóng ở lại.</summary>
+    [Fact]
+    public async Task Reassign_ReworkCell_KeepsFlaggedPanels_AndMovesOpenChangeRequestsToNewHolder()
+    {
+        var f = new Fixture();
+        var color = (await f.SubmitColorBothPages())[0];
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        (await RequestChanges(f, color,
+            new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Màu da lệch"),
+            new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Thiếu bóng"))).IsSuccess.Should().BeTrue();
+        color.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        var flagged = color.FlaggedPanelIds.ToList();
+        flagged.Should().NotBeEmpty();
+        f.ChangeRequests[0].Resolve("Đã chỉnh màu");
+        var closed = ChangeRequest.CreateForStageTask(color.Id, f.Chapter.Id, f.ArtistId, f.EditorId, "Cũ", panelId: panel.Id);
+        closed.Resolve(null);
+        closed.Verify(f.EditorId);
+        f.ChangeRequests.Add(closed);
+
+        var helper = Guid.NewGuid();
+        f.AddMember(helper, WorkspaceRole.Artist);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var moved = await new AssignStageTaskLotsCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, f.ProducerId,
+            [new(f.Color.Id, helper, [color.Id])], false, true, true, new Dictionary<Guid, uint> { [color.Id] = color.RowVersion },
+            HandoverReason.Quality), default);
+
+        moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
+        color.Status.Should().Be(StageTaskStatus.ReworkRequired, "người mới nhận đúng việc sửa");
+        color.FlaggedPanelIds.Should().BeEquivalentTo(flagged);
+        f.ChangeRequests.Where(c => c != closed).Should().OnlyContain(c => c.ResponsibleUserId == helper && c.Status == ChangeRequestStatus.Open);
+        closed.ResponsibleUserId.Should().Be(f.ArtistId, "yêu cầu đã đóng giữ lịch sử người cũ");
+        (await f.Start(color, helper)).IsSuccess.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// ASG-11: chạy thử trả kết quả từng ô (ô đang sửa cần xác nhận, ô đã nộp khoá kèm lý do); Editor đổi người ở công đoạn có
+    /// cổng duyệt và Producer được báo; "làm lại" thêm phiên bản ảnh mới lấy từ bản đã duyệt của công đoạn trước, bản cũ giữ nguyên.
+    /// </summary>
+    [Fact]
+    public async Task Handover_DryRunReportsPerCell_EditorAtGate_RestartCopiesPreviousStageArt()
+    {
+        var f = new Fixture();
+        var colors = await f.SubmitColorBothPages();
+        var panel = f.Panels.First(p => p.PageId == colors[0].PageId);
+        (await RequestChanges(f, colors[0], new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Lệch màu"))).IsSuccess.Should().BeTrue();
+        var helper = Guid.NewGuid();
+        f.AddMember(helper, WorkspaceRole.Artist);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var handler = new AssignStageTaskLotsCommandHandler(f.Db.Object);
+
+        var dry = await handler.Handle(new(f.Chapter.Id, f.EditorId, [new(f.Color.Id, helper, [colors[0].Id, colors[1].Id])], true, true), default);
+        dry.IsSuccess.Should().BeTrue(dry.ErrorMessage);
+        dry.Value!.Cells.Should().BeEquivalentTo(new[]
+        {
+            new { TaskId = colors[0].Id, Outcome = StageTaskCheckOutcome.NeedsConfirmation },
+            new { TaskId = colors[1].Id, Outcome = StageTaskCheckOutcome.Locked },
+        }, o => o.ExcludingMissingMembers());
+        (await handler.Handle(new(f.Chapter.Id, f.EditorId, [new(f.Pencil.Id, helper, [f.Cell(f.Pencil, 0).Id])], true, true), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Pencil không có cổng duyệt: Editor không đổi người");
+
+        var inkArt = f.Artwork.Single(r => r.PageId == colors[0].PageId && r.PipelineStageId == f.Ink.Id);
+        var moved = await handler.Handle(new(f.Chapter.Id, f.EditorId, [new(f.Color.Id, helper, [colors[0].Id])], false, true, true,
+            new Dictionary<Guid, uint> { [colors[0].Id] = colors[0].RowVersion }, HandoverReason.Quality, null, HandoverTakeover.Restart), default);
+
+        moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
+        f.LotOf(colors[0]).AssigneeUserId.Should().Be(helper);
+        var colorArt = f.Artwork.Where(r => r.PageId == colors[0].PageId && r.PipelineStageId == f.Color.Id).ToList();
+        colorArt.Should().HaveCount(2, "bản dở của người cũ vẫn trong lịch sử");
+        colorArt.MaxBy(r => r.VersionNumber)!.AssetId.Should().Be(inkArt.AssetId);
+        f.Notifications.Should().Contain(n => n.UserId == f.ProducerId && n.Title.Contains("Editor vừa đổi người"));
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "HANDOVER_STAGE_TASKS" && a.ChangesJson!.Contains("\"ByEditor\":true"));
     }
 
     /// <summary>Lát cắt 3: rút bài khi chưa ai duyệt, khoá duyệt chống Editor dẫm nhau, lưới trả nhận xét lần sửa gần nhất.</summary>
@@ -1103,6 +1442,119 @@ public class TaskGridHandlerTests
         cell.AttemptCount.Should().Be(2);
     }
 
+    /// <summary>Trang 1: Pencil, Ink xong; Color nộp (có cổng) và Lettering nộp để Gate 2 ghép duyệt được Color.</summary>
+    private static async Task<StageTask> SubmitColorPageOne(Fixture f)
+    {
+        await f.AssignPageOne();
+        foreach (var stage in new[] { f.Pencil, f.Ink, f.Color })
+        {
+            (await f.Start(f.Cell(stage, 0), f.ArtistId)).IsSuccess.Should().BeTrue();
+            (await f.Submit(f.ArtistId, f.Cell(stage, 0))).IsSuccess.Should().BeTrue();
+        }
+        await f.SubmitLettering(0);
+        return f.Cell(f.Color, 0);
+    }
+
+    private static void UploadNewVersion(Fixture f, StageTask cell)
+    {
+        var next = f.Artwork.Where(r => r.PageId == cell.PageId && r.PipelineStageId == cell.PipelineStageId).Max(r => r.VersionNumber) + 1;
+        var r = AssetReference.Create(Guid.NewGuid(), f.WorkspaceId, f.Chapter.Id, cell.PageId!.Value, cell.PipelineStageId, next,
+            null, "art-v2.png", f.ArtistId);
+        r.CreatedAt = DateTime.UtcNow.AddYears(1);
+        f.Artwork.Add(r);
+    }
+
+    /// <summary>
+    /// TASK-38 / BR-27 (chốt 2026-12-03): Artist nộp bản mới khi ô còn chờ duyệt, không cần rút bài. Bản cũ giữ trong lịch sử ở
+    /// Superseded; duyệt bản cũ (lẻ hay nhiều ô) → 409; Editor duyệt bản mới nhất.
+    /// </summary>
+    [Fact]
+    public async Task Resubmit_WhileSubmitted_SupersedesOldVersion_AndOnlyNewestCanBeApproved()
+    {
+        var f = new Fixture();
+        var color = await SubmitColorPageOne(f);
+        var old = f.Submissions.Single(s => s.StageTaskId == color.Id);
+
+        var unchanged = await f.Submit(f.ArtistId, color);
+        unchanged.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "chưa tải gì mới thì không có bản mới để nộp");
+        old.Status.Should().Be(SubmissionStatus.Pending);
+
+        UploadNewVersion(f, color);
+        var resubmit = await f.Submit(f.ArtistId, color);
+
+        resubmit.IsSuccess.Should().BeTrue(resubmit.ErrorMessage);
+        resubmit.Value!.Single().CurrentSubmissionId.Should().NotBe(old.Id);
+        color.Status.Should().Be(StageTaskStatus.Submitted);
+        var newest = f.Submissions.Single(s => s.StageTaskId == color.Id && s.Id != old.Id);
+        newest.AttemptNumber.Should().Be(2);
+        newest.Status.Should().Be(SubmissionStatus.Pending);
+        color.CurrentSubmissionId.Should().Be(newest.Id);
+        old.Status.Should().Be(SubmissionStatus.Superseded, "bản cũ giữ trong lịch sử (append-only), không xoá");
+
+        var history = await new GetStageTaskSubmissionsQueryHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id), default);
+        history.Value!.Select(s => s.Status).Should().Equal("Pending", "Superseded");
+
+        var queue = await new GetTaskGridReviewQueueQueryHandler(f.Db.Object)
+            .Handle(new GetTaskGridReviewQueueQuery(f.WorkspaceId), default);
+        queue.Value!.Where(q => q.TaskId == color.Id).Should().ContainSingle("bản cũ không thành một mục chờ duyệt riêng");
+
+        var approveOld = await new ApproveStageTaskCommandHandler(f.Db.Object)
+            .Handle(new ApproveStageTaskCommand(f.Chapter.Id, color.Id, f.EditorId, old.Id), default);
+        approveOld.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        approveOld.ErrorMessage.Should().Be(TaskGridRules.StaleSubmissionMessage);
+        var approveManyOld = await new PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks.ApproveStageTasksCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, [color.Id], f.EditorId, [old.Id]), default);
+        approveManyOld.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        color.Status.Should().Be(StageTaskStatus.Submitted);
+        old.Status.Should().Be(SubmissionStatus.Superseded);
+
+        var approve = await new ApproveStageTaskCommandHandler(f.Db.Object)
+            .Handle(new ApproveStageTaskCommand(f.Chapter.Id, color.Id, f.EditorId, newest.Id), default);
+        approve.IsSuccess.Should().BeTrue(approve.ErrorMessage);
+        color.Status.Should().Be(StageTaskStatus.Approved);
+        newest.Status.Should().Be(SubmissionStatus.Approved);
+        old.Status.Should().Be(SubmissionStatus.Superseded);
+    }
+
+    /// <summary>TASK-38: Editor đã mở duyệt (UnderReview) thì Artist không nộp bản mới được, 409 kèm lý do; bản đang chờ giữ nguyên.</summary>
+    [Fact]
+    public async Task Resubmit_FromUnderReview_IsConflict_AndKeepsPendingVersion()
+    {
+        var f = new Fixture();
+        var color = await SubmitColorPageOne(f);
+        var pending = f.Submissions.Single(s => s.StageTaskId == color.Id);
+        (await new ClaimStageTaskReviewCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, Open: true), default))
+            .IsSuccess.Should().BeTrue();
+        UploadNewVersion(f, color);
+
+        var resubmit = await f.Submit(f.ArtistId, color);
+
+        resubmit.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        resubmit.ErrorMessage.Should().Be(StageTask.ResubmitUnderReviewMessage);
+        color.Status.Should().Be(StageTaskStatus.UnderReview);
+        color.CurrentSubmissionId.Should().Be(pending.Id);
+        f.Submissions.Where(s => s.StageTaskId == color.Id).Should().ContainSingle().Which.Status.Should().Be(SubmissionStatus.Pending);
+    }
+
+    /// <summary>TASK-38: Rút bài vẫn chạy sau khi đã nộp bản mới; lần nộp sau đó là AttemptNumber kế tiếp.</summary>
+    [Fact]
+    public async Task Withdraw_AfterResubmit_StillWorks()
+    {
+        var f = new Fixture();
+        var color = await SubmitColorPageOne(f);
+        UploadNewVersion(f, color);
+        (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
+
+        var withdraw = await new WithdrawStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.ArtistId), default);
+
+        withdraw.IsSuccess.Should().BeTrue(withdraw.ErrorMessage);
+        color.Status.Should().Be(StageTaskStatus.InProgress);
+        f.Submissions.Where(s => s.StageTaskId == color.Id).Should().OnlyContain(s => s.Status == SubmissionStatus.Superseded)
+            .And.HaveCount(2);
+        (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
+        f.Submissions.Where(s => s.StageTaskId == color.Id).Max(s => s.AttemptNumber).Should().Be(3);
+    }
+
     /// <summary>Mở lại Pencil: Ink và Lettering (đã bắt đầu, cả hai nhánh) bị gắn cờ; Color chưa bắt đầu thì không.</summary>
     [Fact]
     public async Task Reopen_MarksStartedDownstreamOnBothTracks_ImpactReviewNeedsReapprovedPrerequisite()
@@ -1124,6 +1576,9 @@ public class TaskGridHandlerTests
         (await f.Submit(f.ArtistId, ink)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
         var resolve = new ResolveStageTaskImpactCommandHandler(f.Db.Object);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        (await resolve.Handle(new(f.Chapter.Id, ink.Id, f.EditorId, Keep: true), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "ASG-12: Ink không có cổng duyệt nên Editor không quyết");
         (await resolve.Handle(new(f.Chapter.Id, ink.Id, f.ProducerId, Keep: true), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
@@ -1135,6 +1590,63 @@ public class TaskGridHandlerTests
         (await resolve.Handle(new(f.Chapter.Id, lettering.Id, f.ProducerId, Keep: false), default)).IsSuccess.Should().BeTrue();
         lettering.Status.Should().Be(StageTaskStatus.ReworkRequired);
         lettering.IsInputOutdated.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// ASG-12: người trả sửa chọn hạn sửa, lưu trên từng yêu cầu sửa (lưới trả hạn sớm nhất của yêu cầu còn mở); hạn trong quá khứ
+    /// bị từ chối. Editor quyết Impact Review ở công đoạn có cổng duyệt; Producer được báo và nhật ký ghi ai quyết.
+    /// </summary>
+    [Fact]
+    public async Task ReworkDueOnChangeRequests_AndEditorResolvesImpactAtGate()
+    {
+        var f = new Fixture();
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var colors = await f.SubmitColorBothPages();
+        var panel = f.Panels.First(p => p.PageId == colors[1].PageId);
+        var handler = new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object);
+        StageTaskChangeItemRequest[] items = [new(panel.Id, ChangeRequestLayer.Artwork, "Lệch màu")];
+
+        (await handler.Handle(new(f.Chapter.Id, colors[1].Id, f.EditorId, items, ReworkDueDate: DateTime.UtcNow.AddDays(-1)), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        var due = DateTime.UtcNow.AddDays(2);
+        (await handler.Handle(new(f.Chapter.Id, colors[1].Id, f.EditorId, items, ReworkDueDate: due), default)).IsSuccess.Should().BeTrue();
+        f.ChangeRequests.Should().ContainSingle().Which.DueDate.Should().Be(due);
+        f.LotOf(colors[1]).DueDate.Should().NotBe(due, "hạn sửa không đổi hạn lô");
+        var grid = await new GetChapterTaskGridQueryHandler(f.Db.Object).Handle(new(f.Chapter.Id), default);
+        grid.Value!.Tasks.Single(t => t.Id == colors[1].Id).Should().Match<StageTaskDto>(t =>
+            t.ReworkDueDate == due && t.OpenChangeRequestCount == 1 && t.ReworkRound == 1);
+
+        // Mở lại Ink trang 1 → Color trang 1 (đã nộp) mang cờ lỗi thời; Ink làm lại xong thì Editor quyết được
+        var ink = f.Cell(f.Ink, 0);
+        (await new ReopenStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, ink.Id, f.ProducerId, "Nét sai"), default))
+            .IsSuccess.Should().BeTrue();
+        colors[0].IsInputOutdated.Should().BeTrue();
+        await f.Start(ink, f.ArtistId);
+        await f.Submit(f.ArtistId, ink);
+        f.Notifications.Clear();
+
+        var resolved = await new ResolveStageTaskImpactCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, colors[0].Id, f.EditorId, Keep: false), default);
+
+        resolved.IsSuccess.Should().BeTrue(resolved.ErrorMessage);
+        colors[0].Status.Should().Be(StageTaskStatus.ReworkRequired);
+        f.Notifications.Should().Contain(n => n.UserId == f.ProducerId && n.Title.Contains("Editor xử lý Impact Review"));
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "RESOLVE_IMPACT_REVIEW" && a.ChangesJson!.Contains("\"ByEditor\":true"));
+    }
+
+    [Fact]
+    public async Task RequestChanges_WithoutReworkDue_DefaultsToTwoDays()
+    {
+        var f = new Fixture();
+        var colors = await f.SubmitColorBothPages();
+        var panel = f.Panels.First(p => p.PageId == colors[0].PageId);
+
+        (await new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object)
+            .Handle(new(f.Chapter.Id, colors[0].Id, f.EditorId, [new(panel.Id, ChangeRequestLayer.Artwork, "Thiếu bóng")]), default))
+            .IsSuccess.Should().BeTrue();
+
+        f.ChangeRequests.Should().ContainSingle().Which.DueDate.Should().BeCloseTo(
+            DateTime.UtcNow.AddDays(RequestStageTaskChangesCommandHandler.DefaultReworkDays), TimeSpan.FromMinutes(1));
     }
 
     // ---- BR-27.1 Self-Rollback Ink → Pencil ----
@@ -1249,6 +1761,41 @@ public class TaskGridHandlerTests
         ink.FlaggedPanelIds.Should().Equal(panel.Id);
     }
 
+    /// <summary>TASK-16.13 AC#1: vùng khoanh khi mở lại đi theo ChangeRequest của ô, người làm thấy đúng vùng như khi bị trả sửa.</summary>
+    [Fact]
+    public async Task Reopen_WithMarkedRegion_CreatesChangeRequestForHolder_AndScopesPanels()
+    {
+        var f = new Fixture();
+        var (pencil, _, _) = await PencilDoneInkAndLetteringStarted(f);
+        var panel = f.Panels.Single(p => p.PageId == pencil.PageId);
+        var item = new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Tay trái lệch", new RegionCoordinateDto(0.1, 0.2, 0.3, 0.25));
+
+        var reopen = await new ReopenStageTaskCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, pencil.Id, f.EditorId, "Sửa tay", Items: [item]), default);
+
+        reopen.IsSuccess.Should().BeTrue(reopen.ErrorMessage);
+        pencil.FlaggedPanelIds.Should().Equal(panel.Id);
+        var cr = f.ChangeRequests.Should().ContainSingle().Subject;
+        cr.StageTaskId.Should().Be(pencil.Id);
+        cr.PanelId.Should().Be(panel.Id);
+        cr.ResponsibleUserId.Should().Be(f.ArtistId);
+        cr.RegionJson.Should().Be("{\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.25}");
+    }
+
+    [Fact]
+    public async Task Reopen_WithRegionOutsidePage_IsValidationError()
+    {
+        var f = new Fixture();
+        var (pencil, _, _) = await PencilDoneInkAndLetteringStarted(f);
+        var panel = f.Panels.Single(p => p.PageId == pencil.PageId);
+        var item = new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Artwork, "Lệch", new RegionCoordinateDto(0.5, 0.5, 1.4, 0.2));
+
+        (await new ReopenStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, pencil.Id, f.EditorId, "Sửa", Items: [item]), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        pencil.Status.Should().Be(StageTaskStatus.Approved);
+        f.ChangeRequests.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Reopen_WithPanelOfAnotherPage_IsValidationError()
     {
@@ -1341,6 +1888,7 @@ public class TaskGridHandlerTests
 
         await f.Start(pencil, f.ArtistId);
         await f.Submit(f.ArtistId, pencil);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
         await new ResolveStageTaskImpactCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, ink.Id, f.ProducerId, Keep: true), default);
         await new UnassignStageTasksCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, [ink.Id], f.ProducerId), default);
         f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentUnassigned);
@@ -1357,27 +1905,27 @@ public class TaskGridHandlerTests
         var page = f.Pages[0].Id;
         var otherArtist = Guid.NewGuid();
         f.AddMember(otherArtist, WorkspaceRole.Artist);
-        Task<string?> Deny(Guid user) => WorkScopeGuard.DenyReasonAsync(f.Db.Object, user, page, null, default);
+        async Task<string?> Deny(Guid user) => (await WorkScopeGuard.DenyAsync(f.Db.Object, user, page, null, default))?.Message;
 
         (await Deny(f.ArtistId)).Should().Contain("Bắt đầu");          // ô Pencil mới Assigned
         var pencil = f.Cell(f.Pencil, 0);
         await f.Start(pencil, f.ArtistId);
         (await Deny(f.ArtistId)).Should().BeNull();
-        (await WorkScopeGuard.DenyReasonAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))?.Message
             .Should().BeNull("Pencil là công đoạn vẽ đầu tiên nên được sửa khung");
         (await Deny(otherArtist)).Should().Contain("người khác");
         (await Deny(f.LettererId)).Should().Contain("Bắt đầu");        // Letterer giữ ô Lettering chưa bắt đầu
 
         await f.Submit(f.ArtistId, pencil);                                // Pencil không cổng → Approved; Ink còn Assigned
         (await Deny(f.ArtistId)).Should().Contain("Bắt đầu");
-        (await WorkScopeGuard.DenyReasonAsync(f.Db.Object, otherArtist, f.Pages[1].Id, null, default))
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, otherArtist, f.Pages[1].Id, null, default))?.Message
             .Should().Contain("không có ô việc", "chương đã dùng lưới: trang chưa giao thì không ai ngoài Producer sửa");
 
         // Ink và Color xong → Pencil/Ink/Color của trang 1 đều Approved: Artist không còn sửa được trang đã duyệt
         var ink = f.Cell(f.Ink, 0);
         await f.Start(ink, f.ArtistId);
         (await Deny(f.ArtistId)).Should().BeNull("Ink vẫn vẽ được lên trang");
-        (await WorkScopeGuard.DenyReasonAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))?.Message
             .Should().Contain("Bố cục khung", "Ink không được đổi khung Pencil đã duyệt");
         await f.Submit(f.ArtistId, ink);
         var color = f.Cell(f.Color, 0);
@@ -1387,8 +1935,46 @@ public class TaskGridHandlerTests
             await f.Submit(f.ArtistId, color);
             await f.SubmitLettering(0);
             await new ApproveStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId), default);
-            (await Deny(f.ArtistId)).Should().Contain("không có ô việc");
+            (await Deny(f.ArtistId)).Should().Contain("mở lại trang", "trang đã duyệt: báo lối mở lại thay vì thiếu ô việc");
         }
+    }
+
+    /// <summary>BC-03: trang đã duyệt thì Producer cũng không sửa trực tiếp (409, cần mở lại); mở lại xong thì sửa được.</summary>
+    [Fact]
+    public async Task WorkScopeGuard_ApprovedPage_BlocksProducerUntilReopen()
+    {
+        var f = new Fixture();
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var page = f.Pages[0].Id;
+        Task<WorkScopeDenial?> Deny(Guid user, bool layout = false) =>
+            WorkScopeGuard.DenyAsync(f.Db.Object, user, page, null, default, layout);
+
+        var colors = await f.SubmitColorBothPages();
+        (await Deny(f.ProducerId)).Should().BeNull("trang chưa duyệt xong thì Producer vẫn sửa được");
+
+        (await f.ApproveMany(f.EditorId, colors)).IsSuccess.Should().BeTrue();
+        f.Tasks.Where(t => t.PageId == page && t.Status != StageTaskStatus.Cancelled)
+            .Should().OnlyContain(t => t.Status == StageTaskStatus.Approved, "Gate 2 duyệt cả nhánh tranh lẫn Lettering của trang");
+
+        foreach (var layout in new[] { false, true })
+        {
+            var blocked = await Deny(f.ProducerId, layout);
+            blocked.Should().NotBeNull();
+            blocked!.Code.Should().Be(ResultErrorCodes.PageApproved);
+            blocked.Message.Should().Contain("mở lại trang");
+        }
+        var letterer = await Deny(f.LettererId);
+        letterer!.Code.Should().Be(ResultErrorCodes.PageApproved, "trang đã duyệt thì Letterer cũng phải chờ mở lại");
+        letterer.Message.Should().Contain("mở lại trang");
+
+        var reopen = await new ReopenStageTaskCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, f.Cell(f.Lettering, 0).Id, f.ProducerId, "Sửa lời thoại"), default);
+        reopen.IsSuccess.Should().BeTrue(reopen.ErrorMessage);
+
+        (await Deny(f.ProducerId)).Should().BeNull("trang đã mở lại");
+        (await Deny(f.LettererId)).Should().BeNull("Letterer giữ ô Lettering vừa mở lại (ReworkRequired)");
+        (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ProducerId, f.Pages[1].Id, null, default))!.Code
+            .Should().Be(ResultErrorCodes.PageApproved, "trang khác vẫn đã duyệt");
     }
 
     [Fact]
@@ -1526,7 +2112,6 @@ public class TaskGridHandlerTests
         pencil.CancelReason.Should().Be(MigrateAssignmentsToGridCommandHandler.CancelReason);
 
         (await Migrate(f)).Value!.Migrated.Should().Be(0, "gọi lại an toàn");
-        (await AssignmentRules.GridActiveReasonAsync(f.Db.Object, f.Chapter.Id, default)).Should().NotBeNull();
     }
 
     [Fact]
@@ -1560,6 +2145,11 @@ public class TaskGridHandlerTests
         (idProp.DeclaringType!.GetProperty(nameof(StudioWorkspace.Id))!.SetMethod
             ?? throw new InvalidOperationException("Id setter")).Invoke(studio, [f.WorkspaceId]);
         f.Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { studio }));
+        // BWC-BE-MW: Việc của tôi đọc thêm ô việc Bible; Series này chưa có Bible
+        f.Db.Setup(d => d.SeriesBibles).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Bible.SeriesBible>()));
+        f.Db.Setup(d => d.BibleEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Bible.BibleEntry>()));
+        f.Db.Setup(d => d.ChapterBibleBindings).Returns(DbSetMockHelper.CreateDbSetMock(new List<ChapterBibleBinding>()));
+        f.Db.Setup(d => d.PanelBibleVariants).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelBibleVariant>()));
         var handler = new GetMyWorkQueryHandler(f.Db.Object);
 
         var artist = (await handler.Handle(new GetMyWorkQuery(f.ArtistId), default)).Value!;
@@ -1678,7 +2268,7 @@ public class TaskGridHandlerTests
 
     /// <summary>Lỗi lớp Chữ khi duyệt ô Color: phiếu sang ô Lettering cùng trang (đã tự duyệt thì mở lại), Letterer chịu trách nhiệm.</summary>
     [Fact]
-    public async Task RequestChanges_LetteringLayer_RoutesToLetteringCell_AndBlocksApproveUntilLettererResubmits()
+    public async Task RequestChanges_LetteringLayer_ReturnsOnlyLetteringCell_AndBlocksApproveUntilLettererResubmits()
     {
         var f = new Fixture();
         var color = (await f.SubmitColorBothPages())[0];
@@ -1693,10 +2283,9 @@ public class TaskGridHandlerTests
         cr.StageTaskId.Should().Be(lettering.Id);
         cr.ResponsibleUserId.Should().Be(f.LettererId);
         lettering.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        color.Status.Should().Be(StageTaskStatus.Submitted, "trả lớp Chữ không bắt Artist nộp lại Color");
         f.Notifications.Should().Contain(n => n.UserId == f.LettererId && n.Type == NotificationType.AssignmentChangesRequested);
 
-        (await f.Start(color, f.ArtistId)).IsSuccess.Should().BeTrue();
-        (await f.Submit(f.ArtistId, color)).IsSuccess.Should().BeTrue();
         (await f.Approve(color, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "Gate 2: Lettering chưa nộp lại");
 
         await f.SubmitLettering(0);

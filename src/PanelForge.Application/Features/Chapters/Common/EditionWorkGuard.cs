@@ -14,14 +14,13 @@ namespace PanelForge.Application.Features.Chapters.Common;
 internal sealed record EditionWorkContext(Chapter Chapter, Guid WorkspaceId, string Language, ChapterEdition Edition);
 
 /// <summary>
-/// BR-34: luật chung cho ấn bản dịch rẽ nhánh. Ngôn ngữ phải thuộc ReleaseLanguages và khác ngôn ngữ gốc; chương gốc phải đã
-/// duyệt khóa (ChapterApproved hoặc đã phát hành) — mở lại chương thì mọi việc dịch dừng tới khi duyệt lại.
+/// BR-34: mở ấn bản độc lập với tiến độ. Quyền sửa bản dịch phụ thuộc người được giao và nguồn từng trang.
 /// </summary>
 internal static class EditionWorkGuard
 {
     /// <summary>Nạp chương (kèm Series) và ấn bản; chưa xét đã mở hay quyền.</summary>
     public static async Task<Result<EditionWorkContext>> LoadAsync(
-        IPanelForgeDbContext db, Guid chapterId, string? languageCode, CancellationToken ct)
+        IPanelForgeDbContext db, Guid chapterId, string? languageCode, CancellationToken ct, bool allowPreProduction = false)
     {
         var chapter = await db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
@@ -34,7 +33,7 @@ internal static class EditionWorkGuard
                 $"Ngôn ngữ '{languageCode}' không hợp lệ: phải thuộc ReleaseLanguages và khác ngôn ngữ gốc ('{chapter.Series.OriginalLanguage}').",
                 ResultErrorCodes.Validation);
 
-        if (chapter.Status == ChapterStatus.PreProduction)
+        if (chapter.Status == ChapterStatus.Archived || (chapter.Status == ChapterStatus.PreProduction && !allowPreProduction))
             return Result<EditionWorkContext>.Failure(
                 "Chương gốc phải vào giai đoạn sản xuất (InProduction) hoặc đã duyệt thì mới làm ấn bản dịch (BR-34).",
                 ResultErrorCodes.Conflict);
@@ -48,9 +47,9 @@ internal static class EditionWorkGuard
         return Result<EditionWorkContext>.Success(new EditionWorkContext(chapter, chapter.Series.WorkspaceId, lang, edition));
     }
 
-    /// <summary>Ấn bản đã mở, đang Draft, và <paramref name="userId"/> là người được giao.</summary>
-    public static async Task<Result<EditionWorkContext>> ForWriteAsync(
-        IPanelForgeDbContext db, Guid chapterId, string? languageCode, Guid userId, CancellationToken ct)
+    /// <summary>Ấn bản đã mở và đang ở trạng thái còn sửa được; chưa xét người làm.</summary>
+    public static async Task<Result<EditionWorkContext>> ForEditableEditionAsync(
+        IPanelForgeDbContext db, Guid chapterId, string? languageCode, CancellationToken ct)
     {
         var loaded = await LoadAsync(db, chapterId, languageCode, ct);
         if (!loaded.IsSuccess) return loaded;
@@ -63,17 +62,51 @@ internal static class EditionWorkGuard
             return Result<EditionWorkContext>.Failure(
                 $"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, chỉ sửa được khi ở Draft, InReview hoặc EditorApproved (BR-34).",
                 ResultErrorCodes.Conflict);
-        if (ctx.Edition.AssigneeUserId != userId)
-            return Result<EditionWorkContext>.Failure(
-                "Chỉ người đang được giao ấn bản này mới có quyền chỉnh sửa bản dịch.", ResultErrorCodes.Forbidden);
-
         return loaded;
+    }
+
+    /// <summary>
+    /// Ấn bản sửa được và <paramref name="userId"/> là người dịch của trang <paramref name="pageId"/>
+    /// (người được chia trang, không thì người phụ trách chính của ấn bản).
+    /// </summary>
+    public static async Task<Result<EditionWorkContext>> ForWriteAsync(
+        IPanelForgeDbContext db, Guid chapterId, string? languageCode, Guid pageId, Guid userId, CancellationToken ct)
+    {
+        var loaded = await ForEditableEditionAsync(db, chapterId, languageCode, ct);
+        if (!loaded.IsSuccess) return loaded;
+        if (await PageTranslatorAsync(db, loaded.Value!.Edition, pageId, ct) != userId)
+            return Result<EditionWorkContext>.Failure(
+                "Chỉ người được giao dịch trang này mới có quyền chỉnh sửa bản dịch.", ResultErrorCodes.Forbidden);
+        var locks = await PageTranslationLocksAsync(db, loaded.Value.Chapter, [pageId], ct);
+        if (locks[pageId] is { } reason)
+            return Result<EditionWorkContext>.Failure(TranslationLockMessage(reason), ResultErrorCodes.Conflict);
+        return loaded;
+    }
+
+    /// <summary>Người dịch của một trang: người được Producer chia trang, không thì người phụ trách chính của ấn bản.</summary>
+    public static async Task<Guid?> PageTranslatorAsync(
+        IPanelForgeDbContext db, ChapterEdition edition, Guid pageId, CancellationToken ct) =>
+        await db.PageTranslationReviews.AsNoTracking()
+            .Where(r => r.EditionId == edition.Id && r.PageId == pageId)
+            .Select(r => r.AssigneeUserId)
+            .FirstOrDefaultAsync(ct)
+        ?? edition.AssigneeUserId;
+
+    /// <summary>Người dịch của từng trang (khoá = id trang) theo cùng quy tắc với <see cref="PageTranslatorAsync"/>.</summary>
+    public static async Task<Dictionary<Guid, Guid?>> PageTranslatorsAsync(
+        IPanelForgeDbContext db, ChapterEdition edition, IReadOnlyCollection<Guid> pageIds, CancellationToken ct)
+    {
+        var assigned = await db.PageTranslationReviews.AsNoTracking()
+            .Where(r => r.EditionId == edition.Id && r.AssigneeUserId != null)
+            .ToDictionaryAsync(r => r.PageId, r => r.AssigneeUserId, ct);
+        return pageIds.ToDictionary(id => id, id => assigned.GetValueOrDefault(id) ?? edition.AssigneeUserId);
     }
 
     /// <summary>BR-20 trên lớp bản dịch: tràn chữ và đè Key Artwork Region của bản gốc (thứ tự đọc giữ theo bản gốc nên không xét).</summary>
     public static List<ElementWarningDto> LayerWarnings(Page page, string language, ReadingDirection direction) =>
         LetteringWarningRules.Evaluate(
             page.ActiveTranslationLayer(language)
+                .Where(e => e.EffectiveDisposition != TranslationDisposition.NotApplicable)
                 .Concat(page.Elements.Values.Where(e => !e.IsRemoved && e.ElementType == LetteringWarningRules.KeyRegionType))
                 .ToList(),
             direction, new Dictionary<Guid, (int, int)>());
@@ -89,7 +122,9 @@ internal static class EditionWorkGuard
     {
         var changed = IsSourceChanged(page, e);
         return new TranslationElementDto(e.ElementId, e.SourceElementId, e.ElementType, e.X, e.Y, e.Width, e.Height,
-            e.Rotation, e.ZIndex, e.Content, e.Style, e.ScriptLineId, e.SourceText, changed, e.OverflowAckReason, e.Version);
+            e.Rotation, e.ZIndex, e.Content, e.Style, e.ScriptLineId, e.SourceText, changed, e.OverflowAckReason, e.Version,
+            e.EffectiveDisposition, e.DispositionReason, e.ProviderUsed, e.IsFallbackUsed, e.IsHumanEdited,
+            e.Gloss, e.GlossX, e.GlossY);
     }
 
     /// <summary>Quyết định 11: Người được giao bắt buộc phải là Letterer của Series. Null = hợp lệ.</summary>
@@ -150,133 +185,62 @@ internal static class EditionWorkGuard
         || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
             && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active, ct);
 
-    public static async Task<bool> IsProducerOrAdminAsync(
+    /// <summary>
+    /// Chỉ Producer của Series/Studio mở ấn bản và đổi người dịch. Admin nền tảng không có quyền này
+    /// (Admin là bên bán dịch vụ cho Studio, không can thiệp nội dung — Kiên chốt 01/12).
+    /// </summary>
+    public static async Task<bool> IsSeriesProducerAsync(
         IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct)
     {
-        if (await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.Role == SystemRole.Admin, ct))
-            return true;
-
         var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
         if (producerIds.Contains(userId)) return true;
 
         return await IsProducerAsync(db, workspaceId, userId, ct);
     }
 
-    /// <summary>
-    /// Quyết định 14: Điều kiện mở ấn bản (OpenEditionCommand):
-    /// Cho mở khi chương gốc đã ChapterApproved / phát hành HOẶC chương đang sản xuất/hậu kỳ mà
-    /// bước hội hoạ đã xong và được Editor duyệt cho mọi trang.
-    /// Chương Tiền SX -> 409 Conflict.
-    /// Chưa đủ duyệt -> 409 Conflict nêu số trang/công đoạn chưa duyệt.
-    /// </summary>
-    public static async Task<Result<bool>> ValidateCanOpenEditionAsync(
-        IPanelForgeDbContext db, Chapter chapter, CancellationToken ct)
+    public static async Task<Dictionary<Guid, string?>> PageTranslationLocksAsync(
+        IPanelForgeDbContext db, Chapter chapter, IReadOnlyCollection<Guid> pageIds, CancellationToken ct)
     {
-        if (chapter.Status == ChapterStatus.PreProduction)
-        {
-            return Result<bool>.Failure(
-                "Chương đang ở giai đoạn tiền sản xuất (PreProduction), chưa thể mở ấn bản dịch.",
-                ResultErrorCodes.Conflict);
-        }
+        var locks = pageIds.ToDictionary(id => id, _ => (string?)"waitingForPencil");
+        if (pageIds.Count == 0 || chapter.Status is ChapterStatus.PreProduction or ChapterStatus.Archived)
+            return locks;
 
-        if (chapter.Status == ChapterStatus.ChapterApproved || chapter.Status == ChapterStatus.HandedOffAndPublished)
-        {
-            return Result<bool>.Success(true);
-        }
-
-        // chapter.Status == ChapterStatus.InProduction:
-        // Kiểm tra bước hội hoạ (các công đoạn vẽ trước công đoạn Lettering trong pipeline của series)
-        var pages = await db.Pages.AsNoTracking()
-            .Where(p => p.ChapterId == chapter.Id && !p.IsDeleted)
-            .OrderBy(p => p.PageNumber)
+        var tasks = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapter.Id && t.PageId.HasValue && pageIds.Contains(t.PageId.Value)
+                && t.Status != StageTaskStatus.Cancelled)
             .ToListAsync(ct);
 
-        if (pages.Count == 0)
-        {
-            return Result<bool>.Failure("Chương chưa có trang nào để mở ấn bản dịch.", ResultErrorCodes.Conflict);
-        }
+        // Chương cũ hoàn tất trước khi dùng TaskGrid V3 không có lịch sử duyệt theo ô.
+        if (tasks.Count == 0 && chapter.Status is (ChapterStatus.ChapterApproved or ChapterStatus.HandedOffAndPublished)
+            && !await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapter.Id, ct))
+            return pageIds.ToDictionary(id => id, _ => (string?)null);
 
         var stages = (await TaskGrid.Common.TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct))
-            .Where(s => s.IsEnabled).ToList();
+            .Where(s => s.IsEnabled).OrderBy(s => s.StageOrder).ToList();
+        var pencil = stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Artist
+            && string.Equals(s.Slug, "pencil", StringComparison.OrdinalIgnoreCase))
+            ?? stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Artist);
+        if (pencil is null) return locks;
 
-        // Quyết định 14: công đoạn vẽ = stage trước stage Letterer đầu tiên, trừ stage của Writer.
-        var letteringStage = stages.FirstOrDefault(s => s.AllowedRole == WorkspaceRole.Letterer);
-        var artStages = stages.Where(s =>
-            (letteringStage == null || s.StageOrder < letteringStage.StageOrder)
-            && s.AllowedRole != WorkspaceRole.Writer)
-            .ToList();
+        var approvedPencils = tasks.Where(t => t.PipelineStageId == pencil.Id && !t.IsInputOutdated
+            && t.Status == StageTaskStatus.Approved).ToList();
+        if (approvedPencils.Count == 0) return locks;
+        var editors = (await SeriesRoles.UserIdsWithRoleAsync(db, chapter.Series.WorkspaceId,
+            chapter.SeriesId, WorkspaceRole.Editor, ct)).ToHashSet();
 
-        var artStageIds = artStages.Select(s => s.Id).ToHashSet();
-        var pageIds = pages.Select(p => p.Id).ToList();
+        // Pencil nay luôn có cổng Editor. Pencil tự duyệt khi series còn tắt cổng (không có người duyệt) vẫn tính là đã duyệt
+        // (Kiên chốt 03/12), Pencil có người duyệt thì người đó phải là Editor.
+        // Bản dịch mở ngay khi Pencil được duyệt, chạy song song với Letter bản gốc (Kiên chốt 04/12).
+        foreach (var task in approvedPencils.Where(t => t.ReviewerUserId is not { } reviewer || editors.Contains(reviewer)))
+            locks[task.PageId!.Value] = null;
 
-        // 1. Kiểm tra StageTasks (V3)
-        var allTasks = await db.StageTasks.AsNoTracking()
-            .Where(t => t.ChapterId == chapter.Id && t.Status != StageTaskStatus.Cancelled)
-            .ToListAsync(ct);
-
-        var artTasks = allTasks.Where(t => t.PageId.HasValue && pageIds.Contains(t.PageId.Value)
-            && (artStageIds.Count == 0 || artStageIds.Contains(t.PipelineStageId))).ToList();
-
-        // 2. Kiểm tra Assignments (V2) nếu không có StageTasks
-        if (artTasks.Count == 0)
-        {
-            var allAssignments = await db.Assignments.AsNoTracking()
-                .Where(a => a.ChapterId == chapter.Id && a.CancelReason == null)
-                .ToListAsync(ct);
-
-            var artAssignments = allAssignments.Where(a =>
-                (artStageIds.Count == 0 ? a.AssignedRole == WorkspaceRole.Artist : artStageIds.Contains(a.PipelineStageId)))
-                .ToList();
-
-            if (artAssignments.Count == 0)
-            {
-                return Result<bool>.Failure(
-                    "Chương đang sản xuất nhưng chưa có công đoạn vẽ nào được tạo hoặc duyệt.",
-                    ResultErrorCodes.Conflict);
-            }
-
-            var unapprovedAssignments = artAssignments.Where(a => a.Status != AssignmentStatus.Approved).ToList();
-            if (unapprovedAssignments.Count > 0)
-            {
-                var unapprovedStageNames = stages.Where(s => unapprovedAssignments.Any(a => a.PipelineStageId == s.Id))
-                    .Select(s => s.Name).Distinct().ToList();
-                var unapprovedCount = unapprovedAssignments.Count;
-                return Result<bool>.Failure(
-                    $"Chưa đủ điều kiện mở ấn bản dịch: còn {unapprovedCount} công việc vẽ chưa được duyệt ({string.Join(", ", unapprovedStageNames)}).",
-                    ResultErrorCodes.Conflict);
-            }
-
-            return Result<bool>.Success(true);
-        }
-
-        // Với StageTasks:
-        var unapprovedTasks = artTasks.Where(t => t.Status != StageTaskStatus.Approved).ToList();
-        if (unapprovedTasks.Count > 0)
-        {
-            var unapprovedPageIds = unapprovedTasks.Select(t => t.PageId!.Value).Distinct().ToHashSet();
-            var unapprovedStageNames = stages.Where(s => unapprovedTasks.Any(t => t.PipelineStageId == s.Id))
-                .Select(s => s.Name).Distinct().ToList();
-
-            return Result<bool>.Failure(
-                $"Chưa đủ điều kiện mở ấn bản dịch: còn {unapprovedPageIds.Count} trang có công đoạn vẽ chưa được duyệt ({string.Join(", ", unapprovedStageNames)}).",
-                ResultErrorCodes.Conflict);
-        }
-
-        // Kiểm tra đủ số trang: mọi trang phải có ít nhất 1 art task đã duyệt
-        var pagesWithTasks = artTasks.Select(t => t.PageId!.Value).Distinct().ToHashSet();
-        var missingPages = pages.Where(p => !pagesWithTasks.Contains(p.Id)).ToList();
-        if (missingPages.Count > 0)
-        {
-            return Result<bool>.Failure(
-                $"Chưa đủ điều kiện mở ấn bản dịch: còn {missingPages.Count} trang chưa có công đoạn vẽ nào được duyệt.",
-                ResultErrorCodes.Conflict);
-        }
-
-        return Result<bool>.Success(true);
+        return locks;
     }
 
+    public static string TranslationLockMessage(string reason) => "Chờ Editor duyệt Pencil của trang.";
+
     /// <summary>
-    /// Rẽ nhánh lười lớp bản dịch cho một trang khi trang đã qua Gate 2 và được ghi/nộp lần đầu.
+    /// Rẽ nhánh lười lớp bản dịch khi trang đủ điều kiện dịch và được ghi/nộp lần đầu.
     /// Nếu gặp xung đột phiên bản (ConcurrentPageUpdateException), tải lại Page aggregate: nếu lớp dịch đã có
     /// do request đồng thời tạo thì trả về page đã tải lại, không ném 500.
     /// </summary>
@@ -331,37 +295,10 @@ internal static class EditionWorkGuard
             .ToListAsync(ct);
         var tasksByPage = allTasks.Where(t => t.PageId.HasValue).ToLookup(t => t.PageId!.Value);
 
-        var allPanels = await db.Panels.AsNoTracking()
-            .Where(p => pageIds.Contains(p.PageId))
-            .Select(p => new { p.Id, p.PageId })
-            .ToListAsync(ct);
-        var panelToPage = allPanels.ToDictionary(p => p.Id, p => p.PageId);
-
-        var allAssignments = await db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapter.Id && a.CancelReason == null)
-            .ToListAsync(ct);
-
-        var assignmentsByPage = new Dictionary<Guid, List<Assignment>>();
-        foreach (var id in pageIds)
-        {
-            assignmentsByPage[id] = new List<Assignment>();
-        }
-        foreach (var a in allAssignments)
-        {
-            if (a.EntityType == WorkflowEntityType.Page && assignmentsByPage.TryGetValue(a.TargetEntityId, out var pageList))
-            {
-                pageList.Add(a);
-            }
-            else if (a.EntityType == WorkflowEntityType.Panel && panelToPage.TryGetValue(a.TargetEntityId, out var pgId) && assignmentsByPage.TryGetValue(pgId, out var panelPageList))
-            {
-                panelPageList.Add(a);
-            }
-        }
-
         foreach (var id in pageIds)
         {
             result[id] = ComputeIsPageGate2Approved(
-                chapter.Status, id, tasksByPage[id].ToList(), assignmentsByPage[id]);
+                chapter.Status, id, tasksByPage[id].ToList());
         }
 
         return result;
@@ -373,8 +310,7 @@ internal static class EditionWorkGuard
     public static bool ComputeIsPageGate2Approved(
         ChapterStatus chapterStatus,
         Guid pageId,
-        IReadOnlyList<StageTask> pageTasks,
-        IReadOnlyList<Assignment> pageAssignments)
+        IReadOnlyList<StageTask> pageTasks)
     {
         if (chapterStatus == ChapterStatus.ChapterApproved || chapterStatus == ChapterStatus.HandedOffAndPublished)
             return true;
@@ -382,23 +318,51 @@ internal static class EditionWorkGuard
         if (chapterStatus != ChapterStatus.InProduction)
             return false;
 
-        if (pageTasks.Count > 0)
-            return pageTasks.All(t => t.Status == StageTaskStatus.Approved);
-
-        if (pageAssignments.Count > 0)
-            return pageAssignments.All(a => a.Status == AssignmentStatus.Approved);
-
-        return false;
+        return pageTasks.Count > 0 && pageTasks.All(t => t.Status == StageTaskStatus.Approved);
     }
 
-    /// <summary>
-    /// TASK-10.6: Điểm kiểm tra duy nhất cho điều kiện nộp trang bản dịch.
-    /// Mọi bóng của trang phải có chữ dịch, không bóng nào Stale/IsSourceChanged, không tràn chữ cứng.
-    /// Nơi thay thế khi TASK-10.3 TranslationDisposition được triển khai.
-    /// </summary>
-    public static Result<bool> ValidatePageSubmission(
-        Page pageAgg, string language, ReadingDirection direction, int pageNumber)
+    /// <summary>Ánh xạ thoại qua Panel. Dòng chưa neo chỉ dùng Scene khi xác định được đúng một trang.</summary>
+    public static async Task<HashSet<Guid>> PagesWithScriptDialogueAsync(
+        IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
     {
+        var lines = await db.ScriptLines.AsNoTracking()
+            .Where(l => l.Scene.ChapterId == chapterId
+                && (l.Kind == ScriptLineKind.Dialogue || l.Kind == ScriptLineKind.Thought))
+            .Select(l => new { l.SceneId, l.PanelId, PageId = l.Panel == null ? (Guid?)null : l.Panel.PageId })
+            .ToListAsync(ct);
+        var pageIds = lines.Where(l => l.PageId.HasValue).Select(l => l.PageId!.Value).ToHashSet();
+        var unplacedSceneIds = lines.Where(l => l.PanelId == null).Select(l => l.SceneId).ToHashSet();
+        if (unplacedSceneIds.Count == 0) return pageIds;
+
+        var chapterPages = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId)
+            .Select(p => p.Id).ToListAsync(ct);
+        var scenePages = (await db.Panels.AsNoTracking()
+                .Where(p => p.SceneId.HasValue && unplacedSceneIds.Contains(p.SceneId.Value) && chapterPages.Contains(p.PageId))
+                .Select(p => new { SceneId = p.SceneId!.Value, p.PageId }).Distinct().ToListAsync(ct))
+            .ToLookup(p => p.SceneId, p => p.PageId);
+        foreach (var sceneId in unplacedSceneIds)
+        {
+            var candidates = scenePages[sceneId].ToList();
+            if (candidates.Count == 1) pageIds.Add(candidates[0]);
+            else if (chapterPages.Count == 1) pageIds.Add(chapterPages[0]);
+        }
+        return pageIds;
+    }
+
+    public static bool IsMissingDialogueBalloons(Page page, bool hasScriptDialogue) =>
+        hasScriptDialogue && !page.Elements.Values.Any(e => !e.IsRemoved
+            && (e.ElementType is "SPEECH_BALLOON" or "THOUGHT_BALLOON")
+            && !string.IsNullOrWhiteSpace(e.RenderedText ?? e.Content));
+
+    /// <summary>Chặn trang thiếu bóng thoại gốc, bóng dịch chưa có chữ hoặc tràn chữ cứng.</summary>
+    public static Result<bool> ValidatePageSubmission(
+        Page pageAgg, string language, ReadingDirection direction, int pageNumber, bool hasScriptDialogue,
+        IReadOnlyList<PanelForge.Application.Features.Pages.Models.KeepOutZoneDto>? keepOutZones = null)
+    {
+        if (IsMissingDialogueBalloons(pageAgg, hasScriptDialogue))
+            return Result<bool>.Failure(
+                $"Kịch bản trang {pageNumber} có thoại nhưng chưa đặt bóng thoại gốc.", ResultErrorCodes.Conflict);
+
         var activeElements = pageAgg.ActiveTranslationLayer(language);
         var originalTextElements = pageAgg.Elements.Values
             .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
@@ -409,26 +373,15 @@ internal static class EditionWorkGuard
                 $"Trang {pageNumber} chưa có bóng thoại bản dịch nào.",
                 ResultErrorCodes.Conflict);
 
-        var missingBalloons = new List<string>();
-        var staleBalloons = new List<string>();
-
-        foreach (var e in activeElements)
-        {
-            if (string.IsNullOrWhiteSpace(e.Content))
-                missingBalloons.Add($"Element {e.ElementId}");
-
-            if (IsSourceChanged(pageAgg, e))
-                staleBalloons.Add($"Element {e.ElementId}");
-        }
+        var missingBalloons = activeElements
+            .Where(e => e.EffectiveDisposition == TranslationDisposition.Pending
+                || (e.EffectiveDisposition != TranslationDisposition.NotApplicable && string.IsNullOrWhiteSpace(e.Content)))
+            .Select(e => $"Element {e.ElementId}")
+            .ToList();
 
         if (missingBalloons.Count > 0)
             return Result<bool>.Failure(
                 $"Trang {pageNumber} còn {missingBalloons.Count} bóng thoại chưa có bản dịch: {string.Join(", ", missingBalloons)}.",
-                ResultErrorCodes.Conflict);
-
-        if (staleBalloons.Count > 0)
-            return Result<bool>.Failure(
-                $"Trang {pageNumber} có {staleBalloons.Count} bóng thoại bị lệch với bản gốc (Stale / IsSourceChanged): {string.Join(", ", staleBalloons)}.",
                 ResultErrorCodes.Conflict);
 
         var warnings = LayerWarnings(pageAgg, language, direction);
@@ -437,6 +390,20 @@ internal static class EditionWorkGuard
             return Result<bool>.Failure(
                 $"Trang {pageNumber} có bóng thoại bị tràn chữ cứng (vượt quá dung lượng bóng): {hardOverflow.Message}",
                 ResultErrorCodes.Conflict);
+
+        // Plan 14 §3.4: chú thích SFX giữ gốc quá dài hoặc đè vùng cấm thì chặn nộp, như chữ tràn cứng
+        foreach (var e in activeElements.Where(e => e.Gloss is not null))
+        {
+            if (e.Gloss!.Length > Page.MaxGlossLength)
+                return Result<bool>.Failure(
+                    $"Trang {pageNumber} có chú thích SFX dài quá {Page.MaxGlossLength} ký tự: \"{e.Gloss}\".", ResultErrorCodes.Conflict);
+            var box = SfxGloss.Box(e, pageAgg.HeightPx);
+            var zone = keepOutZones?.FirstOrDefault(z => SfxGloss.Overlaps(box, z, pageAgg.WidthPx, pageAgg.HeightPx));
+            if (zone is not null)
+                return Result<bool>.Failure(
+                    $"Trang {pageNumber} có chú thích SFX \"{e.Gloss}\" đè vùng cấm{(zone.Label is null ? "" : $" \"{zone.Label}\"")}. Kéo chú thích ra chỗ khác.",
+                    ResultErrorCodes.Conflict);
+        }
 
         return Result<bool>.Success(true);
     }

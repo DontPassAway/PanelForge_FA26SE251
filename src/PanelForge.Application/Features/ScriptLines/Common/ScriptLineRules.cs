@@ -21,31 +21,22 @@ internal static class ScriptLineRules
     public static string? LetteringText(ScriptLine line) => line.DialogueText ?? line.StageDirection;
 
     /// <summary>
-    /// CF4 (BR-05, BR-06): Writer sửa/xoá dòng đã đặt bóng → việc Lettering đã duyệt của đúng các Panel có bóng gắn dòng đó phải
-    /// làm lại. Panel của bóng = PanelId của element, không có thì Panel neo dòng, không có nữa thì các Panel cùng trang với bóng.
+    /// CF4 (BR-05, BR-06): Writer sửa/xoá dòng đã đặt bóng → ô Lettering đã duyệt của các trang có bóng gắn dòng đó mở lại,
+    /// ô hạ nguồn của nó mất trạng thái sẵn sàng.
     /// Gọi trước SaveChanges của thao tác sửa (BR-18). Trả lỗi hoặc null.
     /// </summary>
     public static async Task<string?> ReworkApprovedLetteringAsync(
         IPanelForgeDbContext db, IPageRepository pages, Guid chapterId, ScriptLine line, string reason, CancellationToken ct)
     {
-        // Chương không có trang dịch đã nộp/duyệt và không có Lettering đã duyệt thì không cần nạp trang từ Marten.
-        var hasActiveReviews = await (from r in db.PageTranslationReviews.AsNoTracking()
-                                      join p in db.Pages.AsNoTracking() on r.PageId equals p.Id
-                                      where p.ChapterId == chapterId &&
-                                            (r.Status == PageTranslationStatus.Approved || r.Status == PageTranslationStatus.Submitted)
-                                      select r.Id).AnyAsync(ct);
-
         var gridLetteringQuery = from t in db.StageTasks
                                  join s in db.PipelineStages.AsNoTracking() on t.PipelineStageId equals s.Id
                                  where t.ChapterId == chapterId && t.Status == StageTaskStatus.Approved && !t.IsInputOutdated
                                        && s.AllowedRole == WorkspaceRole.Letterer
                                  select t;
 
-        var hasApprovedGridLettering = await gridLetteringQuery.AnyAsync(ct);
-        var v2Approved = await db.Assignments.AnyAsync(a => a.ChapterId == chapterId && a.Status == AssignmentStatus.Approved
-                                                            && a.AssignedRole == WorkspaceRole.Letterer, ct);
-
-        if (!hasActiveReviews && !hasApprovedGridLettering && !v2Approved)
+        // Bản dịch làm độc lập với chữ gốc nên chỉ việc Lettering đã duyệt mới cần mở lại.
+        var gridLettering = await gridLetteringQuery.ToListAsync(ct);
+        if (gridLettering.Count == 0)
             return null;
 
         var pageIds = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId).Select(p => p.Id).ToListAsync(ct);
@@ -60,19 +51,9 @@ internal static class ScriptLineRules
             if (bound.Count > 0)
             {
                 boundByPage.Add((pageId, bound));
-                // TASK-10.6 AC #5: chữ gốc đổi thì trang dịch đã duyệt phải duyệt lại, kể cả khi chưa có Lettering đã duyệt.
-                await Chapters.Common.EditionSourceInvalidation.InvalidatePageAsync(
-                    db, pageId, "Thoại trên kịch bản đã thay đổi, cần cập nhật lại bản dịch.", ct);
             }
         }
 
-        // Lưới V3: ô của công đoạn Letterer đã duyệt (sẽ mở lại ô nằm trên trang có bóng gắn dòng này)
-        var gridLettering = hasApprovedGridLettering ? await gridLetteringQuery.ToListAsync(ct) : [];
-        // Không có việc Lettering nào đã duyệt thì khỏi mở lại việc Lettering
-        if (!v2Approved && gridLettering.Count == 0)
-            return null;
-
-        var panelIds = new HashSet<Guid>();
         var reopened = new List<Domain.Entities.Workflow.StageTask>();
         foreach (var (pageId, bound) in boundByPage)
         {
@@ -80,14 +61,6 @@ internal static class ScriptLineRules
             {
                 cell.Reopen("Thoại trên trang đã thay đổi, cần dàn chữ lại.");
                 reopened.Add(cell);
-            }
-
-            var pagePanels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).Select(p => p.Id).ToListAsync(ct);
-            foreach (var element in bound)
-            {
-                if (element.PanelId is { } own) panelIds.Add(own);
-                else if (line.PanelId is { } anchor && pagePanels.Contains(anchor)) panelIds.Add(anchor);
-                else panelIds.UnionWith(pagePanels);
             }
         }
 
@@ -101,10 +74,7 @@ internal static class ScriptLineRules
                     downstream.ClearReady();
         }
 
-        if (!v2Approved) return null;
-        var (_, error) = await StageProgressRules.ReworkForSourceChangeAsync(
-            db, chapterId, panelIds, [WorkspaceRole.Letterer], reason, ct);
-        return error;
+        return null;
     }
 
     /// <summary>Nội dung hợp lệ: có thoại hoặc chỉ dẫn, không quá dài. Trả lỗi hoặc null.</summary>
@@ -161,16 +131,12 @@ internal static class ScriptLineRules
             return Result<(Chapter, Guid)>.Failure(
                 $"Chapter đã đổi (version hiện tại {chapter.VersionVector}, bạn đang sửa bản {v}). Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
 
-        // Khi chương đã giao kịch bản cho Writer cụ thể thì chỉ (các) Writer đó được sửa; chưa giao ai thì vẫn tự do.
-        var writerIds = await db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapter.Id && a.AssignedRole == WorkspaceRole.Writer && a.CancelReason == null)
-            .Select(a => a.AssigneeUserId).ToListAsync(ct);
-        // Lưới V3: lô Writer còn hiệu lực của chương cũng là "đã giao kịch bản"
-        writerIds.AddRange(await (from t in db.StageTasks.AsNoTracking()
+        // Chương đã giao kịch bản (lô Writer còn hiệu lực) thì chỉ (các) Writer đó được sửa; chưa giao ai thì vẫn tự do.
+        var writerIds = await (from t in db.StageTasks.AsNoTracking()
                                   join l in db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
                                   where t.ChapterId == chapter.Id && l.AssignedRole == WorkspaceRole.Writer
                                         && t.Status != StageTaskStatus.Cancelled
-                                  select l.AssigneeUserId).Distinct().ToListAsync(ct));
+                                  select l.AssigneeUserId).Distinct().ToListAsync(ct);
         if (writerIds.Count > 0 && !writerIds.Contains(userId))
             return Result<(Chapter, Guid)>.Failure(
                 "Kịch bản chương này đã được giao cho Writer khác. Chỉ Writer được giao mới có quyền chỉnh sửa (BR-07).",

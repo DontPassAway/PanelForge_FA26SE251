@@ -32,17 +32,25 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
 {
     private readonly IPanelForgeDbContext _dbContext;
     private readonly IChapterCastInheritanceResolver _inheritanceResolver;
+    private readonly IWorkspaceAuthorizationService? _auth;
 
     public ConfirmBibleEntryRevisionCommandHandler(
         IPanelForgeDbContext dbContext,
-        IChapterCastInheritanceResolver inheritanceResolver)
+        IChapterCastInheritanceResolver inheritanceResolver,
+        IWorkspaceAuthorizationService? auth = null)
     {
         _dbContext = dbContext;
         _inheritanceResolver = inheritanceResolver;
+        _auth = auth;
     }
 
     public async Task<Result<BibleEntryRevisionDto>> Handle(ConfirmBibleEntryRevisionCommand cmd, CancellationToken ct)
     {
+        // Q20/Q34: khoá Canon là quyền độc quyền của Editor; Producer không khoá (IMP-0.1)
+        if (_auth is not null && !await _auth.HasSeriesRoleAsync(cmd.UserId, cmd.SeriesId, [WorkspaceRole.Editor], ct))
+            return Result<BibleEntryRevisionDto>.Failure(
+                "Chỉ Editor của Series được xác nhận khoá Canon.", ResultErrorCodes.Forbidden);
+
         var bibleId = await _dbContext.SeriesBibles
             .Where(b => b.SeriesId == cmd.SeriesId)
             .Select(b => (Guid?)b.Id)

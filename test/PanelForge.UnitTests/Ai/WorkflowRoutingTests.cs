@@ -113,7 +113,7 @@ public class WorkflowRoutingTests
     }
 
     [Fact]
-    public async Task Run_Assignment_GivenToSomeoneElse_BlocksTheRole_ButNotTheProducer()
+    public async Task Run_GridLot_GivenToSomeoneElse_BlocksTheRole_ButNotTheProducer()
     {
         var h = await AiHarness.CreateAsync();
         await AssignAsync(h, AiHarness.Editor, WorkspaceRole.Writer);   // việc Writer đã giao cho người khác
@@ -126,40 +126,23 @@ public class WorkflowRoutingTests
             .Should().BeTrue();
     }
 
+    /// <summary>Lưới: Writer chỉ cần là người được giao lô (ô chưa huỷ), không xét trạng thái ô như Artist/Letterer.</summary>
     [Theory]
-    [InlineData(AssignmentStatus.Assigned, true)]
-    [InlineData(AssignmentStatus.InProgress, true)]
-    [InlineData(AssignmentStatus.ReworkRequired, true)]
-    [InlineData(AssignmentStatus.Submitted, false)]
-    [InlineData(AssignmentStatus.Approved, false)]
-    public async Task Run_Assignment_MustBeInWorkingState(AssignmentStatus status, bool allowed)
+    [InlineData(StageTaskStatus.Assigned)]
+    [InlineData(StageTaskStatus.InProgress)]
+    [InlineData(StageTaskStatus.ReworkRequired)]
+    public async Task Run_GridWriterLot_AssigneeCanRun(StageTaskStatus status)
     {
         var h = await AiHarness.CreateAsync();
         await AssignAsync(h, AiHarness.Writer, WorkspaceRole.Writer, status);
 
         var result = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Script, AiHarness.Writer), default);
 
-        result.IsSuccess.Should().Be(allowed, result.ErrorMessage);
-        if (!allowed) result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
     }
 
     [Fact]
-    public async Task Run_Assignment_StageMustBelongToTheRole()
-    {
-        var h = await AiHarness.CreateAsync();
-        var artistStage = PipelineStage.Create(Guid.NewGuid(), "Pencil", "pencil", 2, allowedRole: WorkspaceRole.Artist);
-        h.Db.PipelineStages.Add(artistStage);
-        await h.Db.SaveChangesAsync();
-        await AssignAsync(h, AiHarness.Writer, WorkspaceRole.Writer, stageId: artistStage.Id);   // Writer đứng ở stage dành cho Artist
-
-        var result = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Script, AiHarness.Writer), default);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        result.ErrorMessage.Should().Contain("Stage");
-    }
-
-    [Fact]
-    public async Task Run_Artist_RequiresOwnAssignmentWhenChapterHasArtistAssignments()
+    public async Task Run_Artist_RequiresOwnWorkingCellWhenChapterHasArtistCells()
     {
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
@@ -167,7 +150,7 @@ public class WorkflowRoutingTests
 
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
-        await AssignAsync(h, AiHarness.Artist, WorkspaceRole.Artist, AssignmentStatus.InProgress);
+        await AssignAsync(h, AiHarness.Artist, WorkspaceRole.Artist, StageTaskStatus.InProgress);
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).IsSuccess.Should().BeTrue();
     }
 
@@ -303,20 +286,23 @@ public class WorkflowRoutingTests
         await h.Db.SaveChangesAsync();
     }
 
+    /// <summary>Giao một ô lưới (trang mới) của chương demo cho <paramref name="assignee"/> qua lô vai trò <paramref name="role"/>.</summary>
     private static async Task AssignAsync(
-        AiHarness h, Guid assignee, WorkspaceRole role, AssignmentStatus status = AssignmentStatus.Assigned,
-        DateTime? due = null, Guid? stageId = null)
+        AiHarness h, Guid assignee, WorkspaceRole role, StageTaskStatus status = StageTaskStatus.Assigned)
     {
-        var a = Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, Guid.NewGuid(),
-            stageId ?? Guid.NewGuid(), assignee, role, "Brief giao việc", dueDate: due);
-        switch (status)
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, assignee, role, AiHarness.Producer,
+            "Brief giao việc", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        if (status != StageTaskStatus.Assigned) cell.Start(prerequisitesApproved: true);
+        if (status == StageTaskStatus.ReworkRequired)
         {
-            case AssignmentStatus.InProgress: a.StartWork(); break;
-            case AssignmentStatus.Submitted: a.SubmitForReview(); break;
-            case AssignmentStatus.Approved: a.MarkApproved(); break;
-            case AssignmentStatus.ReworkRequired: a.RequestRework("Sửa lại"); break;
+            cell.Submit(null, isApprovalGate: true);
+            cell.OpenReview(AiHarness.Editor);
+            cell.RequestChanges(prerequisitesApproved: true);
         }
-        h.Db.Assignments.Add(a);
+        h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
     }
 

@@ -24,7 +24,6 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
       - ConnectionStrings__PostgreSQL=Host=postgres-db;Port=5432;Database=panelforge;Username=postgres;Password=12345
-      - TranslationService__BaseUrl=http://translation-service:5000
       # API Key webhook SePay (đặt trong file .env cạnh compose, không commit). Để trống = tắt webhook (trả 503).
       - SePay__WebhookApiKey=${SEPAY_WEBHOOK_API_KEY:-}
       # Tài khoản nhận tiền VietQR khi Studio chưa khai ngân hàng; phải trùng tài khoản liên kết SePay. Mặc định là tài khoản giả cho dev.
@@ -44,7 +43,6 @@ services:
       - panelforge_dpkeys:/app/dpkeys
     depends_on:
       - postgres-db
-      - translation-service
       - panelforge-ai
 
   panelforge-ai:
@@ -57,16 +55,6 @@ services:
       - Backend__BaseUrl=http://panelforge-api:8080
       - AiService__ServiceKey=${AI_SERVICE_KEY:-}
     # Không publish port: chỉ panelforge-api gọi qua mạng nội bộ.
-
-  translation-service:
-    image: libretranslate/libretranslate:latest
-    container_name: panelforge_translation
-    restart: always
-    environment:
-      - LT_LOAD_ONLY=en,vi
-      - LT_DISABLE_WEB_UI=true
-    ports:
-      - "5000:5000"
 
 volumes:
   # Và đổi tên ở đây

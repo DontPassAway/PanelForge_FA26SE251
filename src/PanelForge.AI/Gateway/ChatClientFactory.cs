@@ -42,10 +42,12 @@ public sealed class ChatClientFactory
         return new LlmGateway(client.GetChatClient(job.Model).AsIChatClient(), ResilienceFor(job.ApiKey!));
     }
 
-    /// <summary>Cả Gemini và Cloudflare Workers AI đều có endpoint OpenAI-compatible: chỉ khác địa chỉ gốc.</summary>
-    public Uri EndpointFor(AiRunJob job) => job.Provider == AiProtocol.ProviderCloudflare
-        ? new Uri($"{_options.CloudflareBaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(job.AccountId!.Trim())}/ai/v1/")
-        : new Uri(_options.GeminiOpenAiEndpoint);
+    public Uri EndpointFor(AiRunJob job) => job.Provider switch
+    {
+        AiProtocol.ProviderCloudflare => new Uri($"{_options.CloudflareBaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(job.AccountId!.Trim())}/ai/v1/"),
+        AiProtocol.ProviderOpenAi => new Uri("https://api.openai.com/v1/"),
+        _ => new Uri(_options.GeminiOpenAiEndpoint)
+    };
 
     /// <summary>Giới hạn tần suất và circuit breaker tính theo từng key: đổi key mới không bị key cũ chặn.</summary>
     public LlmResilience ResilienceFor(string apiKey) =>

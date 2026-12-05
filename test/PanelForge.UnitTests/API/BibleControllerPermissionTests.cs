@@ -118,13 +118,13 @@ public class BibleControllerPermissionTests
     }
 
     [Fact]
-    public void SetBibleEntryCrowd_AllowsWriterProducerEditor_AndRejectsArtist()
+    public void SetBibleEntryCrowd_AllowsOnlyWriter()
     {
         var method = GetAction(nameof(BibleController.SetBibleEntryCrowd));
         var roles = GetAllowedRoles(method);
 
-        roles.Should().BeEquivalentTo([WorkspaceRole.Writer, WorkspaceRole.Producer, WorkspaceRole.Editor]);
-        roles.Should().NotContain(WorkspaceRole.Artist);
+        roles.Should().ContainSingle()
+            .Which.Should().Be(WorkspaceRole.Writer, "Q19 (chốt 2026-12-03): chỉ Writer bật/tắt Quần chúng");
     }
 
     [Fact]

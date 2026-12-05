@@ -23,6 +23,15 @@ public class BibleEntry : BaseEntity
     /// <summary>BIB-11 & 7A: Cờ Quần chúng; mục quần chúng không bắt buộc khoá Canon ở Gate 1.</summary>
     public bool IsCrowd { get; private set; } = false;
 
+    /// <summary>
+    /// Người vẽ Editor giao cho cả mục: áp dụng cho mọi thời kỳ chưa có người riêng (BibleEntryRevision.AssignedArtistUserId).
+    /// Chỉ là giao việc vẽ concept, không phải phân công lưới V3; Gate 1 không đổi.
+    /// </summary>
+    public Guid? AssignedArtistUserId { get; private set; }
+    public Guid? AssignedById { get; private set; }
+    public DateTime? AssignedAt { get; private set; }
+    public DateOnly? AssignmentDueDate { get; private set; }
+
     public bool HasLockedRevision => Revisions.Any(r => r.IsLocked);
 
     public SeriesBible SeriesBible { get; private set; } = default!;
@@ -98,6 +107,28 @@ public class BibleEntry : BaseEntity
         IsCrowd = isCrowd;
         UpdatedAt = DateTime.UtcNow;
     }
+
+    /// <summary>Giao (hoặc bỏ giao khi artistUserId = null) người vẽ cho cả mục.</summary>
+    public void SetDesignAssignee(Guid? artistUserId, DateOnly? dueDate, Guid byUserId)
+    {
+        if (artistUserId is not null && (IsStub || IsCrowd || !IsVisualDesign))
+            throw new InvalidOperationException(
+                "Chỉ giao người vẽ cho mục có hình (Nhân vật, Bối cảnh, Đạo cụ) đã được Writer định nghĩa, không phải mục quần chúng.");
+
+        AssignedArtistUserId = artistUserId;
+        AssignmentDueDate = artistUserId is null ? null : dueDate;
+        AssignedById = artistUserId is null ? null : byUserId;
+        AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Người vẽ được giao cho bản này: người riêng của thời kỳ, nếu không có thì người của cả mục.</summary>
+    public Guid? AssignedArtistFor(BibleEntryRevision? revision)
+        => revision?.AssignedArtistUserId ?? AssignedArtistUserId;
+
+    /// <summary>Hạn đi cùng người được giao ở <see cref="AssignedArtistFor"/>.</summary>
+    public DateOnly? AssignmentDueDateFor(BibleEntryRevision? revision)
+        => revision?.AssignedArtistUserId is not null ? revision.AssignmentDueDate : AssignmentDueDate;
 
     public void UpdateDetails(
         string description,
@@ -188,6 +219,9 @@ public class BibleEntry : BaseEntity
             .Select(r => r.VersionNumber)
             .ToList();
         var nextVersion = existingVersions.Count > 0 ? existingVersions.Max() + 1 : 1;
+        var previousOfStage = Revisions
+            .Where(r => string.Equals(BibleNameNormalizer.Normalize(r.StageName), normalizedStage, StringComparison.OrdinalIgnoreCase))
+            .MaxBy(r => r.VersionNumber);
 
         var revision = BibleEntryRevision.Create(
             Id,
@@ -203,6 +237,10 @@ public class BibleEntry : BaseEntity
             reviewStatus,
             reworkFeedback,
             supersedesRevisionId);
+
+        // Bản mới của cùng thời kỳ giữ người vẽ đã giao cho thời kỳ đó.
+        if (previousOfStage is not null)
+            revision.CarryDesignAssigneeFrom(previousOfStage);
 
         Revisions.Add(revision);
         UpdatedAt = DateTime.UtcNow;

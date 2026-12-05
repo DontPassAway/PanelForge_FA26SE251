@@ -55,6 +55,13 @@ public class PipelineStage : BaseEntity
 
     private PipelineStage() { }
 
+    /// <summary>
+    /// Quyết định 2026-11-29 + BR-34: Pencil luôn là cổng Editor duyệt theo trang. Ink/Letter và bản dịch
+    /// đều mở sau khi Pencil được duyệt, nên lệnh thêm/sửa công đoạn của Producer không cho tắt cổng này.
+    /// </summary>
+    public static bool IsPencilSlug(string? slug) =>
+        string.Equals(slug?.Trim(), "pencil", StringComparison.OrdinalIgnoreCase);
+
     public static PipelineStage Create(
         Guid pipelineDefinitionId,
         string name,

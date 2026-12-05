@@ -1,4 +1,3 @@
-using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -29,7 +28,8 @@ public sealed record RequestStageTaskChangesCommand(
     IReadOnlyList<StageTaskChangeItemRequest>? Items = null,
     string? Comment = null,
     IReadOnlyList<ChangeRequestItemRequest>? Changes = null,
-    IReadOnlyList<Guid>? PanelIds = null)
+    IReadOnlyList<Guid>? PanelIds = null,
+    DateTime? ReworkDueDate = null)
     : IRequest<Result<StageTaskDto>>, ITransactionalCommand
 {
     public RequestStageTaskChangesCommand(Guid chapterId, Guid taskId, Guid userId, string comment)
@@ -44,6 +44,9 @@ public sealed record RequestStageTaskChangesCommand(
 
 public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<RequestStageTaskChangesCommand, Result<StageTaskDto>>
 {
+    /// <summary>ASG-12: màn duyệt không gửi hạn sửa thì yêu cầu sửa vẫn có hạn, bằng hạn gợi ý +2 ngày.</summary>
+    public const int DefaultReworkDays = 2;
+
     private readonly IPanelForgeDbContext _db;
     private readonly IPageRepository _pages;
 
@@ -107,11 +110,17 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         if (string.IsNullOrWhiteSpace(comment))
             return Fail("Trả về phải kèm nhận xét (BR-06).", ResultErrorCodes.Validation);
 
+        // ASG-12: hạn sửa phải ở tương lai (cho phép lệch giờ máy vài phút)
+        if (cmd.ReworkDueDate is { } reworkDue && reworkDue < DateTime.UtcNow.AddMinutes(-5))
+            return Fail("Hạn sửa phải sau thời điểm hiện tại.", ResultErrorCodes.Validation);
+        var reworkDueDate = cmd.ReworkDueDate ?? DateTime.UtcNow.AddDays(DefaultReworkDays);
+
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var task = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
@@ -152,7 +161,19 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                     ResultErrorCodes.Validation);
         }
 
-        if (await ReturnAsync(task) is { } error) return error;
+        // Trả về theo lớp (Kiên chốt 04/12): chỉ ô chịu lớp lỗi phải nộp lại. Ô đang duyệt chỉ bị trả khi có mục thuộc lớp của nó;
+        // không thì giữ bài nộp, chờ nhánh kia nộp lại (AwaitingSiblingBranch chặn duyệt tới lúc đó).
+        if (items.Any(i => (TargetFor(i.Layer) ?? task) == task))
+        {
+            if (await ReturnAsync(task) is { } error) return error;
+        }
+        else
+        {
+            if (task.Status is not (StageTaskStatus.Submitted or StageTaskStatus.UnderReview))
+                return Fail("Ô này không ở trạng thái chờ duyệt.", ResultErrorCodes.Conflict);
+            if (HolderOf(task) == cmd.UserId)
+                return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+        }
 
         // ── Q35 / BR-39: Mỗi mục sinh đúng 1 ChangeRequest cho panelId đó ──
         foreach (var item in items)
@@ -162,21 +183,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             var responsible = HolderOf(target) ?? HolderOf(task);
             if (responsible is null) return Fail("Ô nhận yêu cầu sửa chưa có người làm.", ResultErrorCodes.Conflict);
 
-            string? regionJson = null;
-            if (item.Region is not null)
-            {
-                regionJson = JsonSerializer.Serialize(new
-                {
-                    x = item.Region.X,
-                    y = item.Region.Y,
-                    w = item.Region.W,
-                    h = item.Region.H
-                });
-            }
-            else if (!string.IsNullOrWhiteSpace(item.RegionJson))
-            {
-                regionJson = item.RegionJson;
-            }
+            var regionJson = StageTaskChangeRegions.ToJson(item);
 
             var changeRequest = ChangeRequest.CreateForStageTask(
                 target.Id,
@@ -189,7 +196,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                 null,
                 item.Layer,
                 null,
-                null);
+                reworkDueDate);
             changeRequest.SetReason(item.Reason);
             _db.ChangeRequests?.Add(changeRequest);
 

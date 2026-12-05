@@ -24,17 +24,15 @@ public sealed class DeletePipelineStageCommandHandler : IRequestHandler<DeletePi
         if (pipeline.Stages.All(s => s.Id != cmd.StageId))
             return Result<SeriesPipelineDto>.Failure("Stage không thuộc pipeline của Series này.", ResultErrorCodes.NotFound);
 
-        // Không xóa stage đang có Page/Panel nằm ở đó hoặc có Assignment chưa hoàn tất
+        // Không xóa stage đang có Page/Panel nằm ở đó hoặc có ô lưới
         var inUse = await _dbContext.Pages.AnyAsync(p => p.CurrentStageId == cmd.StageId, ct)
                  || await _dbContext.Panels.AnyAsync(p => p.CurrentStageId == cmd.StageId, ct)
                  || await _dbContext.StageProgresses.AnyAsync(s => s.PipelineStageId == cmd.StageId, ct)
-                 || await _dbContext.StageTasks.AnyAsync(t => t.PipelineStageId == cmd.StageId, ct) // FK Restrict: tắt stage thay vì xoá
-                 || await _dbContext.Assignments.AnyAsync(
-                        a => a.PipelineStageId == cmd.StageId && a.Status != AssignmentStatus.Approved, ct);
+                 || await _dbContext.StageTasks.AnyAsync(t => t.PipelineStageId == cmd.StageId, ct); // FK Restrict: tắt stage thay vì xoá
         if (inUse)
         {
             return Result<SeriesPipelineDto>.Failure(
-                "Không thể xóa stage đang được sử dụng (có Page/Panel đang ở stage này hoặc Assignment chưa hoàn tất). " +
+                "Không thể xóa stage đang được sử dụng (có Page/Panel đang ở stage này hoặc có ô trên lưới giao việc). " +
                 "Hãy chuyển chúng sang stage khác trước.",
                 ResultErrorCodes.Conflict);
         }

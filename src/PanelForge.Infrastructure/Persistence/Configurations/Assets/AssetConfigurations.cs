@@ -51,6 +51,12 @@ internal sealed class AssetReferenceConfiguration : IEntityTypeConfiguration<Ass
         // NULLS DISTINCT cho phép giữ nhiều artwork dư ở cấp Page sau khi bố cục bị thu gọn.
         builder.HasIndex(r => new { r.PageId, r.PanelId, r.PipelineStageId, r.VersionNumber })
                .IsUnique().AreNullsDistinct().HasDatabaseName("ix_asset_references_page_panel_stage_version");
+        // Mốc ngày giữ các bản trùng lịch sử không cản việc tạo unique index mới.
+        builder.HasIndex(r => new { r.PageId, r.PanelId, r.PipelineStageId, r.VersionNumber },
+                         "IX_AssetReference_WholePageVersion")
+               .IsUnique().AreNullsDistinct(false)
+               .HasFilter("panel_id IS NULL AND created_at >= TIMESTAMPTZ '2026-12-04 00:00:00+00'")
+               .HasDatabaseName("ix_asset_references_page_stage_version_whole_page");
 
         builder.Property(r => r.LayerType).HasColumnName("layer_type").HasColumnType("varchar(40)");
         builder.Property(r => r.FileName).HasColumnName("file_name").HasColumnType("varchar(255)").IsRequired();

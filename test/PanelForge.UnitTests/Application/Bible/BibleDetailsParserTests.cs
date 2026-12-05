@@ -157,4 +157,17 @@ public class BibleDetailsParserTests
         normalized.Should().Contain("\"age\":\"15\"");
         normalized.Should().Contain("Kiểu tóc / Màu tóc: Xanh lam");
     }
+
+    [Fact]
+    public void RevisionDto_ReadsAgeAndNotesFromSnapshotDetailsJson()
+    {
+        var snapshot = """
+        {"Id":"852514d9-3822-40f1-881d-ec4b9f683805","Name":"GOKU","Description":"Võ phục","DetailsJson":"{\"age\":\"15\",\"artistNotes\":\"Tóc dài hơn\"}","StageName":"Thiếu niên"}
+        """;
+        var dto = new PanelForge.Application.Features.Bible.Models.BibleEntryRevisionDto(
+            Guid.NewGuid(), Guid.NewGuid(), 1, "s", snapshot, "h", null, null, false, DateTime.UtcNow);
+
+        dto.Age.Should().Be("15");
+        dto.ArtistNotes.Should().Be("Tóc dài hơn");
+    }
 }

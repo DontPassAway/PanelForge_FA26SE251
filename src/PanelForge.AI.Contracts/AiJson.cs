@@ -29,11 +29,12 @@ public static class AiProtocol
     public const string ProviderGemini = "Gemini";
     /// <summary>Cloudflare Workers AI: văn bản qua endpoint OpenAI-compatible, cần thêm AccountId.</summary>
     public const string ProviderCloudflare = "Cloudflare";
+    public const string ProviderOpenAi = "OpenAI";
 
     /// <summary>Provider văn bản/vision được hỗ trợ và đủ thông tin xác thực (Cloudflare cần cả AccountId).</summary>
     public static bool CredentialsOk(string? provider, string? apiKey, string? accountId) => provider switch
     {
-        ProviderGemini => !string.IsNullOrWhiteSpace(apiKey),
+        ProviderGemini or ProviderOpenAi => !string.IsNullOrWhiteSpace(apiKey),
         ProviderCloudflare => !string.IsNullOrWhiteSpace(apiKey) && !string.IsNullOrWhiteSpace(accountId),
         _ => false
     };

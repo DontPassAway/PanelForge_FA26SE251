@@ -258,8 +258,10 @@ public sealed class GetChapterReadinessQueryHandler
 
         var totalTasks = stageTasks.Count;
         var approvedTasks = stageTasks.Count(t => t.Status == StageTaskStatus.Approved);
-        var submittedTasks = stageTasks.Count(t => t.Status == StageTaskStatus.Submitted);
-        var inProgressTasks = stageTasks.Count(t => t.Status == StageTaskStatus.InProgress);
+        // "Chờ duyệt" gồm cả việc reviewer đã nhận duyệt (UnderReview); "Đang làm" gồm cả việc đã giao
+        // nhưng chưa bắt đầu (Assigned), để tổng các nhóm khớp TotalTasks như Bảng sản xuất.
+        var submittedTasks = stageTasks.Count(t => IsAwaitingReview(t.Status));
+        var inProgressTasks = stageTasks.Count(t => IsInProgress(t.Status));
         var reworkTasks = stageTasks.Count(t => t.Status == StageTaskStatus.ReworkRequired);
         var unassignedTasks = stageTasks.Count(t => t.Status == StageTaskStatus.Unassigned);
         var overdueTasks = stageTasks.Count(t =>
@@ -306,8 +308,8 @@ public sealed class GetChapterReadinessQueryHandler
                 s.StageOrder,
                 list.Count,
                 list.Count(t => t.Status == StageTaskStatus.Approved),
-                list.Count(t => t.Status == StageTaskStatus.Submitted),
-                list.Count(t => t.Status == StageTaskStatus.InProgress),
+                list.Count(t => IsAwaitingReview(t.Status)),
+                list.Count(t => IsInProgress(t.Status)),
                 list.Count(t => t.Status == StageTaskStatus.ReworkRequired),
                 list.Count(t => t.Status == StageTaskStatus.Unassigned));
         }).ToList();
@@ -574,4 +576,10 @@ public sealed class GetChapterReadinessQueryHandler
 
         return Result<ChapterReadinessDto>.Success(dto);
     }
+
+    private static bool IsAwaitingReview(StageTaskStatus status) =>
+        status is StageTaskStatus.Submitted or StageTaskStatus.UnderReview;
+
+    private static bool IsInProgress(StageTaskStatus status) =>
+        status is StageTaskStatus.Assigned or StageTaskStatus.InProgress;
 }

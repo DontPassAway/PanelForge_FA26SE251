@@ -2,6 +2,7 @@ using FluentAssertions;
 using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
@@ -19,6 +20,8 @@ namespace PanelForge.UnitTests.Application.Assignments;
 
 public sealed class StartChapterProductionTests
 {
+    private static readonly DateTime Due = new(2027, 1, 15, 16, 59, 0, DateTimeKind.Utc);
+
     private sealed class Fixture
     {
         public readonly PanelForgeDbContext Db = InMemoryDb.Create();
@@ -352,5 +355,174 @@ public sealed class StartChapterProductionTests
         f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
         f.Chapter.ScriptStatus.Should().NotBe(ScriptStatus.Frozen);
         f.Db.StageTasks.Should().BeEmpty();
+    }
+
+    // ─── ASG-09: giao theo từng công đoạn ───────────────────────────────────
+
+    private static (Guid Pencil, Guid Ink, Guid Letter, Guid LettererId) AddInkAndLetterer(Fixture f)
+    {
+        var pipelineId = f.Db.PipelineStages.First().PipelineDefinitionId;
+        var ink = PipelineStage.Create(pipelineId, "Ink", "ink", 3, allowedRole: WorkspaceRole.Artist);
+        var lettererId = Guid.NewGuid();
+        var workspaceId = f.Db.WorkspaceMembers.First().WorkspaceId;
+        f.Db.AddRange(ink, WorkspaceMember.Create(workspaceId, lettererId, WorkspaceRole.Letterer),
+            SeriesMember.Create(f.Chapter.SeriesId, lettererId, WorkspaceRole.Letterer));
+        f.Db.SaveChanges();
+        return (f.Db.PipelineStages.Single(s => s.Slug == "pencil").Id, ink.Id,
+            f.Db.PipelineStages.Single(s => s.Slug == "lettering").Id, lettererId);
+    }
+
+    [Fact]
+    public async Task StageAssignments_GiveEachStageItsOwnPeopleRangesAndDueDates()
+    {
+        var f = new Fixture();
+        var (pencil, ink, letter, lettererId) = AddInkAndLetterer(f);
+        var due1 = DateTime.UtcNow.Date.AddDays(3);
+        var due2 = DateTime.UtcNow.Date.AddDays(6);
+
+        // Mode Kết hợp: Pencil chia 2 người, Ink một người cả chương, Letter cho Letterer.
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            [
+                new(pencil, f.Artist1Id, 1, 2, due1),
+                new(pencil, f.Artist2Id, 3, 4, due1),
+                new(ink, f.Artist2Id, 1, 4, due2),
+                new(letter, lettererId, 1, 4, due2),
+            ]),
+            default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.Lots.Select(l => (l.PipelineStageId, l.AssigneeUserId, l.TaskCount, l.DueDate))
+            .Should().BeEquivalentTo(new[]
+            {
+                (pencil, f.Artist1Id, 2, (DateTime?)due1),
+                (pencil, f.Artist2Id, 2, (DateTime?)due1),
+                (ink, f.Artist2Id, 4, (DateTime?)due2),
+                (letter, lettererId, 4, (DateTime?)due2),
+            });
+        f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    [Fact]
+    public async Task StageAssignments_PageWithoutAssignee_IsAllowed_AndArtistMayTakeLettering()
+    {
+        var f = new Fixture();
+        var (pencil, _, letter, _) = AddInkAndLetterer(f);
+
+        // A5: trang 4 của Pencil chưa ai nhận chỉ là cảnh báo ở FE; A6: Artist được nhận Letter.
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            [
+                new(pencil, f.Artist1Id, 1, 3, Due),
+                new(letter, f.Artist2Id, 1, 4, Due),
+            ]),
+            default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.Lots.Select(l => (l.PipelineStageId, l.AssigneeUserId, l.TaskCount))
+            .Should().BeEquivalentTo([(pencil, f.Artist1Id, 3), (letter, f.Artist2Id, 4)]);
+        var page4 = f.Db.Pages.Single(p => p.PageNumber == 4).Id;
+        f.Db.StageTasks.Single(t => t.PipelineStageId == pencil && t.PageId == page4)
+            .Status.Should().Be(StageTaskStatus.Unassigned);
+    }
+
+    [Fact]
+    public async Task StageAssignments_FirstStageOnly_KeepsOnlyFirstArtistStage()
+    {
+        var f = new Fixture();
+        var (pencil, ink, letter, lettererId) = AddInkAndLetterer(f);
+
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], FirstStageOnly: true, StageAssignments:
+            [
+                new(pencil, f.Artist1Id, 1, 4, Due),
+                new(ink, f.Artist2Id, 1, 4, Due),
+                new(letter, lettererId, 1, 4, Due),
+            ]),
+            default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.Lots.Should().ContainSingle().Which.PipelineStageId.Should().Be(pencil);
+    }
+
+    [Fact]
+    public async Task StageAssignments_RangeWithoutDueDate_IsRejected_AndNothingStarts()
+    {
+        var f = new Fixture();
+        var (pencil, ink, _, _) = AddInkAndLetterer(f);
+
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+                [new(pencil, f.Artist1Id, 1, 4, Due), new(ink, f.Artist2Id, 1, 4)], FirstStageOnly: true),
+            default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+    }
+
+    [Fact]
+    public async Task StageAssignments_ChapterLevelStage_IsRejected_AndNothingStarts()
+    {
+        var f = new Fixture();
+        var pipelineId = f.Db.PipelineStages.First().PipelineDefinitionId;
+        var review = PipelineStage.Create(pipelineId, "Review", "review", 3,
+            allowedRole: WorkspaceRole.Editor, isApprovalGate: true);
+        f.Db.Add(review);
+        f.Db.SaveChanges();
+
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+                [new(review.Id, f.Artist1Id, 1, 4, Due)]),
+            default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+    }
+
+    [Fact]
+    public async Task StageAssignments_OverlapInsideOneStage_Returns409()
+    {
+        var f = new Fixture();
+        var (pencil, _, _, _) = AddInkAndLetterer(f);
+
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            [
+                new(pencil, f.Artist1Id, 1, 3, Due),
+                new(pencil, f.Artist2Id, 3, 4, Due),
+            ]),
+            default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Pencil");
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+    }
+
+    [Fact]
+    public async Task StageAssignments_SaveWholePlanOnChapter_AndOptionallySeriesDefault()
+    {
+        var f = new Fixture();
+        var (pencil, ink, _, _) = AddInkAndLetterer(f);
+
+        // ASG-10: chỉ giao công đoạn đầu nhưng vẫn lưu Ink trong kế hoạch để R1 giao sau.
+        var result = await f.Handler.Handle(
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], FirstStageOnly: true,
+                StageAssignments: [new(pencil, f.Artist1Id, 1, 4, Due), new(ink, f.Artist2Id, 1, 4, Due)],
+                SplitMode: ProductionSplitMode.ByStage, SaveSplitModeAsSeriesDefault: true),
+            default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.SplitMode.Should().Be(ProductionSplitMode.ByStage);
+        ChapterSplitPlan.Read(f.Chapter.SplitPlanJson).Select(a => (a.PipelineStageId, a.AssigneeId))
+            .Should().BeEquivalentTo([(pencil, f.Artist1Id), (ink, f.Artist2Id)]);
+        f.Db.Series.Single().DefaultSplitMode.Should().Be(ProductionSplitMode.ByStage);
+
+        var g = new Fixture();
+        var (gPencil, _, _, _) = AddInkAndLetterer(g);
+        (await g.Handler.Handle(
+            new StartChapterProductionCommand(g.Chapter.Id, g.ProducerId, [],
+                StageAssignments: [new(gPencil, g.Artist1Id, 1, 4, Due)], SplitMode: ProductionSplitMode.Combined),
+            default)).IsSuccess.Should().BeTrue();
+        g.Db.Series.Single().DefaultSplitMode.Should().BeNull("không tích lưu mặc định");
     }
 }

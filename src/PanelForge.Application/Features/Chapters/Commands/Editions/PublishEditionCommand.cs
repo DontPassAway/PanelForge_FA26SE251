@@ -3,24 +3,29 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Publisher.Monetization;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>
-/// BR-34: Producer phát hành ấn bản ngôn ngữ đã được nghiệm thu (Approved).
+/// BR-34: Publisher phát hành ấn bản đã được nghiệm thu sau khi Producer bàn giao chính ấn bản đó.
+/// GAP-01: <paramref name="PublishAt"/> trong tương lai = hẹn giờ riêng cho ấn bản dịch (null = ngay).
 /// </summary>
 public sealed record PublishEditionCommand(
     Guid ChapterId,
     string LanguageCode,
-    Guid UserId
+    Guid UserId,
+    DateTime? PublishAt = null
 ) : IRequest<Result<ChapterEditionDto>>;
 
 public sealed class PublishEditionCommandHandler
     : IRequestHandler<PublishEditionCommand, Result<ChapterEditionDto>>
 {
     private readonly IPanelForgeDbContext _db;
+
+    private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(1);
 
     public PublishEditionCommandHandler(IPanelForgeDbContext db)
     {
@@ -30,6 +35,12 @@ public sealed class PublishEditionCommandHandler
     public async Task<Result<ChapterEditionDto>> Handle(
         PublishEditionCommand cmd, CancellationToken ct)
     {
+        var now = DateTime.UtcNow;
+        var publishAt = cmd.PublishAt?.ToUniversalTime() ?? now;
+        if (publishAt < now - ClockSkew)
+            return Result<ChapterEditionDto>.Failure("Thời điểm phát hành không được ở quá khứ.", ResultErrorCodes.Validation);
+        if (publishAt < now) publishAt = now;
+
         var chapter = await _db.Chapters.FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
             return Result<ChapterEditionDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
@@ -66,18 +77,27 @@ public sealed class PublishEditionCommandHandler
                 $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ có thể phát hành khi đã được Producer nghiệm thu (Approved) (BR-34).",
                 ResultErrorCodes.Conflict);
 
+        if (!edition.IsHandedOver)
+            return Result<ChapterEditionDto>.Failure(
+                $"Producer phải bàn giao ấn bản '{normLang}' trước khi Publisher phát hành (IMP-6.3).",
+                ResultErrorCodes.Conflict);
+
         var pageCount = await _db.Pages.CountAsync(p => p.ChapterId == chapter.Id, ct);
         if (EditionMonetizationGate.PublishBlocker(edition, pageCount) is { } blocker)
             return Result<ChapterEditionDto>.Failure(blocker, ResultErrorCodes.Conflict);
 
-        edition.Publish();
+        edition.Publish(publishAt);
 
+        var isScheduled = publishAt > now;
         var review = ChapterReview.Create(
             chapter.Id,
             ChapterReviewAction.PublisherPublished,
             cmd.UserId,
             chapter.VersionVector,
-            $"Phát hành ấn bản dịch [{normLang}]");
+            isScheduled
+                ? $"Hẹn giờ phát hành ấn bản dịch [{normLang}] lúc {publishAt:yyyy-MM-dd HH:mm} UTC"
+                : $"Phát hành ấn bản dịch [{normLang}]",
+            scheduledAt: isScheduled ? publishAt : null);
         _db.ChapterReviews.Add(review);
 
         await _db.SaveChangesAsync(ct);
@@ -87,7 +107,7 @@ public sealed class PublishEditionCommandHandler
             : null;
 
         return Result<ChapterEditionDto>.Success(ChapterEditionMapping.ToDto(
-            edition, edition.TranslatorUser?.FullName, approver?.FullName));
+            edition, edition.TranslatorUser?.FullName, approver?.FullName, originalLanguage: originalLanguage, pageCount: pageCount));
     }
 }
 
@@ -96,15 +116,24 @@ public sealed class PublishEditionCommandHandler
 /// </summary>
 public static class EditionMonetizationGate
 {
-    /// <returns>Lý do chặn (tiếng Việt) hoặc null nếu đủ điều kiện.</returns>
-    public static string? PublishBlocker(ChapterEdition edition, int pageCount)
+    public static string? PricingIssue(ChapterEdition? edition, int pageCount)
     {
-        if (!edition.IsMonetizationConfigured)
-            return $"Ấn bản '{edition.LanguageCode}' chưa được Publisher chọn Free hoặc Trả phí (D4).";
-        if (edition.IsPaid && edition.PriceVnd <= 0)
-            return $"Ấn bản '{edition.LanguageCode}' trả phí phải có giá lớn hơn 0 (D4).";
-        if (edition.IsPaid && edition.FreePreviewPages >= pageCount)
-            return $"Ấn bản '{edition.LanguageCode}' trả phí phải xem trước ít hơn tổng số trang ({pageCount}) (D4).";
+        if (edition is null || !edition.IsMonetizationConfigured) return "MissingPricing";
+        if (!edition.IsPaid) return null;
+        if (edition.PriceVnd is < SetEditionMonetizationCommandHandler.MinPriceVnd or > SetEditionMonetizationCommandHandler.MaxPriceVnd
+            || edition.PriceVnd != decimal.Truncate(edition.PriceVnd))
+            return "InvalidPrice";
+        if (edition.FreePreviewPages < 0 || edition.FreePreviewPages >= pageCount)
+            return "InvalidPreview";
         return null;
     }
+
+    /// <returns>Lý do chặn (tiếng Việt) hoặc null nếu đủ điều kiện.</returns>
+    public static string? PublishBlocker(ChapterEdition edition, int pageCount) => PricingIssue(edition, pageCount) switch
+    {
+        "MissingPricing" => $"Ấn bản '{edition.LanguageCode}' chưa được Publisher chọn Free hoặc Trả phí (D4).",
+        "InvalidPrice" => $"Ấn bản '{edition.LanguageCode}' cần giá VNĐ nguyên trong khoảng cho phép (D4).",
+        "InvalidPreview" => $"Ấn bản '{edition.LanguageCode}' trả phí phải xem trước từ 0 đến ít hơn tổng số trang ({pageCount}) (D4).",
+        _ => null
+    };
 }

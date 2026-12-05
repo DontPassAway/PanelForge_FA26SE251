@@ -11,6 +11,7 @@ public class AiProviderCredential : BaseEntity
 {
     public const string Gemini = "Gemini";
     public const string Cloudflare = "Cloudflare";
+    public const string OpenAi = "OpenAI";
 
     public string Name { get; private set; } = default!;
     public string ProviderType { get; private set; } = default!;
@@ -38,7 +39,7 @@ public class AiProviderCredential : BaseEntity
     public void SetDefaultText(bool value) { IsDefaultText = value; UpdatedAt = DateTime.UtcNow; }
     public void SetDefaultImage(bool value) { IsDefaultImage = value; UpdatedAt = DateTime.UtcNow; }
 
-    public static bool IsKnownProvider(string? p) => p is Gemini or Cloudflare;
+    public static bool IsKnownProvider(string? p) => p is Gemini or Cloudflare or OpenAi;
 
     public static AiProviderCredential Create(string name, string providerType, string? accountId, string apiKeyEncrypted,
         string textModel, string? imageModel, string? imageFallbackModel = null) => new()

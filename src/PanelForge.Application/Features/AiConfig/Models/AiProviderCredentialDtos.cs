@@ -23,7 +23,7 @@ public sealed record AiProviderCredentialDto(
     int? LogRetentionDays = null,                  // số ngày nhà cung cấp lưu log; null = chưa rõ
     string? ImageFallbackModel = null);            // model ảnh dự phòng cùng nhà cung cấp (TASK-425.34)
 
-/// <summary>ProviderType: "Gemini" | "Cloudflare" (Cloudflare bắt buộc AccountId).</summary>
+/// <summary>ProviderType: "Gemini", "Cloudflare" (cần AccountId) hoặc "OpenAI" (văn bản).</summary>
 public sealed record CreateAiProviderCredentialRequest(
     string Name, string ProviderType, string? AccountId, string ApiKey, string TextModel, string? ImageModel,
     AiKeyDataUse DataUse = AiKeyDataUse.Unknown, int? LogRetentionDays = null, string? ImageFallbackModel = null)

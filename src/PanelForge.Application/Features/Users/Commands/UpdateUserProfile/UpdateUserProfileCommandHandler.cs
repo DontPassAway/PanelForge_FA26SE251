@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Features.Users.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Identity;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Users.Commands.UpdateUserProfile;
 
@@ -59,10 +60,15 @@ public class UpdateUserProfileCommandHandler : IRequestHandler<UpdateUserProfile
             throw new UnauthorizedAccessException("Bạn không có quyền chỉnh sửa hồ sơ của người dùng này.");
         }
 
+        if (user.Role == SystemRole.Admin)
+        {
+            throw new UnauthorizedAccessException("Tài khoản Admin không chỉnh sửa hồ sơ cá nhân tại đây.");
+        }
+
         // Cập nhật Username (FullName) và Avatar (AvatarUrl)
         user.UpdateProfile(
             fullName: request.Username,
-            phoneNumber: request.PhoneNumber ?? user.PhoneNumber,
+            phoneNumber: request.PhoneNumber is null ? user.PhoneNumber : NullIfBlank(request.PhoneNumber),
             avatarUrl: request.Avatar
         );
 
@@ -82,4 +88,6 @@ public class UpdateUserProfileCommandHandler : IRequestHandler<UpdateUserProfile
             PreferredReadingLanguage: user.PreferredReadingLanguage
         );
     }
+
+    private static string? NullIfBlank(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

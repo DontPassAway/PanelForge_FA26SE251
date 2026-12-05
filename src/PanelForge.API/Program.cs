@@ -126,6 +126,13 @@ builder.Services.AddAuthentication(options =>
             if (!Guid.TryParse(sub, out var userId)
                 || !await AccessTokenGuard.IsValidAsync(db, userId, sessionId, DateTime.UtcNow, context.HttpContext.RequestAborted))
                 context.Fail("Tài khoản không tồn tại, đã bị vô hiệu hóa hoặc phiên đăng nhập đã kết thúc.");
+            // Spec Q44: Publisher là vai cấp Studio. Thêm vai "Publisher" khi người dùng là Publisher ở ít nhất một
+            // Studio, để [Authorize(Roles = "Publisher")] chạy theo dữ liệu hiện tại; phạm vi Studio do filter kiểm tra.
+            else if (await db.WorkspaceMembers.AnyAsync(m => m.UserId == userId
+                         && m.Role == PanelForge.Domain.Enums.WorkspaceRole.Publisher
+                         && m.Status == PanelForge.Domain.Enums.WorkspaceMemberStatus.Active, context.HttpContext.RequestAborted))
+                context.Principal!.AddIdentity(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Publisher")]));
         }
     };
 });
@@ -140,6 +147,7 @@ builder.Services.AddHostedService<AssignmentReminderWorker>();
 
 // ── UC-12 / UC-14: chạy bản xuất chương (CBZ, PDF, ảnh trang, webtoon) ────────────────
 builder.Services.AddHostedService<ExportWorker>();
+builder.Services.AddHostedService<PanelForge.API.Common.ReadHeartbeatFlushWorker>();
 
 // ── TASK-425.11: chạy nền job nháp ảnh AI (hàng đợi công bằng) ───────────────────────
 builder.Services.AddHostedService<AiImageDraftWorker>();
@@ -182,7 +190,11 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-builder.Services.AddControllers(options => options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>())
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>();
+    options.Filters.Add<PanelForge.API.Hubs.ChapterChangeBroadcastFilter>();
+})
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
@@ -222,6 +234,22 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    options.AddPolicy("translation-probe", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 6,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    options.AddPolicy(PanelForge.API.Common.ReadHeartbeatRateLimit.Policy, httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = PanelForge.API.Common.ReadHeartbeatRateLimit.PermitPerMinute,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
@@ -308,6 +336,7 @@ app.MapGet("/", () => Results.Redirect("/swagger"));
 app.MapControllers();
 // Nằm dưới /api: cookie pf_access có Path=/api nên mới được gửi kèm, và khớp FE (VITE_API_URL đã có /api).
 app.MapHub<AiStreamHub>("/api/hubs/ai-stream");
+app.MapHub<PanelForge.API.Hubs.ProductionHub>("/api/hubs/production");
 app.MapHub<NotificationHub>("/api/hubs/notifications");
 
 app.Run();

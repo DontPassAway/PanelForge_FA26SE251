@@ -69,9 +69,12 @@ Cập nhật cấu hình server khi file trong `deploy/staging` đổi: chạy l
 | `DEV_BRANCH` | Nhánh bản test theo dõi, mặc định `deploy`. Đổi xong chạy `sudo ENVS=dev ./deploy.sh --force` |
 | `MAIN_SITE`, `DEV_SITE` | Không có tên miền: `:80` và `:8443` (HTTP). Có tên miền: `ten.mien` và `ten.mien:8443` (HTTPS) |
 | `MAIN_*`, `DEV_*` (`POSTGRES_PASSWORD`, `JWT_SECRET`, `AI_SERVICE_KEY`) | Sinh tự động, riêng từng môi trường. Không đổi `*_POSTGRES_PASSWORD` sau khi DB đã tạo |
-| `MAIN_SEPAY_WEBHOOK_API_KEY` | Webhook SePay trỏ về bản chính thức, xem `docs/setup/SEPAY_SETUP.md` |
-| `SMTP_SENDER_EMAIL`, `SMTP_APP_PASSWORD` | Gmail App Password, cần để gửi OTP xác thực email (dùng chung 2 môi trường) |
+| `MAIN_SEPAY_WEBHOOK_API_KEY` | API key webhook SePay, dùng cho cả 2 môi trường. Trên SePay tạo 2 webhook cùng key: bản chính `https://<host>/api/payments/sepay/webhook` và bản test `https://<host>:8443/api/payments/sepay/webhook`, xem `docs/setup/SEPAY_SETUP.md` |
+| `SMTP_SENDER_EMAIL`, `SMTP_APP_PASSWORD` | Tuỳ chọn: SMTP mặc định khi Admin chưa lưu cấu hình trong app (Gmail App Password, dùng chung 2 môi trường) |
 | `FIREBASE_PROJECT_ID` | Đăng nhập Google; file key chưa được mount |
+| `MAIN_FE_ORIGIN_2` | Origin FE dự phòng (Netlify) được gọi bản chính thức; trống = không có |
+| `DEV_FE_ORIGIN_2` | Origin FE dự phòng (Netlify, nhánh `deploy`) được gọi bản test; trống = không có |
+| `R2_*`, `OFFSITE_KEEP_DAYS` | Backup ra ngoài VM, xem mục "Backup ra ngoài VM (R2)" |
 
 Sửa xong: `sudo docker compose up -d` (chỉ đổi biến) hoặc `sudo ./deploy.sh --force`.
 
@@ -94,15 +97,27 @@ sudo docker compose up -d api-dev ai-dev               # bản test; bản chín
 
 Sau khi khôi phục, sửa lỗi rồi push commit mới (hoặc `sudo ENVS=dev ./deploy.sh --force`). Bản dump có dữ liệu thật: không copy ra khỏi VM nếu không cần.
 
-### Tạo tài khoản Admin đầu tiên (mỗi môi trường làm riêng)
+### Backup ra ngoài VM (R2)
 
-Server không chạy `DevUserSeeder` (mật khẩu mặc định nằm trong repo public). Khi chưa có SMTP:
+Bản dump ở trên nằm cùng đĩa với DB nên mất VM là mất cả backup. `backup-offsite.sh` (timer `panelforge-backup`, 02:00 giờ VN) đẩy bản chính thức lên Cloudflare R2: dump DB (`db/`), khoá Data Protection (`dp/`), và chép ảnh mới sang bucket ảnh. Biến trong `.env`: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (trống = bỏ qua), `R2_BACKUP_BUCKET`, `R2_ASSETS_BUCKET`, `OFFSITE_KEEP_DAYS`. Cài đặt, khôi phục và host dự phòng: `deploy/standby/README.md`.
 
 ```bash
-curl -X POST https://<MAIN_SITE hoặc DEV_SITE>/api/auth/register -H 'Content-Type: application/json' \
-  -d '{"email":"<email>","password":"<mật khẩu>","fullName":"<tên>"}'   # có thể báo lỗi gửi mail, tài khoản vẫn được tạo
-cd /opt/panelforge && sudo docker compose exec postgres-main psql -U panelforge -d panelforge \
-  -c "UPDATE users SET is_email_confirmed = true, role = 'Admin' WHERE email = '<email>';"   # postgres-dev cho bản test
+sudo systemctl start panelforge-backup.service   # chạy ngay
+journalctl -u panelforge-backup -n 50            # log
+systemctl list-timers panelforge-backup.timer    # lần chạy tới
+```
+
+### Tạo tài khoản Admin đầu tiên (mỗi môi trường làm riêng)
+
+Server không chạy `DevUserSeeder` (mật khẩu mặc định nằm trong repo public). Admin đầu tiên tạo thẳng trong DB
+(mật khẩu băm bằng bcrypt của `pgcrypto`, cùng định dạng Backend dùng), không qua `register` vì đăng ký cần gửi được email OTP:
+
+```bash
+cd /opt/panelforge && sudo docker compose exec postgres-main psql -U panelforge -d panelforge -c "
+  CREATE EXTENSION IF NOT EXISTS pgcrypto;
+  INSERT INTO users (id, email, full_name, password_hash, role, is_email_confirmed, created_at)
+  VALUES (gen_random_uuid(), '<email>', '<tên>', crypt('<mật khẩu>', gen_salt('bf', 11)), 'Admin', true, now());"
+# postgres-dev cho bản test
 ```
 
 ### Backup DB
@@ -114,10 +129,19 @@ sudo docker compose exec -T postgres-main pg_dump -U panelforge -Fc panelforge >
 # sudo docker compose exec -T postgres-main pg_restore -U panelforge -d panelforge --clean --if-exists < ~/pg_main_<ngày>.dump
 ```
 
+### Cấu hình email hệ thống
+
+Admin đăng nhập → **Cấu hình email** (`/admin?tab=email-settings`): nhập máy chủ SMTP, cổng, email gửi đi và mật khẩu
+(Gmail: `smtp.gmail.com`, `587`, App Password), lưu rồi bấm **Gửi email thử**. Cấu hình lưu trong DB (bảng
+`platform_email_settings`, append-only, mật khẩu mã hoá bằng Data Protection) và được ưu tiên hơn `SMTP_SENDER_EMAIL` /
+`SMTP_APP_PASSWORD` trong `.env`. Khoá Data Protection nằm ở volume `dp_main` / `dp_dev`; xoá volume này thì Admin phải
+nhập lại mật khẩu SMTP. Chưa cấu hình email thì đăng ký tài khoản, gửi lại mã xác thực và OTP đổi mật khẩu báo lỗi
+503 `EMAIL_DELIVERY_FAILED`.
+
 ## Giới hạn đã biết
 
 - VM 4 GB chạy cả 2 môi trường khá sát RAM; thiếu thì nâng cỡ VM (Azure: Size → `B2s_v2` 8 GB) hoặc tạm dừng bản test (`sudo docker compose stop api-dev ai-dev postgres-dev`).
 - OpenCV chỉ có native x64 (`OpenCvSharp4.official.runtime.linux-x64.slim`): tách khung tranh (`SplitArtwork`) lỗi nếu chạy trên VM ARM (Oracle).
-- CORS lấy từ `Cors__AllowedOrigins__*` trong `docker-compose.yml`: bản chính thức `MAIN_FE_ORIGIN` (mặc định `https://panelforge-dx3.pages.dev`), bản test `DEV_FE_ORIGIN` (mặc định `https://deploy.panelforge-dx3.pages.dev`), `https://dev.panelforge-dx3.pages.dev` và `http://localhost:3000`. FE ở domain khác thì đặt biến tương ứng trong `.env`.
+- CORS lấy từ `Cors__AllowedOrigins__*` trong `docker-compose.yml`: bản chính thức `MAIN_FE_ORIGIN` (mặc định `https://panelforge-dx3.pages.dev`) và `MAIN_FE_ORIGIN_2` (FE dự phòng), bản test `DEV_FE_ORIGIN` (mặc định `https://deploy.panelforge-dx3.pages.dev`), `https://dev.panelforge-dx3.pages.dev` và `http://localhost:3000`. FE ở domain khác thì đặt biến tương ứng trong `.env`.
 - **Cookie đăng nhập khác site:** FE chạy ở `*.pages.dev`, API ở `*.cloudapp.azure.com`, là hai site khác nhau. Cookie refresh token vì vậy phải là `SameSite=None; Secure`, và bị chặn trên Safari (ITP) cũng như ở chế độ ẩn danh hoặc khi trình duyệt chặn cookie bên thứ ba: người dùng sẽ bị đăng xuất khi access token hết hạn. Cách sửa lâu dài là dùng chung một tên miền gốc, ví dụ `app.<domain>` cho FE và `api.<domain>` cho API, để cookie là same-site. Việc này chưa đổi code cookie.
 - Oracle thu hồi VM Always Free nhàn rỗi (CPU < 20% suốt 7 ngày) với tài khoản Free Tier.

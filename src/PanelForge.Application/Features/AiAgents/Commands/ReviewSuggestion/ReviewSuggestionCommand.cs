@@ -499,6 +499,12 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         if (asset is null || asset.Sha256 != sug.Sha256)
             return Applied.Fail("Ảnh của đề xuất không còn trong kho.", ResultErrorCodes.Conflict);
 
+        // BC-03: như tải artwork, ô (trang × công đoạn) đã duyệt thì không gắn ảnh mới, kể cả Producer
+        if (await _db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapter.Id && t.PageId == sug.PageId
+                && t.PipelineStageId == sug.StageId && t.Status == StageTaskStatus.Approved, ct))
+            return Applied.Fail("Trang đã được duyệt ở công đoạn này. Cần Editor/Producer mở lại trang trước khi gắn ảnh mới.",
+                ResultErrorCodes.PageApproved);
+
         // Cùng luật tải artwork: người đang giữ việc ở đúng stage, hoặc Producer khi phần đó chưa giao cho ai
         var isProducer = await _auth.HasWorkspaceRoleAsync(cmd.UserId, s.WorkspaceId, [WorkspaceRole.Producer], ct);
         var mayAttach = isProducer

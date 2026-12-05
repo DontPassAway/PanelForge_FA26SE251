@@ -59,6 +59,17 @@ public class SePayWebhookTests
         Handle(_db, Payload(order, amount, content, transferType, account, subAccount));
 
     [Fact]
+    public async Task Topup_IsApproved_WhenSePayCodeFieldTruncatesOrderCode()
+    {
+        var order = await CreateOrder(new TopupRequest(AmountVnd: 50000));
+        // Thật trên SePay: code = 8 ký tự đầu, nội dung chuyển khoản giữ mã đủ 12 ký tự.
+        var payload = Payload(order, 50000, content: $"MB {order.AccountNumber} {order.OrderId} chuyen tien")
+            with { Code = order.OrderId[..8] };
+
+        (await Handle(_db, payload)).Should().Be(SePayWebhookOutcome.Approved);
+    }
+
+    [Fact]
     public async Task Topup_IsApprovedAndCreditsWallet_WhenCodeAmountAndAccountMatch()
     {
         var order = await CreateOrder(new TopupRequest(AmountVnd: 50000));

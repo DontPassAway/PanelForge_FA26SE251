@@ -1,4 +1,4 @@
-# BE PanelForge trên 1 VM, 2 môi trường; mỗi môi trường có API, AI, Postgres riêng, dùng chung Caddy + LibreTranslate:
+# BE PanelForge trên 1 VM, 2 môi trường; mỗi môi trường có API, AI, Postgres riêng và dùng chung Caddy:
 #   main = bản chính thức (nhánh main), dev = bản test (nhánh DEV_BRANCH, mặc định deploy). Test ổn trên bản test rồi mới promote vào main.
 # Chạy trong /opt/panelforge; mã nguồn ở ./src-main và ./src-dev. Biến ${...} lấy từ .env (bootstrap.sh sinh, chmod 600).
 name: panelforge
@@ -20,7 +20,6 @@ x-api-env: &api-env
   JwtSettings__Issuer: PanelForge
   JwtSettings__Audience: PanelForgeClient
   JwtSettings__ExpiryMinutes: "60"
-  TranslationService__BaseUrl: http://translate:5000
   AssetStorage__Provider: Local
   AssetStorage__RootPath: /data/assets
   EmailConfiguration__SmtpServer: smtp.gmail.com
@@ -55,14 +54,6 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
-  translate:
-    image: libretranslate/libretranslate:v1.9.6
-    restart: unless-stopped
-    logging: *logging
-    environment:
-      LT_LOAD_ONLY: en,vi
-    volumes: [lt_models:/home/libretranslate/.local]
-
   # ── Bản chính thức: nhánh main ─────────────────────────────────────────────
   api-main:
     build: ./src-main
@@ -79,6 +70,8 @@ services:
       SePay__WebhookApiKey: ${MAIN_SEPAY_WEBHOOK_API_KEY:-}
       # FE (Cloudflare Pages) nhánh main gọi sang domain này, cần CORS + cookie SameSite=None.
       Cors__AllowedOrigins__0: ${MAIN_FE_ORIGIN:-https://panelforge-dx3.pages.dev}
+      # FE dự phòng (Netlify). Trống thì lặp lại origin Cloudflare cho vô hại.
+      Cors__AllowedOrigins__1: ${MAIN_FE_ORIGIN_2:-https://panelforge-dx3.pages.dev}
     volumes:
       - assets_main:/data/assets
       # Khoá Data Protection (mã hoá AI key của Studio): mất khoá = không giải mã được key đã lưu.
@@ -118,10 +111,14 @@ services:
       JwtSettings__Secret: ${DEV_JWT_SECRET}
       AiService__ServiceUrl: http://ai-dev:5055
       AiService__ServiceKey: ${DEV_AI_SERVICE_KEY}
+      # Cùng tài khoản SePay với bản chính: thêm webhook thứ 2 trên SePay trỏ về :8443/api/payments/sepay/webhook, cùng API key.
+      SePay__WebhookApiKey: ${MAIN_SEPAY_WEBHOOK_API_KEY:-}
       # FE preview Cloudflare Pages của nhánh deploy và dev, và FE chạy local, đều trỏ vào bản test.
       Cors__AllowedOrigins__0: ${DEV_FE_ORIGIN:-https://deploy.panelforge-dx3.pages.dev}
       Cors__AllowedOrigins__1: http://localhost:3000
       Cors__AllowedOrigins__2: https://dev.panelforge-dx3.pages.dev
+      # FE dự phòng (Netlify branch deploy của nhánh deploy). Trống thì lặp lại origin Cloudflare cho vô hại.
+      Cors__AllowedOrigins__3: ${DEV_FE_ORIGIN_2:-https://deploy.panelforge-dx3.pages.dev}
       # Bản test: seed tài khoản đủ vai trò + truyện mẫu (Program.cs). Không bật ở api-main.
       Seed__Demo: "true"
     volumes:
@@ -151,7 +148,6 @@ services:
 volumes:
   caddy_data:
   caddy_config:
-  lt_models:
   pg_main:
   assets_main:
   dp_main:

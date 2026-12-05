@@ -19,7 +19,8 @@ public sealed record ReviewPageTranslationCommand(
     Guid PageId,
     Guid UserId,
     PageTranslationReviewAction Action,
-    string? Note = null
+    string? Note = null,
+    IReadOnlyList<EditionBalloonRequestItem>? Balloons = null
 ) : IRequest<Result<PageTranslationReviewDto>>;
 
 public sealed class ReviewPageTranslationCommandHandler
@@ -54,7 +55,7 @@ public sealed class ReviewPageTranslationCommandHandler
                 ResultErrorCodes.Conflict);
 
         // AC #3: Editor không tự duyệt trang mình nộp (403)
-        if (review.SubmittedByUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId)
+        if (review.SubmittedByUserId == cmd.UserId || (review.AssigneeUserId ?? edition.AssigneeUserId) == cmd.UserId)
             return Result<PageTranslationReviewDto>.Failure(
                 "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch/nộp.",
                 ResultErrorCodes.Forbidden);
@@ -69,7 +70,9 @@ public sealed class ReviewPageTranslationCommandHandler
             if (pageAgg is null)
                 return Result<PageTranslationReviewDto>.Failure($"Không tìm thấy dữ liệu trang {cmd.PageId}.", ResultErrorCodes.NotFound);
 
-            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection, page.PageNumber);
+            var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, cmd.ChapterId, ct);
+            var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
+                page.PageNumber, dialoguePages.Contains(page.Id), await SfxGloss.ZonesAsync(_db, page.Id, ct));
             if (!validation.IsSuccess)
                 return Result<PageTranslationReviewDto>.Failure(
                     $"Không thể duyệt trang khi còn lỗi: {validation.ErrorMessage}",
@@ -96,24 +99,27 @@ public sealed class ReviewPageTranslationCommandHandler
         }
         else if (cmd.Action == PageTranslationReviewAction.ReworkRequired)
         {
-            // AC #3: Trả sửa bắt buộc note
-            if (string.IsNullOrWhiteSpace(cmd.Note))
-                return Result<PageTranslationReviewDto>.Failure(
-                    "Yêu cầu sửa bản dịch bắt buộc phải có nhận xét.",
-                    ResultErrorCodes.Validation);
+            // IMP-8.5: trả sửa phải chỉ ra từng bóng của trang này, mỗi bóng một nhận xét; Note là nhận xét chung tuỳ chọn.
+            var requests = await EditionBalloonRequests.BuildAsync(
+                _pages, cmd.Balloons, [cmd.PageId], edition.Id, cmd.ChapterId, normLang, cmd.UserId, ct);
+            if (!requests.IsSuccess)
+                return Result<PageTranslationReviewDto>.Failure(requests.ErrorMessage!, requests.ErrorCode);
 
+            var note = EditionBalloonRequests.PageNote(cmd.Note, requests.Value!);
             try
             {
-                review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, cmd.Note.Trim());
+                review.Review(PageTranslationStatus.ReworkRequired, cmd.UserId, note);
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {
                 return Result<PageTranslationReviewDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
             }
 
+            _db.EditionBalloonChangeRequests.AddRange(requests.Value!);
+
             if (edition.Status == EditionStatus.EditorApproved)
             {
-                edition.ReviewReject(cmd.Note.Trim());
+                edition.ReviewReject(note);
             }
         }
         else

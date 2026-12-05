@@ -53,7 +53,7 @@ public sealed class AddPipelineStageCommandHandler : IRequestHandler<AddPipeline
         {
             stage = pipeline.InsertStage(
                 cmd.Name, cmd.Slug, cmd.Position, cmd.ColorCode, cmd.AllowedRole,
-                cmd.IsApprovalGate, cmd.EstimatedDurationDays);
+                cmd.IsApprovalGate || PipelineStage.IsPencilSlug(cmd.Slug), cmd.EstimatedDurationDays);
             stage.SetAiImage(cmd.AiImageTool ?? AiImageTool.None, cmd.AiPixelsInFinal ?? false);
         }
         catch (ArgumentException ex)

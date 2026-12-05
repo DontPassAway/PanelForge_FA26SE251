@@ -17,6 +17,7 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.SubmitStageTasks;
 /// <summary>
 /// Người nhận nộp một danh sách ô (không khoá theo cả lô), tất cả hoặc không. Công đoạn có cổng duyệt → Submitted,
 /// không có → tự duyệt. Mỗi ô ghi một <see cref="StageTaskSubmission"/> chụp các AssetReference mới nhất của ô (BR-01).
+/// Ô còn Submitted (Editor chưa mở duyệt) được nộp bản mới: lần nộp đang chờ chuyển Superseded, không xoá (BR-27, chốt 2026-12-03).
 /// <paramref name="AiBackgroundAnswers"/>: trả lời "Bản này có giữ nền AI không?" cho các panel hệ thống hỏi ở bước vẽ cuối (TASK-425.29).
 /// </summary>
 public sealed record SubmitStageTasksCommand(Guid ChapterId, IReadOnlyList<Guid> TaskIds, Guid UserId,
@@ -50,7 +51,8 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var tasks = chapterTasks.Where(t => ids.Contains(t.Id)).ToList();
@@ -59,6 +61,9 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         var assigneeByLot = await TaskGridNotifications.AssigneesByLotAsync(_db, tasks, ct);
         if (tasks.Any(t => t.LotId is not { } lotId || assigneeByLot.GetValueOrDefault(lotId) != cmd.UserId))
             return Fail("Chỉ nộp được ô mình được giao.", ResultErrorCodes.Forbidden);
+        // Báo đúng lý do trước khi kiểm bài: Editor đã mở duyệt thì bản đang chờ là bản được duyệt, không nộp chồng
+        if (tasks.Any(t => t.Status == StageTaskStatus.UnderReview))
+            return Fail(StageTask.ResubmitUnderReviewMessage, ResultErrorCodes.Conflict);
 
         var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         var gateByStage = stages.ToDictionary(s => s.Id, s => s.IsApprovalGate);
@@ -134,6 +139,13 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
             .Where(v => v.ChapterId == chapter.Id)
             .OrderByDescending(v => v.VersionNumber).Select(v => (Guid?)v.Id).FirstOrDefaultAsync(ct);
         var canvasVersionByPage = new Dictionary<Guid, long>();
+        var replacedIds = tasks.Where(t => t.Status == StageTaskStatus.Submitted)
+            .Select(t => t.CurrentSubmissionId).OfType<Guid>().ToList();
+        var replacedByTask = replacedIds.Count == 0
+            ? new Dictionary<Guid, StageTaskSubmission>()
+            : await _db.StageTaskSubmissions
+                .Where(s => replacedIds.Contains(s.Id) && s.Status == SubmissionStatus.Pending)
+                .ToDictionaryAsync(s => s.StageTaskId, ct);
 
         var autoApproved = new List<StageTask>();
         AiReviewMode? aiMode = null;
@@ -157,8 +169,12 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
                 panelLayoutJson: SubmissionPanelDto.Serialize(chapterPanels.Where(p => taskPages.Contains(p.PageId))),
                 canvasVersionsJson: JsonSerializer.Serialize(taskPages.ToDictionary(p => p, p => canvasVersionByPage[p])),
                 scriptVersionId: scriptVersionId, aiMarked: aiMarked);
+            var replaced = replacedByTask.GetValueOrDefault(task.Id);
+            if (replaced is not null && IsSameWork(replaced, submission))
+                return Fail("Chưa có gì mới so với bản đang chờ duyệt; tải bản sửa lên rồi mới nộp bản mới.", ResultErrorCodes.Conflict);
             try { task.Submit(submission.Id, gated); }
             catch (InvalidOperationException ex) { return Fail(ex.Message, ResultErrorCodes.Conflict); }
+            replaced?.Supersede();
 
             submission.CreatedBy = task.UpdatedBy = cmd.UserId.ToString();
             _db.StageTaskSubmissions.Add(submission);
@@ -197,4 +213,9 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         return Result<IReadOnlyList<StageTaskDto>>.Success(
             await TaskGridRules.WithSummaryAsync(_db, tasks.Select(t => StageTaskDto.From(t, cmd.UserId, isStartable: false)), ct));
     }
+
+    /// <summary>Bản nộp lại trùng bản đang chờ: cùng các phiên bản artwork và cùng version lớp chữ của các trang.</summary>
+    private static bool IsSameWork(StageTaskSubmission pending, StageTaskSubmission next) =>
+        pending.ArtworkReferenceIds.ToHashSet().SetEquals(next.ArtworkReferenceIds) &&
+        pending.CanvasVersionsJson == next.CanvasVersionsJson;
 }

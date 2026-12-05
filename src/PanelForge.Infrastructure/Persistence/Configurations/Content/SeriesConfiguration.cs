@@ -49,6 +49,10 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
 
         builder.Property(s => s.IsCompleted).HasColumnName("is_completed").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
 
+        builder.Property(s => s.DefaultSplitMode)
+               .HasColumnName("default_split_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion<string>();
         builder.Property(s => s.AllowSoloCreatorReview).HasColumnName("allow_solo_creator_review").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
 
         builder.Property(s => s.OriginalLanguage)

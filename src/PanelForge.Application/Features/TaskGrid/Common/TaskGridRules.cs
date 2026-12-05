@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Workflow;
@@ -8,12 +9,37 @@ namespace PanelForge.Application.Features.TaskGrid.Common;
 
 internal static class TaskGridRules
 {
+    /// <summary>
+    /// IMP-2.3 (BR-12): lấy khoá chương rồi đọc lại trạng thái. Chương có thể vừa được duyệt/khoá trong lúc lượt này chờ
+    /// khoá, nên lần kiểm trước khi khoá không đủ. Trả lý do khi chương không còn sửa được.
+    /// </summary>
+    public static async Task<string?> LockEditableChapterAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
+    {
+        await db.LockChapterAsync(chapterId, ct);
+        var chapter = await db.Chapters.AsNoTracking().FirstAsync(c => c.Id == chapterId, ct);
+        return AssignmentRules.ChapterNotEditableReason(chapter);
+    }
+
     /// <summary>Công đoạn (đang bật và đã tắt) của pipeline Series, theo thứ tự.</summary>
     /// <summary>Công đoạn vẽ sau công đoạn vẽ đầu tiên (Ink, Color…): trước nó đã có công đoạn Artist đang bật cùng quy trình.</summary>
     public static bool IsLaterArtStage(PipelineStage stage, IEnumerable<PipelineStage> stages) =>
         stage.AllowedRole == WorkspaceRole.Artist && stages.Any(s =>
             s.IsEnabled && s.AllowedRole == WorkspaceRole.Artist && s.Id != stage.Id &&
             s.PipelineDefinitionId == stage.PipelineDefinitionId && s.StageOrder < stage.StageOrder);
+
+    /// <summary>Owner của Studio hoặc Producer Active ở cấp Studio (D10).</summary>
+    public static async Task<bool> IsStudioProducerAsync(IPanelForgeDbContext db, Guid workspaceId, Guid userId, CancellationToken ct) =>
+        await db.StudioWorkspaces.AsNoTracking().AnyAsync(w => w.Id == workspaceId && w.OwnerId == userId, ct)
+        || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
+            && m.Status == WorkspaceMemberStatus.Active && m.Role == WorkspaceRole.Producer, ct);
+
+    /// <summary>
+    /// ASG-11/12: Editor của Series điều phối (đổi người, Impact Review) ở công đoạn mình duyệt, tức công đoạn có cổng duyệt.
+    /// Producer điều phối mọi công đoạn.
+    /// </summary>
+    public static async Task<bool> IsSeriesEditorAsync(
+        IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct) =>
+        await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId, userId, ct) == WorkspaceRole.Editor;
 
     public static async Task<List<PipelineStage>> LoadStagesAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
     {
@@ -55,7 +81,7 @@ internal static class TaskGridRules
         var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
         if (stage is null) return null;
 
-        foreach (var sibling in StageDependencies.SiblingBranchEnds(stage, stages))
+        foreach (var sibling in RequiredReviewSiblings(stage, stages))
         {
             var cells = chapterTasks.Where(t => t.PipelineStageId == sibling.Id && t.Status != StageTaskStatus.Cancelled
                                                 && (task.PageId is null || t.PageId == task.PageId || t.PageId == null)).ToList();
@@ -65,6 +91,13 @@ internal static class TaskGridRules
         }
         return null;
     }
+
+    /// <summary>
+    /// Duyệt Final chờ đủ nhánh tranh (Ink/Color) lẫn Letter của trang (Kiên chốt 04/12): Letter không còn được duyệt riêng
+    /// trên nền Pencil.
+    /// </summary>
+    private static IEnumerable<PipelineStage> RequiredReviewSiblings(PipelineStage stage, IReadOnlyList<PipelineStage> stages) =>
+        StageDependencies.SiblingBranchEnds(stage, stages);
 
     /// <summary>
     /// Ô hạ nguồn (bắc cầu theo BR-19) của <paramref name="task"/>, chưa huỷ: cùng trang, hoặc một bên là ô cấp Chương.
@@ -228,7 +261,7 @@ internal static class TaskGridRules
     {
         var ids = new List<Guid> { task.Id };
         if (stages.FirstOrDefault(s => s.Id == task.PipelineStageId) is not { } stage || task.PageId is null) return ids;
-        var siblings = StageDependencies.SiblingBranchEnds(stage, stages).Select(s => s.Id).ToHashSet();
+        var siblings = RequiredReviewSiblings(stage, stages).Select(s => s.Id).ToHashSet();
         ids.AddRange(chapterTasks.Where(t => siblings.Contains(t.PipelineStageId) && t.PageId == task.PageId &&
                                              t.Status != StageTaskStatus.Cancelled).Select(t => t.Id));
         return ids;
@@ -247,6 +280,16 @@ internal static class TaskGridRules
                                                           c.Status == ChangeRequestStatus.Resolved).ToListAsync(ct);
         foreach (var cr in resolved) cr.Verify(userId);
     }
+
+    /// <summary>
+    /// BR-27 (chốt 2026-12-03): người duyệt gửi kèm lần nộp đang xem; Artist đã nộp bản mới thì lần đó đã Superseded,
+    /// duyệt nó là duyệt nhầm bản cũ → lý do để trả 409. Không gửi (client cũ) thì bỏ qua.
+    /// </summary>
+    public static string? StaleSubmissionReason(StageTask task, Guid? viewedSubmissionId) =>
+        viewedSubmissionId is { } viewed && viewed != task.CurrentSubmissionId ? StaleSubmissionMessage : null;
+
+    public const string StaleSubmissionMessage =
+        "Bản bạn đang xem đã có bản mới hơn. Tải lại màn duyệt để duyệt bản mới nhất.";
 
     public static Task<StageTaskSubmission?> PendingSubmissionAsync(IPanelForgeDbContext db, StageTask task, CancellationToken ct) =>
         task.CurrentSubmissionId is { } id

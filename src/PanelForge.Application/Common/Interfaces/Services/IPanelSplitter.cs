@@ -1,3 +1,5 @@
+using PanelForge.Domain.Enums;
+
 namespace PanelForge.Application.Common.Interfaces.Services;
 
 /// <summary>
@@ -21,5 +23,22 @@ public sealed class InvalidImageException(string message) : Exception(message);
 public interface IPanelSplitter
 {
     /// <exception cref="InvalidImageException">Ảnh không giải mã được.</exception>
-    Task<PanelSplitResult> SplitAsync(Stream image, string fileName, bool rightToLeft, CancellationToken cancellationToken = default);
+    Task<PanelSplitResult> SplitAsync(
+        Stream image,
+        string fileName,
+        ReadingDirection readingDirection,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Overload tương thích ngược cho caller chỉ truyền cờ rightToLeft.</summary>
+    /// <exception cref="InvalidImageException">Ảnh không giải mã được.</exception>
+    Task<PanelSplitResult> SplitAsync(
+        Stream image,
+        string fileName,
+        bool rightToLeft,
+        CancellationToken cancellationToken = default) =>
+        SplitAsync(
+            image,
+            fileName,
+            rightToLeft ? ReadingDirection.RightToLeft : ReadingDirection.LeftToRight,
+            cancellationToken);
 }

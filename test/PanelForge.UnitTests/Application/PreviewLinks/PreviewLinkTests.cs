@@ -65,6 +65,7 @@ public class PreviewLinkTests
             Db.Panels.Add(Panel1);
 
             var def = PipelineDefinition.Create(studio.Id, "P", seriesId: series.Id);
+            Db.PipelineDefinitions.Add(def);
             var pencil = PipelineStage.Create(def.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
             var ink = PipelineStage.Create(def.Id, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist);
             Db.PipelineStages.AddRange(pencil, ink);
@@ -299,123 +300,102 @@ public class PreviewLinkTests
         (await f.Open(token)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
-    // ── 5.7 / 3.7: phản hồi "cần sửa" → ChangeRequest ──
+    // ── 5.7 / 3.7: phản hồi "cần sửa" → trả ô lưới về làm lại ──
 
-    /// <summary>Việc Ink trang 1 đã duyệt (StageProgress Panel 1 Approved), phản hồi panel 1 đã triage NeedsChange.</summary>
-    private static async Task<(PreviewFeedbackDto Feedback, Assignment Ink, StageProgress Row)> NeedsChange(Fixture f)
+    /// <summary>Ô lưới (trang × công đoạn) giao qua lô cho một Artist; <paramref name="status"/> Approved hoặc InProgress.</summary>
+    private static async Task<(StageTask Cell, Guid Assignee)> GridWork(
+        Fixture f, Guid stageId, Page page, StageTaskStatus status = StageTaskStatus.Approved)
     {
-        var ink = Assignment.Create(f.Chapter.SeriesId, f.Chapter.Id, WorkflowEntityType.Page, f.Page1.Id,
-            f.InkV2.PipelineStageId, Guid.NewGuid(), WorkspaceRole.Artist, "Ink trang 1");
-        ink.MarkApproved();
-        var row = StageProgress.Begin(f.Panel1.Id, f.InkV2.PipelineStageId);
-        typeof(StageProgress).GetProperty(nameof(StageProgress.Status))!.SetValue(row, StageProgressStatus.Approved);
-        f.Db.Assignments.Add(ink);
-        f.Db.StageProgresses.Add(row);
+        var assignee = Guid.NewGuid();
+        var lot = StageTaskLot.Create(f.Chapter.SeriesId, f.Chapter.Id, stageId, assignee, WorkspaceRole.Artist, f.ProducerId,
+            $"Việc trang {page.PageNumber}", null);
+        var cell = StageTask.Create(f.Chapter.SeriesId, f.Chapter.Id, stageId, page.Id);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        if (status == StageTaskStatus.Approved) cell.Submit(null, isApprovalGate: false);
+        f.Db.AddRange(lot, cell);
         await f.Db.SaveChangesAsync();
+        return (cell, assignee);
+    }
+
+    /// <summary>Ô Ink trang 1 đã duyệt, phản hồi panel 1 đã triage NeedsChange.</summary>
+    private static async Task<(PreviewFeedbackDto Feedback, StageTask Ink, Guid InkAssignee)> NeedsChange(Fixture f)
+    {
+        var (ink, assignee) = await GridWork(f, f.InkV2.PipelineStageId, f.Page1);
 
         var (_, token) = await f.CreateLink();
         var fb = (await new SubmitPreviewFeedbackCommandHandler(f.Db).Handle(
             new SubmitPreviewFeedbackCommand(token, "Khung 1 tối quá", f.Page1.Id, f.Panel1.Id, null), default)).Value!;
         await new TriagePreviewFeedbackCommandHandler(f.Db).Handle(new TriagePreviewFeedbackCommand(
             f.Chapter.Id, fb.Id, f.ProducerId, PreviewFeedbackStatus.NeedsChange, "Tăng sáng khung 1"), default);
-        return (fb, ink, row);
+        return (fb, ink, assignee);
     }
 
-    private static Task<Result<PreviewFeedbackDto>> ToChangeRequest(Fixture f, Guid feedbackId, Guid assignmentId) =>
+    private static Task<Result<PreviewFeedbackDto>> ToChangeRequest(Fixture f, Guid feedbackId, Guid taskId) =>
         new CreateChangeRequestFromFeedbackCommandHandler(f.Db).Handle(
-            new CreateChangeRequestFromFeedbackCommand(f.Chapter.Id, feedbackId, f.ProducerId, assignmentId, null, null), default);
+            new CreateChangeRequestFromFeedbackCommand(f.Chapter.Id, feedbackId, f.ProducerId, taskId, null, null), default);
 
     private static Task<Result<PanelForge.Application.Features.Chapters.Models.ChapterReviewDto>> Reopen(Fixture f) =>
         new ReopenChapterCommandHandler(f.Db).Handle(new ReopenChapterCommand(f.Chapter.Id, f.ProducerId, "Sửa theo phản hồi"), default);
 
-    private static async Task<(Assignment Work, StageProgress Row)> ApprovedWork(
-        Fixture f, Guid stageId, Page page, Panel panel, AssignmentStatus status = AssignmentStatus.Approved)
-    {
-        var work = Assignment.Create(f.Chapter.SeriesId, f.Chapter.Id, WorkflowEntityType.Page, page.Id,
-            stageId, Guid.NewGuid(), WorkspaceRole.Artist, $"Việc trang {page.PageNumber}");
-        var row = StageProgress.Begin(panel.Id, stageId);
-        if (status == AssignmentStatus.Approved)
-        {
-            work.MarkApproved();
-            typeof(StageProgress).GetProperty(nameof(StageProgress.Status))!.SetValue(row, StageProgressStatus.Approved);
-        }
-        else
-        {
-            work.StartWork();
-        }
-        f.Db.Assignments.Add(work);
-        f.Db.StageProgresses.Add(row);
-        await f.Db.SaveChangesAsync();
-        return (work, row);
-    }
-
     [Fact]
-    public async Task FeedbackOnEarlierStage_FlagsLaterApprovedStagesOfSamePanelForImpactReview_ButNotOtherPages()
+    public async Task FeedbackOnEarlierStage_FlagsLaterApprovedStagesOfSamePageForImpactReview_ButNotOtherPages()
     {
         var f = new Fixture();
-        var (pencil, pencilRow) = await ApprovedWork(f, f.Pencil.PipelineStageId, f.Page1, f.Panel1);
-        var panel2 = Panel.Create(f.Page2.Id, 1, 1);
-        f.Db.Panels.Add(panel2);
-        var (otherInk, otherRow) = await ApprovedWork(f, f.InkV2.PipelineStageId, f.Page2, panel2);
-        var (fb, ink, inkRow) = await NeedsChange(f);   // Ink trang 1 đã duyệt
+        var (pencil, _) = await GridWork(f, f.Pencil.PipelineStageId, f.Page1);
+        var (otherInk, _) = await GridWork(f, f.InkV2.PipelineStageId, f.Page2);
+        var (fb, ink, inkAssignee) = await NeedsChange(f);   // Ink trang 1 đã duyệt
         (await Reopen(f)).IsSuccess.Should().BeTrue();
 
         var r = await ToChangeRequest(f, fb.Id, pencil.Id);
 
         r.IsSuccess.Should().BeTrue(r.ErrorMessage);
-        pencil.Status.Should().Be(AssignmentStatus.ReworkRequired);
-        pencilRow.Status.Should().Be(StageProgressStatus.ChangesRequested);
-        // 4.7: Ink của cùng Panel dựa trên Pencil cũ → không tự làm lại, mà "cần kiểm tra ảnh hưởng"; kết quả và duyệt cũ giữ nguyên
-        ink.Status.Should().Be(AssignmentStatus.Approved);
-        ink.ImpactReviewReason.Should().Contain("Pencil");
-        inkRow.Status.Should().Be(StageProgressStatus.Approved);
-        f.Db.Notifications.Should().Contain(n => n.UserId == ink.AssigneeUserId && n.AssignmentId == ink.Id);
+        pencil.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        r.Value!.StageTaskId.Should().Be(pencil.Id);
+        // 4.7: Ink cùng trang dựa trên Pencil cũ → không tự làm lại, mà mang cờ lỗi thời chờ Impact Review; duyệt cũ giữ nguyên
+        ink.Status.Should().Be(StageTaskStatus.Approved);
+        ink.IsInputOutdated.Should().BeTrue();
+        ink.OutdatedReason.Should().Contain("Pencil");
+        f.Db.Notifications.Should().Contain(n => n.UserId == inkAssignee && n.ChapterId == f.Chapter.Id);
         // Trang khác không bị ảnh hưởng
-        otherInk.Status.Should().Be(AssignmentStatus.Approved);
-        otherInk.ImpactReviewReason.Should().BeNull();
-        otherRow.Status.Should().Be(StageProgressStatus.Approved);
+        otherInk.Status.Should().Be(StageTaskStatus.Approved);
+        otherInk.IsInputOutdated.Should().BeFalse();
     }
 
     [Fact]
     public async Task FeedbackOnEarlierStage_LaterWorkInProgress_KeepsStatus_ButIsNotified()
     {
         var f = new Fixture();
-        var (pencil, _) = await ApprovedWork(f, f.Pencil.PipelineStageId, f.Page1, f.Panel1);
-        var (fb, _, _) = await NeedsChange(f);
-        var (inkInProgress, _) = await ApprovedWork(f, f.InkV1.PipelineStageId, f.Page1, f.Panel1, AssignmentStatus.InProgress);
+        var (pencil, _) = await GridWork(f, f.Pencil.PipelineStageId, f.Page1);
+        var (fb, ink, _) = await NeedsChange(f);
+        var (inkInProgress, inkAssignee) = await GridWork(f, f.InkV1.PipelineStageId, f.Page2, StageTaskStatus.InProgress);
+        var (pencilPage2, _) = await GridWork(f, f.Pencil.PipelineStageId, f.Page2);
         (await Reopen(f)).IsSuccess.Should().BeTrue();
 
-        (await ToChangeRequest(f, fb.Id, pencil.Id)).IsSuccess.Should().BeTrue();
+        (await ToChangeRequest(f, fb.Id, pencilPage2.Id)).IsSuccess.Should().BeTrue();
 
-        inkInProgress.Status.Should().Be(AssignmentStatus.InProgress);
-        f.Db.Notifications.Should().Contain(n => n.UserId == inkInProgress.AssigneeUserId && n.AssignmentId == inkInProgress.Id);
+        inkInProgress.Status.Should().Be(StageTaskStatus.InProgress);
+        inkInProgress.IsInputOutdated.Should().BeTrue();
+        f.Db.Notifications.Should().Contain(n => n.UserId == inkAssignee && n.ChapterId == f.Chapter.Id);
+        ink.IsInputOutdated.Should().BeFalse("Pencil trang 1 không đổi");
     }
 
     [Fact]
     public async Task FeedbackToChangeRequest_SendsApprovedWorkBack_LinksFeedback_AndBlocksChapterApproval()
     {
         var f = new Fixture();
-        var (fb, ink, row) = await NeedsChange(f);
+        var (fb, ink, inkAssignee) = await NeedsChange(f);
         (await Reopen(f)).IsSuccess.Should().BeTrue();
 
         var r = await ToChangeRequest(f, fb.Id, ink.Id);
 
         r.IsSuccess.Should().BeTrue(r.ErrorMessage);
-        var cr = f.Db.ChangeRequests.Single();
-        r.Value!.ChangeRequestId.Should().Be(cr.Id);
-        cr.AssignmentId.Should().Be(ink.Id);
-        cr.ResponsibleUserId.Should().Be(ink.AssigneeUserId);
-        cr.PanelId.Should().Be(f.Panel1.Id);
-        cr.AssetReferenceId.Should().Be(f.InkV2.Id);
-        cr.Description.Should().Contain("Khung 1 tối quá").And.Contain("Tăng sáng khung 1");
-        ink.Status.Should().Be(AssignmentStatus.ReworkRequired);
-        row.Status.Should().Be(StageProgressStatus.ChangesRequested);
-        f.Db.Notifications.Should().Contain(n => n.UserId == ink.AssigneeUserId && n.Type == NotificationType.AssignmentChangesRequested);
-
-        // Mỗi phản hồi chỉ chuyển một lần, và không phân loại lại được
-        (await ToChangeRequest(f, fb.Id, ink.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        (await new TriagePreviewFeedbackCommandHandler(f.Db).Handle(new TriagePreviewFeedbackCommand(
-            f.Chapter.Id, fb.Id, f.ProducerId, PreviewFeedbackStatus.Noted, null), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        r.Value!.StageTaskId.Should().Be(ink.Id);
+        r.Value.ChangeRequestId.Should().BeNull("ô lưới không sinh ChangeRequest");
+        f.Db.ChangeRequests.Should().BeEmpty();
+        ink.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        f.Db.Notifications.Should().Contain(n => n.UserId == inkAssignee && n.Type == NotificationType.AssignmentChangesRequested
+                                                 && n.Message.Contains("Khung 1 tối quá") && n.Message.Contains("Tăng sáng khung 1"));
 
         (await new PanelForge.Application.Features.Chapters.Commands.ApproveChapter.ApproveChapterCommandHandler(
             f.Db, new Moq.Mock<PanelForge.Application.Common.Interfaces.Persistence.IPageRepository>().Object).Handle(
@@ -424,7 +404,7 @@ public class PreviewLinkTests
     }
 
     [Fact]
-    public async Task FeedbackToChangeRequest_RequiresReopenedChapter_NeedsChangeFeedback_AndAssignmentOfThisChapter()
+    public async Task FeedbackToChangeRequest_RequiresReopenedChapter_NeedsChangeFeedback_AndTaskOfThisChapter()
     {
         var f = new Fixture();
         var (fb, ink, _) = await NeedsChange(f);
@@ -438,22 +418,30 @@ public class PreviewLinkTests
 
         (await ToChangeRequest(f, fb.Id, Guid.NewGuid())).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         f.Db.ChangeRequests.Should().BeEmpty();
-        ink.Status.Should().Be(AssignmentStatus.Approved);
+        ink.Status.Should().Be(StageTaskStatus.Approved);
     }
 
     [Fact]
-    public async Task FeedbackToChangeRequest_WorkNotYetApproved_OnlyAddsRequest_ButWorkUnderReviewIsConflict()
+    public async Task FeedbackToChangeRequest_WorkNotYetApproved_OnlyNotifies_ButWorkUnderReviewIsConflict()
     {
         var f = new Fixture();
-        var (fb, ink, _) = await NeedsChange(f);
+        var (fb, _, _) = await NeedsChange(f);
         await Reopen(f);
-        typeof(Assignment).GetProperty(nameof(Assignment.Status))!.SetValue(ink, AssignmentStatus.UnderReview);
-        (await ToChangeRequest(f, fb.Id, ink.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var (cell, assignee) = await GridWork(f, f.Pencil.PipelineStageId, f.Page2, StageTaskStatus.InProgress);
+        cell.Submit(null, isApprovalGate: true);
+        cell.OpenReview(Guid.NewGuid());
+        await f.Db.SaveChangesAsync();
+        (await ToChangeRequest(f, fb.Id, cell.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
-        typeof(Assignment).GetProperty(nameof(Assignment.Status))!.SetValue(ink, AssignmentStatus.InProgress);
-        (await ToChangeRequest(f, fb.Id, ink.Id)).IsSuccess.Should().BeTrue();
+        cell.RequestChanges(prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        await f.Db.SaveChangesAsync();
+        var r = await ToChangeRequest(f, fb.Id, cell.Id);
 
-        ink.Status.Should().Be(AssignmentStatus.InProgress);
-        f.Db.ChangeRequests.Should().ContainSingle(c => c.AssignmentId == ink.Id && c.Status == ChangeRequestStatus.Open);
+        r.IsSuccess.Should().BeTrue(r.ErrorMessage);
+        r.Value!.StageTaskId.Should().Be(cell.Id);
+        cell.Status.Should().Be(StageTaskStatus.InProgress);
+        f.Db.ChangeRequests.Should().BeEmpty();
+        f.Db.Notifications.Should().Contain(n => n.UserId == assignee && n.Type == NotificationType.AssignmentChangesRequested);
     }
 }

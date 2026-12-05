@@ -148,8 +148,6 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
             return;
         }
 
-        bool isPublisher = user.IsInRole("Publisher") ||
-            user.HasClaim(c => (c.Type == ClaimTypes.Role || c.Type == "role") && c.Value == "Publisher");
         bool isAdmin = user.IsInRole("Admin") ||
             user.HasClaim(c => (c.Type == ClaimTypes.Role || c.Type == "role") && (c.Value == "Admin" || c.Value == "Administrator"));
 
@@ -172,9 +170,9 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
             return;
         }
 
-        // BR-32: Publisher là vai trò hệ thống, không phải thành viên Studio. Chỉ cho qua khi endpoint
+        // Spec Q44 / BR-32: Publisher là thành viên Studio nhưng không có quyền sản xuất. Chỉ cho qua khi endpoint
         // khai báo rõ WorkspaceRole.Publisher, hoặc là GET/HEAD được đánh dấu [AllowPublisherRead].
-        if (isPublisher)
+        if (await _authorizationService.IsStudioPublisherAsync(userId, workspaceId, context.HttpContext.RequestAborted))
         {
             var method = context.HttpContext.Request.Method;
             bool isReadMethod = HttpMethods.IsGet(method) || HttpMethods.IsHead(method);

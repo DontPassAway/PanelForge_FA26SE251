@@ -34,6 +34,9 @@ public static class ResultErrorCodes
     /// <summary>D9b: ấn bản ngôn ngữ chưa phát hành → HTTP 404, không fallback về ngôn ngữ gốc.</summary>
     public const string EditionNotPublished = "EDITION_NOT_PUBLISHED";
     public const string Conflict = "CONFLICT";
+    /// <summary>BC-03: trang/ô đã duyệt, phải mở lại trước khi sửa → HTTP 409 (khác CONFLICT để giao diện chỉ lối mở lại).</summary>
+    public const string PageApproved = "PAGE_APPROVED";
+    public const string ScriptFrozen = "SCRIPT_FROZEN";
     /// <summary>AUD-BE-10: giá ấn bản thay đổi so với giá kỳ vọng client gửi lên → HTTP 409.</summary>
     public const string PriceChanged = "PRICE_CHANGED";
     /// <summary>D11: tài khoản đã có quyền tạo Studio, không mua lại gói mở Studio → HTTP 409.</summary>
@@ -76,4 +79,7 @@ public static class ResultErrorCodes
     public const string FileTooLarge = "FILE_TOO_LARGE";
     /// <summary>D12: kho tài nguyên của Producer không đủ để chia cho Studio (tạo mới / tăng hạn mức) → HTTP 409.</summary>
     public const string InsufficientStudioResources = "INSUFFICIENT_STUDIO_RESOURCES";
+
+    /// <summary>Không gửi được email chứa mã OTP (SMTP chưa cấu hình / lỗi) → HTTP 503, người dùng thử lại sau.</summary>
+    public const string EmailDeliveryFailed = "EMAIL_DELIVERY_FAILED";
 }

@@ -74,5 +74,14 @@ internal sealed class ScriptLineConfiguration : IEntityTypeConfiguration<ScriptL
                    v => v.ToString(),
                    v => Enum.Parse<PanelForge.Domain.Enums.NarrationMode>(v))
                .HasDefaultValue(PanelForge.Domain.Enums.NarrationMode.Present);
+
+        builder.Property(l => l.SfxFontFamily)
+               .HasColumnName("sfx_font_family")
+               .HasColumnType("varchar(80)");
+
+        builder.Property(l => l.SfxSizeLevel)
+               .HasColumnName("sfx_size_level")
+               .HasColumnType("varchar(4)")
+               .HasConversion<string>();
     }
 }

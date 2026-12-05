@@ -33,4 +33,12 @@ public class DeviceDetectorTests
     [InlineData("   ")]
     public void MissingUserAgent_IsUnknownDevice(string? userAgent) =>
         DeviceDetector.DetectDevice(userAgent).Should().Be("Thiết bị không xác định");
+
+    [Fact]
+    public void Parse_SplitsDeviceBrowserAndSystem()
+    {
+        DeviceDetector.Parse("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .Should().Be(new DeviceInfo("Desktop", "Chrome", "Windows"));
+        DeviceDetector.Parse(null).Browser.Should().BeNull();
+    }
 }

@@ -28,15 +28,12 @@ public sealed class ToggleUserStatusCommandHandler
 
         if (user.IsActive)
         {
+            if (await LastAdminGuard.IsLastActiveAdminAsync(_dbContext, user, cancellationToken))
+                return Result<AdminUserStatusDto>.Failure(LastAdminGuard.ConflictMessage, ResultErrorCodes.Conflict);
             user.Deactivate();
         }
         else
         {
-            if (user.Role == SystemRole.Publisher
-                && await SinglePublisherGuard.HasAnotherActivePublisherAsync(_dbContext, user.Id, cancellationToken))
-            {
-                return Result<AdminUserStatusDto>.Failure(SinglePublisherGuard.ConflictMessage, ResultErrorCodes.Conflict);
-            }
             user.Activate();
         }
 

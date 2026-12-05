@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using PanelForge.Application.Features.AiImages.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -100,17 +100,12 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
                 .FirstOrDefaultAsync(ct);
         }
 
-        // Nếu series chưa có pipeline stage nào gắn kèm, lấy stage đầu tiên bất kỳ trong hệ thống
-        if (stageId == Guid.Empty)
-        {
-            stageId = await _db.PipelineStages.AsNoTracking()
-                .OrderBy(s => s.StageOrder)
-                .Select(s => s.Id)
-                .FirstOrDefaultAsync(ct);
-        }
+        // IMP-0.5: không mượn công đoạn của Series khác; Series chưa có quy trình sản xuất thì không nhận ảnh
+        if (pipelineIds.Count == 0 || stageId == Guid.Empty)
+            return Fail("Series chưa có quy trình sản xuất (pipeline stage) nên chưa tải ảnh lên được. Producer cần thiết lập quy trình trước.",
+                ResultErrorCodes.Conflict);
 
-        // Nếu người gọi chỉ định stageId cụ thể, bắt buộc phải thuộc quy trình của Series
-        if (cmd.StageId != Guid.Empty && pipelineIds.Count > 0)
+        if (cmd.StageId != Guid.Empty)
         {
             var belongsToSeries = await _db.PipelineStages.AsNoTracking().AnyAsync(
                 s => s.Id == cmd.StageId && pipelineIds.Contains(s.PipelineDefinitionId), ct);
@@ -124,6 +119,13 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         var layerType = string.IsNullOrWhiteSpace(cmd.LayerType) ? null : cmd.LayerType.Trim();
         if (layerType is not null && !await _db.ElementTypes.AnyAsync(t => t.Code == layerType, ct))
             return Fail($"Loại layer '{layerType}' không tồn tại.");
+
+        // BC-03: ô (trang × công đoạn) đã duyệt thì không ai tải đè, kể cả Producer — phải mở lại trang trước
+        if (await _db.StageTasks.AsNoTracking().AnyAsync(t =>
+                t.ChapterId == chapter.Id && t.PageId == cmd.PageId && t.PipelineStageId == stageId &&
+                t.Status == StageTaskStatus.Approved, ct))
+            return Fail("Trang đã được duyệt ở công đoạn này. Cần Editor/Producer mở lại trang trước khi tải ảnh mới.",
+                ResultErrorCodes.PageApproved);
 
         // ── Quyền (lưới V3 theo ô, hoặc luật V2 theo Assignment) — dùng chung với khôi phục bản cũ (ART-16) ──
         if (await ArtworkWriteRules.DeniedReasonAsync(_db, chapter, workspaceId, stageId, cmd.PageId, cmd.PanelId, cmd.UserId, ct) is { } denied)
@@ -187,8 +189,8 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         }
         catch (DbUpdateException)
         {
-            // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index), hoặc hai upload
-            // cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
+            // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index, kể cả artwork
+            // cấp trang), hoặc hai upload cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
             return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
         }
 

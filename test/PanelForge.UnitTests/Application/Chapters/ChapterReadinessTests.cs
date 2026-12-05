@@ -159,6 +159,53 @@ public class ChapterReadinessTests
     }
 
     [Fact]
+    public async Task GetChapterReadiness_CountsUnderReviewAsAwaitingReviewAndAssignedAsInProgress()
+    {
+        var chapter = Chapter.Create(_series.Id, 3, "Đang sản xuất");
+        var versionId = Guid.NewGuid();
+        chapter.SubmitScript(_writerId, versionId);
+        chapter.StartProduction(_producerId, "hash-prod", versionId);
+        var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
+        _db.Chapters.Add(chapter);
+        _db.Pages.Add(page);
+
+        var pencilId = _db.PipelineStages.Single(s => s.Slug == "pencil").Id;
+        StageTask NewTask() => StageTask.Create(_series.Id, chapter.Id, pencilId, page.Id);
+        var lotId = Guid.NewGuid();
+
+        var unassigned = NewTask();
+        var assigned = NewTask();
+        assigned.AssignTo(lotId);
+        var inProgress = NewTask();
+        inProgress.AssignTo(lotId);
+        inProgress.Start(prerequisitesApproved: true);
+        var submitted = NewTask();
+        submitted.AssignTo(lotId);
+        submitted.Start(prerequisitesApproved: true);
+        submitted.Submit(null, isApprovalGate: true);
+        var underReview = NewTask();
+        underReview.AssignTo(lotId);
+        underReview.Start(prerequisitesApproved: true);
+        underReview.Submit(null, isApprovalGate: true);
+        underReview.OpenReview(_editorId);
+        _db.StageTasks.AddRange(unassigned, assigned, inProgress, submitted, underReview);
+        await _db.SaveChangesAsync();
+
+        var handler = new GetChapterReadinessQueryHandler(_db, _auth.Object, _castGate);
+        var result = await handler.Handle(new GetChapterReadinessQuery(chapter.Id, _producerId), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        var production = result.Value!.Production;
+        production.TotalTasks.Should().Be(5);
+        production.UnassignedTasks.Should().Be(1);
+        production.InProgressTasks.Should().Be(2);
+        production.SubmittedTasks.Should().Be(2);
+        var pencilStage = production.Stages.Single(s => s.StageId == pencilId);
+        pencilStage.SubmittedTasks.Should().Be(2);
+        pencilStage.InProgressTasks.Should().Be(2);
+    }
+
+    [Fact]
     public async Task GetChapterById_ReturnsFrozenScriptVersionAndHandOffFields()
     {
         var chapter = Chapter.Create(_series.Id, 2, "Chương 2");

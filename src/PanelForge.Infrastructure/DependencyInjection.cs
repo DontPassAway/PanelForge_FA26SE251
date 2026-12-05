@@ -7,7 +7,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Payments.Models;
+using PanelForge.Application.Features.Quotas.Common;
+using PanelForge.Application.Features.Translation;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Infrastructure.ExternalServices;
 using PanelForge.Application.Common.Interfaces.Authentication;
@@ -21,6 +24,7 @@ using PanelForge.Infrastructure.Persistence.EventStore.Projections;
 using PanelForge.Infrastructure.Persistence.EventStore;
 using PanelForge.Infrastructure.Services;
 using PanelForge.Infrastructure.ExternalServices.GooglePlay;
+using PanelForge.Infrastructure.ExternalServices.Translation;
 using Weasel.Core;
 
 namespace PanelForge.Infrastructure;
@@ -90,12 +94,31 @@ public static class DependencyInjection
         // ── Repositories ───────────────────────────────────────────────────────
         services.AddScoped<IPageRepository, MartenPageRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<ITranslationUsageLedger>(sp => new TranslationUsageLedger(
+            sp.GetRequiredService<IPanelForgeDbContext>(), sp.GetRequiredService<IUnitOfWork>(), TimeProvider.System));
+        services.Configure<TranslationProviderOptions>(configuration.GetSection(TranslationProviderOptions.SectionName));
+        services.AddHttpClient(TranslationHttpProvider.HttpClientName, client =>
+            {
+                client.Timeout = Timeout.InfiniteTimeSpan;
+                client.MaxResponseContentBufferSize = 512 * 1024;
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
+        services.AddScoped<AdminAiTranslationKeys>();
+        services.AddScoped<ITranslationProvider, AzureTranslationProvider>();
+        services.AddScoped<ITranslationProvider, GeminiTranslationProvider>();
+        services.AddScoped<ITranslationProvider, OpenAiTranslationProvider>();
+        services.AddScoped<TranslationOrchestrator>();
+        services.AddScoped<TranslationProviderHealthCheck>();
+        services.AddScoped<TranslationProviderAvailability>();
+        services.AddSingleton<ITranslationSuggestionTokens, TranslationSuggestionTokens>();
 
         // ── Auth infrastructure ────────────────────────────────────────────────
         services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddSingleton<ITotpService, OtpNetTotpService>();
+        services.AddSingleton<IReadHeartbeatBuffer, ReadHeartbeatBuffer>();
         services.AddSingleton<IExternalIdentityVerifier, FirebaseIdentityVerifier>();
 
         // Google Play Billing: xác thực purchaseToken với Google Play Developer API trước khi cộng Ví.
@@ -205,14 +228,6 @@ public static class DependencyInjection
             client.Timeout = TimeSpan.FromSeconds(4);
         });
         services.AddScoped<ISystemHealthProbe, SystemHealthProbe>();
-
-        // ── Dịch kịch bản / thoại (LibreTranslate tự lưu trữ) ──
-        var translationBaseUrl = configuration["TranslationService:BaseUrl"] ?? "http://localhost:5000";
-        services.AddHttpClient<ITranslationService, LibreTranslateService>(client =>
-        {
-            client.BaseAddress = new Uri(translationBaseUrl.TrimEnd('/') + "/");
-            client.Timeout = TimeSpan.FromSeconds(15);
-        });
 
         // ── Audit trail: danh tính người gọi request (BR-18, UC-15) ─────────────
         services.AddHttpContextAccessor();

@@ -77,8 +77,14 @@ public enum NotificationType
     QuotaIncreaseRejected = 36,
     /// <summary>Gửi Producer và Editor của Series khi Letterer sửa bản dịch trên trang đã duyệt khiến trang bị hạ duyệt.</summary>
     PageTranslationDemoted = 37,
+    /// <summary>Gửi Producer của Series khi Publisher trả lại một ấn bản đã bàn giao, kèm lý do (IMP-6.2).</summary>
+    EditionSentBack = 38,
     /// <summary>Gửi Writer + Editor của series khi một mục Bible đổi làm chương đang làm có lỗi kịch bản mới hoặc lỗi ảnh cần kiểm lại.</summary>
-    BibleChangeAffectsChapters = 38,
+    BibleChangeAffectsChapters = 39,
+    /// <summary>Gửi Artist của Series khi Writer tạo biến thể tạo hình mới.</summary>
+    BibleVariantCreated = 40,
     /// <summary>Gửi Producer của Studio khi quota ảnh AI (tháng hoặc ngày) vừa dùng tới 80% (KE_HOACH_AI_SINH_ANH mục 13).</summary>
-    AiImageQuotaWarning = 39
+    AiImageQuotaWarning = 41,
+    /// <summary>Gửi Artist khi Editor giao vẽ thiết kế một mục Bible (cả mục hoặc một thời kỳ).</summary>
+    BibleDesignAssigned = 42
 }

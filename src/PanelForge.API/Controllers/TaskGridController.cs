@@ -11,6 +11,7 @@ using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.AcknowledgeBalloonCheck;
 using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
+using PanelForge.Application.Features.TaskGrid.Commands.ConfirmChapterReview;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Commands.ReopenStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.RollbackToPencil;
@@ -72,13 +73,15 @@ public sealed class TaskGridController : ControllerBase
         ToResult(await _mediator.Send(new GetAutoAssignPlanQuery(chapterId), ct));
 
     /// <summary>POST /lots — Producer/Editor giao ô chưa có người theo lô, tất cả hoặc không; dryRun = chỉ kiểm tra.
-    /// reassign = đổi người ô đã giao, chỉ Producer; ô đang làm dở cần confirmStartedWork và expectedRowVersions.</summary>
+    /// reassign = đổi người ô đã giao (Producer; Editor ở công đoạn có cổng duyệt); ô đang làm dở cần confirmStartedWork,
+    /// expectedRowVersions và reason (ASG-11). dryRun trả kết quả từng ô.</summary>
     [HttpPost("lots")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(AssignStageTaskLotsResultDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> AssignLots(Guid chapterId, [FromBody] AssignStageTaskLotsRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new AssignStageTaskLotsCommand(
-            chapterId, CurrentUserId, body.Lots, body.DryRun, body.Reassign, body.ConfirmStartedWork, body.ExpectedRowVersions), ct));
+            chapterId, CurrentUserId, body.Lots, body.DryRun, body.Reassign, body.ConfirmStartedWork, body.ExpectedRowVersions,
+            body.Reason, body.Note, body.Takeover), ct));
 
     /// <summary>POST /tasks/{taskId}/start — người nhận bắt đầu ô.</summary>
     [HttpPost("tasks/{taskId:guid}/start")]
@@ -102,19 +105,26 @@ public sealed class TaskGridController : ControllerBase
     public async Task<IActionResult> AiBackgroundQuestions(Guid chapterId, [FromQuery] Guid[] taskIds, CancellationToken ct) =>
         ToResult(await _mediator.Send(new GetAiBackgroundQuestionsQuery(chapterId, taskIds), ct));
 
+    /// <summary>POST /chapter-review/confirm — Editor đọc lại cả chương rồi xác nhận duyệt cấp chương (Q42).</summary>
+    [HttpPost("chapter-review/confirm")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ConfirmChapterReview(Guid chapterId, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ConfirmChapterReviewCommand(chapterId, CurrentUserId), ct));
+
     /// <summary>POST /tasks/{taskId}/approve — Editor/Producer duyệt ô (BR-06: khác người làm).</summary>
     [HttpPost("tasks/{taskId:guid}/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Approve(Guid chapterId, Guid taskId, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ApproveStageTaskCommand(chapterId, taskId, CurrentUserId), ct));
+    public async Task<IActionResult> Approve(Guid chapterId, Guid taskId, [FromBody] ApproveStageTaskRequest? body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ApproveStageTaskCommand(chapterId, taskId, CurrentUserId, body?.SubmissionId), ct));
 
     /// <summary>POST /tasks/approve — Editor/Producer duyệt nhiều ô một lần, tất cả hoặc không (Assign Automation N3).</summary>
     [HttpPost("tasks/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(IReadOnlyList<StageTaskDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ApproveMany(Guid chapterId, [FromBody] ApproveStageTasksRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ApproveStageTasksCommand(chapterId, body.TaskIds, CurrentUserId), ct));
+        ToResult(await _mediator.Send(new ApproveStageTasksCommand(chapterId, body.TaskIds, CurrentUserId, body.SubmissionIds), ct));
 
     /// <summary>GET /ai-marks — bản có ảnh AI đã cho qua bước không cổng, chờ Editor xác nhận (Series PassWithMark, TASK-425.22).</summary>
     [HttpGet("ai-marks")]
@@ -144,7 +154,8 @@ public sealed class TaskGridController : ControllerBase
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> RequestChanges(Guid chapterId, Guid taskId, [FromBody] RequestStageTaskChangesRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new RequestStageTaskChangesCommand(chapterId, taskId, CurrentUserId, body.Items, body.Comment, body.Changes), ct));
+        ToResult(await _mediator.Send(new RequestStageTaskChangesCommand(chapterId, taskId, CurrentUserId, body.Items, body.Comment, body.Changes,
+            ReworkDueDate: body.ReworkDueDate), ct));
 
     /// <summary>GET /tasks/{taskId}/submissions — lịch sử lần nộp của ô, mới nhất trước.</summary>
     [HttpGet("tasks/{taskId:guid}/submissions")]
@@ -158,7 +169,7 @@ public sealed class TaskGridController : ControllerBase
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)] // REV-09 (Q27): Editor chính, Producer dự phòng
     [ProducesResponseType(typeof(ReopenStageTaskResultDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> Reopen(Guid chapterId, Guid taskId, [FromBody] ReopenStageTaskRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ReopenStageTaskCommand(chapterId, taskId, CurrentUserId, body.Reason, body.PanelIds), ct));
+        ToResult(await _mediator.Send(new ReopenStageTaskCommand(chapterId, taskId, CurrentUserId, body.Reason, body.PanelIds, body.Items), ct));
 
     /// <summary>POST /tasks/{taskId}/rollback-to-pencil — Artist giữ ô Pencil tự quay lại sửa khi trang chưa vào duyệt (BR-27.1).</summary>
     [HttpPost("tasks/{taskId:guid}/rollback-to-pencil")]
@@ -176,7 +187,7 @@ public sealed class TaskGridController : ControllerBase
 
     /// <summary>POST /tasks/{taskId}/resolve-impact — Producer/Editor xử lý Impact Review (keep / rework).</summary>
     [HttpPost("tasks/{taskId:guid}/resolve-impact")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> ResolveImpact(Guid chapterId, Guid taskId, [FromBody] ResolveStageTaskImpactRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new ResolveStageTaskImpactCommand(chapterId, taskId, CurrentUserId, body.Keep), ct));
@@ -238,12 +249,12 @@ public sealed class TaskGridController : ControllerBase
     public async Task<IActionResult> ReviewQueue(Guid workspaceId, [FromQuery] Guid? seriesId, CancellationToken ct) =>
         ToResult(await _mediator.Send(new GetTaskGridReviewQueueQuery(workspaceId, seriesId), ct));
 
-    /// <summary>GET /api/series/{seriesId}/task-grid/active — danh sách ô việc đang hoạt động của series (AG-16). Mọi vai trong Series xem được (chỉ đọc, Kiên chốt 01/12).</summary>
+    /// <summary>GET /api/series/{seriesId}/task-grid/active — danh sách ô việc đang hoạt động của series (AG-16). Mọi vai trong Series xem được (chỉ đọc, Kiên chốt 01/12). `includeApproved=true` thêm ô đã duyệt.</summary>
     [HttpGet("~/api/series/{seriesId:guid}/task-grid/active")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(IReadOnlyList<SeriesActiveTaskDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ActiveTasks(Guid seriesId, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new GetSeriesActiveTasksQuery(seriesId), ct));
+    public async Task<IActionResult> ActiveTasks(Guid seriesId, [FromQuery] bool includeApproved, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new GetSeriesActiveTasksQuery(seriesId, includeApproved), ct));
 
     /// <summary>POST /api/series/{seriesId}/task-grid/migrate-assignments — Producer chuyển Assignment V2 sang lưới (gọi lại an toàn).</summary>
     [HttpPost("~/api/series/{seriesId:guid}/task-grid/migrate-assignments")]

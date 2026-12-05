@@ -139,7 +139,7 @@ public sealed record PlatformBankAccountResponseDto(
     IReadOnlyList<PlatformBankAccountDto> History
 );
 
-/// <summary>Đổi tài khoản nhận tiền bắt buộc mã 2FA (TOTP hoặc mã khôi phục) của Publisher.</summary>
+/// <summary>Đổi tài khoản nhận tiền bắt buộc mã 2FA (TOTP hoặc mã khôi phục) của Admin.</summary>
 public sealed record UpdatePlatformBankAccountRequest(
     string BankBin,
     string BankName,

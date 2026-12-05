@@ -53,6 +53,12 @@ public sealed class AssignUserRoleCommandHandler
 
         if (Enum.TryParse<SystemRole>(rawRole, true, out var parsedSystemRole) && Enum.IsDefined(parsedSystemRole))
         {
+            if (parsedSystemRole != SystemRole.Admin
+                && await LastAdminGuard.IsLastActiveAdminAsync(_dbContext, user, cancellationToken))
+            {
+                return Result<AssignUserRoleResponse>.Failure(LastAdminGuard.ConflictMessage, ResultErrorCodes.Conflict);
+            }
+
             if (parsedSystemRole == SystemRole.Admin && user.Role != SystemRole.Admin)
             {
                 var blockReason = await AdminPromotionGuard.GetBlockReasonAsync(_dbContext, user.Id, cancellationToken);
@@ -62,12 +68,6 @@ public sealed class AssignUserRoleCommandHandler
                 user.RevokeStudioCreation();
             }
 
-            if (parsedSystemRole == SystemRole.Publisher
-                && user.IsActive
-                && await SinglePublisherGuard.HasAnotherActivePublisherAsync(_dbContext, user.Id, cancellationToken))
-            {
-                return Result<AssignUserRoleResponse>.Failure(SinglePublisherGuard.ConflictMessage, ResultErrorCodes.Conflict);
-            }
 
             user.AssignSystemRole(parsedSystemRole);
             if (parsedSystemRole == SystemRole.User)

@@ -64,6 +64,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ChapterSnapshot> ChapterSnapshots => Set<ChapterSnapshot>();
     public DbSet<ChapterEdition> ChapterEditions => Set<ChapterEdition>();
     public DbSet<PageTranslationReview> PageTranslationReviews => Set<PageTranslationReview>();
+    public DbSet<EditionBalloonChangeRequest> EditionBalloonChangeRequests => Set<EditionBalloonChangeRequest>();
+    public DbSet<SeriesLocalization> SeriesLocalizations => Set<SeriesLocalization>();
 
     // Master Data
     public DbSet<ElementTypeMasterData> ElementTypes => Set<ElementTypeMasterData>();
@@ -121,12 +123,18 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ReaderWallet> ReaderWallets => Set<ReaderWallet>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
+    public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings => Set<PanelForge.Domain.Entities.Platform.PlatformEmailSettings>();
+    public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates => Set<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate>();
+    public DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs => Set<PanelForge.Domain.Entities.Platform.EmailDeliveryLog>();
     public DbSet<StudioPackagePrice> StudioPackagePrices => Set<StudioPackagePrice>();
     public DbSet<StudioPlan> StudioPlans => Set<StudioPlan>();
     public DbSet<StudioResourcePrice> StudioResourcePrices => Set<StudioResourcePrice>();
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
     public DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings => Set<PanelForge.Domain.Entities.Content.SeriesRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews => Set<PanelForge.Domain.Entities.Content.ChapterView>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadSession> ChapterReadSessions => Set<PanelForge.Domain.Entities.Content.ChapterReadSession>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadershipMetric> ChapterReadershipMetrics => Set<PanelForge.Domain.Entities.Content.ChapterReadershipMetric>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterRating> ChapterRatings => Set<PanelForge.Domain.Entities.Content.ChapterRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems => Set<PanelForge.Domain.Entities.Content.ReaderLibraryItem>();
     public DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones => Set<PanelForge.Domain.Entities.Content.PageKeepOutZones>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress => Set<PanelForge.Domain.Entities.Content.ReaderReadingProgress>();
@@ -135,6 +143,40 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         Database.IsRelational()
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM chapters WHERE id = {chapterId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
+
+    public void DiscardChanges()
+    {
+        foreach (var entry in ChangeTracker.Entries().ToList())
+        {
+            switch (entry.State)
+            {
+                case EntityState.Added:
+                    entry.State = EntityState.Detached;
+                    break;
+                case EntityState.Modified:
+                case EntityState.Deleted:
+                    entry.CurrentValues.SetValues(entry.OriginalValues);
+                    entry.State = EntityState.Unchanged;
+                    break;
+            }
+        }
+    }
+
+    public Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default) =>
+        Database.IsRelational()
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR UPDATE", cancellationToken)
+            : Task.CompletedTask;
+
+    // NO KEY UPDATE: không chặn các INSERT có khoá ngoại tới users (ví, bình luận, lượt đọc...).
+    public Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        Database.IsRelational()
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM users WHERE id = {userId} FOR NO KEY UPDATE", cancellationToken)
+            : Task.CompletedTask;
+
+    public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
+    public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
+    public DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags =>
+        Set<PanelForge.Domain.Entities.Platform.TranslationProviderFlag>();
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

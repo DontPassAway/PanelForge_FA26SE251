@@ -5,8 +5,22 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Admin.Commands.AssignUserRole;
 using PanelForge.Application.Features.Admin.Commands.CreateUserByAdmin;
+using PanelForge.Application.Features.Admin.Commands.ConfirmUserEmailByAdmin;
 using PanelForge.Application.Features.Admin.Commands.DeactivateUser;
+using PanelForge.Application.Features.Admin.Commands.ResendUserVerificationByAdmin;
 using PanelForge.Application.Features.Admin.Commands.ResetUserPasswordByAdmin;
+using PanelForge.Application.Features.Admin.Commands.RestoreEmailSettings;
+using PanelForge.Application.Features.Admin.Commands.SendTestEmail;
+using PanelForge.Application.Features.Admin.Commands.UpdateEmailSettings;
+using PanelForge.Application.Features.Admin.Commands.SendTestEmailTemplate;
+using PanelForge.Application.Features.Admin.Commands.UpdateEmailTemplate;
+using PanelForge.Application.Common.Email;
+using PanelForge.Application.Features.Admin.Queries.GetEmailSettings;
+using PanelForge.Application.Features.Admin.Queries.GetEmailSettingsHistory;
+using PanelForge.Application.Features.Admin.Queries.GetEmailTemplates;
+using PanelForge.Application.Features.Admin.Queries.PreviewEmailTemplate;
+using PanelForge.Application.Features.Admin.Queries.GetEmailDeliveryLogs;
+using PanelForge.Application.Features.Admin.Queries.GetEmailHealth;
 using PanelForge.Application.Features.Admin.Commands.ToggleUserStatus;
 using PanelForge.Application.Features.Admin.Commands.UpdateUserByAdmin;
 using PanelForge.Application.Features.Admin.Commands.UpdateWorkspaceQuota;
@@ -203,10 +217,51 @@ public class AdminController : ControllerBase
         [FromBody] ResetPasswordByAdminRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new ResetUserPasswordByAdminCommand(id, request.NewPassword), cancellationToken);
+        var result = await _mediator.Send(new ResetUserPasswordByAdminCommand(id, request.NewPassword, CurrentUserId()), cancellationToken);
         if (!result.IsSuccess) return ToError(result);
 
         return Ok(new { message = $"Đã đặt lại mật khẩu cho tài khoản {result.Value!.Email} thành công." });
+    }
+
+    /// <summary>
+    /// POST /api/admin/users/{id}/resend-verification
+    /// Gửi lại mã OTP xác thực email cho tài khoản chưa xác thực (có audit). 409 khi đã xác thực / đang chờ lời mời, 503 khi SMTP lỗi.
+    /// </summary>
+    [HttpPost("users/{id:guid}/resend-verification")]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ResendUserVerification(Guid id, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new ResendUserVerificationByAdminCommand(adminId, id), cancellationToken);
+        if (!result.IsSuccess)
+            return result.ErrorCode == ResultErrorCodes.EmailDeliveryFailed
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode })
+                : ToError(result);
+
+        return Ok(new { message = $"Đã gửi lại mã xác thực tới {result.Value!.Email}." });
+    }
+
+    /// <summary>
+    /// POST /api/admin/users/{id}/confirm-email
+    /// Admin đánh dấu email đã xác thực thủ công, bắt buộc kèm lý do (ghi audit log).
+    /// </summary>
+    [HttpPost("users/{id:guid}/confirm-email")]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ConfirmUserEmail(
+        Guid id,
+        [FromBody] ConfirmEmailByAdminRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new ConfirmUserEmailByAdminCommand(adminId, id, request.Reason), cancellationToken);
+        if (!result.IsSuccess) return ToError(result);
+
+        return Ok(new { message = $"Đã đánh dấu email {result.Value!.Email} là đã xác thực." });
     }
 
     [HttpGet("system-stats")]
@@ -276,7 +331,8 @@ public class AdminController : ControllerBase
         [FromQuery] int pageSize = 30,
         CancellationToken cancellationToken = default)
     {
-        var query = new GetAuditLogsQuery(workspaceId, action, page, pageSize, userId, userEmail, entityName, entityId, from, to);
+        var query = new GetAuditLogsQuery(workspaceId, action, page, pageSize, userId, userEmail, entityName, entityId, from, to,
+            HideContent: true);
         var result = await _mediator.Send(query, cancellationToken);
         if (!result.IsSuccess)
             return BadRequest(new { message = result.ErrorMessage });
@@ -613,6 +669,155 @@ public class AdminController : ControllerBase
             result.Value.Email,
             result.Value.CanCreateStudio
         });
+    }
+
+    // ─── Cấu hình email hệ thống (SMTP) ─────────────────────────────────────────
+
+    /// <summary>GET /api/admin/email-settings — cấu hình SMTP đang dùng, không kèm mật khẩu.</summary>
+    [HttpGet("email-settings")]
+    [ProducesResponseType(typeof(AdminEmailSettingsDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailSettings(CancellationToken cancellationToken)
+        => Ok((await _mediator.Send(new GetEmailSettingsQuery(), cancellationToken)).Value);
+
+    /// <summary>PUT /api/admin/email-settings — lưu cấu hình SMTP (append-only, có audit). Password trống = giữ mật khẩu cũ.</summary>
+    [HttpPut("email-settings")]
+    [ProducesResponseType(typeof(AdminEmailSettingsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> UpdateEmailSettings(
+        [FromBody] UpdateEmailSettingsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new UpdateEmailSettingsCommand(
+            adminId.Value, request.SmtpServer, request.SmtpPort, request.SenderName, request.SenderEmail, request.Password),
+            cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage, code = result.ErrorCode });
+    }
+
+    /// <summary>GET /api/admin/email-settings/history — các phiên bản cấu hình SMTP, mới nhất trước.</summary>
+    [HttpGet("email-settings/history")]
+    [ProducesResponseType(typeof(IReadOnlyList<AdminEmailSettingsVersionDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailSettingsHistory(CancellationToken cancellationToken)
+        => Ok((await _mediator.Send(new GetEmailSettingsHistoryQuery(), cancellationToken)).Value);
+
+    /// <summary>POST /api/admin/email-settings/history/{versionId}/restore — dùng lại phiên bản cũ (thêm bản mới, có audit).</summary>
+    [HttpPost("email-settings/history/{versionId:guid}/restore")]
+    [ProducesResponseType(typeof(AdminEmailSettingsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreEmailSettings(Guid versionId, CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new RestoreEmailSettingsCommand(adminId.Value, versionId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/email-settings/test — gửi email thử tới chính Admin. 503 khi SMTP không gửi được, details = { reason, detail }.</summary>
+    [HttpPost("email-settings/test")]
+    [ProducesResponseType(typeof(SendTestEmailResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> SendTestEmail(CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new SendTestEmailCommand(adminId.Value), cancellationToken);
+        return result.IsSuccess
+            ? Ok(result.Value)
+            : result.ErrorCode == ResultErrorCodes.EmailDeliveryFailed
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails })
+                : ToError(result);
+    }
+
+    /// <summary>GET /api/admin/email-logs — nhật ký gửi email (người nhận, loại thư, thời gian, kết quả, lý do lỗi).</summary>
+    [HttpGet("email-logs")]
+    [ProducesResponseType(typeof(EmailDeliveryLogsPageDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailLogs(
+        [FromQuery] bool? succeeded,
+        [FromQuery] string? mailType,
+        [FromQuery] string? search,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 30,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(new GetEmailDeliveryLogsQuery(succeeded, mailType, search, page, pageSize, from, to), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/admin/email-health — chỉ đọc, cho thẻ cảnh báo trên Tổng quan Admin:
+    /// OK | NOT_CONFIGURED (chưa có SMTP dùng được) | LAST_SEND_FAILED (lần gửi gần nhất lỗi), kèm số thư lỗi 24 giờ.
+    /// </summary>
+    [HttpGet("email-health")]
+    [ProducesResponseType(typeof(AdminEmailHealthDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailHealth(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetEmailHealthQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    // ─── Mẫu email hệ thống ─────────────────────────────────────────────────────
+
+    /// <summary>GET /api/admin/email-templates — mẫu đang dùng của từng loại email, kèm mẫu mặc định và biến dùng được.</summary>
+    [HttpGet("email-templates")]
+    [ProducesResponseType(typeof(IReadOnlyList<AdminEmailTemplateDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetEmailTemplates(CancellationToken cancellationToken)
+        => Ok((await _mediator.Send(new GetEmailTemplatesQuery(), cancellationToken)).Value);
+
+    /// <summary>PUT /api/admin/email-templates/{key} — lưu nội dung một loại email (append-only, có audit).</summary>
+    [HttpPut("email-templates/{key}")]
+    [ProducesResponseType(typeof(AdminEmailTemplateDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateEmailTemplate(
+        string key,
+        [FromBody] EmailTemplateContent request,
+        CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new UpdateEmailTemplateCommand(adminId.Value, key, request), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/email-templates/{key}/preview — dựng email từ nội dung đang soạn với dữ liệu mẫu (không lưu).</summary>
+    [HttpPost("email-templates/{key}/preview")]
+    [ProducesResponseType(typeof(EmailTemplatePreviewDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> PreviewEmailTemplate(
+        string key,
+        [FromBody] EmailTemplateContent request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new PreviewEmailTemplateQuery(key, request), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/admin/email-templates/{key}/test — gửi nội dung đang soạn tới chính Admin. 503 khi SMTP không gửi được.</summary>
+    [HttpPost("email-templates/{key}/test")]
+    [ProducesResponseType(typeof(SendTestEmailResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> SendTestEmailTemplate(
+        string key,
+        [FromBody] EmailTemplateContent request,
+        CancellationToken cancellationToken)
+    {
+        var adminId = CurrentUserId();
+        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new SendTestEmailTemplateCommand(adminId.Value, key, request), cancellationToken);
+        return result.IsSuccess
+            ? Ok(result.Value)
+            : result.ErrorCode == ResultErrorCodes.EmailDeliveryFailed
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode })
+                : ToError(result);
     }
 
     // ─── D13: Danh mục gói Studio ─────────────────────────────────────────────
@@ -959,7 +1164,8 @@ public class AdminController : ControllerBase
         var result = await _mediator.Send(new UpdateWorkspaceResourcesCommand(
             id, adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
             request.AiEnabled, request.Reason ?? string.Empty,
-            request.MonthlyRequestQuota, request.RequestsPerMinute), cancellationToken);
+            request.MonthlyRequestQuota, request.RequestsPerMinute,
+            request.MonthlyTranslationCharacterQuota, request.MonthlyTranslationTokenQuota), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

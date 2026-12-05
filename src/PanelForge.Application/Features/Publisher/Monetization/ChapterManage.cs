@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Catalog;
+using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -22,6 +23,10 @@ namespace PanelForge.Application.Features.Publisher.Monetization;
 /// <param name="IsPaid">Trả phí (true) hay Free (false); chỉ có nghĩa khi đã cấu hình.</param>
 /// <param name="PriceVnd">Giá mở khóa VNĐ (Free = 0).</param>
 /// <param name="FreePreviewPages">N trang đầu người chưa mua được xem (Free = 0).</param>
+/// <param name="IsOriginal">GAP-07: ngôn ngữ gốc của Series (phát hành cùng chương).</param>
+/// <param name="ScheduledPublishAt">GAP-01: giờ hẹn lên Catalog khi ấn bản đã hẹn giờ mà chưa tới giờ (khi đó IsAvailable = false).</param>
+/// <param name="IsHandedOver">IMP-6.1: Producer đã bàn giao ấn bản này cho Publisher.</param>
+/// <param name="SendBackReason">IMP-6.2: lý do Publisher trả lại lần gần nhất (null khi đang bàn giao).</param>
 public sealed record ChapterLanguageStatusDto(
     string Language,
     int TranslatedPages,
@@ -30,7 +35,14 @@ public sealed record ChapterLanguageStatusDto(
     bool IsMonetizationConfigured,
     bool IsPaid,
     decimal PriceVnd,
-    int FreePreviewPages);
+    int FreePreviewPages,
+    bool IsOriginal = false,
+    DateTime? ScheduledPublishAt = null,
+    bool IsPricingConfigured = false,
+    IReadOnlyList<string>? PublishBlockers = null,
+    bool IsHandedOver = false,
+    DateTime? SentBackAt = null,
+    string? SendBackReason = null);
 
 /// <param name="ImageUrls">Ảnh xem trước cho Publisher theo ngôn ngữ (null nếu trang chưa có artwork).</param>
 public sealed record ManagedPageDto(
@@ -83,7 +95,7 @@ public static class ChapterManageReader
             .Where(c => c.Id == chapterId)
             .Select(c => new
             {
-                c.Id, c.SeriesId, c.ChapterNumber, c.Title,
+                c.Id, c.SeriesId, c.ChapterNumber, c.Title, c.Series.OriginalLanguage, c.Status, c.IsHandedOff,
                 IsPublished = c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now
             })
             .FirstOrDefaultAsync(ct);
@@ -103,16 +115,40 @@ public static class ChapterManageReader
             .ToListAsync(ct);
 
         var pageCount = orderedPages.Count;
+        var originalLanguage = ContentLanguages.Normalize(chapter.OriginalLanguage) ?? ContentLanguages.Original;
         var languages = ContentLanguages.All.Select(lang =>
         {
             var ed = editions.FirstOrDefault(e => e.LanguageCode == lang);
             var translated = ed is not null && ed.Status != EditionStatus.Draft ? pageCount : 0;
+            var scheduled = ed is not null && ed.IsScheduledAt(now);
+            var isOriginal = lang == originalLanguage;
+            var pricingIssue = EditionMonetizationGate.PricingIssue(ed, pageCount);
+            var blockers = new List<string>();
+            if (ed?.Status != EditionStatus.Published)
+            {
+                var handedOver = isOriginal
+                    ? chapter.IsHandedOff || chapter.Status == ChapterStatus.HandedOffAndPublished
+                    : ed?.IsHandedOver == true;
+                if (!handedOver) blockers.Add("RequiresHandoff");
+                var approved = isOriginal
+                    ? chapter.Status is ChapterStatus.ChapterApproved or ChapterStatus.HandedOffAndPublished
+                    : ed?.Status == EditionStatus.Approved;
+                if (!approved) blockers.Add("RequiresApproval");
+                if (pricingIssue is not null) blockers.Add(pricingIssue);
+            }
             return new ChapterLanguageStatusDto(
-                lang, translated, ed?.Status == EditionStatus.Published, ed?.Status.ToString(),
+                lang, translated, ed?.Status == EditionStatus.Published && !scheduled, ed?.Status.ToString(),
                 ed?.IsMonetizationConfigured ?? false,
                 ed?.IsPaid ?? false,
                 ed?.PriceVnd ?? 0m,
-                ed?.FreePreviewPages ?? 0);
+                ed?.FreePreviewPages ?? 0,
+                IsOriginal: isOriginal,
+                ScheduledPublishAt: scheduled ? ed!.PublishedAt : null,
+                IsPricingConfigured: pricingIssue is null,
+                PublishBlockers: blockers,
+                IsHandedOver: ed?.IsHandedOver ?? false,
+                SentBackAt: ed?.SentBackAt,
+                SendBackReason: ed?.SendBackReason);
         }).ToList();
 
         var pages = orderedPages.Select(p => new ManagedPageDto(
@@ -261,7 +297,7 @@ public sealed class GetPublisherPageImageQueryHandler
     {
         var isHandedOff = await _db.Chapters.AsNoTracking()
             .AnyAsync(c => c.Id == q.ChapterId
-                           && c.IsHandedOff
+                           && (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null))
                            && (c.Status == ChapterStatus.ChapterApproved
                                || c.Status == ChapterStatus.HandedOffAndPublished), ct);
         if (!isHandedOff)

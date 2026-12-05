@@ -182,11 +182,14 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         var workspaceId = await GetWorkspaceIdOfSeriesAsync(seriesId, cancellationToken);
         if (!workspaceId.HasValue) return false;
 
-        // Workspace Owner hoặc Producer luôn có toàn quyền trên các Series của Workspace
-        if (await IsOwnerOrProducerAsync(userId, workspaceId.Value, cancellationToken)) return true;
+        // IMP-0.1: Owner/Producer chỉ được miễn kiểm tra khi endpoint liệt kê Producer. Endpoint chỉ dành cho
+        // vai trò chuyên môn (vd Writer viết Bible, Editor khoá Canon) vẫn đòi đúng vai trò Series, kể cả với Owner
+        // (ROLE-04: Owner/Producer giữ thêm vai trò Series thì được quyền theo vai trò đó).
+        var isOwnerOrProducer = await IsOwnerOrProducerAsync(userId, workspaceId.Value, cancellationToken);
+        if (isOwnerOrProducer && allowedRoles.Contains(WorkspaceRole.Producer)) return true;
 
         // Spec D10: quyền chuyên môn lấy theo vai trò trong Series, yêu cầu còn là thành viên Active của Workspace
-        var isActiveMember = await _dbContext.WorkspaceMembers
+        var isActiveMember = isOwnerOrProducer || await _dbContext.WorkspaceMembers
             .AnyAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
         if (!isActiveMember) return false;
 
@@ -225,6 +228,18 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         // Spec D10: ngoài Series chỉ Producer của Studio có vai trò; thành viên chưa được gán vào Series thì không có
         return wsMember?.Role == WorkspaceRole.Producer ? WorkspaceRole.Producer : null;
     }
+
+    public async Task<bool> IsStudioPublisherAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default)
+        => await ActivePublisherMemberships(publisherUserId).AnyAsync(m => m.WorkspaceId == workspaceId, cancellationToken);
+
+    public async Task<IReadOnlyList<Guid>> GetPublisherWorkspaceIdsAsync(Guid publisherUserId, CancellationToken cancellationToken = default)
+        => await ActivePublisherMemberships(publisherUserId).Select(m => m.WorkspaceId).Distinct().ToListAsync(cancellationToken);
+
+    // Spec Q44: Publisher là thành viên Studio; tài khoản bị khoá thì mất quyền ở mọi Studio.
+    private IQueryable<PanelForge.Domain.Entities.Workspaces.WorkspaceMember> ActivePublisherMemberships(Guid publisherUserId)
+        => _dbContext.WorkspaceMembers.Where(m => m.UserId == publisherUserId && m.Role == WorkspaceRole.Publisher
+            && m.Status == WorkspaceMemberStatus.Active
+            && _dbContext.Users.Any(u => u.Id == publisherUserId && u.IsActive));
 
     // BR-07: Administrator không bao giờ có quyền cấp Workspace.
     private Task<bool> IsAdminAsync(Guid userId, CancellationToken cancellationToken)

@@ -14,7 +14,7 @@ public sealed record TaskGridDto(
 /// <param name="PrerequisiteStageIds">Công đoạn tiền đề trực tiếp theo nhánh (BR-19).</param>
 public sealed record TaskGridStageDto(
     Guid Id, string Name, int StageOrder, string? Track, WorkspaceRole? AllowedRole, bool IsApprovalGate,
-    WorkflowEntityType Granularity, bool IsEnabled, IReadOnlyList<Guid> PrerequisiteStageIds);
+    WorkflowEntityType Granularity, bool IsEnabled, IReadOnlyList<Guid> PrerequisiteStageIds, string? Slug = null);
 
 public sealed record TaskGridPageDto(Guid Id, int PageNumber);
 
@@ -23,16 +23,19 @@ public sealed record TaskGridPageDto(Guid Id, int PageNumber);
 /// <param name="RowVersion">Gửi lại khi sửa để chống ghi đè (xmin).</param>
 /// <param name="LastDecisionComment">Nhận xét của lần bị yêu cầu sửa gần nhất (chỉ trả ở GET lưới).</param>
 /// <param name="AttemptCount">Số lần đã nộp (chỉ trả ở GET lưới).</param>
+/// <param name="CurrentSubmissionId">Lần nộp mới nhất của ô (bản Editor duyệt khi ô đang chờ duyệt).</param>
 public sealed record StageTaskDto(
     Guid Id, Guid PipelineStageId, Guid? PageId, StageTaskStatus Status, Guid? LotId, Guid? AssigneeUserId,
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
     string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0,
-    IReadOnlyList<Guid>? FlaggedPanelIds = null)
+    IReadOnlyList<Guid>? FlaggedPanelIds = null, DateTime? LastActivityAt = null, int ArtPanelCount = 0, int PanelCount = 0,
+    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null, Guid? CurrentSubmissionId = null)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,
         t.IsInputOutdated, t.OutdatedReason, t.ReviewerUserId, isStartable, t.StartedAt, t.RowVersion,
-        ReopenReason: t.ReopenReason, ReworkRound: t.ReworkRound, FlaggedPanelIds: t.FlaggedPanelIds);
+        ReopenReason: t.ReopenReason, ReworkRound: t.ReworkRound, FlaggedPanelIds: t.FlaggedPanelIds,
+        CurrentSubmissionId: t.CurrentSubmissionId);
 }
 
 public sealed record StageTaskLotDto(
@@ -55,8 +58,24 @@ public sealed record StageTaskLotRequest(
 /// <param name="Reassign">true = cho chuyển cả ô Assigned/InProgress/ReworkRequired (không lỗi thời) sang lô mới. Chỉ Producer.</param>
 /// <param name="ConfirmStartedWork">Bắt buộc true khi đổi người ở ô InProgress/ReworkRequired (người đang làm bị gỡ khỏi ô).</param>
 /// <param name="ExpectedRowVersions">taskId → rowVersion lúc người dùng xem; bắt buộc cho ô InProgress/ReworkRequired khi Reassign.</param>
+/// <param name="Reason">ASG-11: bắt buộc khi chuyển ô đang làm dở; Other cần kèm Note.</param>
+/// <param name="Takeover">ASG-11: Continue = người mới làm tiếp bản đang có; Restart = bắt đầu từ bản đã duyệt của công đoạn trước.</param>
 public sealed record AssignStageTaskLotsRequest(IReadOnlyList<StageTaskLotRequest> Lots, bool DryRun = false, bool Reassign = false,
-    bool ConfirmStartedWork = false, IReadOnlyDictionary<Guid, uint>? ExpectedRowVersions = null);
+    bool ConfirmStartedWork = false, IReadOnlyDictionary<Guid, uint>? ExpectedRowVersions = null,
+    HandoverReason? Reason = null, string? Note = null, HandoverTakeover Takeover = HandoverTakeover.Continue);
+
+/// <summary>ASG-11: kết quả kiểm tra từng ô khi chạy thử đổi người.</summary>
+public enum StageTaskCheckOutcome
+{
+    /// <summary>Chưa bắt đầu: đổi người ngay.</summary>
+    Change,
+    /// <summary>Đang làm dở: chuyển được, cần xác nhận và lý do.</summary>
+    NeedsConfirmation,
+    /// <summary>Đã nộp, đang duyệt, đã duyệt hoặc đầu vào lỗi thời: không chuyển, bỏ qua.</summary>
+    Locked
+}
+
+public sealed record StageTaskCheckDto(Guid TaskId, StageTaskCheckOutcome Outcome, string? Reason = null);
 
 /// <summary>Sửa hạn / brief của lô (Producer). Trường null = giữ nguyên; ClearDueDate = true để bỏ hạn.</summary>
 public sealed record UpdateStageTaskLotRequest(string? Brief, DateTime? DueDate, bool ClearDueDate = false, uint? ExpectedRowVersion = null);
@@ -68,7 +87,11 @@ public sealed record SubmitStageTasksRequest(IReadOnlyList<Guid> TaskIds, IReadO
 public sealed record AiBackgroundAnswerDto(Guid PanelId, bool Kept);
 
 /// <summary>Duyệt nhiều ô một lần (N3), tất cả hoặc không.</summary>
-public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds);
+/// <param name="SubmissionIds">Lần nộp đang xem của các ô (BR-27): ô đã có bản mới hơn → 409.</param>
+public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds, IReadOnlyList<Guid>? SubmissionIds = null);
+
+/// <param name="SubmissionId">Lần nộp người duyệt đang xem (BR-27): đã có bản mới hơn → 409.</param>
+public sealed record ApproveStageTaskRequest(Guid? SubmissionId = null);
 
 /// <summary>Lần nộp có ảnh AI đã cho qua bước không cổng, chờ Editor xác nhận (TASK-425.22).</summary>
 public sealed record AiMarkDto(Guid SubmissionId, Guid TaskId, Guid? PageId, int? PageNumber, Guid PipelineStageId, string StageName,
@@ -96,10 +119,12 @@ public sealed record StageTaskChangeItemRequest(
 /// <summary>
 /// Q35 / BR-39: Trả sửa theo Panel. Items bắt buộc (panelId, layer, comment), comment tổng tùy chọn.
 /// </summary>
+/// <param name="ReworkDueDate">ASG-12: hạn sửa do người trả về chọn (FE gợi ý +2 ngày); lưu trên từng yêu cầu sửa, không đổi hạn lô.</param>
 public sealed record RequestStageTaskChangesRequest(
     IReadOnlyList<StageTaskChangeItemRequest>? Items = null,
     string? Comment = null,
-    IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null);
+    IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null,
+    DateTime? ReworkDueDate = null);
 
 public sealed record StageTaskSubmissionDto(Guid Id, int AttemptNumber, string Status, Guid SubmittedByUserId, DateTime SubmittedAt,
     IReadOnlyList<Guid> ArtworkReferenceIds, Guid? DecidedByUserId, DateTime? DecidedAt, string? DecisionComment,
@@ -110,7 +135,8 @@ public sealed record UnassignStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 
 /// <summary>Reason bắt buộc; ghi vào OutdatedReason của các ô hạ nguồn bị gắn cờ.</summary>
 /// <param name="PanelIds">Q27/REV-09: chỉ các Panel lỗi của trang cần sửa; bỏ trống = cả trang.</param>
-public sealed record ReopenStageTaskRequest(string Reason, IReadOnlyList<Guid>? PanelIds = null);
+public sealed record ReopenStageTaskRequest(string Reason, IReadOnlyList<Guid>? PanelIds = null,
+    IReadOnlyList<StageTaskChangeItemRequest>? Items = null);
 
 /// <summary>Keep = giữ bài hiện tại; false = đưa ô về ReworkRequired.</summary>
 public sealed record ResolveStageTaskImpactRequest(bool Keep);
@@ -118,7 +144,9 @@ public sealed record ResolveStageTaskImpactRequest(bool Keep);
 public sealed record ReopenStageTaskResultDto(StageTaskDto Task, IReadOnlyList<Guid> OutdatedTaskIds);
 
 /// <param name="Lots">Lô đã tạo; rỗng khi DryRun.</param>
-public sealed record AssignStageTaskLotsResultDto(bool DryRun, int TaskCount, IReadOnlyList<StageTaskLotDto> Lots);
+/// <param name="Cells">Chỉ trả khi DryRun: kết quả từng ô (ASG-11).</param>
+public sealed record AssignStageTaskLotsResultDto(
+    bool DryRun, int TaskCount, IReadOnlyList<StageTaskLotDto> Lots, IReadOnlyList<StageTaskCheckDto>? Cells = null);
 
 /// <summary>Phương án giao tự động, chưa lưu. Xác nhận bằng POST /lots với TaskIds và AssigneeUserId của từng lô.</summary>
 /// <param name="UnassignedCount">Tổng số ô chưa giao của chương, gồm cả ô ở Skipped và ô của công đoạn đang tắt.</param>
@@ -195,7 +223,9 @@ public sealed record SeriesActiveTaskDto(
     string? ReviewerName,
     int OpenChangeRequests,
     bool IsInputOutdated,
-    string? AwaitingStageName);
+    string? AwaitingStageName,
+    int ReworkRound = 0,
+    DateTime? ReworkDueDate = null);
 
 /// <summary>ART-06: body xác nhận Check Balloon Fit; PanelId null = mọi khung đang bật cờ của trang.</summary>
 public sealed record AcknowledgeBalloonCheckRequest(Guid? PanelId = null);
