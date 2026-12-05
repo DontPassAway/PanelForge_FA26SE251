@@ -128,11 +128,20 @@ public class SeriesRoleGateFilterTests
 
     [Theory]
     [InlineData(nameof(BibleController.RequestReworkBibleEntryRevision))]
-    [InlineData(nameof(BibleController.DeleteRevision))]
     public async Task ProducerAndOwner_StillPass_EndpointsListingProducer(string action)
     {
         (await RunBibleAsync(action, _producerId)).Should().BeNull();
         (await RunBibleAsync(action, _ownerId)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DeleteRevision_OnlySeriesWriterPasses_ProducerIsReadOnly()
+    {
+        // TASK-41.6 #3 (Q19): Producer chỉ đọc Bible, không xoá revision
+        (await RunBibleAsync(nameof(BibleController.DeleteRevision), _writerId)).Should().BeNull();
+        ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.DeleteRevision), _producerId));
+        ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.DeleteRevision), _ownerId));
+        ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.DeleteRevision), _editorId));
     }
 
     [Theory]

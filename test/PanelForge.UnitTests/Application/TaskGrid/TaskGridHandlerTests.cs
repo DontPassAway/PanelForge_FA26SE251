@@ -2145,6 +2145,11 @@ public class TaskGridHandlerTests
         (idProp.DeclaringType!.GetProperty(nameof(StudioWorkspace.Id))!.SetMethod
             ?? throw new InvalidOperationException("Id setter")).Invoke(studio, [f.WorkspaceId]);
         f.Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { studio }));
+        // BWC-BE-MW: Việc của tôi đọc thêm ô việc Bible; Series này chưa có Bible
+        f.Db.Setup(d => d.SeriesBibles).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Bible.SeriesBible>()));
+        f.Db.Setup(d => d.BibleEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Bible.BibleEntry>()));
+        f.Db.Setup(d => d.ChapterBibleBindings).Returns(DbSetMockHelper.CreateDbSetMock(new List<ChapterBibleBinding>()));
+        f.Db.Setup(d => d.PanelBibleVariants).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelBibleVariant>()));
         var handler = new GetMyWorkQueryHandler(f.Db.Object);
 
         var artist = (await handler.Handle(new GetMyWorkQuery(f.ArtistId), default)).Value!;
