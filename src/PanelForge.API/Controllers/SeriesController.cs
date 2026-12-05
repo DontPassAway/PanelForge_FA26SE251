@@ -136,6 +136,7 @@ public sealed class SeriesController : ControllerBase
     /// </summary>
     [HttpGet("api/workspaces/{workspaceId:guid}/series")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(IReadOnlyList<SeriesDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSeriesList(
         [FromRoute] Guid workspaceId,
@@ -299,6 +300,7 @@ public sealed class SeriesController : ControllerBase
     /// </summary>
     [HttpGet("api/series/{seriesId:guid}/cover")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCover([FromRoute] Guid seriesId, CancellationToken cancellationToken)

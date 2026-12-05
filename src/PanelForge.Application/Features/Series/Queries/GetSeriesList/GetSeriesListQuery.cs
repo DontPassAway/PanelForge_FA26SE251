@@ -33,13 +33,16 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
     {
         // 1. Kiểm tra nếu là Owner hoặc Producer của Workspace thì xem được toàn bộ Series trong Workspace
         var isOwnerOrProducer = await _authorizationService.IsOwnerOrProducerAsync(query.UserId, query.WorkspaceId, cancellationToken);
+        // Spec Q44: Publisher của Studio thấy mọi Series của Studio (chỉ đọc)
+        var seesAllSeries = isOwnerOrProducer
+            || await _authorizationService.IsStudioPublisherAsync(query.UserId, query.WorkspaceId, cancellationToken);
 
         var dbQuery = _dbContext.Series
             .AsNoTracking()
             .Where(s => s.WorkspaceId == query.WorkspaceId);
 
         // 2. Nếu là vai trò chuyên môn khác (Writer, Artist, Letterer, Editor), chỉ thấy những Series được phân công (SeriesMember)
-        if (!isOwnerOrProducer)
+        if (!seesAllSeries)
         {
             dbQuery = dbQuery.Where(s => s.Members.Any(sm => sm.UserId == query.UserId && !sm.IsDeleted));
         }

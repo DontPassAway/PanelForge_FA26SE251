@@ -210,6 +210,7 @@ public class WorkspacesController : ControllerBase
     /// </summary>
     [HttpGet("{id:guid}/cover")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCover([FromRoute] Guid id, CancellationToken cancellationToken)
