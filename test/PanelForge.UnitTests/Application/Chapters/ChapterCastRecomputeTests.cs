@@ -154,6 +154,27 @@ public class ChapterCastRecomputeTests
         audit.Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData("NARRATION")]
+    [InlineData("Narrator")]
+    [InlineData("Caption")]
+    [InlineData("SFX")]
+    [InlineData("Lời dẫn")]
+    public async Task SpeakerResolver_NarrationOrCaptionSpeaker_DoesNotCreateCharacterStub(string label)
+    {
+        // TASK-41.6 #6: lời dẫn / chú thích không phải nhân vật, không được tạo stub chặn Gate 1
+        _db.ScriptLines.AddRange(
+            ScriptLine.Create(_scene.Id, 1, text: "Ngày xửa ngày xưa...", kind: ScriptLineKind.Dialogue, speakerLabel: label),
+            ScriptLine.Create(_scene.Id, 2, text: "Chạy đi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Goku"));
+        await _db.SaveChangesAsync();
+
+        await new ChapterCastService(_db, _mockInheritance.Object).RecomputeAsync(_chapter.Id, _writerId);
+        await _db.SaveChangesAsync();
+
+        var names = await _db.BibleEntries.Where(e => e.SeriesBibleId == _bible.Id).Select(e => e.Name).ToListAsync();
+        names.Should().ContainSingle().Which.Should().Be("Goku");
+    }
+
     [Fact]
     public async Task RecomputeAsync_CleansUpOrphanStubs_WhenNoLongerReferenced()
     {
