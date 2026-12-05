@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -56,6 +57,8 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         var reviewScope = TaskGridRules.ReviewScope(task, stages, chapterTasks);
         if (await TaskGridRules.OpenChangeRequestCountAsync(_db, reviewScope, ct) is > 0 and var open)
             return Fail($"Trang còn {open} phiếu sửa chưa xử lý.", ResultErrorCodes.Conflict);
+        if (await AiImageProvenanceRules.UnreviewedAiMarkReasonAsync(_db, task, stages, chapterTasks, ct) is { } aiMark)
+            return Fail($"Chưa duyệt được: {aiMark}", ResultErrorCodes.Conflict);
 
         try
         {

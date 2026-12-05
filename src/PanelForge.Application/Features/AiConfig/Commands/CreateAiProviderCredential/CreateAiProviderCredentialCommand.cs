@@ -19,7 +19,9 @@ public sealed class CreateAiProviderCredentialCommandHandler(
     public async Task<Result<AiProviderCredentialDto>> Handle(CreateAiProviderCredentialCommand command, CancellationToken ct)
     {
         var r = command.Request;
-        if (AiCredentials.Validate(r.Name, r.ProviderType, r.AccountId, r.TextModel, r.ImageModel) is { } error)
+        if (AiCredentials.DataPolicyError(r.DataUse, r.LogRetentionDays) is { } policyError)
+            return Result<AiProviderCredentialDto>.Failure(policyError, ResultErrorCodes.Validation);
+        if (AiCredentials.Validate(r.Name, r.ProviderType, r.AccountId, r.TextModel, r.ImageModel, r.ImageFallbackModel) is { } error)
             return Result<AiProviderCredentialDto>.Failure(error, ResultErrorCodes.Validation);
         if (AiCredentials.ValidateApiKey(r.ApiKey) is { } keyError)
             return Result<AiProviderCredentialDto>.Failure(keyError, ResultErrorCodes.Validation);
@@ -29,7 +31,8 @@ public sealed class CreateAiProviderCredentialCommandHandler(
             return Result<AiProviderCredentialDto>.Failure(check.ErrorMessage!, ResultErrorCodes.Validation);
 
         var credential = AiProviderCredential.Create(r.Name, r.ProviderType, r.AccountId, protector.Protect(r.ApiKey.Trim()),
-            r.TextModel, r.ImageModel);
+            r.TextModel, r.ImageModel, r.ImageFallbackModel);
+        credential.SetDataPolicy(r.DataUse, r.LogRetentionDays);
         db.AiProviderCredentials.Add(credential);
         await db.SaveChangesAsync(ct);
         return Result<AiProviderCredentialDto>.Success(AiCredentials.ToDto(credential, protector, 0));

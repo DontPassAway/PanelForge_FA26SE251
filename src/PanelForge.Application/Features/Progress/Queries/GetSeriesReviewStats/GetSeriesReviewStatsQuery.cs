@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
@@ -14,6 +15,7 @@ namespace PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
 /// <param name="FirstPassApproved">Số lần duyệt ngay ở lần nộp đầu.</param>
 /// <param name="EditionsInReview">Ấn bản ngôn ngữ chờ Editor duyệt bản dịch.</param>
 /// <param name="EditionsEditorApproved">Ấn bản Editor đã duyệt, chờ Producer cho phép phát hành.</param>
+/// <param name="AiMarksPending">Bản có ảnh AI đã cho qua bước không cổng (Series PassWithMark), chờ Editor xác nhận qua GET task-grid/ai-marks.</param>
 public sealed record ChapterReviewStatsDto(
     Guid ChapterId, decimal ChapterNumber, string? Title, ChapterStatus Status, ScriptStatus ScriptStatus,
     int WaitingReview, int InReview,
@@ -21,7 +23,7 @@ public sealed record ChapterReviewStatsDto(
     int OpenFindings, int BlockingFindings,
     int Approved, int Rejected, int FirstPassApproved,
     int TasksTotal = 0, int TasksApproved = 0, int TasksInProgress = 0, int TasksRework = 0, int TasksOverdue = 0,
-    int EditionsInReview = 0, int EditionsEditorApproved = 0);
+    int EditionsInReview = 0, int EditionsEditorApproved = 0, int AiMarksPending = 0);
 
 /// <summary>Trạng thái thiết kế Series Bible theo revision mới nhất của mỗi mục (bỏ mục stub).</summary>
 public sealed record BibleReviewSummaryDto(int Entries, int Draft, int ConceptSubmitted, int ReworkRequired, int CanonLocked);
@@ -73,6 +75,29 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                       && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
                 select new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
+        // Luật 2 (KE_HOACH_AI_SINH_ANH, TASK-425.25): ô ở bước không cổng bị giữ duyệt vì có ảnh AI vẫn là việc chờ Editor.
+        // Cùng điều kiện lúc nộp (SubmitStageTasks): bước đó của trang (hoặc cả chương khi ô không gắn trang) có version mang dòng AI
+        var heldCandidates = await (
+                from t in _db.StageTasks.AsNoTracking()
+                join st in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals st.Id
+                where t.SeriesId == q.SeriesId && !st.IsApprovalGate
+                      && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
+                select new { t.ChapterId, t.PageId, t.PipelineStageId, InReview = t.Status == StageTaskStatus.UnderReview })
+            .ToListAsync(ct);
+        if (heldCandidates.Count > 0)
+        {
+            var heldStageIds = heldCandidates.Select(t => t.PipelineStageId).Distinct().ToList();
+            // ponytail: ô bị giữ chỉ vì khai báo "giữ nền AI" (TASK-425.29) chưa đếm ở đây; thêm nếu Editor thấy thiếu
+            var aiArtwork = await _db.AssetReferences.AsNoTracking().Where(AiImageProvenanceRules.HasAiLineage)
+                .Where(r => chapterIds.Contains(r.ChapterId) && heldStageIds.Contains(r.PipelineStageId))
+                .Select(r => new { r.ChapterId, r.PageId, r.PipelineStageId }).Distinct().ToListAsync(ct);
+            taskStatuses.AddRange(heldCandidates
+                .Where(t => aiArtwork.Any(r => r.PipelineStageId == t.PipelineStageId
+                                               && (t.PageId is { } pageId ? r.PageId == pageId : r.ChapterId == t.ChapterId)))
+                .Select(t => new { t.ChapterId, t.InReview }));
+        }
+        // Chế độ PassWithMark (TASK-425.22): bản AI đã cho qua, Editor chưa xác nhận. Đếm riêng vì ô đã Approved, không nằm ở Bàn duyệt
+        var aiMarks = await AiImageProvenanceRules.UnreviewedAiMarksAsync(_db, s => chapterIds.Contains(s.ChapterId), ct);
         var queue = taskStatuses;
 
         // Mọi ô lưới đã giao (qua lô) để tính tiến độ sản xuất của chương
@@ -133,7 +158,8 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                 TasksRework: ws.Count(w => Is(w.Status, "ReworkRequired")),
                 TasksOverdue: ws.Count(w => w.DueDate is { } due && due < now && !Is(w.Status, "Approved")),
                 EditionsInReview: editions.Count(e => e.ChapterId == c.Id && e.Status == EditionStatus.InReview),
-                EditionsEditorApproved: editions.Count(e => e.ChapterId == c.Id && e.Status == EditionStatus.EditorApproved));
+                EditionsEditorApproved: editions.Count(e => e.ChapterId == c.Id && e.Status == EditionStatus.EditorApproved),
+                AiMarksPending: aiMarks.Count(s => s.ChapterId == c.Id));
         }).ToList();
 
         var today = DateOnly.FromDateTime(now);

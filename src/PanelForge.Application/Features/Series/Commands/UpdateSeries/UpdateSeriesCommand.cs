@@ -21,7 +21,10 @@ public sealed record UpdateSeriesCommand(
     string? ReleaseScheduleJson = null,
     string? StoryArc = null,
     bool? IsCompleted = null,
-    bool? AllowSoloCreatorReview = null
+    bool? AllowSoloCreatorReview = null,
+    AiImageLevel? AiImageLevel = null,
+    AiReviewMode? AiReviewMode = null,
+    bool ResetAiImageModelPin = false
 ) : IRequest<Result<SeriesDto>>;
 
 public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCommand, Result<SeriesDto>>
@@ -56,6 +59,9 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             series.SetPipelineDefinition(command.PipelineDefinitionId);
             if (command.IsCompleted is { } completed) series.SetCompleted(completed);
             if (command.AllowSoloCreatorReview is { } allowSolo) series.SetAllowSoloCreatorReview(allowSolo);
+            if (command.AiImageLevel is { } aiLevel) series.SetAiImageLevel(aiLevel);
+            if (command.AiReviewMode is { } aiReview) series.SetAiReviewMode(aiReview);
+            if (command.ResetAiImageModelPin) series.ClearAiImageModelPin();
             series.UpdatedBy = command.UserId.ToString();
         }
         catch (ArgumentException ex)
@@ -86,7 +92,9 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             IsCompleted: series.IsCompleted,
             OriginalLanguage: series.OriginalLanguage,
             ReleaseLanguages: series.ReleaseLanguages,
-            AllowSoloCreatorReview: series.AllowSoloCreatorReview
+            AllowSoloCreatorReview: series.AllowSoloCreatorReview,
+            AiImageLevel: series.AiImageLevel,
+            AiReviewMode: series.AiReviewMode
         ));
     }
 }

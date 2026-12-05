@@ -1,4 +1,5 @@
 using MediatR;
+using PanelForge.Application.Features.AiImages.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -61,6 +62,20 @@ public sealed class DownloadAssetCommandHandler : IRequestHandler<DownloadAssetC
             var stream = await _storage.OpenReadAsync(asset.StorageKey, ct);
             if (stream is null)
                 return Result<AssetDownloadDto>.Failure("Không tìm thấy nội dung artwork.", ResultErrorCodes.NotFound);
+            if (reference.HasAiLineage || reference.AiBackgroundKept == true)
+            {
+                // TASK-425.19: version có dòng AI mang nhãn IPTC trong file: dùng nguyên ảnh AI = "do AI sinh", tải lên sau khi
+                // tải ảnh AI về = "ảnh ghép có AI". File trong kho giữ nguyên (BR-13), chỉ bản trả về có nhãn
+                byte[] bytes;
+                await using (stream)
+                {
+                    using var buffer = new MemoryStream();
+                    await stream.CopyToAsync(buffer, ct);
+                    bytes = buffer.ToArray();
+                }
+                stream = new MemoryStream(AiContentLabel.Embed(bytes, reference.IsAiSourced
+                    ? AiContentLabel.TrainedAlgorithmicMedia : AiContentLabel.CompositeWithTrainedAlgorithmicMedia), writable: false);
+            }
             download = new AssetDownloadDto(stream, asset.ContentType, reference.FileName);
         }
 

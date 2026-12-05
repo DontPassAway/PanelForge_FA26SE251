@@ -481,6 +481,11 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             return Applied.Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc), không áp dụng được đề xuất.", ResultErrorCodes.Conflict);
         var sug = AiContentValidator.TryParse<ThumbnailSuggestion>(s.PayloadJson, out var pe);
         if (sug is null) return Applied.Fail($"Payload thumbnail không hợp lệ: {pe}", ResultErrorCodes.Validation);
+        var level = await _db.Series.AsNoTracking().Where(x => x.Id == s.SeriesId).Select(x => x.AiImageLevel).FirstOrDefaultAsync(ct);
+        if (level != AiImageLevel.DraftPerStep)
+            return Applied.Fail(level == AiImageLevel.SuggestOnly
+                ? "Series đang ở mức \"Chỉ gợi ý\": ảnh AI chỉ để xem, không gắn vào bản nộp."
+                : "AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.Forbidden);
 
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == sug.PanelId && p.PageId == sug.PageId, ct);
         if (panel is null || !await _db.Pages.AsNoTracking().AnyAsync(p => p.Id == sug.PageId && p.ChapterId == chapter.Id, ct))
@@ -514,7 +519,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             .Where(r => r.PageId == sug.PageId && r.PanelId == sug.PanelId && r.PipelineStageId == sug.StageId)
             .Select(r => r.VersionNumber).ToListAsync(ct);
         var reference = AssetReference.Create(asset.Id, s.WorkspaceId, chapter.Id, sug.PageId, sug.StageId,
-            versions.Count == 0 ? 1 : versions.Max() + 1, null, $"ai-thumbnail-{s.Id:N}", cmd.UserId, sug.PanelId);
+            versions.Count == 0 ? 1 : versions.Max() + 1, null, $"ai-thumbnail-{s.Id:N}", cmd.UserId, sug.PanelId, s.Id);
         reference.CreatedBy = cmd.UserId.ToString();
         _db.AssetReferences.Add(reference);
         return new Applied(null, null, null);

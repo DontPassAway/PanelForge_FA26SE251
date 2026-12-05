@@ -142,6 +142,9 @@ builder.Services.AddHostedService<AssignmentReminderWorker>();
 builder.Services.AddHostedService<ExportWorker>();
 builder.Services.AddHostedService<PanelForge.API.Common.ReadHeartbeatFlushWorker>();
 
+// ── TASK-425.11: chạy nền job nháp ảnh AI (hàng đợi công bằng) ───────────────────────
+builder.Services.AddHostedService<AiImageDraftWorker>();
+
 // ── Swagger ───────────────────────────────────────────────────────────────────
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -252,6 +255,28 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<Microsoft.AspNetCore.Host
     new PanelForge.API.Common.Attributes.SocketRemoteIpStartupFilter()));
 
 var app = builder.Build();
+
+// ── Công cụ: chạy lại bộ mẫu AI sinh ảnh (kiểm hồi quy, KE_HOACH_AI_SINH_ANH mục 17) rồi thoát; không chạm DB ──
+//   dotnet run --project src/PanelForge.API -- ai-image-regression <manifest.json> [--out <thư mục>] [--model <model>] [--dry-run]
+//   Key Gemini lấy từ biến môi trường PANELFORGE_REGRESSION_GEMINI_KEY (không đọc DB / file). Cần PanelForge.AI đang chạy (AiService:ServiceUrl).
+//   Mẫu manifest: docs/ai/ai-image-regression.example.json
+if (args.Length > 0 && args[0] == "ai-image-regression")
+{
+    string? Arg(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    if (args.Length < 2 || args[1].StartsWith("--"))
+    {
+        Console.Error.WriteLine("Cách dùng: ai-image-regression <manifest.json> [--out <thư mục>] [--model <model>] [--dry-run]");
+        Environment.ExitCode = 1;
+        return;
+    }
+    var aiSettings = app.Services.GetRequiredService<PanelForge.Application.Features.AiAgents.Models.AiAgentSettings>();
+    Environment.ExitCode = await PanelForge.Application.Features.AiImages.Common.AiImageRegressionRunner.RunAsync(
+        app.Services.GetRequiredService<IAiClient>(), aiSettings,
+        new(args[1], Arg("--out") ?? Path.Combine("App_Data", "ai-image-regression"), Arg("--model") ?? aiSettings.GeminiImageModel,
+            Environment.GetEnvironmentVariable("PANELFORGE_REGRESSION_GEMINI_KEY"), args.Contains("--dry-run")),
+        Console.Out, CancellationToken.None);
+    return;
+}
 
 // ── Migrate & Seed master data on startup ─────────────────────────────────────
 using (var scope = app.Services.CreateScope())

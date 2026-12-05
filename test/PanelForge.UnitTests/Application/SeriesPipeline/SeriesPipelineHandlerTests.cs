@@ -106,6 +106,55 @@ public class SeriesPipelineHandlerTests
     }
 
     [Fact]
+    public async Task DisabledAiTool_CannotBeAttached_ButStageAlreadyUsingItCanStillBeEdited()
+    {
+        // TASK-425.21: chặn đổi SANG công cụ đang tắt; bước đã gắn sẵn vẫn sửa tên được, GET không liệt kê công cụ tắt
+        await using (var db = NewDb())
+            (await new UpdatePipelineStageCommandHandler(db).Handle(new UpdatePipelineStageCommand(
+                _seriesId, _stageIds[1], "Pencil", null, WorkspaceRole.Artist, false, null, AiImageTool: AiImageTool.LineArt), default))
+                .IsSuccess.Should().BeTrue("chưa tắt");
+
+        var settings = new PanelForge.Application.Features.AiAgents.Models.AiAgentSettings { DisabledImageTools = [AiImageTool.LineArt] };
+        await using (var db = NewDb())
+        {
+            var renamed = await new UpdatePipelineStageCommandHandler(db, settings).Handle(new UpdatePipelineStageCommand(
+                _seriesId, _stageIds[1], "Phác thảo", null, WorkspaceRole.Artist, false, null), default);
+            renamed.IsSuccess.Should().BeTrue(renamed.ErrorMessage);
+        }
+        await using (var db = NewDb())
+        {
+            var attach = await new UpdatePipelineStageCommandHandler(db, settings).Handle(new UpdatePipelineStageCommand(
+                _seriesId, _stageIds[2], "Review", null, WorkspaceRole.Editor, true, null, AiImageTool: AiImageTool.LineArt), default);
+            attach.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+            attach.ErrorMessage.Should().Contain("Lên nét");
+        }
+        await using (var db = NewDb())
+        {
+            var add = await new AddPipelineStageCommandHandler(db, settings).Handle(new AddPipelineStageCommand(
+                _seriesId, "Ink", "ink", 3, null, WorkspaceRole.Artist, false, null, AiImageTool: AiImageTool.LineArt), default);
+            add.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        }
+
+        await using var verify = NewDb();
+        var pipeline = (await new GetSeriesPipelineQueryHandler(verify, settings).Handle(new GetSeriesPipelineQuery(_seriesId), default)).Value!;
+        pipeline.AvailableAiImageTools.Should().BeEquivalentTo([AiImageTool.TextToImage, AiImageTool.FlatColor]);
+        pipeline.Stages.Single(s => s.Id == _stageIds[1]).Should().Match<PanelForge.Application.Features.SeriesPipeline.Models.PipelineStageDto>(
+            s => s.Name == "Phác thảo" && s.AiImageTool == AiImageTool.LineArt);
+    }
+
+    [Fact]
+    public void ApplyDefaults_LeavesDisabledToolsOff()
+    {
+        var pipeline = PipelineDefinition.CreateDefaultMangaPipeline(Guid.NewGuid());
+
+        PanelForge.Application.Features.SeriesPipeline.Common.AiImageStageRules.ApplyDefaults(pipeline.Stages, [AiImageTool.LineArt]);
+
+        pipeline.Stages.Single(s => s.Slug == "ink").AiImageTool.Should().Be(AiImageTool.None);
+        pipeline.Stages.Single(s => s.Slug == "color").AiImageTool.Should().Be(AiImageTool.FlatColor);
+        pipeline.Stages.Single(s => s.Slug == "pencil").AiImageTool.Should().Be(AiImageTool.TextToImage);
+    }
+
+    [Fact]
     public async Task Update_ShouldChangeRole_AndRequiredRoleOfOutgoingTransition()
     {
         await using (var db = NewDb())

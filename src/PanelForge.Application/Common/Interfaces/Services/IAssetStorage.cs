@@ -18,7 +18,10 @@ public interface IAssetStorage
     /// <summary>Liệt kê mọi file có khoá bắt đầu bằng <paramref name="prefix"/> ("" = cả kho). Chỉ đọc (OPS-22 đối soát dung lượng).</summary>
     IAsyncEnumerable<StoredObject> ListAsync(string prefix, CancellationToken cancellationToken = default);
 
-    /// <summary>Xoá một file. Khoá không tồn tại thì bỏ qua. Chỉ dùng cho file mồ côi Admin đã xác nhận (OPS-22).</summary>
+    /// <summary>
+    /// Xoá một file. Khoá không tồn tại thì bỏ qua. Chỉ dùng cho file mồ côi Admin đã xác nhận (OPS-22) và file ảnh của nháp AI
+    /// đã bỏ quá hạn giữ, không còn chỗ nào dùng (TASK-425.23).
+    /// </summary>
     Task DeleteAsync(string key, CancellationToken cancellationToken = default);
 }
 

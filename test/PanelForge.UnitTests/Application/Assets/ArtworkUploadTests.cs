@@ -81,6 +81,8 @@ public class ArtworkUploadTests
             Db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(Lots));
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
             Db.Setup(d => d.UploadLimitPolicies).Returns(DbSetMockHelper.CreateDbSetMock(UploadLimitPolicies));
+            Db.Setup(d => d.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiImageDraft>()));
+            Db.Setup(d => d.AiImageDraftDownloads).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiImageDraftDownload>()));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
         }
 
@@ -763,6 +765,27 @@ public class ArtworkUploadTests
         f.Assets.Should().HaveCount(2);
         f.Storage.Verify(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(),
             It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Restore_VersionWhoseAiMarkWasCleared_KeepsTheClearance()
+    {
+        // TASK-425.28: khôi phục về vK lấy đúng dòng AI của vK, kể cả dấu Editor đã gỡ
+        var f = new Fixture();
+        var v1 = (await f.Upload(Png(1))).Value!;
+        var editor = Guid.NewGuid();
+        var source = f.References.Single(r => r.Id == v1.Id);
+        var v2 = AssetReference.Create(v1.AssetId, source.WorkspaceId, v1.ChapterId, v1.PageId, v1.PipelineStageId, 2, null, "ai-sua.png",
+            f.ArtistId, aiDownloadDraftIds: [Guid.NewGuid()]);
+        v2.ClearAiMark(editor);
+        f.References.Add(v2);
+        (await f.Upload(Png(2))).IsSuccess.Should().BeTrue();
+
+        var result = await Restore(f, v2.Id);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        (result.Value!.VersionNumber, result.Value.HasAiLineage, result.Value.AiMarkClearedByUserId).Should().Be((4, false, editor));
+        result.Value.AiDownloadDraftIds.Should().ContainSingle();
     }
 
     [Fact]

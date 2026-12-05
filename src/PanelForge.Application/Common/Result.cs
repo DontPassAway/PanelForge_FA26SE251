@@ -66,6 +66,15 @@ public static class ResultErrorCodes
     public const string AiInvalidOutput = "AI_INVALID_OUTPUT";
     public const string AiDisabled = "AI_DISABLED";
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
+    /// <summary>
+    /// Panel đã đủ nháp AI chờ duyệt ở bước này (TASK-425.30) → HTTP 409; ErrorDetails có <c>discardDraftIds</c> = (các) bản cũ nhất sẽ bị bỏ
+    /// nếu gửi lại với <c>discardOldest: true</c>.
+    /// </summary>
+    public const string AiDraftLimit = "AI_DRAFT_LIMIT";
+    /// <summary>Nháp AI "dựa trên nội dung cũ" (dữ liệu panel đổi sau khi sinh, TASK-425.31) → HTTP 409; gửi lại acceptOutdatedContent: true để vẫn dùng.</summary>
+    public const string AiDraftOutdated = "AI_DRAFT_OUTDATED";
+    /// <summary>Yêu cầu / prompt sửa tay có từ cấm phía mình (TASK-425.32) → HTTP 400; không xếp hàng, không trừ quota.</summary>
+    public const string AiPromptBlocked = "AI_PROMPT_BLOCKED";
     /// <summary>File rỗng hoặc vượt giới hạn kích thước Admin đặt (<c>upload_limit_policies</c>) → HTTP 413.</summary>
     public const string FileTooLarge = "FILE_TOO_LARGE";
     /// <summary>D12: kho tài nguyên của Producer không đủ để chia cho Studio (tạo mới / tăng hạn mức) → HTTP 409.</summary>

@@ -76,6 +76,7 @@ public static class AiDemoSeeder
         var series = Series.Create(WorkspaceId, "Thành phố mưa", ReadingDirection.RightToLeft,
             "Thợ học việc An lần theo chiếc chìa khóa bạc bí ẩn giữa thành phố luôn có mưa.", "Mystery", "Manga");
         SetId(series, SeriesId);
+        series.SetAiImageLevel(AiImageLevel.DraftPerStep);
         db.Series.Add(series);
 
         var bible = SeriesBible.Create(SeriesId, WorkspaceId, "Series Bible – Thành phố mưa");

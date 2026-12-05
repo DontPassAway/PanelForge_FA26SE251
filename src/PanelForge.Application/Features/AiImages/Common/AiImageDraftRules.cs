@@ -1,0 +1,349 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using PanelForge.AI.Contracts;
+using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Common;
+using PanelForge.Application.Features.Assets.Common;
+using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Application.Features.Bible.Common;
+using PanelForge.Application.Features.AiImages.Models;
+using PanelForge.Domain.Entities.Ai;
+using PanelForge.Domain.Entities.Assets;
+using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Enums;
+
+namespace PanelForge.Application.Features.AiImages.Common;
+
+/// <summary>
+/// Luật dùng chung của nháp ảnh AI (KE_HOACH_AI_SINH_ANH mục 4, 7, 10, 11, 12): giới hạn hàng đợi, ghép prompt theo template
+/// có phiên bản, đầu vào đã duyệt của bước trước cho công cụ biến đổi, ảnh tham chiếu theo đúng Bible revision đã chốt.
+/// </summary>
+internal static class AiImageDraftRules
+{
+    public const int MaxQueuedPerUser = 6, MaxQueuedPerSeries = 12;
+    /// <summary>
+    /// KE_HOACH mục 6, 13 (TASK-425.30): tối đa 3 nháp để nộp còn sống (chờ sinh hoặc chờ duyệt) mỗi panel ở mỗi bước; nháp chờ duyệt
+    /// quá <see cref="StaleReadyDays"/> ngày thì worker tự bỏ. Ảnh tham khảo không tính.
+    /// </summary>
+    public const int MaxPendingPerPanel = 3, StaleReadyDays = 30;
+    public const int MaxReferences = 3, MaxReferenceBytes = 4 * 1024 * 1024;
+    private const int MaxSceneChars = 1500, MaxDescriptionChars = 400, MaxCharacters = 6;
+    public const long EstimatedImageBytes = 2 * 1024 * 1024;
+    public const string Feature = "AiImages.Draft";
+
+    /// <summary>Tên + phiên bản template; đổi nội dung <see cref="BuildEditable"/> / <see cref="LockedConstraints"/> thì tăng số để truy vết được prompt cũ.</summary>
+    public static string Template(AiImageTool tool, ImageMedium medium = ImageMedium.Sketch) => tool switch
+    {
+        AiImageTool.LineArt => "line-art@1",
+        AiImageTool.FlatColor => "flat-color@1",
+        _ => $"text-to-image@2-{medium.ToString().ToLowerInvariant()}"
+    };
+
+    /// <summary>
+    /// Chất liệu ảnh "Tạo ảnh từ chữ" theo bước đang làm: Pencil ra phác chì, Ink ra nét mực, Color ra màu phẳng. Finished (màu
+    /// hoàn chỉnh) chỉ cho ảnh tham khảo: đã bỏ qua mọi bước nên không bao giờ dùng/nộp được.
+    /// </summary>
+    public enum ImageMedium { Sketch, Ink, Flat, Finished }
+
+    /// <summary>Chất liệu theo công cụ Producer gắn ở bước: Lên nét = nét mực, Tô phẳng = màu phẳng, còn lại (bước đầu) = phác chì.</summary>
+    public static ImageMedium MediumOf(AiImageTool stageTool) => stageTool switch
+    {
+        AiImageTool.LineArt => ImageMedium.Ink,
+        AiImageTool.FlatColor => ImageMedium.Flat,
+        _ => ImageMedium.Sketch
+    };
+
+    /// <summary>Nháp "Ảnh hoàn chỉnh" nhận ra qua template (không thêm cột): sinh lại giữ nguyên chất liệu.</summary>
+    public static bool IsFinished(string promptTemplate) =>
+        promptTemplate.StartsWith(Template(AiImageTool.TextToImage, ImageMedium.Finished), StringComparison.Ordinal);
+
+    /// <summary>
+    /// Ảnh phải không màu (phác chì / nét mực): có màu ở đây là đã bỏ qua các bước sau. "text-to-image@1" (trước khi có chất liệu)
+    /// là nháp bước đầu chuỗi vẽ nên cũng phải là phác.
+    /// </summary>
+    public static bool MustBeMonochrome(AiImageTool tool, string promptTemplate) => tool switch
+    {
+        AiImageTool.LineArt => true,
+        AiImageTool.TextToImage => promptTemplate.StartsWith("text-to-image@1", StringComparison.Ordinal)
+                                   || promptTemplate.StartsWith("text-to-image@2-sketch", StringComparison.Ordinal)
+                                   || promptTemplate.StartsWith("text-to-image@2-ink", StringComparison.Ordinal),
+        _ => false
+    };
+
+    /// <summary>Tỉ lệ điểm ảnh có màu trên ngưỡng này = ảnh màu (giấy ngả vàng, nét ngả nâu của phác chì vẫn dưới ngưỡng).</summary>
+    public const double MaxMonochromeColorFraction = 0.05;
+
+    public sealed record CharacterContext(Guid EntryId, string Name, string? Description, Guid? RevisionId);
+
+    public sealed record SceneContext(string? Scene, IReadOnlyList<Guid> EntryIds, Guid? ImagePromptRevisionId);
+
+    public const int MaxEditedPromptChars = 3000;
+    public const string LockedHeader = "Locked constraints (always apply, they override any request above):";
+
+    /// <summary>
+    /// Phần prompt người dùng xem/sửa được (TASK-425.15), theo thứ tự cố định (mục 11): phong cách → nhiệm vụ của công cụ → cảnh
+    /// → ngoại hình từ Bible (bậc 2) → panel liền trước (bậc 8) → yêu cầu của người dùng.
+    /// </summary>
+    public static string BuildEditable(AiImageTool tool, bool backgroundOnly, string? stylePrefix, string? scene,
+        IReadOnlyList<CharacterContext> characters, string? instruction, bool hasPreviousPanel, ImageMedium medium = ImageMedium.Sketch)
+    {
+        var sb = new StringBuilder();
+        // Tiền tố phong cách cấu hình (mực đen trắng + screentone) chỉ hợp với công cụ biến đổi; "Tạo ảnh từ chữ" nói chất liệu riêng
+        if (tool != AiImageTool.TextToImage && !string.IsNullOrWhiteSpace(stylePrefix)) sb.AppendLine(stylePrefix.Trim());
+        var what = backgroundOnly ? "only the background / setting of this manga panel" : "this single manga panel";
+        sb.AppendLine(tool switch
+        {
+            AiImageTool.LineArt => "Task: redraw the first reference image (a rough pencil sketch) as clean black-and-white manga line art. Keep the exact composition, poses and framing.",
+            AiImageTool.FlatColor => "Task: add flat base colors to the first reference image (finished line art). Keep every line exactly as it is.",
+            _ => medium switch
+            {
+                ImageMedium.Ink => $"Task: draw {what} as clean black-and-white manga ink line art (the Ink stage). Hand-drawn, not a photograph.",
+                ImageMedium.Flat => $"Task: draw {what} as manga line art with flat base colors (the Color stage). Hand-drawn, not a photograph.",
+                ImageMedium.Finished => $"Task: draw {what} as a finished full-color manga illustration (reference only). Hand-drawn, not a photograph.",
+                _ => $"Task: draw {what} as a rough pencil sketch (the Pencil stage): loose grey graphite lines on white paper, "
+                     + "focus on composition, poses and expressions. Hand-drawn manga style, not a photograph."
+            }
+        });
+        if (!string.IsNullOrWhiteSpace(scene)) sb.AppendLine($"Scene: {Clip(scene, MaxSceneChars)}");
+        if (!backgroundOnly)
+            foreach (var c in characters.Where(c => !string.IsNullOrWhiteSpace(c.Description)).Take(MaxCharacters))
+                sb.AppendLine($"Character {c.Name}: {Clip(c.Description!, MaxDescriptionChars)}");
+        if (hasPreviousPanel)
+            sb.AppendLine("The reference image labeled 'previous panel' is the approved panel right before this one in the same scene: keep characters, outfits, setting and lighting consistent with it, and show only what changes in this panel.");
+        if (!string.IsNullOrWhiteSpace(instruction)) sb.AppendLine($"Additional request: {instruction.Trim()}");
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>Ràng buộc khoá: luôn do server ghép ở cuối, người dùng không xem-sửa được nên không ghi đè được (TASK-425.15).</summary>
+    public static string LockedConstraints(AiImageTool tool, bool backgroundOnly, bool hasCharacters, ImageMedium medium = ImageMedium.Sketch)
+    {
+        // Công cụ biến đổi có chất liệu cố định; "Tạo ảnh từ chữ" theo chất liệu của bước
+        var m = tool switch { AiImageTool.LineArt => ImageMedium.Ink, AiImageTool.FlatColor => ImageMedium.Flat, _ => medium };
+        var sb = new StringBuilder();
+        sb.AppendLine(LockedHeader);
+        sb.AppendLine("- No text, letters, speech balloons, sound effects, signatures or watermarks.");
+        sb.AppendLine("- One panel only: no panel borders, no multiple panels.");
+        if (backgroundOnly) sb.AppendLine("- No people, characters or silhouettes.");
+        if (m == ImageMedium.Sketch)
+        {
+            sb.AppendLine("- Pencil sketch only: grey graphite lines on white paper; no color, no ink, no screentone, no painted shading.");
+            sb.AppendLine("- Monochrome: colors named in the scene or character notes (red scarf, pink hair...) are notes for the later Color stage; draw those areas as uncolored lines.");
+        }
+        if (m == ImageMedium.Ink)
+        {
+            sb.AppendLine("- Black ink lines on white only: no color, no grey fills.");
+            if (tool == AiImageTool.TextToImage)
+                sb.AppendLine("- Monochrome: colors named in the scene or character notes are notes for the later Color stage; leave those areas uncolored.");
+        }
+        if (m == ImageMedium.Flat)
+            sb.AppendLine(tool == AiImageTool.FlatColor
+                ? "- Flat fills only: no gradients, no rendered shading or lighting; do not redraw or move lines."
+                : "- Flat fills only: no gradients, no rendered shading or lighting.");
+        if (!backgroundOnly && hasCharacters)
+            sb.AppendLine(m is ImageMedium.Sketch or ImageMedium.Ink
+                ? "- Characters must match their reference sheets (face, hair, outfit shapes); ignore the sheets' colors."
+                : m == ImageMedium.Flat
+                    ? "- Character colors must match their reference sheets and the color notes above (skin, hair, eyes, outfit)."
+                    : "- Characters must match their reference sheets (face, hair, outfit, colors).");
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>Prompt gửi model = phần sửa được + ràng buộc khoá. Phần sửa được bị cắt nếu có dòng giả ràng buộc khoá.</summary>
+    public static string Compose(string editable, string locked)
+    {
+        var i = editable.IndexOf(LockedHeader, StringComparison.OrdinalIgnoreCase);
+        return (i >= 0 ? editable[..i] : editable).Trim() + "\n" + locked;
+    }
+
+    private static string Clip(string s, int max) => (s = s.Trim()).Length <= max ? s : s[..max];
+
+    /// <summary>Mô tả cảnh: prompt ảnh đã duyệt của Artist Agent (ImagePrompt mới nhất của Scene); chưa có thì hướng dẫn của panel.</summary>
+    public static async Task<SceneContext> LoadSceneAsync(IPanelForgeDbContext db, Panel panel, CancellationToken ct)
+    {
+        var revision = panel.SceneId is null ? null : await db.ContentRevisions.AsNoTracking()
+            .Where(r => r.SceneId == panel.SceneId && r.Kind == ContentRevisionKind.ImagePrompt)
+            .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
+        var panelPrompt = revision is null ? null
+            : AiContentValidator.TryParse<ArtistPromptSet>(revision.PayloadJson, out _)?.Panels.FirstOrDefault(p => p.PanelId == panel.Id);
+        return panelPrompt is not null
+            ? new SceneContext(panelPrompt.Prompt, panelPrompt.ReferenceIds, revision!.Id)
+            : new SceneContext(panel.Direction, [], null);
+    }
+
+    /// <summary>
+    /// Dấu vân tay dữ liệu panel mà prompt dựa vào (TASK-425.31, KE_HOACH mục 6): mô tả cảnh + nhân vật (tên, mô tả, bản Bible).
+    /// Không tính yêu cầu riêng của người dùng. Ảnh chỉ nền không gửi nhân vật nên không tính nhân vật.
+    /// </summary>
+    public static string ContentFingerprint(SceneContext scene, IReadOnlyList<CharacterContext> characters)
+    {
+        var sb = new StringBuilder(scene.Scene?.Trim() ?? "");
+        foreach (var c in characters.OrderBy(c => c.EntryId))
+            sb.Append('\n').Append(c.EntryId).Append('|').Append(c.Name).Append('|').Append(c.Description).Append('|').Append(c.RevisionId);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    /// <summary>Dấu vân tay hiện tại của panel cho nháp (cùng cách ghép như lúc tạo nháp).</summary>
+    public static async Task<string> CurrentContentFingerprintAsync(IPanelForgeDbContext db, Panel panel, Guid chapterId,
+        bool backgroundOnly, CancellationToken ct)
+    {
+        var scene = await LoadSceneAsync(db, panel, ct);
+        var characters = backgroundOnly ? [] : await LoadCharactersAsync(db, panel.Id, chapterId, scene.EntryIds, ct);
+        return ContentFingerprint(scene, characters);
+    }
+
+    /// <summary>
+    /// Tính lúc đọc, không lưu: đầu vào đã cũ khi bản đã duyệt hiện hành của bước trước khác bản lúc sinh (bước trước bị mở lại / duyệt
+    /// lại); nội dung cũ khi dấu vân tay panel đổi. Chỉ tính cho nháp còn chờ (Queued/Running/Ready); nháp đã xong chỉ trả nguồn đầu vào.
+    /// </summary>
+    public static async Task<Dictionary<Guid, AiImageDraftFreshness>> FreshnessAsync(IPanelForgeDbContext db, IReadOnlyList<AiImageDraft> drafts,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, AiImageDraftFreshness>();
+        if (drafts.Count == 0) return result;
+        var inputIds = drafts.Where(d => d.InputAssetReferenceId != null).Select(d => d.InputAssetReferenceId!.Value).Distinct().ToList();
+        var inputs = await db.AssetReferences.AsNoTracking().Where(r => inputIds.Contains(r.Id))
+            .Select(r => new { r.Id, r.PipelineStageId, r.VersionNumber }).ToListAsync(ct);
+        var stageIds = inputs.Select(i => i.PipelineStageId).Distinct().ToList();
+        var stageNames = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+        var panelIds = drafts.Select(d => d.PanelId).Distinct().ToList();
+        var panels = await db.Panels.AsNoTracking().Where(p => panelIds.Contains(p.Id)).ToListAsync(ct);
+        var currentInput = new Dictionary<(Guid Panel, Guid Stage), Guid?>();
+        var fingerprints = new Dictionary<(Guid Panel, bool Background), string>();
+
+        foreach (var d in drafts)
+        {
+            var pending = d.Status is AiImageDraftStatus.Queued or AiImageDraftStatus.Running or AiImageDraftStatus.Ready;
+            var input = inputs.FirstOrDefault(i => i.Id == d.InputAssetReferenceId);
+            bool? inputCurrent = null;
+            if (input is not null && pending && d.PipelineStageId is { } stageId)
+            {
+                if (!currentInput.TryGetValue((d.PanelId, stageId), out var cur))
+                    currentInput[(d.PanelId, stageId)] = cur =
+                        (await ApprovedPriorInputAsync(db, d.ChapterId, d.PageId, d.PanelId, stageId, ct))?.Id;
+                inputCurrent = cur == input.Id;
+            }
+            bool? contentChanged = null;
+            if (pending && d.ContentFingerprint is not null && panels.FirstOrDefault(p => p.Id == d.PanelId) is { } panel)
+            {
+                if (!fingerprints.TryGetValue((panel.Id, d.BackgroundOnly), out var now))
+                    fingerprints[(panel.Id, d.BackgroundOnly)] = now =
+                        await CurrentContentFingerprintAsync(db, panel, d.ChapterId, d.BackgroundOnly, ct);
+                contentChanged = now != d.ContentFingerprint;
+            }
+            result[d.Id] = new AiImageDraftFreshness(input is null ? null : stageNames.GetValueOrDefault(input.PipelineStageId),
+                input?.VersionNumber, inputCurrent, contentChanged);
+        }
+        return result;
+    }
+
+    /// <summary>Nhân vật trong panel với bản Bible hiệu lực tại panel (cùng nguồn với kiểm ảnh Vision); giữ thứ tự của prompt.</summary>
+    public static async Task<List<CharacterContext>> LoadCharactersAsync(
+        IPanelForgeDbContext db, Guid panelId, Guid chapterId, IReadOnlyList<Guid> entryIds, CancellationToken ct)
+    {
+        if (entryIds.Count == 0) return [];
+        var entries = await db.BibleEntries.AsNoTracking().Include(e => e.Revisions)
+            .Where(e => entryIds.Contains(e.Id)).ToListAsync(ct);
+        var sheets = await BibleImageReader.PickSheetsAsync(db, panelId, chapterId, entries, ct);
+        var byId = entries.ToDictionary(e => e.Id);
+        return entryIds.Distinct().Where(byId.ContainsKey)
+            .Select(id => new CharacterContext(id, byId[id].Name, byId[id].Description, sheets[id].Revision?.Id)).ToList();
+    }
+
+    /// <summary>
+    /// Ảnh character sheet theo ĐÚNG Bible revision đã chốt lúc tạo nháp (không chọn lại), nên ảnh tham chiếu khớp truy vết.
+    /// Đọc qua <see cref="BibleImageReader"/> (không tải URL ngoài).
+    /// </summary>
+    public static async Task<List<ImageReference>> LoadSheetsAsync(IPanelForgeDbContext db, IAssetStorage storage, Guid seriesId,
+        IReadOnlyList<Guid> entryIds, IReadOnlyList<Guid> revisionIds, int max, CancellationToken ct)
+    {
+        var result = new List<ImageReference>();
+        if (max <= 0 || entryIds.Count == 0) return result;
+        var entries = await db.BibleEntries.AsNoTracking().Where(e => entryIds.Contains(e.Id))
+            .Select(e => new { e.Id, e.Name, e.ReferenceImageUrl }).ToListAsync(ct);
+        var revisions = await db.BibleEntryRevisions.AsNoTracking().Where(r => revisionIds.Contains(r.Id))
+            .Select(r => new { r.BibleEntryId, r.ConceptImageUrl }).ToListAsync(ct);
+        foreach (var id in entryIds.Distinct())
+        {
+            if (result.Count == max) break;
+            var entry = entries.FirstOrDefault(e => e.Id == id);
+            if (entry is null) continue;
+            var url = revisions.FirstOrDefault(r => r.BibleEntryId == id)?.ConceptImageUrl;
+            var bytes = await BibleImageReader.ReadAsync(db, storage, seriesId, string.IsNullOrWhiteSpace(url) ? entry.ReferenceImageUrl : url, ct);
+            var mime = bytes is { Length: > 0 and <= MaxReferenceBytes } ? AssetRules.DetectImageContentType(bytes) : null;
+            if (mime is not null) result.Add(new ImageReference(entry.Name, mime, Convert.ToBase64String(bytes!)));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Luật 3 (mục 4): công cụ biến đổi chỉ lấy bản ĐÃ DUYỆT của bước đang bật ngay trước, cho đúng panel (hoặc cả trang nếu
+    /// bước trước làm theo trang). null = bước trước chưa duyệt hoặc chưa có ảnh.
+    /// </summary>
+    public static async Task<AssetReference?> ApprovedPriorInputAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid panelId, Guid stageId, CancellationToken ct)
+    {
+        var stage = await db.PipelineStages.AsNoTracking().FirstOrDefaultAsync(s => s.Id == stageId, ct);
+        if (stage is null) return null;
+        var prior = await db.PipelineStages.AsNoTracking()
+            .Where(s => s.PipelineDefinitionId == stage.PipelineDefinitionId && s.StageOrder < stage.StageOrder && s.IsEnabled)
+            .OrderByDescending(s => s.StageOrder).FirstOrDefaultAsync(ct);
+        if (prior is null) return null;
+
+        var approved = await WorkScopeGuard.UsesGridAsync(db, chapterId, ct)
+            ? await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
+                && t.PipelineStageId == prior.Id && t.Status == StageTaskStatus.Approved, ct)
+            : await db.Assignments.AsNoTracking().AnyAsync(a => a.ChapterId == chapterId && a.PipelineStageId == prior.Id
+                  && a.Status == AssignmentStatus.Approved
+                  && (a.EntityType == WorkflowEntityType.Chapter
+                      || (a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId)
+                      || (a.EntityType == WorkflowEntityType.Panel && a.TargetEntityId == panelId)), ct)
+              || await db.StageProgresses.AsNoTracking().AnyAsync(s => s.PipelineStageId == prior.Id && s.PanelId == panelId
+                  && s.Status == StageProgressStatus.Approved, ct);
+        if (!approved) return null;
+
+        return await db.AssetReferences.AsNoTracking()
+            .Where(r => r.PageId == pageId && r.PipelineStageId == prior.Id && (r.PanelId == panelId || r.PanelId == null))
+            .OrderBy(r => r.PanelId == null ? 1 : 0).ThenByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
+    /// Mục 12 bậc 8: version đã duyệt mới nhất của panel liền trước (cùng trang theo thứ tự đọc, hoặc khung cuối của trang trước)
+    /// nếu cùng cảnh, ưu tiên bước muộn nhất đã duyệt. null = không có panel trước cùng cảnh hoặc chưa duyệt bước nào.
+    /// </summary>
+    public static async Task<AssetReference?> PreviousPanelArtworkAsync(
+        IPanelForgeDbContext db, Guid chapterId, Panel panel, Page page, CancellationToken ct)
+    {
+        var prev = await db.Panels.AsNoTracking().Where(p => p.PageId == page.Id && p.ReadingOrder < panel.ReadingOrder)
+            .OrderByDescending(p => p.ReadingOrder).FirstOrDefaultAsync(ct);
+        if (prev is null)
+        {
+            var prevPageId = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId && p.PageNumber < page.PageNumber)
+                .OrderByDescending(p => p.PageNumber).Select(p => (Guid?)p.Id).FirstOrDefaultAsync(ct);
+            if (prevPageId is not null)
+                prev = await db.Panels.AsNoTracking().Where(p => p.PageId == prevPageId)
+                    .OrderByDescending(p => p.ReadingOrder).FirstOrDefaultAsync(ct);
+        }
+        if (prev is null || (panel.SceneId is not null && prev.SceneId != panel.SceneId)) return null;
+
+        var approvedStages = await WorkScopeGuard.UsesGridAsync(db, chapterId, ct)
+            ? await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapterId && t.PageId == prev.PageId
+                && t.Status == StageTaskStatus.Approved).Select(t => t.PipelineStageId).ToListAsync(ct)
+            : await db.StageProgresses.AsNoTracking().Where(s => s.PanelId == prev.Id && s.Status == StageProgressStatus.Approved)
+                .Select(s => s.PipelineStageId).ToListAsync(ct);
+        if (approvedStages.Count == 0) return null;
+        var order = await db.PipelineStages.AsNoTracking().Where(s => approvedStages.Contains(s.Id))
+            .ToDictionaryAsync(s => s.Id, s => s.StageOrder, ct);
+        var versions = await db.AssetReferences.AsNoTracking()
+            .Where(r => r.PageId == prev.PageId && (r.PanelId == prev.Id || r.PanelId == null) && approvedStages.Contains(r.PipelineStageId))
+            .ToListAsync(ct);
+        return versions.OrderByDescending(r => order.GetValueOrDefault(r.PipelineStageId)).ThenBy(r => r.PanelId == null ? 1 : 0)
+            .ThenByDescending(r => r.VersionNumber).FirstOrDefault();
+    }
+
+    /// <summary>Vị trí trong hàng đợi toàn hệ thống (1 = chạy kế tiếp); 0 khi không còn Queued.</summary>
+    public static async Task<int> QueuePositionAsync(IPanelForgeDbContext db, AiImageDraft d, CancellationToken ct) =>
+        d.Status != AiImageDraftStatus.Queued ? 0
+            : await db.AiImageDrafts.AsNoTracking().CountAsync(x => x.Status == AiImageDraftStatus.Queued && x.CreatedAt <= d.CreatedAt, ct);
+}

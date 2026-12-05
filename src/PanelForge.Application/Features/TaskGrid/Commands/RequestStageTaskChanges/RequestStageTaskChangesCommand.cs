@@ -95,6 +95,8 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                 return Fail("Lớp lỗi bắt buộc phải là Artwork hoặc Lettering.", ResultErrorCodes.Validation);
             if (string.IsNullOrWhiteSpace(item.Comment))
                 return Fail("Nhận xét cho từng mục không được để trống.", ResultErrorCodes.Validation);
+            if (!Enum.IsDefined(item.Reason))
+                return Fail("Lý do của mục yêu cầu sửa không hợp lệ.", ResultErrorCodes.Validation);
             if (item.Region is { } r)
             {
                 if (r.X < 0 || r.X > 1 || r.Y < 0 || r.Y > 1 || r.W < 0 || r.W > 1 || r.H < 0 || r.H > 1)
@@ -143,6 +145,22 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         var stageById = stages.ToDictionary(s => s.Id);
         var returned = new List<StageTask>();
 
+        // TASK-425.36 (KE_HOACH mục 17): "lệch bước trước" chỉ cho bản Lên nét / Tô phẳng có AI của panel đó trong bài đang chờ duyệt
+        var deviated = items.Where(i => i.Reason == ChangeRequestReason.AiDeviatesFromPreviousStage).ToList();
+        if (deviated.Count > 0)
+        {
+            if (deviated.Any(i => i.Layer != ChangeRequestLayer.Artwork)
+                || stageById.GetValueOrDefault(task.PipelineStageId)?.AiImageTool is not (AiImageTool.LineArt or AiImageTool.FlatColor))
+                return Fail("Lý do \"lệch bước trước\" chỉ dùng khi trả bản Lên nét / Tô phẳng (lớp tranh).", ResultErrorCodes.Validation);
+            var pending = await TaskGridRules.PendingSubmissionAsync(_db, task, ct);
+            var refIds = pending?.ArtworkReferenceIds ?? [];
+            var aiPanels = (await _db.AssetReferences.AsNoTracking().Where(r => refIds.Contains(r.Id)).ToListAsync(ct))
+                .Where(r => r.HasAiLineage).Select(r => r.PanelId).ToHashSet();
+            if (deviated.FirstOrDefault(i => !aiPanels.Contains(i.PanelId)) is { } notAi)
+                return Fail($"Bản nộp của khung {notAi.PanelId} không có ảnh AI; lý do \"lệch bước trước\" chỉ dùng cho bản có AI.",
+                    ResultErrorCodes.Validation);
+        }
+
         // Trả về theo lớp (Kiên chốt 04/12): chỉ ô chịu lớp lỗi phải nộp lại. Ô đang duyệt chỉ bị trả khi có mục thuộc lớp của nó;
         // không thì giữ bài nộp, chờ nhánh kia nộp lại (AwaitingSiblingBranch chặn duyệt tới lúc đó).
         if (items.Any(i => (TargetFor(i.Layer) ?? task) == task))
@@ -167,7 +185,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
 
             var regionJson = StageTaskChangeRegions.ToJson(item);
 
-            _db.ChangeRequests?.Add(ChangeRequest.CreateForStageTask(
+            var changeRequest = ChangeRequest.CreateForStageTask(
                 target.Id,
                 chapter.Id,
                 responsible.Value,
@@ -178,7 +196,9 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                 null,
                 item.Layer,
                 null,
-                reworkDueDate));
+                reworkDueDate);
+            changeRequest.SetReason(item.Reason);
+            _db.ChangeRequests?.Add(changeRequest);
 
             if (item.Layer == ChangeRequestLayer.Artwork)
                 await BalloonFitRules.FlagAsync(_db, _pages, pageId, item.PanelId, ct);

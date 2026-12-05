@@ -4,6 +4,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.TaskGrid.Commands.AcknowledgeAiMarks;
+using PanelForge.Application.Features.TaskGrid.Commands.ClearPanelAiMarks;
+using PanelForge.Application.Features.TaskGrid.Queries.GetAiBackgroundQuestions;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.AcknowledgeBalloonCheck;
 using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
@@ -28,6 +32,7 @@ using PanelForge.Application.Features.TaskGrid.Queries.GetMyTaskLots;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
 using PanelForge.Application.Features.TaskGrid.Queries.GetSeriesActiveTasks;
 using PanelForge.Application.Features.TaskGrid.Queries.GetTaskGridReviewQueue;
+using PanelForge.Application.Features.TaskGrid.Queries.GetUnreviewedAiMarks;
 using PanelForge.Application.Features.TaskGrid.Commands.MigrateAssignmentsToGrid;
 using PanelForge.Domain.Enums;
 
@@ -90,7 +95,15 @@ public sealed class TaskGridController : ControllerBase
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(IReadOnlyList<StageTaskDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Submit(Guid chapterId, [FromBody] SubmitStageTasksRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new SubmitStageTasksCommand(chapterId, body.TaskIds, CurrentUserId), ct));
+        ToResult(await _mediator.Send(new SubmitStageTasksCommand(chapterId, body.TaskIds, CurrentUserId, body.AiBackgroundAnswers), ct));
+
+    /// <summary>GET /ai-background-questions?taskIds=... — panel cần hỏi "Bản này có giữ nền AI không?" trước khi nộp các ô này
+    /// (bước vẽ cuối, panel từng dùng ảnh "chỉ nền" AI; TASK-425.29). Rỗng = không cần hỏi.</summary>
+    [HttpGet("ai-background-questions")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(IReadOnlyList<AiImageProvenanceRules.AiBackgroundQuestion>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AiBackgroundQuestions(Guid chapterId, [FromQuery] Guid[] taskIds, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new GetAiBackgroundQuestionsQuery(chapterId, taskIds), ct));
 
     /// <summary>POST /chapter-review/confirm — Editor đọc lại cả chương rồi xác nhận duyệt cấp chương (Q42).</summary>
     [HttpPost("chapter-review/confirm")]
@@ -112,6 +125,29 @@ public sealed class TaskGridController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<StageTaskDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ApproveMany(Guid chapterId, [FromBody] ApproveStageTasksRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new ApproveStageTasksCommand(chapterId, body.TaskIds, CurrentUserId, body.SubmissionIds), ct));
+
+    /// <summary>GET /ai-marks — bản có ảnh AI đã cho qua bước không cổng, chờ Editor xác nhận (Series PassWithMark, TASK-425.22).</summary>
+    [HttpGet("ai-marks")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<AiMarkDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AiMarks(Guid chapterId, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new GetUnreviewedAiMarksQuery(chapterId), ct));
+
+    /// <summary>POST /ai-marks/acknowledge — Editor/Producer xác nhận gộp các bản AI, tất cả hoặc không (BR-06: khác người làm).
+    /// Cổng duyệt kế tiếp của trang bị chặn tới khi xác nhận xong; bản cần sửa thì mở lại ô (POST /tasks/{taskId}/reopen).</summary>
+    [HttpPost("ai-marks/acknowledge")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<Guid>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AcknowledgeAiMarks(Guid chapterId, [FromBody] AcknowledgeAiMarksRequest body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new AcknowledgeAiMarksCommand(chapterId, body.SubmissionIds, CurrentUserId), ct));
+
+    /// <summary>POST /ai-marks/clear-panels — Editor/Producer gỡ dấu tải AI theo từng panel khi duyệt (TASK-425.28), tất cả hoặc không.
+    /// Mỗi version gỡ luôn các version trước của cùng panel và bước; ảnh AI dùng nguyên không gỡ được (409); BR-06 (403).</summary>
+    [HttpPost("ai-marks/clear-panels")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<Guid>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ClearPanelAiMarks(Guid chapterId, [FromBody] ClearPanelAiMarksRequest body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ClearPanelAiMarksCommand(chapterId, body.AssetReferenceIds, CurrentUserId), ct));
 
     /// <summary>POST /tasks/{taskId}/request-changes — Editor/Producer trả ô về ReworkRequired (BR-06).</summary>
     [HttpPost("tasks/{taskId:guid}/request-changes")]

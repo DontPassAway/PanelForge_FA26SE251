@@ -32,6 +32,9 @@ public sealed class ReorderPipelineStagesCommandHandler : IRequestHandler<Reorde
             return Result<SeriesPipelineDto>.Failure(ex.Message);
         }
 
+        if (AiImageStageRules.ChainError(pipeline.Stages) is { } chainError)
+            return Result<SeriesPipelineDto>.Failure(chainError, ResultErrorCodes.Validation);
+
         SeriesPipelineStore.RebuildTransitions(_dbContext, pipeline);
         await _dbContext.SaveChangesAsync(ct);
 

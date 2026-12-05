@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -81,6 +82,8 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
                 blocked.Add((order, $"{Label(task)}: {balloon}", ResultErrorCodes.Conflict));
             else if (await TaskGridRules.OpenChangeRequestCountAsync(_db, TaskGridRules.ReviewScope(task, stages, chapterTasks), ct) is > 0 and var open)
                 blocked.Add((order, $"{Label(task)}: còn {open} phiếu sửa chưa xử lý.", ResultErrorCodes.Conflict));
+            else if (await AiImageProvenanceRules.UnreviewedAiMarkReasonAsync(_db, task, stages, chapterTasks, ct) is { } aiMark)
+                blocked.Add((order, $"{Label(task)}: {aiMark}", ResultErrorCodes.Conflict));
         }
         if (blocked.Count > 0)
             return Fail(string.Join("\n", blocked.OrderBy(b => b.Order).Select(b => b.Message)),

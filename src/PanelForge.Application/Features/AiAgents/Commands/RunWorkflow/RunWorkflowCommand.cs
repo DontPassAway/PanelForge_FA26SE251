@@ -62,7 +62,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
             return AiRunHelpers.Fail<RunWorkflowResponse>(
                 $"Brief là bắt buộc và tối đa {MaxBriefLength} ký tự.", ResultErrorCodes.Validation);
         // Copilot đi qua POST /ai/copilot (sync), không phải workflow batch
-        if (!Enum.IsDefined(cmd.WorkflowType) || cmd.WorkflowType is AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.Letterer or AiWorkflowType.Producer)
+        if (!Enum.IsDefined(cmd.WorkflowType) || cmd.WorkflowType is AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.ImageDraft or AiWorkflowType.Letterer or AiWorkflowType.Producer)
             return AiRunHelpers.Fail<RunWorkflowResponse>("workflowType không hợp lệ.", ResultErrorCodes.Validation);
         var panelFilter = cmd.PanelIds is { Count: > 0 } ? cmd.PanelIds.ToHashSet() : null;
         if (panelFilter is not null && cmd.WorkflowType != AiWorkflowType.Artist)

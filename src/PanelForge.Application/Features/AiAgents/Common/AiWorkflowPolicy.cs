@@ -78,12 +78,12 @@ internal static class AiWorkflowPolicy
     };
 
     /// <summary>
-    /// Nhiệm vụ hiện trong danh sách cho người dùng chọn. Không hiện: Copilot/Thumbnail (gọi sync từ màn làm việc), Letterer (đã thay bằng
+    /// Nhiệm vụ hiện trong danh sách cho người dùng chọn. Không hiện: Copilot/Thumbnail (gọi sync từ màn làm việc), ImageDraft (job nền của worker nháp ảnh), Letterer (đã thay bằng
     /// Copilot letterer.shorten) và Producer (số liệu tiến độ xem thẳng qua GET /series/{id}/progress + lock-gate); enum giữ để đọc run cũ; FullScene (= Script → Storyboard → Editor gộp lại; chỉ hiện khi bật chế độ demo).
     /// </summary>
     public static bool IsListed(AiWorkflowType type, bool showFullScene) => type switch
     {
-        AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.Letterer or AiWorkflowType.Producer => false,
+        AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.ImageDraft or AiWorkflowType.Letterer or AiWorkflowType.Producer => false,
         AiWorkflowType.FullScene => showFullScene,
         _ => true
     };

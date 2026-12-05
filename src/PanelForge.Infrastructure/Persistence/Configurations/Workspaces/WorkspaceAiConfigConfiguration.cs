@@ -83,6 +83,11 @@ internal sealed class WorkspaceAiConfigConfiguration : IEntityTypeConfiguration<
                .HasDefaultValue(0L)
                .IsRequired();
 
+        // KE_HOACH_AI_SINH_ANH mục 13: quota ảnh theo ngày UTC, 0 = không giới hạn
+        builder.Property(c => c.DailyImageQuota).HasColumnName("daily_image_quota").HasColumnType("bigint").HasDefaultValue(0L).IsRequired();
+        builder.Property(c => c.UsedImagesToday).HasColumnName("used_images_today").HasColumnType("bigint").HasDefaultValue(0L).IsRequired();
+        builder.Property(c => c.ImageDay).HasColumnName("image_day").HasColumnType("timestamptz");
+
         // OPS-24: 0 = không giới hạn; Studio có từ trước giữ không giới hạn cho tới khi Admin đặt
         builder.Property(c => c.MonthlyRequestQuota)
                .HasColumnName("monthly_request_quota")
@@ -114,6 +119,12 @@ internal sealed class WorkspaceAiConfigConfiguration : IEntityTypeConfiguration<
                .HasColumnName("allowed_models_json")
                .HasColumnType("jsonb")
                .HasDefaultValueSql("'[]'::jsonb")
+               .IsRequired();
+
+        builder.Property(c => c.ImageBlockedTerms)
+               .HasColumnName("image_blocked_terms")
+               .HasColumnType("text[]")
+               .HasDefaultValueSql("'{}'::text[]")
                .IsRequired();
 
         builder.Property(c => c.LastResetAt)

@@ -1,5 +1,6 @@
 using FluentAssertions;
 using PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
+using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -107,6 +108,66 @@ public class SeriesReviewStatsTests
 
         var c = result.Value!.Chapters.Should().ContainSingle().Subject;
         (c.WaitingReview, c.InReview).Should().Be((1, 1));
+    }
+
+    [Fact]
+    public async Task ReviewStats_CountsCellsHeldForAiAtNonGateStages()
+    {
+        // TASK-425.25, luật 2: ô Ink (không cổng) bị giữ duyệt vì có ảnh AI vẫn là việc chờ Editor; ô Ink cũ không có AI thì không
+        var ink = PipelineStage.Create(Guid.NewGuid(), "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
+        _db.PipelineStages.Add(ink);
+        Guid usedPage = Guid.NewGuid(), downloadedPage = Guid.NewGuid(), manualPage = Guid.NewGuid();
+        StageTask Held(Guid pageId)
+        {
+            var cell = StageTask.Create(_series.Id, _chapter.Id, ink.Id, pageId);
+            cell.AssignTo(Guid.NewGuid(), prerequisitesApproved: true);
+            cell.Start(prerequisitesApproved: true);
+            cell.Submit(null, isApprovalGate: true);
+            return cell;
+        }
+        var reviewing = Held(downloadedPage);
+        reviewing.OpenReview(_editor);
+        _db.StageTasks.AddRange(Held(usedPage), reviewing, Held(manualPage));
+        _db.AssetReferences.AddRange(
+            AssetReference.Create(Guid.NewGuid(), _series.WorkspaceId, _chapter.Id, usedPage, ink.Id, 1, null, "ai.png", _artist,
+                sourceAiImageDraftId: Guid.NewGuid()),
+            AssetReference.Create(Guid.NewGuid(), _series.WorkspaceId, _chapter.Id, downloadedPage, ink.Id, 1, null, "sua.png", _artist,
+                aiDownloadDraftIds: [Guid.NewGuid()]),
+            AssetReference.Create(Guid.NewGuid(), _series.WorkspaceId, _chapter.Id, manualPage, ink.Id, 1, null, "tay.png", _artist,
+                aiDownloadDraftIds: [Guid.NewGuid()], aiDownloadDeclined: true));
+        await _db.SaveChangesAsync();
+
+        var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+
+        var c = result.Value!.Chapters.Should().ContainSingle().Subject;
+        (c.WaitingReview, c.InReview).Should().Be((1, 1), "khai báo không dùng ảnh AI đã tải thì không tính");
+    }
+
+    [Fact]
+    public async Task ReviewStats_CountsUnreviewedAiMarksSeparately()
+    {
+        // TASK-425.22: chế độ PassWithMark, ô Ink đã qua bước kèm dấu AI mà Editor chưa xác nhận: đếm riêng, không vào Bàn duyệt
+        var ink = PipelineStage.Create(Guid.NewGuid(), "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
+        _db.PipelineStages.Add(ink);
+        StageTaskSubmission Passed()
+        {
+            var cell = StageTask.Create(_series.Id, _chapter.Id, ink.Id, Guid.NewGuid());
+            cell.AssignTo(_artist, prerequisitesApproved: true);
+            cell.Start(prerequisitesApproved: true);
+            var submission = StageTaskSubmission.Create(cell.Id, _chapter.Id, _artist, 1, null, autoApproved: true, aiMarked: true);
+            cell.Submit(submission.Id, isApprovalGate: false);
+            _db.StageTasks.Add(cell);
+            _db.StageTaskSubmissions.Add(submission);
+            return submission;
+        }
+        Passed();
+        Passed().AcknowledgeAi(_editor);
+        await _db.SaveChangesAsync();
+
+        var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+
+        var c = result.Value!.Chapters.Should().ContainSingle().Subject;
+        (c.WaitingReview, c.InReview, c.AiMarksPending).Should().Be((0, 0, 1), "bản đã xác nhận không còn chờ");
     }
 
     [Fact]

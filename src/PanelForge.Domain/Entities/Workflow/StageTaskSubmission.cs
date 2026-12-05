@@ -29,12 +29,18 @@ public class StageTaskSubmission : BaseEntity
     public DateTime? DecidedAt { get; private set; }
     public string? DecisionComment { get; private set; }
 
+    /// <summary>Tự thông qua ở bước không cổng dù có ảnh AI (Series để chế độ PassWithMark, TASK-425.22): Editor cần xác nhận
+    /// trước khi duyệt cổng kế tiếp. Ghi một lần lúc nộp.</summary>
+    public bool AiMarked { get; private set; }
+    public Guid? AiReviewedByUserId { get; private set; }
+    public DateTime? AiReviewedAt { get; private set; }
+
     private StageTaskSubmission() { }
 
     /// <param name="autoApproved">Công đoạn không có cổng duyệt: lần nộp được duyệt ngay bởi chính người nộp.</param>
     public static StageTaskSubmission Create(Guid stageTaskId, Guid chapterId, Guid submittedByUserId, int attemptNumber,
         IEnumerable<Guid>? artworkReferenceIds, bool autoApproved,
-        string? panelLayoutJson = null, string? canvasVersionsJson = null, Guid? scriptVersionId = null)
+        string? panelLayoutJson = null, string? canvasVersionsJson = null, Guid? scriptVersionId = null, bool aiMarked = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(attemptNumber);
         var now = DateTime.UtcNow;
@@ -48,12 +54,23 @@ public class StageTaskSubmission : BaseEntity
             PanelLayoutJson = string.IsNullOrWhiteSpace(panelLayoutJson) ? "[]" : panelLayoutJson,
             CanvasVersionsJson = string.IsNullOrWhiteSpace(canvasVersionsJson) ? "{}" : canvasVersionsJson,
             ScriptVersionId = scriptVersionId,
+            AiMarked = aiMarked,
             Status = autoApproved ? SubmissionStatus.Approved : SubmissionStatus.Pending,
             DecidedByUserId = autoApproved ? submittedByUserId : null,
             DecidedAt = autoApproved ? now : null,
             SubmittedAt = now,
             CreatedAt = now
         };
+    }
+
+    /// <summary>Editor xác nhận đã xem bản có ảnh AI đã cho qua; ghi một lần (BR-01: không sửa người/giờ xác nhận).</summary>
+    public void AcknowledgeAi(Guid reviewerUserId)
+    {
+        if (!AiMarked) throw new InvalidOperationException("Lần nộp này không mang dấu ảnh AI.");
+        if (AiReviewedAt is not null) throw new InvalidOperationException("Dấu ảnh AI của lần nộp này đã được xác nhận.");
+        AiReviewedByUserId = reviewerUserId;
+        AiReviewedAt = DateTime.UtcNow;
+        UpdatedAt = AiReviewedAt;
     }
 
     public void Approve(Guid decidedByUserId) => Decide(SubmissionStatus.Approved, decidedByUserId, null);

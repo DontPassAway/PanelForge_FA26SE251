@@ -19,6 +19,10 @@ public class PipelineStage : BaseEntity
     public bool IsTerminal { get; private set; }
     public bool IsEnabled { get; private set; } = true;
     public int? EstimatedDurationDays { get; private set; }
+    /// <summary>Công cụ AI sinh ảnh gắn cho bước này (None = chỉ ảnh tham khảo).</summary>
+    public AiImageTool AiImageTool { get; private set; }
+    /// <summary>Điểm ảnh của bước này đi vào bản cuối (Ink, Color...): ảnh AI ở bước này bật cờ AI của trang.</summary>
+    public bool AiPixelsInFinal { get; private set; }
 
     /// <summary>
     /// Vai trò Workspace được giữ việc của stage có <paramref name="allowedRole"/>.
@@ -119,6 +123,16 @@ public class PipelineStage : BaseEntity
         if (!isEnabled && (IsInitial || IsTerminal))
             throw new InvalidOperationException("Không thể tắt stage đầu hoặc stage cuối của pipeline.");
         IsEnabled = isEnabled;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Producer gắn công cụ AI và cờ "điểm ảnh vào bản cuối"; luật cả chuỗi do handler kiểm (AiImageStageRules).</summary>
+    public void SetAiImage(AiImageTool tool, bool pixelsInFinal)
+    {
+        if (!Enum.IsDefined(tool)) throw new ArgumentException($"Công cụ AI '{tool}' không hợp lệ.");
+        if (AiImageTool == tool && AiPixelsInFinal == pixelsInFinal) return;
+        AiImageTool = tool;
+        AiPixelsInFinal = pixelsInFinal;
         UpdatedAt = DateTime.UtcNow;
     }
 

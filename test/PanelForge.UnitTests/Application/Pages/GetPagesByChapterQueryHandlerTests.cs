@@ -2,7 +2,10 @@
 using Moq;
 using PanelForge.Application.Features.Pages.Queries.GetPagesByChapter;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Entities.Ai;
+using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
 using Xunit;
@@ -17,6 +20,12 @@ public class GetPagesByChapterQueryHandlerTests
     public GetPagesByChapterQueryHandlerTests()
     {
         _dbContextMock = new Mock<IPanelForgeDbContext>();
+        // Cờ AI của trang (TASK-425.7/.24/.29) đọc version artwork, nháp AI và bài nộp lưới
+        _dbContextMock.Setup(db => db.AssetReferences).Returns(DbSetMockHelper.CreateDbSetMock(new List<AssetReference>()));
+        _dbContextMock.Setup(db => db.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiImageDraft>()));
+        _dbContextMock.Setup(db => db.PipelineStages).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineStage>()));
+        _dbContextMock.Setup(db => db.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTask>()));
+        _dbContextMock.Setup(db => db.StageTaskSubmissions).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTaskSubmission>()));
         _handler = new GetPagesByChapterQueryHandler(_dbContextMock.Object);
     }
 

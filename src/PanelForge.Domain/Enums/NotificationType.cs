@@ -82,5 +82,7 @@ public enum NotificationType
     /// <summary>Gửi Writer + Editor của series khi một mục Bible đổi làm chương đang làm có lỗi kịch bản mới hoặc lỗi ảnh cần kiểm lại.</summary>
     BibleChangeAffectsChapters = 39,
     /// <summary>Gửi Artist của Series khi Writer tạo biến thể tạo hình mới.</summary>
-    BibleVariantCreated = 40
+    BibleVariantCreated = 40,
+    /// <summary>Gửi Producer của Studio khi quota ảnh AI (tháng hoặc ngày) vừa dùng tới 80% (KE_HOACH_AI_SINH_ANH mục 13).</summary>
+    AiImageQuotaWarning = 41
 }

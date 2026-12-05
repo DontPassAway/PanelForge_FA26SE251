@@ -267,6 +267,7 @@ public sealed record ChangeRequestDto(
 {
     public Guid? GroupId { get; init; }
     public ChangeRequestLayer Layer { get; init; }
+    public ChangeRequestReason Reason { get; init; }
     /// <summary>Ô lưới V3 nhận yêu cầu; khác null thì <c>AssignmentId</c> mang cùng id này để client cũ vẫn gom theo việc.</summary>
     public Guid? StageTaskId { get; init; }
     public string? ObjectionReason { get; init; }
@@ -282,6 +283,7 @@ public sealed record ChangeRequestDto(
         {
             GroupId = c.GroupId,
             Layer = c.Layer,
+            Reason = c.Reason,
             StageTaskId = c.StageTaskId,
             ObjectionReason = c.ObjectionReason,
             ObjectedAt = c.ObjectedAt,

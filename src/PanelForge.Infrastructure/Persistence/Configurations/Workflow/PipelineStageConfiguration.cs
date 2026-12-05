@@ -53,6 +53,17 @@ internal sealed class PipelineStageConfiguration : IEntityTypeConfiguration<Pipe
                .HasColumnType("boolean")
                .IsRequired();
 
+        builder.Property(s => s.AiImageTool)
+               .HasColumnName("ai_image_tool")
+               .HasColumnType("varchar(20)")
+               .HasConversion(v => v.ToString(), v => Enum.Parse<AiImageTool>(v))
+               .IsRequired();
+
+        builder.Property(s => s.AiPixelsInFinal)
+               .HasColumnName("ai_pixels_in_final")
+               .HasColumnType("boolean")
+               .IsRequired();
+
         builder.Property(s => s.Track)
                .HasColumnName("track")
                .HasColumnType($"varchar({PipelineStage.MaxTrackLength})");

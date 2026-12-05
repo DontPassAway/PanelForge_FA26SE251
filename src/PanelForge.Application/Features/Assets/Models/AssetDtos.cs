@@ -21,11 +21,23 @@ public sealed record AssetReferenceDto(
     bool Reused,
     Guid UploadedByUserId,
     DateTime CreatedAt,
-    Guid? PanelId = null)  // null = artwork cả trang
+    Guid? PanelId = null,  // null = artwork cả trang
+    Guid? SourceAiSuggestionId = null,  // khác null = ảnh lấy nguyên từ đề xuất AI ("Dùng ảnh này")
+    Guid? SourceAiImageDraftId = null,  // khác null = ảnh lấy nguyên từ nháp ảnh AI ("Dùng")
+    IReadOnlyList<Guid>? AiDownloadDraftIds = null,  // nháp AI người tải lên đã "Tải PNG gốc" trước đó (TASK-425.27)
+    bool AiDownloadDeclined = false,  // đã khai báo "Tôi không dùng ảnh AI đã tải": chỉ là dấu nhỏ "từng tải AI"
+    bool HasAiLineage = false,  // có dòng AI: lấy nguyên từ AI, hoặc dựa trên ảnh AI đã tải (chưa bị Editor gỡ dấu)
+    Guid? AiMarkClearedByUserId = null,  // Editor/Producer đã gỡ dấu tải AI của version này (TASK-425.28)
+    DateTime? AiMarkClearedAt = null,
+    bool? AiBackgroundKept = null,  // khai báo "giữ nền AI" lúc nộp bước vẽ cuối (TASK-425.29); null = chưa hỏi
+    Guid? AiBackgroundAnsweredByUserId = null,
+    DateTime? AiBackgroundAnsweredAt = null)
 {
     public static AssetReferenceDto From(AssetReference r, Asset a, bool reused = false) => new(
         r.Id, r.AssetId, r.ChapterId, r.PageId, r.PipelineStageId, r.VersionNumber, r.LayerType, r.FileName,
-        a.ContentType, a.SizeBytes, a.Sha256, reused, r.UploadedByUserId, r.CreatedAt, r.PanelId);
+        a.ContentType, a.SizeBytes, a.Sha256, reused, r.UploadedByUserId, r.CreatedAt, r.PanelId, r.SourceAiSuggestionId, r.SourceAiImageDraftId,
+        r.AiDownloadDraftIds, r.AiDownloadDeclined, r.HasAiLineage, r.AiMarkClearedByUserId, r.AiMarkClearedAt,
+        r.AiBackgroundKept, r.AiBackgroundAnsweredByUserId, r.AiBackgroundAnsweredAt);
 }
 
 /// <summary>Link tải ngắn hạn: <c>Url</c> là đường dẫn tương đối của API, hết hạn lúc <c>ExpiresAtUtc</c> (BR-16).</summary>

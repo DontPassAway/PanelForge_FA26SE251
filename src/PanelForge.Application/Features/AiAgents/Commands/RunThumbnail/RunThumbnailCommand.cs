@@ -1,4 +1,5 @@
 using PanelForge.Application.Features.AiConfig.Common;
+using PanelForge.Application.Features.AiImages.Common;
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -62,6 +63,8 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
 
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (series.AiImageLevel == AiImageLevel.Off)
+            return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
 
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
         if (role != WorkspaceRole.Artist)
@@ -79,6 +82,10 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         var stageId = await ThumbnailRules.HeldStageAsync(_db, cmd.UserId, chapter.Id, page.Id, panel.Id, null, ct);
         if (stageId is null)
             return Fail("Bạn cần đang giữ việc (InProgress) cho panel/trang này mới sinh được thumbnail.", ResultErrorCodes.Forbidden);
+        // Luật 3 (KE_HOACH mục 4): sinh ảnh từ chữ để nộp chỉ ở bước Producer gắn công cụ Tạo ảnh từ chữ
+        var tool = await _db.PipelineStages.AsNoTracking().Where(s => s.Id == stageId.Value).Select(s => (AiImageTool?)s.AiImageTool).FirstOrDefaultAsync(ct);
+        if (tool != AiImageTool.TextToImage)
+            return Fail("Bước bạn đang làm chưa được gắn công cụ Tạo ảnh từ chữ (Producer gắn trong cấu hình pipeline).", ResultErrorCodes.Forbidden);
 
         // Prompt lấy từ revision ImagePrompt mới nhất (Artist đã Accept), client không gửi prompt tuỳ ý
         var promptRevision = panel.SceneId is null ? null : await _db.ContentRevisions.AsNoTracking()
@@ -114,8 +121,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         if (!hasRoom)
             return Fail("Vượt quota dung lượng của Workspace, không đủ chỗ lưu ảnh AI.", ResultErrorCodes.Conflict);
 
-        var (provider, model) = ThumbnailRules.ResolveProvider(_settings);
-        if (provider is null)
+        if (ThumbnailRules.ResolveProvider(_settings).Provider is null)
             return Fail($"AiService:ImageProvider '{_settings.ImageProvider}' không được hỗ trợ (Gemini | Cloudflare).", ResultErrorCodes.AiDisabled);
 
         // ponytail: đếm trên DB nên 2 request song song có thể cùng lọt ở ngưỡng; đủ để chặn lạm dụng.
@@ -129,15 +135,11 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
 
         // Chỉ giải mã key SAU khi đã qua toàn bộ cổng bật/tắt + quota + giới hạn job
         var cred = await AiCredentials.ResolveImageAsync(_db, _keyProtector, config, _settings.GeminiModel, ct);
-        if (config.ImageProviderCredentialId is not null && (cred.ImageModel is null || string.IsNullOrEmpty(cred.ApiKey)))
-            return Fail("API sinh ảnh của Studio đang tắt, đã xoá hoặc chưa có model ảnh. Admin hãy kiểm tra mục Cấu hình AI.",
-                ResultErrorCodes.AiUnavailable);
-        var useCred = cred.FromCredential && cred.ImageModel is not null;
-        if (useCred) (provider, model) = (cred.Provider, cred.ImageModel!);
-
-        var models = JsonSerializer.Deserialize<List<string>>(config.AllowedModelsJson) ?? [];
-        if (!useCred && !models.Contains(model, StringComparer.OrdinalIgnoreCase))
-            return Fail($"Model ảnh '{model}' chưa nằm trong danh sách model được phép của Workspace.", ResultErrorCodes.Validation);
+        // TASK-425.34: cùng cách chọn model với nháp AI (Series đã ghim thì theo model ghim).
+        // ponytail: thumbnail chưa thử model dự phòng; thêm như worker nháp nếu Writer cần
+        var chosen = AiImageModels.Choose(_settings, config, cred, series);
+        if (!chosen.IsSuccess) return Fail(chosen.ErrorMessage!, chosen.ErrorCode!);
+        var (provider, model, useCred) = (chosen.Value!.Provider, chosen.Value.Model, chosen.Value.UseCredential);
 
         // OPS-24: đếm lượt gọi AI (tháng/phút) sau cùng, khi mọi cổng khác đã qua; ảnh không giữ chỗ token
         var started = await _usage.TryStartRequestAsync(series.WorkspaceId, 0, ct);

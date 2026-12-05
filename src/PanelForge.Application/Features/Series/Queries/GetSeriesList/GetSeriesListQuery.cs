@@ -80,7 +80,9 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                     : s.Members
                         .Where(sm => sm.UserId == query.UserId && !sm.IsDeleted)
                         .Select(sm => (WorkspaceRole?)sm.Role)
-                        .FirstOrDefault() ?? (isOwnerOrProducer ? WorkspaceRole.Producer : (WorkspaceRole?)null)
+                        .FirstOrDefault() ?? (isOwnerOrProducer ? WorkspaceRole.Producer : (WorkspaceRole?)null),
+                s.AiImageLevel,
+                s.AiReviewMode
             ))
             .ToListAsync(cancellationToken);
 

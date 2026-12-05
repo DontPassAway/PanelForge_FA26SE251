@@ -12,6 +12,7 @@ using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.AiConfig.Models;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Workspaces;
+using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
 using Xunit;
 
@@ -311,5 +312,39 @@ public class AiProviderCredentialTests
 
         AiCredentials.ToDto(broken, _protector.Object, 0).KeyDecryptable.Should().BeFalse();
         AiCredentials.ToDto(ok, _protector.Object, 0).KeyDecryptable.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ImageKeyPolicy_FollowsTheImageKeyStudioUses_StudioChoiceThenDefault()
+    {
+        var def = Cloudflare(); def.SetDefaultImage(true); def.SetDataPolicy(AiKeyDataUse.FreeMayTrain, 30);
+        var paid = Cloudflare(); paid.SetDataPolicy(AiKeyDataUse.PaidNoTraining, 0);
+        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { def, paid }));
+        var config = WorkspaceAiConfig.Create(Guid.NewGuid());
+
+        (await AiCredentials.ImageKeyPolicyAsync(_db.Object, config, default)).Should().Be((AiKeyDataUse.FreeMayTrain, (int?)30));
+        (await AiCredentials.ImageKeyPolicyAsync(_db.Object, null, default)).Should().Be((AiKeyDataUse.FreeMayTrain, (int?)30),
+            "Series chưa có cấu hình AI vẫn thấy khoá mặc định sẽ dùng");
+        config.UseImageProviderCredential(paid.Id);
+        (await AiCredentials.ImageKeyPolicyAsync(_db.Object, config, default)).Should().Be((AiKeyDataUse.PaidNoTraining, (int?)0));
+    }
+
+    [Fact]
+    public async Task Create_WithDataPolicy_StoresIt_AndRejectsOutOfRangeRetention()
+    {
+        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
+        _validator.Setup(v => v.ValidateCloudflareAsync("acc-1", "secret-token-9876", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result<bool>.Success(true));
+        var handler = new CreateAiProviderCredentialCommandHandler(_db.Object, _protector.Object, _validator.Object);
+        CreateAiProviderCredentialRequest Req(int? days) => new("CF", "Cloudflare", "acc-1", "secret-token-9876", "@cf/meta/llama", null,
+            AiKeyDataUse.PaidNoTraining, days);
+
+        var bad = await handler.Handle(new CreateAiProviderCredentialCommand(Req(-1)), default);
+        bad.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        _validator.Verify(v => v.ValidateCloudflareAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        var ok = await handler.Handle(new CreateAiProviderCredentialCommand(Req(30)), default);
+        ok.Value!.DataUse.Should().Be(AiKeyDataUse.PaidNoTraining);
+        ok.Value.LogRetentionDays.Should().Be(30);
     }
 }

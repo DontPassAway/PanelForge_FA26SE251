@@ -36,6 +36,22 @@ public sealed class AiAgentSettings
         "Manga comic panel, black-and-white ink line art, screentone shading, expressive anime-style faces, dynamic comic composition, hand-drawn illustration, not a photograph.";
     /// <summary>Số job sinh ảnh chạy đồng thời tối đa cho MỘT Series.</summary>
     public int ImageJobsPerSeries { get; set; } = 2;
+    /// <summary>Chi phí ước tính MỘT ảnh AI (USD) cho bảng chi phí sinh ảnh (KE_HOACH_AI_SINH_ANH mục 13); chỉ để báo cáo.</summary>
+    public decimal ImageCostUsd { get; set; } = 0.039m;
+    /// <summary>
+    /// Số ngày giữ file ảnh của nháp AI đã bỏ / lỗi trước khi worker nền xoá file (TASK-425.23). Bản ghi nháp (truy vết) luôn giữ.
+    /// 0 hoặc âm = không dọn.
+    /// </summary>
+    public int ImageDraftRetentionDays { get; set; } = 30;
+
+    /// <summary>
+    /// Công cụ AI sinh ảnh đang tắt toàn hệ thống (TASK-425.21): công cụ không đạt ngưỡng Đợt 0 (KE_HOACH mục 16) đặt vào đây,
+    /// vd <c>"DisabledImageTools": ["FlatColor"]</c>. Tắt thì không tạo nháp mới, Producer không gắn được vào bước, Series mới không
+    /// gắn mặc định. Tắt TextToImage chặn cả ảnh tham khảo. Mặc định rỗng: không tắt gì.
+    /// </summary>
+    public List<PanelForge.Domain.Enums.AiImageTool> DisabledImageTools { get; set; } = [];
+
+    public bool IsImageToolEnabled(PanelForge.Domain.Enums.AiImageTool tool) => !DisabledImageTools.Contains(tool);
 
     /// <summary>Chế độ demo: hiện workflow FullScene (Script → Storyboard → Editor trong một lần chạy) trong danh sách nhiệm vụ.
     /// Tắt mặc định; FullScene vẫn chạy được qua API khi gọi trực tiếp.</summary>

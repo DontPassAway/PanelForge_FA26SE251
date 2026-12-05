@@ -28,6 +28,8 @@ public class ChangeRequest : BaseEntity
     public Guid? PanelId { get; private set; }
     public Guid? GroupId { get; private set; }
     public ChangeRequestLayer Layer { get; private set; }
+    /// <summary>Lý do có sẵn Editor chọn (TASK-425.36), để đếm chỉ số "lệch so với bước trước"; mặc định None.</summary>
+    public ChangeRequestReason Reason { get; private set; }
     /// <summary>Phân cảnh kịch bản bị nhận xét (cổng Script); null với yêu cầu sửa trên tranh.</summary>
     public Guid? SceneId { get; private set; }
     /// <summary>Dòng kịch bản bị nhận xét; null = nhận xét cả phân cảnh hoặc cả bài nộp.</summary>
@@ -112,6 +114,12 @@ public class ChangeRequest : BaseEntity
 
     /// <summary>Id việc nhận yêu cầu (V2) hoặc ô lưới (V3), dùng làm đích thông báo.</summary>
     public Guid WorkItemId => AssignmentId ?? StageTaskId ?? Guid.Empty;
+
+    public void SetReason(ChangeRequestReason reason)
+    {
+        if (!Enum.IsDefined(reason)) throw new ArgumentOutOfRangeException(nameof(reason));
+        Reason = reason;
+    }
 
     public void SetLanguageCode(string? languageCode) => LanguageCode = string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim();
 

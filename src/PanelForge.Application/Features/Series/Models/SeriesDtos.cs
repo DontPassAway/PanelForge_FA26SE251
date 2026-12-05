@@ -24,7 +24,9 @@ public sealed record SeriesDto(
     string OriginalLanguage = ContentLanguages.Original,
     IReadOnlyList<string>? ReleaseLanguages = null,
     bool AllowSoloCreatorReview = false,
-    WorkspaceRole? CurrentUserRole = null
+    WorkspaceRole? CurrentUserRole = null,
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -61,10 +63,19 @@ public sealed record SeriesDetailDto(
     string? Teaser = null,
     string? AgeRating = null,
     bool AllowSoloCreatorReview = false,
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
     /// <summary>Spec D10: vai trò của người gọi trong Series (Producer của Studio = Producer; chưa gán = null).</summary>
     WorkspaceRole? CurrentUserRole = null,
     /// <summary>ASG-10: mode chia việc mặc định ở Gate 1 (null = chưa chọn).</summary>
-    ProductionSplitMode? DefaultSplitMode = null
+    ProductionSplitMode? DefaultSplitMode = null,
+    /// <summary>TASK-425.33: loại gói và số ngày lưu log của khoá sinh ảnh Studio đang dùng, hiện cạnh công tắc AI của Series.</summary>
+    AiKeyDataUse AiImageKeyDataUse = AiKeyDataUse.Unknown,
+    int? AiImageKeyLogRetentionDays = null,
+    /// <summary>TASK-425.34: model ảnh đã ghim cho Series (ghim ở ảnh AI đầu tiên); null = chưa ghim.</summary>
+    string? AiImageProvider = null,
+    string? AiImageModel = null,
+    string? AiImageFallbackModel = null
 );
 
 public sealed record UpdateSeriesLanguagesRequest(
@@ -92,5 +103,11 @@ public sealed record UpdateSeriesRequest(
     string? ReleaseScheduleJson = null,
     string? StoryArc = null,
     bool? IsCompleted = null,
-    bool? AllowSoloCreatorReview = null
+    bool? AllowSoloCreatorReview = null,
+    /// <summary>Mức AI sinh ảnh của Series (Off | SuggestOnly | DraftPerStep); null = giữ nguyên.</summary>
+    AiImageLevel? AiImageLevel = null,
+    /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt (HoldForReview | PassWithMark); null = giữ nguyên.</summary>
+    AiReviewMode? AiReviewMode = null,
+    /// <summary>TASK-425.34: true = bỏ ghim model ảnh; ảnh AI kế tiếp ghim theo model hiện tại của Studio (phong cách có thể đổi).</summary>
+    bool ResetAiImageModelPin = false
 );

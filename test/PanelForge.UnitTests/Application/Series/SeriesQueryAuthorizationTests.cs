@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Series.Queries.GetSeriesById;
 using PanelForge.Application.Features.Series.Queries.GetSeriesList;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -22,6 +23,9 @@ public class SeriesQueryAuthorizationTests
     {
         _dbContextMock = new Mock<IPanelForgeDbContext>();
         _authServiceMock = new Mock<IWorkspaceAuthorizationService>();
+        // GetSeriesById đọc khai báo khoá sinh ảnh của Studio (TASK-425.33)
+        _dbContextMock.Setup(db => db.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
+        _dbContextMock.Setup(db => db.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
     }
 
     [Fact]

@@ -1,0 +1,159 @@
+using PanelForge.Domain.Common;
+using PanelForge.Domain.Enums;
+
+namespace PanelForge.Domain.Entities.Ai;
+
+/// <summary>
+/// Nháp ảnh AI cho một panel (KE_HOACH_AI_SINH_ANH mục 7, 10). Không phải version artwork: chỉ khi người bấm "Dùng" mới tạo
+/// AssetReference mới có <c>SourceAiImageDraftId</c>. Prompt, template và Bible revision được chốt lúc tạo (truy vết, BR-10);
+/// worker nền chỉ gọi provider và lưu ảnh. Bản ghi không xoá: Bỏ / Dùng là trạng thái cuối.
+/// </summary>
+public class AiImageDraft : BaseEntity
+{
+    public Guid WorkspaceId { get; private set; }
+    public Guid SeriesId { get; private set; }
+    public Guid ChapterId { get; private set; }
+    public Guid PageId { get; private set; }
+    public Guid PanelId { get; private set; }
+    /// <summary>Bước đang làm khi tạo nháp; null = ảnh tham khảo (không gắn bước).</summary>
+    public Guid? PipelineStageId { get; private set; }
+    public AiImageTool Tool { get; private set; }
+    public AiImageDraftPurpose Purpose { get; private set; }
+    /// <summary>Chỉ vẽ nền (không nhân vật).</summary>
+    public bool BackgroundOnly { get; private set; }
+    public AiImageDraftStatus Status { get; private set; }
+    public Guid RequestedByUserId { get; private set; }
+    public string? Instruction { get; private set; }
+    public string Prompt { get; private set; } = default!;
+    /// <summary>Tên + phiên bản template ghép prompt (vd text-to-image@1).</summary>
+    public string PromptTemplate { get; private set; } = default!;
+    public string BibleRevisionIdsJson { get; private set; } = "[]";
+    public string ReferenceEntryIdsJson { get; private set; } = "[]";
+    /// <summary>Version đã duyệt của bước trước mà công cụ biến đổi (Lên nét / Tô phẳng) lấy làm đầu vào.</summary>
+    public Guid? InputAssetReferenceId { get; private set; }
+    /// <summary>Bản đã duyệt của panel liền trước gửi kèm làm tham chiếu (mục 12 bậc 8); null = không dùng.</summary>
+    public Guid? PreviousPanelAssetReferenceId { get; private set; }
+    /// <summary>
+    /// Dấu vân tay dữ liệu panel lúc sinh (mô tả cảnh, nhân vật + bản Bible), TASK-425.31: khác hiện tại = "ảnh dựa trên nội dung cũ".
+    /// null = nháp tạo trước khi có cột này (không so được).
+    /// </summary>
+    public string? ContentFingerprint { get; private set; }
+    /// <summary>TASK-425.34: seed gửi cho model (chỉ model hỗ trợ). "Sinh lại kèm yêu cầu" cùng model giữ seed của nháp gốc.</summary>
+    public int? Seed { get; private set; }
+    /// <summary>Nháp gốc khi "Sinh lại kèm yêu cầu".</summary>
+    public Guid? ParentDraftId { get; private set; }
+    public string Provider { get; private set; } = default!;
+    public string Model { get; private set; } = default!;
+    public Guid? RunId { get; private set; }
+    public Guid? AssetId { get; private set; }
+    public string? Sha256 { get; private set; }
+    public string? ErrorCode { get; private set; }
+    public string? ErrorMessage { get; private set; }
+    public DateTime? StartedAt { get; private set; }
+    public DateTime? CompletedAt { get; private set; }
+    public Guid? UsedAssetReferenceId { get; private set; }
+    public Guid? DecidedByUserId { get; private set; }
+    public DateTime? DecidedAt { get; private set; }
+    /// <summary>Concurrency token ánh xạ cột hệ thống <c>xmin</c> (BR-11): worker và người bấm cùng lúc → 409.</summary>
+    public uint RowVersion { get; private set; }
+
+    private AiImageDraft() { }
+
+    public static AiImageDraft Create(
+        Guid workspaceId, Guid seriesId, Guid chapterId, Guid pageId, Guid panelId, Guid? pipelineStageId,
+        AiImageTool tool, AiImageDraftPurpose purpose, bool backgroundOnly, Guid requestedByUserId, string? instruction,
+        string prompt, string promptTemplate, string bibleRevisionIdsJson, string referenceEntryIdsJson,
+        Guid? inputAssetReferenceId, Guid? parentDraftId, string provider, string model, Guid? previousPanelAssetReferenceId = null,
+        string? contentFingerprint = null, int? seed = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
+        ArgumentException.ThrowIfNullOrWhiteSpace(promptTemplate);
+        if (tool == AiImageTool.None) throw new ArgumentException("Nháp ảnh AI cần một công cụ.", nameof(tool));
+
+        return new AiImageDraft
+        {
+            WorkspaceId = workspaceId,
+            SeriesId = seriesId,
+            ChapterId = chapterId,
+            PageId = pageId,
+            PanelId = panelId,
+            PipelineStageId = pipelineStageId,
+            Tool = tool,
+            Purpose = purpose,
+            BackgroundOnly = backgroundOnly,
+            Status = AiImageDraftStatus.Queued,
+            RequestedByUserId = requestedByUserId,
+            Instruction = string.IsNullOrWhiteSpace(instruction) ? null : instruction.Trim(),
+            Prompt = prompt,
+            PromptTemplate = promptTemplate,
+            BibleRevisionIdsJson = bibleRevisionIdsJson,
+            ReferenceEntryIdsJson = referenceEntryIdsJson,
+            InputAssetReferenceId = inputAssetReferenceId,
+            PreviousPanelAssetReferenceId = previousPanelAssetReferenceId,
+            ContentFingerprint = contentFingerprint,
+            Seed = seed,
+            ParentDraftId = parentDraftId,
+            Provider = provider,
+            Model = model
+        };
+    }
+
+    public bool IsFinished => Status is AiImageDraftStatus.Ready or AiImageDraftStatus.Failed
+        or AiImageDraftStatus.Used or AiImageDraftStatus.Discarded;
+
+    public void Start(Guid runId)
+    {
+        if (Status != AiImageDraftStatus.Queued) throw new InvalidOperationException($"Nháp đang ở {Status}, không chạy được.");
+        Status = AiImageDraftStatus.Running;
+        RunId = runId;
+        StartedAt = DateTime.UtcNow;
+    }
+
+    public void MarkReady(Guid assetId, string sha256, string provider, string model)
+    {
+        if (Status != AiImageDraftStatus.Running) throw new InvalidOperationException($"Nháp đang ở {Status}.");
+        Status = AiImageDraftStatus.Ready;
+        AssetId = assetId;
+        Sha256 = sha256;
+        Provider = provider;
+        Model = model;
+        CompletedAt = DateTime.UtcNow;
+    }
+
+    public void MarkFailed(string errorCode, string? message)
+    {
+        if (Status is not (AiImageDraftStatus.Queued or AiImageDraftStatus.Running))
+            throw new InvalidOperationException($"Nháp đang ở {Status}.");
+        Status = AiImageDraftStatus.Failed;
+        ErrorCode = errorCode;
+        ErrorMessage = message;
+        CompletedAt = DateTime.UtcNow;
+    }
+
+    public void MarkUsed(Guid assetReferenceId, Guid userId)
+    {
+        if (Status != AiImageDraftStatus.Ready) throw new InvalidOperationException($"Nháp đang ở {Status}, không dùng được.");
+        Status = AiImageDraftStatus.Used;
+        UsedAssetReferenceId = assetReferenceId;
+        DecidedByUserId = userId;
+        DecidedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Nháp chờ duyệt bị bỏ quên quá hạn: hệ thống tự bỏ (TASK-425.30). DecidedByUserId để null = không phải người bỏ.</summary>
+    public void Expire()
+    {
+        if (Status != AiImageDraftStatus.Ready) throw new InvalidOperationException($"Nháp đang ở {Status}, không tự bỏ được.");
+        Status = AiImageDraftStatus.Discarded;
+        DecidedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Bỏ nháp chờ duyệt, hoặc huỷ job còn trong hàng đợi.</summary>
+    public void Discard(Guid userId)
+    {
+        if (Status is not (AiImageDraftStatus.Ready or AiImageDraftStatus.Queued or AiImageDraftStatus.Failed))
+            throw new InvalidOperationException($"Nháp đang ở {Status}, không bỏ được.");
+        Status = AiImageDraftStatus.Discarded;
+        DecidedByUserId = userId;
+        DecidedAt = DateTime.UtcNow;
+    }
+}

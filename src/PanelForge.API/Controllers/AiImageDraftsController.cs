@@ -1,0 +1,247 @@
+using System.Security.Claims;
+using MediatR;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using PanelForge.API.Common.Attributes;
+using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage;
+using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
+using PanelForge.Application.Features.AiImages.Models;
+using PanelForge.Application.Features.AiImages.Queries.GetAiImageDraft;
+using PanelForge.Application.Features.AiImages.Queries.GetAiImageDraftImage;
+using PanelForge.Application.Features.AiImages.Queries.GetAiImageUsage;
+using PanelForge.Application.Features.AiImages.Queries.GetPanelAiVersionGraph;
+using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.AiImages.Queries.ListPanelAiImageDrafts;
+using PanelForge.Application.Features.Assets.Models;
+
+namespace PanelForge.API.Controllers;
+
+/// <summary>
+/// Nháp ảnh AI theo panel (KE_HOACH_AI_SINH_ANH, TASK-425.5/6/9/11/13). Sinh ảnh là job chạy nền: POST trả 202 + nháp (Queued),
+/// client hỏi GET cho tới khi Ready/Failed. Nháp không phải version: chỉ "Dùng" mới tạo version artwork có nguồn AI.
+/// </summary>
+[ApiController]
+[Authorize]
+public sealed class AiImageDraftsController : ControllerBase
+{
+    private readonly IMediator _mediator;
+
+    public AiImageDraftsController(IMediator mediator) => _mediator = mediator;
+
+    private Guid CurrentUserId =>
+        Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value, out var id) ? id : Guid.Empty;
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/panels/{panelId}/ai-image-drafts — xếp job sinh ảnh. Công cụ (Tạo ảnh từ chữ / Lên nét / Tô phẳng)
+    /// lấy theo bước người gọi đang giữ; purpose Reference = ảnh tham khảo chỉ xem. 202 + AiImageDraftDto (queuePosition).
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/panels/{panelId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> Create(
+        [FromRoute] Guid seriesId, [FromRoute] Guid panelId, [FromBody] CreateAiImageDraftRequest? body, CancellationToken ct)
+    {
+        body ??= new CreateAiImageDraftRequest();
+        var result = await _mediator.Send(new CreateAiImageDraftCommand(
+            seriesId, panelId, CurrentUserId, body.Purpose, body.BackgroundOnly, body.Instruction,
+            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DiscardOldest: body.DiscardOldest,
+            Finished: body.Finished), ct);
+        return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/panels/{panelId}/ai-image-drafts/preview — xem prompt sẽ dùng (cùng body với tạo nháp), không lưu,
+    /// không xếp hàng. editablePrompt là phần sửa được; lockedConstraints do server ghép, không sửa được (TASK-425.15).
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/panels/{panelId:guid}/ai-image-drafts/preview")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Preview(
+        [FromRoute] Guid seriesId, [FromRoute] Guid panelId, [FromBody] CreateAiImageDraftRequest? body, CancellationToken ct)
+    {
+        body ??= new CreateAiImageDraftRequest();
+        var result = await _mediator.Send(new CreateAiImageDraftCommand(
+            seriesId, panelId, CurrentUserId, body.Purpose, body.BackgroundOnly, body.Instruction,
+            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DryRun: true, Finished: body.Finished), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/ai-image-drafts/batch — sinh nhiều khung một lượt (tối đa 6): mỗi panel một job, kiểm quyền riêng.
+    /// 202 + danh sách { panelId, draft | errorCode, error } (một panel lỗi không chặn panel khác).
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/batch")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<AiImageDraftBatchItemDto>), StatusCodes.Status202Accepted)]
+    public async Task<IActionResult> CreateBatch([FromRoute] Guid seriesId, [FromBody] CreateAiImageDraftBatchRequest body, CancellationToken ct)
+    {
+        var panelIds = body.PanelIds?.Distinct().ToList() ?? [];
+        if (panelIds.Count == 0 || panelIds.Count > CreateAiImageDraftBatchRequest.MaxPanels)
+            return BadRequest(new { code = ResultErrorCodes.Validation, error = $"panelIds cần 1–{CreateAiImageDraftBatchRequest.MaxPanels} panel." });
+        var items = new List<AiImageDraftBatchItemDto>();
+        foreach (var panelId in panelIds)
+        {
+            var r = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, panelId, CurrentUserId, body.Purpose,
+                body.BackgroundOnly, body.Instruction, UsePreviousPanel: body.UsePreviousPanel, DiscardOldest: body.DiscardOldest), ct);
+            items.Add(new AiImageDraftBatchItemDto(panelId, r.IsSuccess ? r.Value : null, r.ErrorCode, r.ErrorMessage));
+        }
+        return Accepted(items);
+    }
+
+    /// <summary>GET /api/series/{seriesId}/panels/{panelId}/ai-version-graph — dòng version và dòng nháp AI của panel qua các bước (TASK-425.14).</summary>
+    [HttpGet("api/series/{seriesId:guid}/panels/{panelId:guid}/ai-version-graph")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiVersionGraphDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> VersionGraph([FromRoute] Guid seriesId, [FromRoute] Guid panelId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetPanelAiVersionGraphQuery(seriesId, panelId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/series/{seriesId}/ai-image-usage?from=&amp;to= — bảng chi phí + chỉ số AI sinh ảnh của Series (theo người, công cụ)
+    /// và trạng thái quota ảnh. Producer/Editor. Mặc định từ đầu tháng UTC.
+    /// </summary>
+    [HttpGet("api/series/{seriesId:guid}/ai-image-usage")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(AiImageUsageDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SeriesUsage([FromRoute] Guid seriesId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetAiImageUsageQuery(Guid.Empty, seriesId, CurrentUserId, Utc(from), Utc(to)), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/workspaces/{workspaceId}/ai-image-usage?from=&amp;to= — như trên cho cả Studio, thêm bảng theo Series. Producer/Editor.</summary>
+    [HttpGet("api/workspaces/{workspaceId:guid}/ai-image-usage")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(AiImageUsageDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> WorkspaceUsage([FromRoute] Guid workspaceId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetAiImageUsageQuery(workspaceId, null, CurrentUserId, Utc(from), Utc(to)), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    private static DateTime? Utc(DateTime? d) => d is null ? null : DateTime.SpecifyKind(d.Value.ToUniversalTime(), DateTimeKind.Utc);
+
+    /// <summary>GET /api/series/{seriesId}/panels/{panelId}/ai-image-drafts — nháp của panel, mới nhất trước (includeDiscarded=true để xem cả nháp đã bỏ).</summary>
+    [HttpGet("api/series/{seriesId:guid}/panels/{panelId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<AiImageDraftDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> List(
+        [FromRoute] Guid seriesId, [FromRoute] Guid panelId, [FromQuery] bool includeDiscarded, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ListPanelAiImageDraftsQuery(seriesId, panelId, CurrentUserId, includeDiscarded), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/series/{seriesId}/ai-image-drafts/{draftId} — trạng thái job + vị trí hàng đợi.</summary>
+    [HttpGet("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Get([FromRoute] Guid seriesId, [FromRoute] Guid draftId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetAiImageDraftQuery(seriesId, draftId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/series/{seriesId}/ai-image-drafts/{draftId}/image — bản xem WebP để hiển thị (nháp để nộp rộng tối đa 1280px, ảnh tham khảo
+    /// 768px). Không phải file gốc, không ghi gì; file gốc lấy qua POST .../download (TASK-425.27).
+    /// </summary>
+    [HttpGet("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/image")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK, "image/webp")]
+    public async Task<IActionResult> Image([FromRoute] Guid seriesId, [FromRoute] Guid draftId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetAiImageDraftImageQuery(seriesId, draftId, CurrentUserId), ct);
+        return result.IsSuccess ? File(result.Value!.Content, result.Value.ContentType, result.Value.FileName) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/download — "Tải PNG gốc": trả file gốc và ghi lượt tải; lần tải lên artwork kế tiếp
+    /// của người này ở cùng trang và bước mang nguồn AI (trừ khi khai báo declineDownloadedAi). Chỉ mức "Nháp theo bước", người giữ đúng bước.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/download")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK, "image/png", "image/jpeg", "image/webp")]
+    public async Task<IActionResult> Download([FromRoute] Guid seriesId, [FromRoute] Guid draftId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new DownloadAiImageDraftCommand(seriesId, draftId, CurrentUserId), ct);
+        return result.IsSuccess ? File(result.Value!.Content, result.Value.ContentType, result.Value.FileName) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/pages/{pageId}/ai-image-drafts/download — "Tải cả trang" (TASK-425.35): ZIP ảnh gốc của các nháp đã chọn
+    /// (mỗi panel một nháp, cùng trang). Mỗi ảnh ghi nhận như "Tải PNG gốc"; một nháp không tải được → lỗi kèm details.draftId, không ghi gì.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/pages/{pageId:guid}/ai-image-drafts/download")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK, "application/zip")]
+    public async Task<IActionResult> DownloadPage([FromRoute] Guid seriesId, [FromRoute] Guid pageId,
+        [FromBody] DownloadAiImageDraftPageRequest body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new DownloadAiImageDraftPageCommand(seriesId, pageId, body.DraftIds, CurrentUserId), ct);
+        return result.IsSuccess ? File(result.Value!.Content, result.Value.ContentType, result.Value.FileName) : ToError(result);
+    }
+
+    /// <summary>POST /api/series/{seriesId}/ai-image-drafts/{draftId}/use — "Dùng": tạo version artwork mới có nguồn AI. 200 + AssetReferenceDto.
+    /// Body tuỳ chọn { acceptOutdatedContent }: 409 AI_DRAFT_OUTDATED khi dữ liệu panel đã đổi sau khi sinh (TASK-425.31).</summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/use")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AssetReferenceDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Use([FromRoute] Guid seriesId, [FromRoute] Guid draftId, [FromBody] UseAiImageDraftRequest? body,
+        CancellationToken ct)
+    {
+        var result = await _mediator.Send(new UseAiImageDraftCommand(seriesId, draftId, CurrentUserId, body?.AcceptOutdatedContent ?? false), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/series/{seriesId}/ai-image-drafts/{draftId}/discard — "Bỏ" nháp hoặc huỷ job còn chờ (người tạo hoặc Producer).</summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/discard")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Discard([FromRoute] Guid seriesId, [FromRoute] Guid draftId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new DiscardAiImageDraftCommand(seriesId, draftId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/regenerate — "Sinh lại kèm yêu cầu": job mới cùng panel/mục đích,
+    /// parentDraftId trỏ về nháp gốc (nháp gốc giữ nguyên để so). 202 + AiImageDraftDto.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/regenerate")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status202Accepted)]
+    public async Task<IActionResult> Regenerate(
+        [FromRoute] Guid seriesId, [FromRoute] Guid draftId, [FromBody] RegenerateAiImageDraftRequest? body, CancellationToken ct)
+    {
+        var parent = await _mediator.Send(new GetAiImageDraftQuery(seriesId, draftId, CurrentUserId), ct);
+        if (!parent.IsSuccess) return ToError(parent);
+        var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value!.PanelId, CurrentUserId,
+            parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, DiscardOldest: body?.DiscardOldest ?? false), ct);
+        return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    private IActionResult ToError<T>(Result<T> result)
+    {
+        var body = new { code = result.ErrorCode ?? "BAD_REQUEST", error = result.ErrorMessage, details = result.ErrorDetails };
+        return result.ErrorCode switch
+        {
+            ResultErrorCodes.NotFound => NotFound(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated => Conflict(body),
+            ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
+            ResultErrorCodes.Unauthorized => Unauthorized(body),
+            ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),
+            ResultErrorCodes.AiUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
+            _ => BadRequest(body)
+        };
+    }
+}

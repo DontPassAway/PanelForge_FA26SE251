@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -80,9 +81,16 @@ internal static class PageImageBuilder
             image = compositor.ComposePanels(page.PageNumber, width, height, layers);
         }
 
-        if (!lettering) return image; // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
-        return await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
-            canvasStreamVersion, pin?.CanvasStreamVersion);
+        var result = !lettering ? image // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
+            : await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
+                canvasStreamVersion, pin?.CanvasStreamVersion);
+        // TASK-425.19 (mục 14, luật 4): trang có điểm ảnh AI trong bản cuối mang nhãn IPTC "ảnh ghép có AI" trong file,
+        // khớp cờ HasAiInFinal Producer thấy khi duyệt phát hành. Dùng chung cho Reader, xuất CBZ/ZIP, xem thử, ảnh ấn bản.
+        // PDF / Webtoon dựng lại ảnh nên không giữ nhãn trong file
+        var flags = await AiImageProvenanceRules.PageFlagsAsync(db, [pageId], ct);
+        return flags.GetValueOrDefault(pageId)?.HasAiInFinal == true
+            ? result with { Content = AiContentLabel.Embed(result.Content, AiContentLabel.CompositeWithTrainedAlgorithmicMedia) }
+            : result;
     }
 
     /// <summary>
