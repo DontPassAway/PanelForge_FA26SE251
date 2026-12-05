@@ -8,6 +8,7 @@ using PanelForge.Application.Features.Account.Queries.GetAccountOverview;
 using PanelForge.Application.Features.Account.Queries.GetAccountRoles;
 using PanelForge.Application.Features.Account.Queries.GetAccountStatistics;
 using PanelForge.Application.Features.Account.Queries.GetLoginHistory;
+using PanelForge.Application.Features.Account.Queries.GetMySeries;
 using PanelForge.Application.Features.Account.Queries.GetRecentProjects;
 using PanelForge.Application.Features.Account.Queries.GetSecurityActivities;
 
@@ -55,6 +56,13 @@ public class AccountController(ISender sender) : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<RecentProjectDto>), StatusCodes.Status200OK)]
     public Task<IActionResult> GetRecentProjects(CancellationToken ct, [FromQuery] int limit = 6)
         => Send(userId => new GetRecentProjectsQuery(userId, limit), ct);
+
+    /// <summary>GET /api/me/series — Series của tôi xuyên Studio, kèm vai và tiến độ phần việc của tôi (CTR-01).</summary>
+    [HttpGet("~/api/me/series")]
+    [ProducesResponseType(typeof(IReadOnlyList<MySeriesDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public Task<IActionResult> GetMySeries(CancellationToken ct, [FromQuery] Guid? workspaceId = null)
+        => Send(userId => new GetMySeriesQuery(userId, workspaceId), ct);
 
     /// <summary>GET /api/account/statistics — bỏ trống workspaceId = mọi Studio; 403 khi không thuộc Studio đó.</summary>
     [HttpGet("statistics")]
