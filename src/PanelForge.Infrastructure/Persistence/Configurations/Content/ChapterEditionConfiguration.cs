@@ -11,6 +11,9 @@ internal sealed class ChapterEditionConfiguration : IEntityTypeConfiguration<Cha
     {
         builder.ToTable("chapter_editions");
 
+        builder.Property(e => e.RowVersion)
+               .HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
+
         builder.HasKey(e => e.Id);
         builder.Property(e => e.Id)
                .HasColumnName("id")

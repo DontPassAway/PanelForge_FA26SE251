@@ -36,6 +36,12 @@ public class ChapterEdition : BaseEntity
     public long Version { get; private set; } = 0;
 
     /// <summary>
+    /// Concurrency token ánh xạ cột hệ thống <c>xmin</c> (BR-11, IMP-2.3): hai thao tác cùng đổi một ấn bản (duyệt / trả
+    /// lại / phát hành) → lần lưu sau nhận 409 thay vì ghi đè trạng thái người trước vừa chốt.
+    /// </summary>
+    public uint RowVersion { get; private set; }
+
+    /// <summary>
     /// BR-34: ấn bản dịch chỉ làm được sau khi Producer mở (rẽ nhánh từ bản gốc đã duyệt). Null = chưa mở — kể cả khi
     /// hàng Draft đã được tạo sẵn theo ReleaseLanguages của Series.
     /// </summary>
