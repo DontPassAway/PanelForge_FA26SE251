@@ -5,7 +5,9 @@ name: Architecture map (GitHub Pages)
 
 on:
   push:
-    branches: [ "main" ]
+    # tam: tạm để xem trước; bỏ khi workflow đã lên main.
+    # Nhánh nào deploy cũng cần có trong Settings → Environments → github-pages → Deployment branches.
+    branches: [ "main", "tam" ]
     paths:
       - "groma/**"
       - ".github/workflows/architecture-map.yml"
