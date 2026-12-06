@@ -86,7 +86,8 @@ public sealed class UpsertTranslationElementCommandHandler
         var expectedVersion = cmd.ExpectedVersion;
         if (cmd.AcceptanceToken is { } token)
         {
-            if (await SeriesRoles.RoleOfAsync(_db, guard.Value!.WorkspaceId, chapter.SeriesId, cmd.UserId, ct) != WorkspaceRole.Letterer)
+            var role = await SeriesRoles.RoleOfAsync(_db, guard.Value!.WorkspaceId, chapter.SeriesId, cmd.UserId, ct);
+            if (role != WorkspaceRole.Letterer && !(role == WorkspaceRole.Editor && EditionWorkGuard.IsAiSeries(chapter.Series)))
                 return Fail("Chỉ Letterer được giao trang mới có thể chấp nhận gợi ý.", ResultErrorCodes.Forbidden);
             ticket = token.Length is > 0 and <= 32_768 ? _suggestionTokens?.Read(token) : null;
             if (ticket is null)

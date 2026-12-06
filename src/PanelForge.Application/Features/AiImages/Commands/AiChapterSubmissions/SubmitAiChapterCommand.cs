@@ -63,6 +63,10 @@ public sealed class SubmitAiChapterCommandHandler : IRequestHandler<SubmitAiChap
         if (await StageProgressRules.LetteringPagesBlockReasonAsync(_db, _pages, pages.Select(p => p.PageId).ToList(), ct) is { } lettering)
             return Result<AiChapterSubmissionDto>.Failure(lettering, ResultErrorCodes.Conflict);
 
+        // Plan 19 §6.7: ngôn ngữ Producer đã mở phải dịch xong; nộp chương nộp luôn các trang bản dịch (trước khi chụp phiên bản trang)
+        if (await AiTranslationRules.SubmitAsync(_db, _pages, chapter.Id, cmd.UserId, ct) is { } translation)
+            return Result<AiChapterSubmissionDto>.Failure(translation, ResultErrorCodes.Conflict);
+
         var versions = await _pages.GetStreamVersionsAsync(pages.Select(p => p.PageId).ToList(), ct);
         var row = AiChapterSubmission.Create(series.WorkspaceId, series.Id, chapter.Id, AiChapterSubmissionAction.Submitted, cmd.UserId,
             JsonSerializer.Serialize(versions));
@@ -82,7 +86,7 @@ public sealed class SubmitAiChapterCommandHandler : IRequestHandler<SubmitAiChap
 }
 
 /// <summary>
-/// Editor bấm "Chỉnh sửa": rút chương đã nộp về để sửa ảnh (quyết định 4). Các quyết định duyệt trang cũ giữ nguyên và chỉ mất hiệu lực
+/// Editor bấm "Chỉnh sửa": rút chương đã nộp về để sửa ảnh, chữ và bản dịch (quyết định 4). Các quyết định duyệt trang cũ giữ nguyên và chỉ mất hiệu lực
 /// ở trang nào Editor đổi ảnh sau đó (luật của <see cref="AiPageReviewRules"/>).
 /// </summary>
 public sealed record ReopenAiChapterCommand(Guid ChapterId, Guid UserId) : IRequest<Result<AiChapterSubmissionDto>>, ITransactionalCommand;
@@ -110,6 +114,7 @@ public sealed class ReopenAiChapterCommandHandler : IRequestHandler<ReopenAiChap
 
         _db.AiChapterSubmissions.Add(AiChapterSubmission.Create(series.WorkspaceId, series.Id, chapter.Id,
             AiChapterSubmissionAction.Reopened, cmd.UserId));
+        await AiTranslationRules.RecallAsync(_db, chapter.Id, cmd.UserId, ct);
         _db.AuditLogs.Add(AuditLog.Create("AI_CHAPTER_REOPENED", nameof(Chapter), chapter.Id.ToString(), series.WorkspaceId, cmd.UserId));
         await AiChapterSubmissionRules.NotifyProducersAsync(_db, series.WorkspaceId, NotificationType.AiChapterReopened,
             $"Chương {chapter.ChapterNumber} rút về chỉnh sửa",

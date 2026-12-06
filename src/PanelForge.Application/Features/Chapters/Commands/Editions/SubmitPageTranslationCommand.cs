@@ -59,7 +59,7 @@ public sealed class SubmitPageTranslationCommandHandler
                 ResultErrorCodes.Forbidden);
 
         var role = await SeriesRoles.RoleOfAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct);
-        if (role != WorkspaceRole.Letterer)
+        if (role != WorkspaceRole.Letterer && !(role == WorkspaceRole.Editor && EditionWorkGuard.IsAiSeries(chapter.Series)))
             return Result<PageTranslationReviewDto>.Failure(
                 "Người nộp bản dịch phải là Letterer của Series.",
                 ResultErrorCodes.Forbidden);
@@ -74,56 +74,11 @@ public sealed class SubmitPageTranslationCommandHandler
         if (locks[page.Id] is { } reason)
             return Result<PageTranslationReviewDto>.Failure(EditionWorkGuard.TranslationLockMessage(reason), ResultErrorCodes.Conflict);
 
-        var pageAgg = await _pages.GetAsync(cmd.PageId, ct);
-        if (pageAgg is null)
-            return Result<PageTranslationReviewDto>.Failure(
-                "Không đọc được dữ liệu trang.",
-                ResultErrorCodes.NotFound);
-
         var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, chapter.Id, ct);
-        if (EditionWorkGuard.IsMissingDialogueBalloons(pageAgg, dialoguePages.Contains(page.Id)))
-            return Result<PageTranslationReviewDto>.Failure(
-                $"Kịch bản trang {page.PageNumber} có thoại nhưng chưa đặt bóng thoại gốc.", ResultErrorCodes.Conflict);
-
-        // Rẽ nhánh lớp dịch nếu trang đủ điều kiện và chưa có lớp riêng.
-        pageAgg = await EditionWorkGuard.EnsurePageTranslationLayerAsync(_pages, pageAgg, normLang, cmd.UserId, ct);
-
-        // AC #2: Kiểm tra bóng thoại đầy đủ, không Stale, không tràn chữ cứng
-        var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
-            page.PageNumber, dialoguePages.Contains(page.Id), await SfxGloss.ZonesAsync(_db, page.Id, ct));
-        if (!validation.IsSuccess)
-            return Result<PageTranslationReviewDto>.Failure(validation.ErrorMessage!, validation.ErrorCode);
-
-        var review = await _db.PageTranslationReviews
-            .FirstOrDefaultAsync(r => r.EditionId == edition.Id && r.PageId == cmd.PageId, ct);
-
-        if (review is null)
-        {
-            review = PageTranslationReview.Create(edition.Id, chapter.Id, cmd.PageId, normLang);
-            _db.PageTranslationReviews.Add(review);
-        }
-
-        try
-        {
-            review.Submit(cmd.UserId);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Result<PageTranslationReviewDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
-        }
-
-        // IMP-8.5: nộp lại trang = đã xử lý các bóng Editor yêu cầu sửa; giữ hàng để còn lịch sử.
-        var openRequests = await _db.EditionBalloonChangeRequests
-            .Where(r => r.EditionId == edition.Id && r.PageId == cmd.PageId && r.ResolvedAt == null)
-            .ToListAsync(ct);
-        foreach (var request in openRequests)
-            request.Resolve(cmd.UserId);
-
-        // Edition Draft → InReview khi trang đầu được nộp
-        if (edition.Status == EditionStatus.Draft)
-        {
-            edition.SubmitTranslation(cmd.UserId);
-        }
+        var submitted = await EditionWorkGuard.SubmitPageCoreAsync(_db, _pages, chapter, edition, page, cmd.UserId, dialoguePages, ct);
+        if (!submitted.IsSuccess)
+            return Result<PageTranslationReviewDto>.Failure(submitted.ErrorMessage!, submitted.ErrorCode);
+        var review = submitted.Value!;
 
         await _db.SaveChangesAsync(ct);
 

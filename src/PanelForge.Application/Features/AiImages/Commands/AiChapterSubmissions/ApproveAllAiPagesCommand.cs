@@ -61,6 +61,7 @@ public sealed class ApproveAllAiPagesCommandHandler : IRequestHandler<ApproveAll
         foreach (var page in pending)
             _db.AiPageReviews.Add(AiPageReview.Create(series.WorkspaceId, series.Id, chapter.Id, page.PageId,
                 AiPageReviewDecision.Approved, null, cmd.UserId));
+        await AiTranslationRules.ApprovePagesAsync(_db, chapter.Id, pages.Select(p => p.PageId).ToList(), cmd.UserId, ct);
         _db.AuditLogs.Add(AuditLog.Create("AI_CHAPTER_PAGES_APPROVED", nameof(Chapter), chapter.Id.ToString(), series.WorkspaceId, cmd.UserId,
             changesJson: JsonSerializer.Serialize(new { ChapterId = chapter.Id, Approved = pending.Select(p => p.PageNumber) })));
         await _db.SaveChangesAsync(ct);

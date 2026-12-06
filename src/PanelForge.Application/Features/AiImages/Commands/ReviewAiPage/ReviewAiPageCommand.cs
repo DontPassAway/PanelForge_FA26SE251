@@ -78,6 +78,9 @@ public sealed class ReviewAiPageCommandHandler : IRequestHandler<ReviewAiPageCom
             nameof(AiPageReview), review.Id.ToString(), series.WorkspaceId, cmd.UserId,
             changesJson: JsonSerializer.Serialize(new { chapter.Id, page.PageId, page.PageNumber, Decision = cmd.Decision.ToString() }),
             details: note));
+        // Plan 19 §6.7: duyệt trang AI = duyệt luôn bản dịch đang chờ của trang này; trả sửa thì Editor rút chương về để sửa
+        if (cmd.Decision == AiPageReviewDecision.Approved)
+            await AiTranslationRules.ApprovePagesAsync(_db, chapter.Id, [page.PageId], cmd.UserId, ct);
         if (cmd.Decision == AiPageReviewDecision.ChangesRequested && submission.SubmittedByUserId is { } editorId)
             _db.Notifications.Add(Notification.Create(editorId, NotificationType.AiPageReturned,
                 $"Trang {page.PageNumber} bị trả sửa",

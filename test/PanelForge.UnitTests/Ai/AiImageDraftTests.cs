@@ -24,6 +24,7 @@ using PanelForge.Application.Features.AiImages.Commands.ReviewAiPage;
 using PanelForge.Application.Features.AiImages.Queries.GetChapterAiReview;
 using PanelForge.Application.Features.AiImages.Queries.GetSeriesAiProgress;
 using PanelForge.Application.Features.Chapters.Common;
+using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.AiImages.Models;
@@ -894,6 +895,73 @@ public sealed class AiImageDraftTests
                 added.IsSuccess.Should().BeTrue(added.ErrorMessage);
             }
         }
+    }
+
+    [Fact]
+    public async Task AiSeries_EditorTranslatesOpenedEdition_BeforeSubmit_ProducerApprovesWithPages()
+    {
+        var c = await SetupAsync();
+        var chapter = await c.H.Db.Chapters.Include(x => x.Series).SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
+        c.H.Db.Entry(chapter).Property(x => x.Status).CurrentValue = ChapterStatus.InProduction;
+        c.H.Db.StageTasks.RemoveRange(c.H.Db.StageTasks);
+        await c.H.Db.SaveChangesAsync();
+        foreach (var panelId in await c.H.Db.Panels.Where(p => p.PageId == c.Panel.PageId).Select(p => p.Id).ToListAsync())
+            await ChooseImageAsync(c, panelId);
+        await ChooseRemainingPagesAsync(c);
+        await LetterAllLinesAsync(c);
+        var lang = chapter.Series.ReleaseLanguages.First(l => l != chapter.Series.OriginalLanguage);
+
+        // Series AI không có Letterer làm chữ: Producer mở ấn bản và giao cho Editor
+        var opened = await new OpenEditionCommandHandler(c.H.Db, c.H.Pages.Object).Handle(
+            new OpenEditionCommand(AiDemoSeeder.ChapterId, lang, AiHarness.Editor, AiHarness.Producer), default);
+        opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
+
+        var untranslated = await SubmitAsync(c);
+        untranslated.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "ngôn ngữ đã mở phải dịch xong trước khi nộp");
+        untranslated.ErrorMessage.Should().Contain($"Bản dịch {lang.ToUpperInvariant()}");
+
+        var pageIds = await c.H.Db.Pages.Where(p => p.ChapterId == AiDemoSeeder.ChapterId).Select(p => p.Id).ToListAsync();
+        foreach (var pageId in pageIds)
+        {
+            var agg = (await c.H.Pages.Object.GetAsync(pageId, default))!;
+            var sources = agg.Elements.Values.Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType)).ToList();
+            foreach (var source in sources)
+            {
+                var target = agg.ActiveTranslationLayer(lang).FirstOrDefault(e => e.SourceElementId == source.ElementId);
+                var upsert = await new UpsertTranslationElementCommandHandler(c.H.Db, c.H.Pages.Object).Handle(
+                    new UpsertTranslationElementCommand(pageId, lang, target?.ElementId ?? source.ElementId, source.ElementType,
+                        source.X, source.Y, source.Width, source.Height, 0, source.ZIndex, "Hi", null, null, target?.Version,
+                        AiHarness.Editor), default);
+                upsert.IsSuccess.Should().BeTrue(upsert.ErrorMessage);
+                agg = (await c.H.Pages.Object.GetAsync(pageId, default))!;
+            }
+        }
+
+        var submitted = await SubmitAsync(c);
+        submitted.IsSuccess.Should().BeTrue(submitted.ErrorMessage);
+        var edition = await c.H.Db.ChapterEditions.SingleAsync(e => e.ChapterId == AiDemoSeeder.ChapterId && e.LanguageCode == lang);
+        edition.Status.Should().Be(EditionStatus.InReview);
+        (await c.H.Db.PageTranslationReviews.CountAsync(r => r.EditionId == edition.Id && r.Status == PageTranslationStatus.Submitted))
+            .Should().Be(pageIds.Count);
+        (await new UpsertTranslationElementCommandHandler(c.H.Db, c.H.Pages.Object).Handle(
+                new UpsertTranslationElementCommand(pageIds[0], lang, null, "SPEECH_BALLOON", 0, 0, 100, 100, 0, 1, "x", null, null, null,
+                    AiHarness.Editor), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict, "bản dịch khoá khi chương đã nộp");
+
+        // Rút về: các trang dịch chờ duyệt trở lại để sửa; nộp lại thì nộp lại cả bản dịch
+        (await new ReopenAiChapterCommandHandler(c.H.Db, c.H.Auth).Handle(
+            new ReopenAiChapterCommand(AiDemoSeeder.ChapterId, AiHarness.Editor), default)).IsSuccess.Should().BeTrue();
+        edition.Status.Should().Be(EditionStatus.Draft);
+        (await c.H.Db.PageTranslationReviews.AnyAsync(r => r.EditionId == edition.Id && r.Status == PageTranslationStatus.Submitted))
+            .Should().BeFalse();
+        (await SubmitAsync(c)).IsSuccess.Should().BeTrue();
+
+        // Producer duyệt cả chương = duyệt luôn bản dịch; ấn bản sang bước nghiệm thu của Producer
+        var all = await ApproveAllAsync(c);
+        all.IsSuccess.Should().BeTrue(all.ErrorMessage);
+        edition.Status.Should().Be(EditionStatus.EditorApproved);
+        (await c.H.Db.PageTranslationReviews.CountAsync(r => r.EditionId == edition.Id && r.Status == PageTranslationStatus.Approved
+            && r.ReviewedByUserId == AiHarness.Producer)).Should().Be(pageIds.Count);
     }
 
     [Fact]
