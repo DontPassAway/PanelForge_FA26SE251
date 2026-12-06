@@ -660,7 +660,12 @@ public sealed class ChaptersController : ControllerBase
     private IActionResult ToActionResult<T>(Result<T> result) => result.IsSuccess ? Ok(result.Value) : result.ErrorCode switch
     {
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled =>
+            StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.AiQuotaExceeded =>
+            StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.AiUnavailable =>
+            StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Conflict
             or ResultErrorCodes.ChapterReadOnly
             or ResultErrorCodes.HashMismatch

@@ -179,4 +179,14 @@ public class ContentRulesTests
         OutputParser.HasProperty("{\"pages\":[{\"panels\":[{\"elements\":[]}]}]}", "elements").Should().BeTrue();
         OutputParser.HasProperty("{\"pages\":[{\"panels\":[{}]}]}", "elements").Should().BeFalse();
     }
+
+    [Fact]
+    public void Review_InvalidSeverity_IsRejected()
+    {
+        var valid = new ReviewReport(1, RunId, "Approve", "Tốt", [], [new ReviewItem("Scene", "Info", "Ổn", [L1])], null);
+        var invalid = valid with { Items = [new ReviewItem("Scene", "Critical", "Lỗi", [L1])] };
+
+        ContentRules.ValidateReview(valid, RunId, Script()).Should().BeEmpty();
+        ContentRules.ValidateReview(invalid, RunId, Script()).Should().Contain(e => e.Contains("severity"));
+    }
 }

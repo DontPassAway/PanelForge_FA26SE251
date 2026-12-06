@@ -92,12 +92,13 @@ internal static class CopilotGate
             response.RepairAttempts, response.ErrorCode, response.ErrorMessage);
         db.AiAgentSteps.Add(step);
 
+        var reserved = run.ReservedTokens > 0 ? run.TakeReservation() : p.ReservedTokens;
         var record = await usage.RecordAsync(new AiUsageEntry(run.WorkspaceId, $"AiAgents.Copilot.{task}",
             response.Succeeded ? AiUsageStatus.Succeeded
                 : response.ErrorCode == ResultErrorCodes.AiUnavailable ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
             Model: p.Model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
             ErrorMessage: response.ErrorMessage, DurationMs: step.DurationMs, UserId: userId, Provider: p.Provider,
-            ReservedTokens: p.ReservedTokens), ct);
+            ReservedTokens: reserved), ct);
         step.LinkUsageRecord(record.Id);
         return step;
     }

@@ -37,6 +37,9 @@ public sealed class RunVisualConsistencyCheckCommandHandler
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
             return Result<VisualConsistencyReportDto>.Failure($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (!chapter.IsContentEditable)
+            return Result<VisualConsistencyReportDto>.Failure(
+                $"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc), không chạy kiểm tra mới.", ResultErrorCodes.Conflict);
         var threshold = cmd.Threshold ?? ConsistencyChecker.DefaultVisualSimilarityThreshold;
 
         var panels = await (from pn in _db.Panels.AsNoTracking()
@@ -51,7 +54,7 @@ public sealed class RunVisualConsistencyCheckCommandHandler
         {
             try
             {
-                var r = await _vision.CheckPanelConsistencyAsync(panel.Id, threshold: threshold, cancellationToken: ct);
+                var r = await _vision.CheckPanelConsistencyAsync(panel.Id, threshold: threshold, userId: cmd.UserId, cancellationToken: ct);
                 if (r.Skipped)
                 {
                     skipped.Add(new(panel.Id, panel.PageNumber, panel.PanelNumber, r.SummaryReason ?? "Chưa kiểm được."));

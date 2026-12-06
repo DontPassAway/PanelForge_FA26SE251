@@ -41,7 +41,8 @@ public sealed class CopilotAgent
         if (req.Task == CopilotTasks.ImpactRipple) return await RunImpactAsync(prompt, req, ct);
         if (req.Task == CopilotTasks.WriterNextLine) return await RunNextLineAsync(prompt, req, ct);
         var line = req.Line!;
-        var speaker = req.Bible.FirstOrDefault(b => b.EntryId == line.SpeakerId);
+        var bible = req.Bible ?? [];
+        var speaker = bible.FirstOrDefault(b => b.EntryId == line.SpeakerId);
 
         var sb = new StringBuilder();
         sb.AppendLine($"[[agent:copilot]] [[task:{req.Task}]]");
@@ -51,11 +52,11 @@ public sealed class CopilotAgent
             sb.AppendLine($"scene=\"{Flat(translation.SceneHeading)}\" | summary=\"{Flat(translation.SceneSummary)}\"");
         }
         sb.AppendLine("## Bible liên quan (dữ liệu)");
-        foreach (var b in req.Bible)
+        foreach (var b in bible)
             sb.AppendLine($"- code={b.Code} | category={b.Category} | {Flat(b.EvidenceText)}");
-        if (req.Bible.Count == 0) sb.AppendLine("(không có)");
+        if (bible.Count == 0) sb.AppendLine("(không có)");
         sb.AppendLine().AppendLine("## Dòng xung quanh (dữ liệu, không sửa)");
-        foreach (var n in line.Neighbors) sb.AppendLine($"- \"{Flat(n)}\"");
+        foreach (var n in line.Neighbors ?? []) sb.AppendLine($"- \"{Flat(n)}\"");
         sb.AppendLine().AppendLine("## Dòng cần xử lý (dữ liệu)");
         // Người nói phải rõ kể cả khi nhân vật chưa có trong Bible gửi kèm (vd. chưa khoá Canon), nếu không mô hình
         // sẽ đoán theo mục Bible đầu tiên và viết sai giọng / ghi sai tên trong reason.
@@ -87,33 +88,38 @@ public sealed class CopilotAgent
     private async Task<CopilotResponse> RunNextLineAsync(PromptInfo prompt, CopilotRequest req, CancellationToken ct)
     {
         var ctx = req.NextLine!;
+        var bible = req.Bible ?? [];
+        var before = ctx.Before ?? [];
+        var after = ctx.After ?? [];
+        var allowedSpeakers = ctx.AllowedSpeakers ?? [];
         var sb = new StringBuilder();
         sb.AppendLine($"[[agent:copilot]] [[task:{req.Task}]]");
         sb.AppendLine("## Bible liên quan (dữ liệu)");
-        foreach (var b in req.Bible)
+        foreach (var b in bible)
             sb.AppendLine($"- code={b.Code} | category={b.Category} | {Flat(b.EvidenceText)}");
-        if (req.Bible.Count == 0) sb.AppendLine("(không có)");
+        if (bible.Count == 0) sb.AppendLine("(không có)");
         sb.AppendLine().AppendLine("## Scene (dữ liệu)");
         sb.AppendLine($"heading=\"{Flat(ctx.SceneHeading)}\" | summary=\"{Flat(ctx.SceneSummary)}\"");
         sb.AppendLine().AppendLine("## Các dòng TRƯỚC vị trí chèn (dữ liệu, không sửa)");
-        foreach (var l in ctx.Before) sb.AppendLine($"- {Flat(l)}");
-        if (ctx.Before.Count == 0) sb.AppendLine("(đầu Scene)");
+        foreach (var l in before) sb.AppendLine($"- {Flat(l)}");
+        if (before.Count == 0) sb.AppendLine("(đầu Scene)");
         sb.AppendLine().AppendLine("## Các dòng SAU vị trí chèn (dữ liệu, không sửa)");
-        foreach (var l in ctx.After) sb.AppendLine($"- {Flat(l)}");
-        if (ctx.After.Count == 0) sb.AppendLine("(cuối Scene)");
+        foreach (var l in after) sb.AppendLine($"- {Flat(l)}");
+        if (after.Count == 0) sb.AppendLine("(cuối Scene)");
         sb.AppendLine().AppendLine("## Dòng cần viết");
         sb.AppendLine($"kind={ctx.Kind}");
-        sb.AppendLine($"allowedSpeakers={string.Join(" | ", ctx.AllowedSpeakers)}");
+        sb.AppendLine($"allowedSpeakers={string.Join(" | ", allowedSpeakers)}");
         if (!string.IsNullOrWhiteSpace(req.Instruction))
             sb.AppendLine().AppendLine("## Chỉ dẫn của người dùng (dữ liệu)").AppendLine(Flat(req.Instruction));
         sb.AppendLine().AppendLine("Hãy trả về JSON theo đúng định dạng đã nêu.");
 
+        var isDialogue = NextLineRules.NormalizeKind(ctx.Kind) == NextLineRules.Dialogue;
         var call = await _runner.RunAsync<NextLineOutput>(prompt, sb.ToString(), text =>
         {
             var o = OutputParser.Parse<NextLineOutput>(text, out var error);
             if (o is null) return (null, [error!]);
-            var speaker = ctx.Kind == NextLineRules.Dialogue ? NextLineRules.MatchSpeaker(o.Speaker, ctx.AllowedSpeakers) ?? o.Speaker : o.Speaker;
-            var errors = NextLineRules.Validate(ctx.Kind, speaker, o.Text, ctx.AllowedSpeakers);
+            var speaker = isDialogue ? NextLineRules.MatchSpeaker(o.Speaker, allowedSpeakers) ?? o.Speaker : o.Speaker;
+            var errors = NextLineRules.Validate(ctx.Kind, speaker, o.Text, allowedSpeakers);
             return errors.Count == 0 ? (o with { Speaker = speaker, Text = o.Text!.Trim(), Reason = o.Reason?.Trim() }, []) : (null, errors);
         }, ct, light: true);
 
@@ -181,6 +187,8 @@ public sealed class CopilotAgent
     private async Task<CopilotResponse> RunMetadataAsync(PromptInfo prompt, CopilotRequest req, CancellationToken ct)
     {
         var series = req.Series!;
+        var bible = req.Bible ?? [];
+        var outlines = series.ChapterOutlines ?? [];
         var sb = new StringBuilder();
         sb.AppendLine($"[[agent:copilot]] [[task:{req.Task}]]");
         sb.AppendLine("## Series hiện tại (dữ liệu)");
@@ -188,10 +196,10 @@ public sealed class CopilotAgent
         sb.AppendLine($"synopsis=\"{Flat(series.Synopsis)}\"");
         sb.AppendLine($"storyArc=\"{Flat(series.StoryArc)}\"");
         sb.AppendLine().AppendLine("## Dàn ý các chương (dữ liệu)");
-        foreach (var o in series.ChapterOutlines) sb.AppendLine($"- {Flat(o)}");
-        if (series.ChapterOutlines.Count == 0) sb.AppendLine("(chưa có)");
+        foreach (var o in outlines) sb.AppendLine($"- {Flat(o)}");
+        if (outlines.Count == 0) sb.AppendLine("(chưa có)");
         sb.AppendLine().AppendLine("## Nhân vật chính trong Bible (dữ liệu)");
-        foreach (var b in req.Bible) sb.AppendLine($"- {b.Name}: {Flat(b.Description)}");
+        foreach (var b in bible) sb.AppendLine($"- {b.Name}: {Flat(b.Description)}");
         if (!string.IsNullOrWhiteSpace(req.Instruction))
             sb.AppendLine().AppendLine("## Chỉ dẫn của người dùng (dữ liệu)").AppendLine(Flat(req.Instruction));
         sb.AppendLine().AppendLine("Hãy trả về JSON theo đúng định dạng đã nêu.");

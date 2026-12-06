@@ -214,6 +214,10 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
             return WorkspaceRole.Producer;
         }
 
+        var wsMember = await _dbContext.WorkspaceMembers
+            .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
+        if (wsMember is null) return null;
+
         var seriesMember = await _dbContext.SeriesMembers
             .FirstOrDefaultAsync(sm => sm.SeriesId == seriesId && sm.UserId == userId && !sm.IsDeleted, cancellationToken);
 
@@ -222,11 +226,8 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
             return seriesMember.Role;
         }
 
-        var wsMember = await _dbContext.WorkspaceMembers
-            .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
-
         // Spec D10: ngoài Series chỉ Producer của Studio có vai trò; thành viên chưa được gán vào Series thì không có
-        return wsMember?.Role == WorkspaceRole.Producer ? WorkspaceRole.Producer : null;
+        return wsMember.Role == WorkspaceRole.Producer ? WorkspaceRole.Producer : null;
     }
 
     public async Task<bool> IsStudioPublisherAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default)

@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -17,11 +18,13 @@ public sealed class MarkStaleRunsCommandHandler : IRequestHandler<MarkStaleRunsC
 {
     private readonly IPanelForgeDbContext _db;
     private readonly AiAgentSettings _settings;
+    private readonly IAiStreamPublisher? _streamPublisher;
 
-    public MarkStaleRunsCommandHandler(IPanelForgeDbContext db, AiAgentSettings settings)
+    public MarkStaleRunsCommandHandler(IPanelForgeDbContext db, AiAgentSettings settings, IAiStreamPublisher? streamPublisher = null)
     {
         _db = db;
         _settings = settings;
+        _streamPublisher = streamPublisher;
     }
 
     public async Task<int> Handle(MarkStaleRunsCommand request, CancellationToken ct)
@@ -47,7 +50,24 @@ public sealed class MarkStaleRunsCommandHandler : IRequestHandler<MarkStaleRunsC
                     config.SettleReservedTokens(tokens, 0);
             }
         }
-        if (stale.Count > 0) await _db.SaveChangesAsync(ct);
+        if (stale.Count > 0)
+        {
+            await _db.SaveChangesAsync(ct);
+            if (_streamPublisher is not null)
+            {
+                foreach (var run in stale)
+                {
+                    try
+                    {
+                        await _streamPublisher.PublishRunStatusChangedAsync(run.Id, run.Status.ToString(), run.ErrorCode, run.ErrorMessage, ct);
+                    }
+                    catch
+                    {
+                        // Không để lỗi broadcast làm hỏng tác vụ dọn run treo
+                    }
+                }
+            }
+        }
         return stale.Count;
     }
 }

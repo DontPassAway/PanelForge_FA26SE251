@@ -120,12 +120,15 @@ public sealed class RunNextLineCommandHandler(
             string.IsNullOrWhiteSpace(instruction) ? $"{Task}: {kind}" : $"{Task}: {kind}: {instruction}",
             ReadingDirection.LeftToRight, 0, chapter.VersionVector, latestScriptRevisionId,
             AiJson.Serialize(snapshot), AiJson.Serialize(bible.Select(b => b.RevisionId)), AiWorkflowType.Copilot);
+        run.HoldReservation(p.ReservedTokens);
         db.AiWorkflowRuns.Add(run);
         await db.SaveChangesAsync(ct);
 
         var apiKey = CopilotGate.ApiKey(keyProtector, p);
         if (apiKey is "")
         {
+            if (run.ReservedTokens > 0)
+                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy chọn API ở mục Cấu hình AI.");
             AiRunHelpers.NotifyRequesterOfFinish(db, run);
             await db.SaveChangesAsync(ct);
@@ -134,7 +137,19 @@ public sealed class RunNextLineCommandHandler(
 
         var request = new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, instruction?.Trim(),
             AccountId: p.AccountId, NextLine: context);
-        var response = await aiClient.RunCopilotAsync(request, ct);
+        CopilotResponse response;
+        try
+        {
+            response = await aiClient.RunCopilotAsync(request, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            if (run.ReservedTokens > 0)
+                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+            run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
+            await db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
 
         // Backend kiểm lại output bằng cùng luật tất định (không tin AI service tuyệt đối)
         var speaker = kind == NextLineRules.Dialogue ? NextLineRules.MatchSpeaker(response.Speaker, speakers) : null;

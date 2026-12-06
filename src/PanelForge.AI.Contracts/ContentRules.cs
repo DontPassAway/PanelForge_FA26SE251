@@ -174,6 +174,8 @@ public static class ContentRules
         var lineIds = script.Lines.Select(l => l.LineId).ToHashSet();
         foreach (var item in report.Items)
         {
+            if (item.Severity is not (AiProtocol.SeverityInfo or AiProtocol.SeverityWarning or AiProtocol.SeverityBlocking))
+                errors.Add($"Mục review '{item.Target}': severity '{item.Severity}' không hợp lệ.");
             if (string.IsNullOrWhiteSpace(item.Comment)) errors.Add($"Mục review '{item.Target}' thiếu nhận xét.");
             foreach (var id in item.ScriptLineIds)
                 if (!lineIds.Contains(id)) errors.Add($"Mục review '{item.Target}': scriptLineId {id} không tồn tại.");
