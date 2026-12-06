@@ -13,6 +13,7 @@ using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Queries.ListBibleAiImageDrafts;
 using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
+using PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 using PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
@@ -857,7 +858,7 @@ public sealed class AiImageDraftTests
             new ReviewAiPageCommand(AiDemoSeeder.ChapterId, c.Panel.PageId, user, decision, note), default);
 
     private static Task<Result<AiChapterSubmissionDto>> SubmitAsync(Ctx c, Guid? user = null) =>
-        new SubmitAiChapterCommandHandler(c.H.Db, c.H.Auth).Handle(new SubmitAiChapterCommand(AiDemoSeeder.ChapterId, user ?? AiHarness.Editor), default);
+        new SubmitAiChapterCommandHandler(c.H.Db, c.H.Auth, c.H.Pages.Object).Handle(new SubmitAiChapterCommand(AiDemoSeeder.ChapterId, user ?? AiHarness.Editor), default);
 
     private static async Task<AiChapterSubmissionDto> SubmissionAsync(Ctx c) =>
         (await new GetAiChapterSubmissionQueryHandler(c.H.Db, c.H.Auth)
@@ -872,6 +873,26 @@ public sealed class AiImageDraftTests
         var others = await c.H.Db.Pages.Where(p => p.ChapterId == AiDemoSeeder.ChapterId && p.Id != c.Panel.PageId).Select(p => p.Id).ToListAsync();
         foreach (var panelId in await c.H.Db.Panels.Where(p => others.Contains(p.PageId)).Select(p => p.Id).ToListAsync())
             await ChooseImageAsync(c, panelId);
+    }
+
+    /// <summary>Editor đặt chữ cho mọi dòng thoại / SFX đã neo panel (như nút "Tạo lớp chữ tự động" trên bàn chữ).</summary>
+    private static async Task LetterAllLinesAsync(Ctx c)
+    {
+        var pages = await c.H.Db.Pages.Where(p => p.ChapterId == AiDemoSeeder.ChapterId).ToListAsync();
+        foreach (var page in pages)
+        {
+            c.H.SavedPages.TryAdd(page.Id, page);
+            var lines = await c.H.Db.ScriptLines.Where(l => l.PanelId != null && c.H.Db.Panels.Any(p => p.Id == l.PanelId && p.PageId == page.Id)
+                && ((l.DialogueText != null && l.DialogueText.Trim() != "") || l.Kind == ScriptLineKind.Sfx)).ToListAsync();
+            var order = 1;
+            foreach (var line in lines)
+            {
+                var type = line.Kind == ScriptLineKind.Sfx ? "SOUND_EFFECT" : line.Kind == ScriptLineKind.Narration ? "NARRATION_BOX" : "SPEECH_BALLOON";
+                var added = await new AddElementCommandHandler(c.H.Pages.Object, c.H.Db).Handle(new AddElementCommand(
+                    page.Id, type, 10 * order, 10 * order, 600, 400, order++, null, null, AiHarness.Editor, line.Id, PanelId: line.PanelId), default);
+                added.IsSuccess.Should().BeTrue(added.ErrorMessage);
+            }
+        }
     }
 
     [Fact]
@@ -893,6 +914,10 @@ public sealed class AiImageDraftTests
 
         (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved)).ErrorCode
             .Should().Be(ResultErrorCodes.AiChapterNotSubmitted, "Producer chỉ duyệt khi Editor đã nộp chương");
+        var noText = await SubmitAsync(c);
+        noText.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "lớp chữ làm trước khi nộp: dòng thoại / SFX phải có chữ");
+        noText.ErrorMessage.Should().Contain("chưa có balloon");
+        await LetterAllLinesAsync(c);
         (await SubmitAsync(c, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         var submitted = await SubmitAsync(c);
         submitted.IsSuccess.Should().BeTrue(submitted.ErrorMessage);
@@ -903,6 +928,9 @@ public sealed class AiImageDraftTests
         (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
                 new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panels[0].Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, null), default))
             .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "ảnh bị khoá khi chương đã nộp");
+        (await new AddElementCommandHandler(c.H.Pages.Object, c.H.Db).Handle(new AddElementCommand(
+                c.Panel.PageId, "SPEECH_BALLOON", 0, 0, 600, 400, 99, "thêm", null, AiHarness.Editor), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "lớp chữ cũng khoá khi chương đã nộp");
 
         (await ReviewPageAsync(c, AiHarness.Editor, AiPageReviewDecision.Approved)).ErrorCode
             .Should().Be(ResultErrorCodes.Forbidden, "Editor sinh và chốt ảnh không tự duyệt (BR-06)");

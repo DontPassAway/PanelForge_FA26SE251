@@ -5,6 +5,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiImages.Common;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Audit;
@@ -24,11 +25,13 @@ public sealed class SubmitAiChapterCommandHandler : IRequestHandler<SubmitAiChap
 {
     private readonly IPanelForgeDbContext _db;
     private readonly IWorkspaceAuthorizationService _auth;
+    private readonly IPageRepository _pages;
 
-    public SubmitAiChapterCommandHandler(IPanelForgeDbContext db, IWorkspaceAuthorizationService auth)
+    public SubmitAiChapterCommandHandler(IPanelForgeDbContext db, IWorkspaceAuthorizationService auth, IPageRepository pages)
     {
         _db = db;
         _auth = auth;
+        _pages = pages;
     }
 
     public async Task<Result<AiChapterSubmissionDto>> Handle(SubmitAiChapterCommand cmd, CancellationToken ct)
@@ -55,6 +58,10 @@ public sealed class SubmitAiChapterCommandHandler : IRequestHandler<SubmitAiChap
             return Result<AiChapterSubmissionDto>.Failure(
                 $"Producer đã trả sửa trang {string.Join(", ", returned.Select(p => p.PageNumber))}; chốt lại ảnh các trang này trước khi nộp.",
                 ResultErrorCodes.Conflict);
+
+        // Quyết định 2026-12-06 (lớp chữ tự động trước khi nộp): mọi dòng thoại / SFX đã neo panel phải có chữ, như cổng nộp Lettering
+        if (await StageProgressRules.LetteringPagesBlockReasonAsync(_db, _pages, pages.Select(p => p.PageId).ToList(), ct) is { } lettering)
+            return Result<AiChapterSubmissionDto>.Failure(lettering, ResultErrorCodes.Conflict);
 
         var row = AiChapterSubmission.Create(series.WorkspaceId, series.Id, chapter.Id, AiChapterSubmissionAction.Submitted, cmd.UserId);
         _db.AiChapterSubmissions.Add(row);
