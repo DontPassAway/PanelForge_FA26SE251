@@ -25,6 +25,7 @@ public static class FontCatalog
         new("Mali", FontRole.Dialogue, ["latin", "vietnamese"], "OFL-1.1"),
         new("Patrick Hand", FontRole.Both, ["latin", "vietnamese"], "OFL-1.1"),
         new("Bangers", FontRole.Both, ["latin", "vietnamese"], "OFL-1.1"),
+        new("Dela Gothic One", FontRole.Sfx, ["latin", "vietnamese", "japanese"], "OFL-1.1"),
     ];
 
     public static readonly IReadOnlySet<string> Families = All.Select(f => f.Family).ToHashSet();
