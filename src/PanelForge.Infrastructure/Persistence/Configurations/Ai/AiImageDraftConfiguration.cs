@@ -9,15 +9,19 @@ internal sealed class AiImageDraftConfiguration : IEntityTypeConfiguration<AiIma
 {
     public void Configure(EntityTypeBuilder<AiImageDraft> builder)
     {
-        builder.ToTable("ai_image_drafts");
+        // Nháp gắn đúng một chỗ: panel (chapter + page + panel) hoặc mục Bible (Model Sheet, Plan 19 AIIMG-02)
+        builder.ToTable("ai_image_drafts", t => t.HasCheckConstraint("ck_ai_image_drafts_target",
+            "(chapter_id IS NOT NULL AND page_id IS NOT NULL AND panel_id IS NOT NULL AND bible_entry_id IS NULL) OR "
+            + "(chapter_id IS NULL AND page_id IS NULL AND panel_id IS NULL AND bible_entry_id IS NOT NULL)"));
         builder.HasKey(d => d.Id);
         builder.Property(d => d.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
 
         builder.Property(d => d.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
         builder.Property(d => d.SeriesId).HasColumnName("series_id").HasColumnType("uuid").IsRequired();
-        builder.Property(d => d.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
-        builder.Property(d => d.PageId).HasColumnName("page_id").HasColumnType("uuid").IsRequired();
-        builder.Property(d => d.PanelId).HasColumnName("panel_id").HasColumnType("uuid").IsRequired();
+        builder.Property(d => d.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid");
+        builder.Property(d => d.PageId).HasColumnName("page_id").HasColumnType("uuid");
+        builder.Property(d => d.PanelId).HasColumnName("panel_id").HasColumnType("uuid");
+        builder.Property(d => d.BibleEntryId).HasColumnName("bible_entry_id").HasColumnType("uuid");
         builder.Property(d => d.PipelineStageId).HasColumnName("pipeline_stage_id").HasColumnType("uuid");
         builder.Property(d => d.Tool).HasColumnName("tool").HasColumnType("varchar(20)")
                .HasConversion(v => v.ToString(), v => Enum.Parse<AiImageTool>(v)).IsRequired();
@@ -47,6 +51,7 @@ internal sealed class AiImageDraftConfiguration : IEntityTypeConfiguration<AiIma
         builder.Property(d => d.StartedAt).HasColumnName("started_at").HasColumnType("timestamptz");
         builder.Property(d => d.CompletedAt).HasColumnName("completed_at").HasColumnType("timestamptz");
         builder.Property(d => d.UsedAssetReferenceId).HasColumnName("used_asset_reference_id").HasColumnType("uuid");
+        builder.Property(d => d.UsedBibleRevisionId).HasColumnName("used_bible_revision_id").HasColumnType("uuid");
         builder.Property(d => d.DecidedByUserId).HasColumnName("decided_by_user_id").HasColumnType("uuid");
         builder.Property(d => d.DecidedAt).HasColumnName("decided_at").HasColumnType("timestamptz");
         builder.Property(d => d.RowVersion).HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
@@ -59,8 +64,10 @@ internal sealed class AiImageDraftConfiguration : IEntityTypeConfiguration<AiIma
         builder.Ignore(d => d.DeletedAt);
         builder.Ignore(d => d.DeletedBy);
         builder.Ignore(d => d.IsFinished);
+        builder.Ignore(d => d.PanelTarget);
 
         builder.HasIndex(d => new { d.PanelId, d.Status }).HasDatabaseName("ix_ai_image_drafts_panel_status");
+        builder.HasIndex(d => new { d.BibleEntryId, d.Status }).HasDatabaseName("ix_ai_image_drafts_bible_entry_status");
         // Worker lấy job theo thứ tự tạo trong hàng đợi
         builder.HasIndex(d => new { d.Status, d.CreatedAt }).HasDatabaseName("ix_ai_image_drafts_status_created");
         builder.HasIndex(d => new { d.WorkspaceId, d.Sha256 }).HasDatabaseName("ix_ai_image_drafts_workspace_sha256");
@@ -77,8 +84,8 @@ internal sealed class AiImageDraftDownloadConfiguration : IEntityTypeConfigurati
         builder.Property(d => d.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
         builder.Property(d => d.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
         builder.Property(d => d.DraftId).HasColumnName("draft_id").HasColumnType("uuid").IsRequired();
-        builder.Property(d => d.PageId).HasColumnName("page_id").HasColumnType("uuid").IsRequired();
-        builder.Property(d => d.PanelId).HasColumnName("panel_id").HasColumnType("uuid").IsRequired();
+        builder.Property(d => d.PageId).HasColumnName("page_id").HasColumnType("uuid");
+        builder.Property(d => d.PanelId).HasColumnName("panel_id").HasColumnType("uuid");
         builder.Property(d => d.PipelineStageId).HasColumnName("pipeline_stage_id").HasColumnType("uuid").IsRequired();
         builder.Property(d => d.UserId).HasColumnName("user_id").HasColumnType("uuid").IsRequired();
         builder.Property(d => d.ConsumedByAssetReferenceId).HasColumnName("consumed_by_asset_reference_id").HasColumnType("uuid");
@@ -106,8 +113,8 @@ internal sealed class AiPageReviewConfiguration : IEntityTypeConfiguration<AiPag
         builder.Property(r => r.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
         builder.Property(r => r.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
         builder.Property(r => r.SeriesId).HasColumnName("series_id").HasColumnType("uuid").IsRequired();
-        builder.Property(r => r.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
-        builder.Property(r => r.PageId).HasColumnName("page_id").HasColumnType("uuid").IsRequired();
+        builder.Property(r => r.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid");
+        builder.Property(r => r.PageId).HasColumnName("page_id").HasColumnType("uuid");
         builder.Property(r => r.Decision).HasColumnName("decision").HasColumnType("varchar(20)")
                .HasConversion(v => v.ToString(), v => Enum.Parse<AiPageReviewDecision>(v)).IsRequired();
         builder.Property(r => r.Note).HasColumnName("note").HasColumnType("varchar(2000)");

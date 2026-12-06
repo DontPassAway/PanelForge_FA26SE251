@@ -5,6 +5,10 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
+using PanelForge.Application.Features.AiImages.Queries.ListBibleAiImageDrafts;
+using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage;
@@ -238,6 +242,49 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
+    /// <summary>
+    /// POST /api/series/{seriesId}/bible/entries/{entryId}/ai-image-drafts — Editor xếp job sinh Model Sheet cho mục Bible
+    /// (Plan 19 AIIMG-02). 202 + AiImageDraftDto (bibleEntryId).
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> CreateForBibleEntry(
+        [FromRoute] Guid seriesId, [FromRoute] Guid entryId, [FromBody] CreateBibleAiImageDraftRequest? body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new CreateBibleAiImageDraftCommand(seriesId, entryId, CurrentUserId, body?.Instruction,
+            body?.ParentDraftId), ct);
+        return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/series/{seriesId}/bible/entries/{entryId}/ai-image-drafts — nháp Model Sheet của mục, mới nhất trước.</summary>
+    [HttpGet("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<AiImageDraftDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ListForBibleEntry(
+        [FromRoute] Guid seriesId, [FromRoute] Guid entryId, [FromQuery] bool includeDiscarded, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ListBibleAiImageDraftsQuery(seriesId, entryId, CurrentUserId, includeDiscarded), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/use-in-bible — Editor nộp Model Sheet làm Concept cho bản hiện hành của mục;
+    /// Canon do một Editor khác khoá (BR-06). 200 + BibleEntryRevisionDto.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/use-in-bible")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(BibleEntryRevisionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UseInBible(
+        [FromRoute] Guid seriesId, [FromRoute] Guid draftId, [FromBody] UseBibleAiImageDraftRequest? body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new UseBibleAiImageDraftCommand(seriesId, draftId, CurrentUserId,
+            body?.ExpectedVersionNumber, body?.Note), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
     /// <summary>POST /api/series/{seriesId}/ai-image-drafts/{draftId}/discard — "Bỏ" nháp hoặc huỷ job còn chờ (người tạo hoặc Producer).</summary>
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/discard")]
     [RequireWorkspaceRole]
@@ -260,7 +307,12 @@ public sealed class AiImageDraftsController : ControllerBase
     {
         var parent = await _mediator.Send(new GetAiImageDraftQuery(seriesId, draftId, CurrentUserId), ct);
         if (!parent.IsSuccess) return ToError(parent);
-        var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value!.PanelId, CurrentUserId,
+        if (parent.Value!.BibleEntryId is { } entryId)
+        {
+            var sheet = await _mediator.Send(new CreateBibleAiImageDraftCommand(seriesId, entryId, CurrentUserId, body?.Instruction, draftId), ct);
+            return sheet.IsSuccess ? Accepted(sheet.Value) : ToError(sheet);
+        }
+        var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value.PanelId!.Value, CurrentUserId,
             parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, DiscardOldest: body?.DiscardOldest ?? false), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
     }

@@ -42,7 +42,7 @@ public static class AiPageReviewRules
         var panelCounts = await db.Panels.AsNoTracking().Where(p => pageIds.Contains(p.PageId))
             .GroupBy(p => p.PageId).Select(g => new { PageId = g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.PageId, g => g.Count, ct);
         var drafts = await db.AiImageDrafts.AsNoTracking()
-            .Where(d => d.SeriesId == seriesId && chapterIds.Contains(d.ChapterId) && (d.Status == AiImageDraftStatus.Used
+            .Where(d => d.SeriesId == seriesId && d.ChapterId != null && chapterIds.Contains(d.ChapterId.Value) && (d.Status == AiImageDraftStatus.Used
                 || d.Status == AiImageDraftStatus.Queued || d.Status == AiImageDraftStatus.Running))
             .Select(d => new { d.PageId, d.PanelId, d.Status, d.RequestedByUserId, d.DecidedByUserId, d.DecidedAt })
             .ToListAsync(ct);

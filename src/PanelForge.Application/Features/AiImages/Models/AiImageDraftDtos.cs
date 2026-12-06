@@ -10,9 +10,9 @@ namespace PanelForge.Application.Features.AiImages.Models;
 public sealed record AiImageDraftDto(
     Guid Id,
     Guid SeriesId,
-    Guid ChapterId,
-    Guid PageId,
-    Guid PanelId,
+    Guid? ChapterId,               // null = nháp Model Sheet Bible (xem BibleEntryId)
+    Guid? PageId,
+    Guid? PanelId,
     Guid? PipelineStageId,
     AiImageTool Tool,
     AiImageDraftPurpose Purpose,
@@ -48,7 +48,10 @@ public sealed record AiImageDraftDto(
     bool? ContentChanged = null,  // true = "ảnh dựa trên nội dung cũ" (mô tả / nhân vật panel đã đổi); Dùng cần acceptOutdatedContent
     // TASK-425.34: seed chọn lúc tạo theo model dự kiến (null = model đó không nhận seed; nếu chạy sang model dự phòng không nhận seed thì
     // seed không được gửi). Cùng Seed + Model với nháp gốc = "Sinh lại" đã giữ seed
-    int? Seed = null)
+    int? Seed = null,
+    // Plan 19 AIIMG-02: nháp Model Sheet cho mục Bible và bản Bible tạo ra khi Dùng
+    Guid? BibleEntryId = null,
+    Guid? UsedBibleRevisionId = null)
 {
     public static AiImageDraftDto From(AiImageDraft d, int? queuePosition = null,
         AiImageDraftFreshness? freshness = null) => new(
@@ -58,7 +61,8 @@ public sealed record AiImageDraftDto(
         d.StartedAt, d.CompletedAt, d.UsedAssetReferenceId, d.DecidedByUserId, d.DecidedAt,
         d.Status == AiImageDraftStatus.Queued ? queuePosition : null, d.PreviousPanelAssetReferenceId,
         Split(d.Prompt).Editable, Split(d.Prompt).Locked,
-        freshness?.InputStageName, freshness?.InputVersionNumber, freshness?.InputIsCurrent, freshness?.ContentChanged, d.Seed);
+        freshness?.InputStageName, freshness?.InputVersionNumber, freshness?.InputIsCurrent, freshness?.ContentChanged, d.Seed,
+        d.BibleEntryId, d.UsedBibleRevisionId);
 
     private static (string Editable, string Locked) Split(string prompt)
     {
@@ -99,3 +103,9 @@ public sealed record UseAiImageDraftRequest(bool AcceptOutdatedContent = false);
 
 /// <summary>DiscardOldest: đồng ý bỏ bản chờ duyệt cũ nhất khi panel đã đủ 3 nháp (TASK-425.30).</summary>
 public sealed record RegenerateAiImageDraftRequest(string? Instruction = null, bool DiscardOldest = false);
+
+/// <summary>Body tạo nháp Model Sheet cho mục Bible (Plan 19 AIIMG-02). Instruction = mô tả thêm của Editor (góc nhìn, trang phục...).</summary>
+public sealed record CreateBibleAiImageDraftRequest(string? Instruction = null, Guid? ParentDraftId = null);
+
+/// <summary>Body "Dùng" nháp Model Sheet: nộp ảnh làm Concept cho bản Bible hiện hành (Editor khác khoá Canon, BR-06).</summary>
+public sealed record UseBibleAiImageDraftRequest(int? ExpectedVersionNumber = null, string? Note = null);

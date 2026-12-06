@@ -12,9 +12,16 @@ public class AiImageDraft : BaseEntity
 {
     public Guid WorkspaceId { get; private set; }
     public Guid SeriesId { get; private set; }
-    public Guid ChapterId { get; private set; }
-    public Guid PageId { get; private set; }
-    public Guid PanelId { get; private set; }
+    /// <summary>Chapter / Page / Panel của nháp panel; cả ba null = nháp Model Sheet cho mục Bible (<see cref="BibleEntryId"/>, Plan 19 AIIMG-02).</summary>
+    public Guid? ChapterId { get; private set; }
+    public Guid? PageId { get; private set; }
+    public Guid? PanelId { get; private set; }
+    /// <summary>Mục Bible mà nháp Model Sheet sinh ảnh cho; null = nháp panel.</summary>
+    public Guid? BibleEntryId { get; private set; }
+
+    /// <summary>Chỗ của nháp panel; null = nháp Model Sheet Bible.</summary>
+    public (Guid Chapter, Guid Page, Guid Panel)? PanelTarget =>
+        ChapterId is { } c && PageId is { } p && PanelId is { } n ? (c, p, n) : null;
     /// <summary>Bước đang làm khi tạo nháp; null = ảnh tham khảo (không gắn bước).</summary>
     public Guid? PipelineStageId { get; private set; }
     public AiImageTool Tool { get; private set; }
@@ -52,6 +59,8 @@ public class AiImageDraft : BaseEntity
     public DateTime? StartedAt { get; private set; }
     public DateTime? CompletedAt { get; private set; }
     public Guid? UsedAssetReferenceId { get; private set; }
+    /// <summary>Bản Bible (revision) tạo từ nháp Model Sheet khi Editor bấm "Dùng".</summary>
+    public Guid? UsedBibleRevisionId { get; private set; }
     public Guid? DecidedByUserId { get; private set; }
     public DateTime? DecidedAt { get; private set; }
     /// <summary>Concurrency token ánh xạ cột hệ thống <c>xmin</c> (BR-11): worker và người bấm cùng lúc → 409.</summary>
@@ -98,10 +107,43 @@ public class AiImageDraft : BaseEntity
         };
     }
 
+    /// <summary>
+    /// Nháp Model Sheet cho mục Bible (Plan 19 AIIMG-02, Q45): chỉ Editor sinh; không gắn Chapter / Page / Panel / bước nên không có
+    /// AiWorkflowRun (run bắt buộc gắn Chapter). Truy vết nằm ở chính nháp (prompt, template, model, SHA) và bản Bible tạo khi Dùng.
+    /// </summary>
+    public static AiImageDraft CreateForBibleEntry(
+        Guid workspaceId, Guid seriesId, Guid bibleEntryId, Guid requestedByUserId, string? instruction,
+        string prompt, string promptTemplate, string bibleRevisionIdsJson, string referenceEntryIdsJson, Guid? parentDraftId,
+        string provider, string model, int? seed = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
+        ArgumentException.ThrowIfNullOrWhiteSpace(promptTemplate);
+        return new AiImageDraft
+        {
+            WorkspaceId = workspaceId,
+            SeriesId = seriesId,
+            BibleEntryId = bibleEntryId,
+            Tool = AiImageTool.TextToImage,
+            Purpose = AiImageDraftPurpose.Draft,
+            Status = AiImageDraftStatus.Queued,
+            RequestedByUserId = requestedByUserId,
+            Instruction = string.IsNullOrWhiteSpace(instruction) ? null : instruction.Trim(),
+            Prompt = prompt,
+            PromptTemplate = promptTemplate,
+            BibleRevisionIdsJson = bibleRevisionIdsJson,
+            ReferenceEntryIdsJson = referenceEntryIdsJson,
+            ParentDraftId = parentDraftId,
+            Seed = seed,
+            Provider = provider,
+            Model = model
+        };
+    }
+
     public bool IsFinished => Status is AiImageDraftStatus.Ready or AiImageDraftStatus.Failed
         or AiImageDraftStatus.Used or AiImageDraftStatus.Discarded;
 
-    public void Start(Guid runId)
+    /// <param name="runId">null với nháp Model Sheet Bible (không có run).</param>
+    public void Start(Guid? runId)
     {
         if (Status != AiImageDraftStatus.Queued) throw new InvalidOperationException($"Nháp đang ở {Status}, không chạy được.");
         Status = AiImageDraftStatus.Running;
@@ -128,6 +170,16 @@ public class AiImageDraft : BaseEntity
         ErrorCode = errorCode;
         ErrorMessage = message;
         CompletedAt = DateTime.UtcNow;
+    }
+
+    public void MarkUsedForBible(Guid bibleRevisionId, Guid userId)
+    {
+        if (BibleEntryId is null) throw new InvalidOperationException("Nháp panel không áp vào Bible được.");
+        if (Status != AiImageDraftStatus.Ready) throw new InvalidOperationException($"Nháp đang ở {Status}, không dùng được.");
+        Status = AiImageDraftStatus.Used;
+        UsedBibleRevisionId = bibleRevisionId;
+        DecidedByUserId = userId;
+        DecidedAt = DateTime.UtcNow;
     }
 
     public void MarkUsed(Guid assetReferenceId, Guid userId)

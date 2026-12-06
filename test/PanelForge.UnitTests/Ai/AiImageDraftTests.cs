@@ -9,6 +9,11 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiImages.Commands.CleanupAiImageDraftFiles;
 using PanelForge.Application.Features.AiImages.Commands.ExpireStaleAiImageDrafts;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
+using PanelForge.Application.Features.AiImages.Queries.ListBibleAiImageDrafts;
+using PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
+using PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.ProcessNextAiImageDraft;
@@ -27,6 +32,7 @@ using PanelForge.Application.Features.Assets.Commands.RestoreArtworkVersion;
 using PanelForge.Application.Features.Assets.Commands.UploadArtwork;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Pages.Queries.GetPageById;
+using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -905,5 +911,73 @@ public sealed class AiImageDraftTests
         var row = progress.Value!.Single(r => r.ChapterId == AiDemoSeeder.ChapterId);
         (row.PagesApproved, row.PanelsChosen).Should().Be((1, panels.Count));
     }
-}
 
+    [Fact]
+    public async Task EditorMakesBibleModelSheet_UseSubmitsConcept_CanonNeedsAnotherEditor_LockedEntryConflicts()
+    {
+        var c = await SetupAsync();
+        var bible = await c.H.Db.SeriesBibles.SingleAsync(b => b.SeriesId == AiDemoSeeder.SeriesId);
+        var mai = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "MAI", "Mai", "Cô gái tóc ngắn màu cam, áo mưa vàng");
+        c.H.Db.BibleEntries.Add(mai);
+        var draftRevision = mai.AddRevision("Bản đầu", "{}", "hash-mai", isInitialVersion: true);
+        c.H.Db.BibleEntryRevisions.Add(draftRevision);
+        await c.H.Db.SaveChangesAsync();
+        var files = new Dictionary<string, byte[]>();
+        c.Storage.Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(), It.IsAny<CancellationToken>()))
+            .Callback((string k, byte[] b, AssetObjectInfo? _, CancellationToken _) => files[k] = b).Returns(Task.CompletedTask);
+        c.Storage.Setup(s => s.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string k, CancellationToken _) => files.TryGetValue(k, out var b) ? new MemoryStream(b) : null);
+
+        Task<Result<AiImageDraftDto>> Create(Guid entryId, Guid user) =>
+            new CreateBibleAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object)
+                .Handle(new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, entryId, user, "thêm ô dù"), default);
+        Task<Result<PanelForge.Application.Features.Bible.Models.BibleEntryRevisionDto>> Use(Guid draftId, Guid user) =>
+            new UseBibleAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.Storage.Object, Mock.Of<MediatR.ISender>())
+                .Handle(new UseBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user), default);
+
+        (await Create(mai.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "chỉ Editor sinh ảnh AI (Q45)");
+        var plotFact = await c.H.Db.BibleEntries.FirstAsync(e => e.Category == BibleEntryCategory.PlotFact);
+        (await Create(plotFact.Id, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "mục không có thiết kế hình");
+
+        var created = await Create(mai.Id, AiHarness.Editor);
+        created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+        created.Value!.BibleEntryId.Should().Be(mai.Id);
+        created.Value.PanelId.Should().BeNull();
+        created.Value.PromptTemplate.Should().Be(AiImageDraftRules.ModelSheetTemplate);
+        created.Value.BibleRevisionIdsJson.Should().Contain(draftRevision.Id.ToString(), "chốt bản Bible tham chiếu lúc tạo (BR-10)");
+        created.Value.Prompt.Should().Contain("Mai").And.Contain("áo mưa vàng").And.Contain("thêm ô dù").And.Contain("Locked constraints");
+
+        (await ProcessAsync(c)).Should().BeTrue();
+        var draft = await c.H.Db.AiImageDrafts.SingleAsync();
+        draft.Status.Should().Be(AiImageDraftStatus.Ready, draft.ErrorMessage);
+        draft.RunId.Should().BeNull("run bắt buộc gắn Chapter; lượt gọi ghi vào usage");
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Feature == ProcessNextAiImageDraftCommandHandler.ModelSheetFeature
+            && e.Status == AiUsageStatus.Succeeded), It.IsAny<CancellationToken>()), Times.Once);
+        var listed = await new ListBibleAiImageDraftsQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new ListBibleAiImageDraftsQuery(AiDemoSeeder.SeriesId, mai.Id, AiHarness.Writer), default);
+        listed.Value!.Select(d => d.Id).Should().Equal(draft.Id);
+
+        (await UseAsync(c, draft.Id)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "Model Sheet không gắn vào panel");
+        (await Use(draft.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var used = await Use(draft.Id, AiHarness.Editor);
+        used.IsSuccess.Should().BeTrue(used.ErrorMessage);
+        var revision = await c.H.Db.BibleEntryRevisions.Include(r => r.Events).SingleAsync(r => r.Id == draftRevision.Id);
+        used.Value!.Id.Should().Be(revision.Id);
+        revision.ReviewStatus.Should().Be(BibleRevisionStatus.ConceptSubmitted);
+        revision.ConceptImageUrl.Should().Be($"/api/series/{AiDemoSeeder.SeriesId}/bible/assets/{draft.Sha256}");
+        files.Should().ContainKey(UploadBibleReferenceImageCommandHandler.StorageKey(AiDemoSeeder.SeriesId, draft.Sha256!));
+        revision.Events.Single(e => e.Type == BibleRevisionEventType.ConceptSubmitted).Comment.Should().Contain("Model Sheet AI");
+        (await c.H.Db.AiImageDrafts.SingleAsync()).UsedBibleRevisionId.Should().Be(revision.Id);
+
+        var confirm = await new ConfirmBibleEntryRevisionCommandHandler(c.H.Db, Mock.Of<IChapterCastInheritanceResolver>(), c.H.Auth)
+            .Handle(new ConfirmBibleEntryRevisionCommand(AiDemoSeeder.SeriesId, mai.Id, revision.Id, AiHarness.Editor,
+                revision.CurrentConceptEventId!.Value), default);
+        confirm.ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Editor dùng ảnh AI không tự khoá Canon (BR-06)");
+
+        // Mục đã khoá Canon (An trong dữ liệu mẫu): Dùng → 409, Writer phải tạo bản Thay thế
+        var an = await c.H.Db.BibleEntries.FirstAsync(e => e.Name == "An");
+        var anDraft = await Create(an.Id, AiHarness.Editor);
+        await ProcessAsync(c);
+        (await Use(anDraft.Value!.Id, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+}
