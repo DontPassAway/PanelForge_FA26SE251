@@ -18,7 +18,7 @@ public sealed record TextStyle(
     double LineHeight = 1.2,
     string? Preset = null,
     // Hình bóng chứa chữ (độc lập với loại element). null = mặc định theo loại (FE `defaultAppearance`):
-    // SPEECH oval trắng viền đen, THOUGHT mây, NARRATION hộp kem, SFX răng cưa đỏ. Event cũ không có các trường này → null.
+    // SPEECH oval trắng viền đen, THOUGHT mây, NARRATION hộp kem, SFX chữ trần ("none"). Event cũ không có các trường này → null.
     string? BalloonShape = null,  // none | oval | cloud | spiky | box ("none" = chỉ chữ, đặt vào bóng Artist đã vẽ)
     string? FillColor = null,     // #RRGGBB
     double? FillOpacity = null,   // 0..1
