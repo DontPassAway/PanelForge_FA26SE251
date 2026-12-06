@@ -354,7 +354,7 @@ internal static class EditionWorkGuard
             && (e.ElementType is "SPEECH_BALLOON" or "THOUGHT_BALLOON")
             && !string.IsNullOrWhiteSpace(e.RenderedText ?? e.Content));
 
-    /// <summary>Chặn trang thiếu bóng thoại gốc, bóng dịch chưa có chữ hoặc tràn chữ cứng.</summary>
+    /// <summary>Chặn trang thiếu bóng thoại gốc, bóng dịch chưa có chữ hoặc chú thích SFX lỗi. Tràn chữ chỉ cảnh báo, không chặn nộp.</summary>
     public static Result<bool> ValidatePageSubmission(
         Page pageAgg, string language, ReadingDirection direction, int pageNumber, bool hasScriptDialogue,
         IReadOnlyList<PanelForge.Application.Features.Pages.Models.KeepOutZoneDto>? keepOutZones = null)
@@ -384,14 +384,8 @@ internal static class EditionWorkGuard
                 $"Trang {pageNumber} còn {missingBalloons.Count} bóng thoại chưa có bản dịch: {string.Join(", ", missingBalloons)}.",
                 ResultErrorCodes.Conflict);
 
-        var warnings = LayerWarnings(pageAgg, language, direction);
-        var hardOverflow = warnings.FirstOrDefault(w => w.Code == LetteringWarningRules.TextOverflow);
-        if (hardOverflow is not null)
-            return Result<bool>.Failure(
-                $"Trang {pageNumber} có bóng thoại bị tràn chữ cứng (vượt quá dung lượng bóng): {hardOverflow.Message}",
-                ResultErrorCodes.Conflict);
-
-        // Plan 14 §3.4: chú thích SFX giữ gốc quá dài hoặc đè vùng cấm thì chặn nộp, như chữ tràn cứng
+        // Tràn chữ (TEXT_OVERFLOW) chỉ cảnh báo trên UI/LayerWarnings, không chặn nộp trang dịch.
+        // Plan 14 §3.4: chú thích SFX giữ gốc quá dài hoặc đè vùng cấm thì chặn nộp
         foreach (var e in activeElements.Where(e => e.Gloss is not null))
         {
             if (e.Gloss!.Length > Page.MaxGlossLength)

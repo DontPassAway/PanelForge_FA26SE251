@@ -526,10 +526,10 @@ public class PageTranslationReviewTests
     }
 
     [Fact]
-    public async Task SubmitPage_WhenHardOverflow_ReturnsConflict_409()
+    public async Task SubmitPage_WhenHardOverflow_Succeeds_AsAdvisoryOnly()
     {
         MarkPageGate2Approved(_page1.Id);
-        // Đặt nội dung dài vượt quá dung lượng bóng (200x100 chứa tối đa ~100 ký tự)
+        // Đặt nội dung dài vượt quá dung lượng bóng (200x100 chứa tối đa ~100 ký tự): chỉ cảnh báo, không chặn nộp
         var longText = new string('A', 300);
         SetPageTranslation(_page1, longText);
 
@@ -537,9 +537,7 @@ public class PageTranslationReviewTests
         var result = await handler.Handle(
             new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default);
 
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("tràn chữ cứng");
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
     }
 
     [Fact]
