@@ -14,6 +14,7 @@ using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
@@ -66,8 +67,11 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
         if (series.AiImageLevel == AiImageLevel.Off)
             return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
-        if (await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct) is null)
+        var seriesRole = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
+        if (seriesRole is null)
             return Fail("Bạn không thuộc Series này.", ResultErrorCodes.Forbidden);
+        // Q45 (Plan 19): Editor sinh ảnh thuần (đủ màu, không chữ) cho panel trên màn AI Studio, không cần giữ ô Artist
+        var editorFlow = seriesRole == WorkspaceRole.Editor;
 
         // BR-03: panel → page → chapter thuộc Series trên route
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == cmd.PanelId, ct);
@@ -87,18 +91,30 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         }
         var purpose = parent?.Purpose ?? cmd.Purpose;
         var finished = parent is not null ? AiImageDraftRules.IsFinished(parent.PromptTemplate) : cmd.Finished;
-        if (finished && purpose != AiImageDraftPurpose.Reference)
+        if (finished && purpose != AiImageDraftPurpose.Reference && !editorFlow)
             return Fail("Ảnh hoàn chỉnh (màu) đã bỏ qua các bước sản xuất nên chỉ tạo được dạng ảnh tham khảo, không nộp được.",
                 ResultErrorCodes.Validation);
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();
 
-        var heldStageId = await ThumbnailRules.HeldStageAsync(_db, cmd.UserId, chapter.Id, page.Id, panel.Id, null, ct);
-        if (heldStageId is null)
-            return Fail("Bạn cần đang giữ việc (InProgress) cho panel/trang này mới sinh được ảnh AI.", ResultErrorCodes.Forbidden);
-        var stage = await _db.PipelineStages.AsNoTracking().FirstAsync(s => s.Id == heldStageId.Value, ct);
+        PipelineStage stage;
+        if (editorFlow)
+        {
+            if (await AiImageDraftRules.EditorTargetStageAsync(_db, series.Id, ct) is not { } target)
+                return Fail("Series chưa có bước vẽ nào đang bật để gắn ảnh AI.", ResultErrorCodes.Conflict);
+            stage = target;
+            finished = true;
+        }
+        else
+        {
+            var heldStageId = await ThumbnailRules.HeldStageAsync(_db, cmd.UserId, chapter.Id, page.Id, panel.Id, null, ct);
+            if (heldStageId is null)
+                return Fail("Bạn cần đang giữ việc (InProgress) cho panel/trang này mới sinh được ảnh AI.", ResultErrorCodes.Forbidden);
+            stage = await _db.PipelineStages.AsNoTracking().FirstAsync(s => s.Id == heldStageId.Value, ct);
+        }
 
         // Ảnh tham khảo: không gắn bước, ai đang giữ bước vẽ nào cũng tạo được. Nháp để nộp: theo công cụ Producer gắn ở bước.
-        var tool = purpose == AiImageDraftPurpose.Reference ? AiImageTool.TextToImage : stage.AiImageTool;
+        // Editor luôn dùng Tạo ảnh từ chữ (ảnh thuần cho panel), không theo công cụ của bước Artist.
+        var tool = purpose == AiImageDraftPurpose.Reference || editorFlow ? AiImageTool.TextToImage : stage.AiImageTool;
         if (tool == AiImageTool.None)
             return Fail($"Bước '{stage.Name}' chưa được gắn công cụ AI (Producer gắn trong cấu hình pipeline).", ResultErrorCodes.Forbidden);
         if (!_settings.IsImageToolEnabled(tool))

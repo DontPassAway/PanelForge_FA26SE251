@@ -32,10 +32,13 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
     private readonly IPageRepository _pages;
     private readonly IAssetStorage _storage;
     private readonly IImageThumbnailer _images;
+    private readonly IWorkspaceAuthorizationService _auth;
 
-    public UseAiImageDraftCommandHandler(IPanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, IImageThumbnailer images)
+    public UseAiImageDraftCommandHandler(IPanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, IImageThumbnailer images,
+        IWorkspaceAuthorizationService auth)
     {
         _db = db;
+        _auth = auth;
         _pages = pages;
         _storage = storage;
         _images = images;
@@ -64,7 +67,9 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
             return Fail("Panel của nháp không còn tồn tại trong Chapter.", ResultErrorCodes.Conflict);
         if (!chapter.IsContentEditable)
             return Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc).", ResultErrorCodes.Conflict);
-        if (await ThumbnailRules.HeldStageAsync(_db, cmd.UserId, chapter.Id, draft.PageId, draft.PanelId, stageId, ct) is null)
+        // Q45 (Plan 19): Editor của Series chốt ảnh AI cho panel trên AI Studio mà không giữ ô Artist; người khác phải giữ đúng bước
+        var editorFlow = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, draft.SeriesId, ct) == WorkspaceRole.Editor;
+        if (!editorFlow && await ThumbnailRules.HeldStageAsync(_db, cmd.UserId, chapter.Id, draft.PageId, draft.PanelId, stageId, ct) is null)
             return Fail("Ảnh AI chỉ gắn vào bước bạn đang làm: bạn không còn giữ việc ở bước của nháp này.", ResultErrorCodes.Forbidden);
 
         if (draft.InputAssetReferenceId is not null)

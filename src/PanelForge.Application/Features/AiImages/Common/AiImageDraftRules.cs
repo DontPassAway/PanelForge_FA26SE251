@@ -8,10 +8,12 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Bible.Common;
+using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Common;
@@ -149,6 +151,16 @@ internal static class AiImageDraftRules
                     : "- Characters must match their reference sheets (face, hair, outfit, colors).");
         return sb.ToString().Trim();
     }
+
+    /// <summary>
+    /// Q45 (Plan 19): Editor của Series sinh ảnh thuần cho panel mà không cần giữ ô việc Artist. Ảnh gắn vào bước vẽ Artist cuối
+    /// cùng đang bật (StageOrder cao nhất) để <c>FinalArtwork</c> lấy làm ảnh của panel khi đọc, xem trước và xuất file.
+    /// null = Series không có bước vẽ nào đang bật.
+    /// </summary>
+    public static async Task<PipelineStage?> EditorTargetStageAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct) =>
+        (await TaskGridRules.LoadStagesAsync(db, seriesId, ct))
+        .Where(s => s.IsEnabled && s.AllowedRole == WorkspaceRole.Artist)
+        .OrderByDescending(s => s.StageOrder).FirstOrDefault();
 
     /// <summary>
     /// Prompt gửi model = phần sửa được + ràng buộc khoá. Phần sửa được bị cắt nếu có dòng giả ràng buộc khoá, và cắt bớt để cả prompt

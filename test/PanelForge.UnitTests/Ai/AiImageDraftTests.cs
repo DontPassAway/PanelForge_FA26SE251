@@ -75,9 +75,10 @@ public sealed class AiImageDraftTests
         new ProcessNextAiImageDraftCommandHandler(c.H.Db, c.H.Usage.Object, c.H.KeyProtector.Object, c.H.AiClient.Object,
             c.Storage.Object, c.H.Settings).Handle(new ProcessNextAiImageDraftCommand(), default);
 
-    private static Task<Result<PanelForge.Application.Features.Assets.Models.AssetReferenceDto>> UseAsync(Ctx c, Guid draftId) =>
-        new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>())
-            .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, AiHarness.Artist), default);
+    private static Task<Result<PanelForge.Application.Features.Assets.Models.AssetReferenceDto>> UseAsync(Ctx c, Guid draftId,
+        Guid? user = null) =>
+        new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
+            .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user ?? AiHarness.Artist), default);
 
     [Fact]
     public async Task Create_QueuesWithoutCallingAi_WorkerMakesDraft_UseAddsAiSourcedVersion()
@@ -110,6 +111,35 @@ public sealed class AiImageDraftTests
         used.Value.VersionNumber.Should().Be(1);
         (await c.H.Db.AiImageDrafts.SingleAsync()).Status.Should().Be(AiImageDraftStatus.Used);
         (await UseAsync(c, draft.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "nháp chỉ dùng một lần");
+    }
+
+    [Fact]
+    public async Task Editor_MakesFinishedPanelImage_WithoutArtistCell_AndUseLandsOnLastArtStage()
+    {
+        var c = await SetupAsync();
+
+        // Q45 (Plan 19): Editor không giữ ô lưới nào vẫn sinh được ảnh thuần đủ màu để nộp cho panel
+        var created = await CreateAsync(c, user: AiHarness.Editor);
+
+        created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+        created.Value!.Purpose.Should().Be(AiImageDraftPurpose.Draft);
+        created.Value.Tool.Should().Be(AiImageTool.TextToImage);
+        created.Value.PromptTemplate.Should().StartWith("text-to-image@2-finished");
+        created.Value.Prompt.Should().Contain("No text, letters, speech balloons");
+
+        (await ProcessAsync(c)).Should().BeTrue();
+        var draft = await c.H.Db.AiImageDrafts.SingleAsync();
+        draft.Status.Should().Be(AiImageDraftStatus.Ready, draft.ErrorMessage);
+
+        (await UseAsync(c, draft.Id, AiHarness.Writer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Writer không giữ bước nào");
+        var used = await UseAsync(c, draft.Id, AiHarness.Editor);
+
+        used.IsSuccess.Should().BeTrue(used.ErrorMessage);
+        var pipelineIds = await c.H.Db.PipelineDefinitions.Where(d => d.SeriesId == AiDemoSeeder.SeriesId).Select(d => d.Id).ToListAsync();
+        var lastArt = await c.H.Db.PipelineStages.Where(s => pipelineIds.Contains(s.PipelineDefinitionId) && s.IsEnabled
+                && s.AllowedRole == WorkspaceRole.Artist).OrderByDescending(s => s.StageOrder).FirstAsync();
+        used.Value!.PipelineStageId.Should().Be(lastArt.Id, "FinalArtwork lấy ảnh ở bước vẽ cao nhất");
+        used.Value.SourceAiImageDraftId.Should().Be(draft.Id);
     }
 
     [Fact]
@@ -388,7 +418,7 @@ public sealed class AiImageDraftTests
         (await Listed()).ContentChanged.Should().BeTrue();
         (await UseAsync(c, id)).ErrorCode.Should().Be(ResultErrorCodes.AiDraftOutdated);
 
-        var used = await new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>())
+        var used = await new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
             .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, id, AiHarness.Artist, AcceptOutdatedContent: true), default);
         used.IsSuccess.Should().BeTrue(used.ErrorMessage);
         (await Listed()).ContentChanged.Should().BeNull("nháp đã dùng không còn là việc chờ quyết định");
