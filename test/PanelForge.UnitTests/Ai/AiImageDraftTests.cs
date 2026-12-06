@@ -650,6 +650,8 @@ public sealed class AiImageDraftTests
             .Returns((ImageGenRequest r, CancellationToken ct) =>
             {
                 calls.Add(r.Model);
+                r.References.Count.Should().BeLessThanOrEqualTo(ImageGenRequest.MaxReferences, "AI service từ chối request vượt trần");
+                r.Prompt.Length.Should().BeLessThanOrEqualTo(ImageGenRequest.MaxPromptChars);
                 if (safety) return Task.FromResult(new ImageGenResponse(false, null, null, true, null, null, DateTime.UtcNow, DateTime.UtcNow,
                     "SAFETY_BLOCKED", "Bị chặn"));
                 return r.Model == "img-a-001" ? Task.FromResult(ProviderError()) : new MockImageGenerator().GenerateAsync(r, ct);
@@ -662,6 +664,9 @@ public sealed class AiImageDraftTests
         draft.Status.Should().Be(AiImageDraftStatus.Ready, draft.ErrorMessage);
         draft.Model.Should().Be("img-b-001", "ghi đúng model đã sinh ảnh (provenance)");
         calls.Should().Equal("img-a-001", "img-b-001");
+        // Plan 19 AIIMG-01: mỗi lần gọi model là một step riêng, (run_id, step_index) không trùng
+        (await c.H.Db.AiAgentSteps.Where(s => s.RunId == draft.RunId).OrderBy(s => s.StepIndex).Select(s => s.StepIndex).ToListAsync())
+            .Should().Equal(1, 2);
         (await c.H.Db.WorkspaceAiConfigs.SingleAsync()).UsedImagesCurrentMonth.Should().Be(1);
         var series = await c.H.Db.Series.SingleAsync(s => s.Id == AiDemoSeeder.SeriesId);
         (series.AiImageProvider, series.AiImageModel, series.AiImageFallbackModel).Should().Be((ImageProviders.Gemini, "img-a-001", "img-b-001"));
@@ -684,6 +689,21 @@ public sealed class AiImageDraftTests
         await c.H.Db.SaveChangesAsync();
         (await CreateAsync(c)).Value!.Model.Should().Be("img-c-002");
     }
+
+    [Fact]
+    public void Compose_LongEditablePrompt_IsClippedToServiceLimit_KeepingLockedConstraints()
+    {
+        var locked = AiImageDraftRules.LockedConstraints(AiImageTool.TextToImage, false, true, AiImageDraftRules.ImageMedium.Sketch);
+
+        var prompt = AiImageDraftRules.Compose(new string('x', 6000), locked);
+
+        prompt.Length.Should().BeLessThanOrEqualTo(ImageGenRequest.MaxPromptChars);
+        prompt.Should().EndWith(locked);
+    }
+
+    [Fact]
+    public void UseDraft_RunsInTransaction_SoChapterLockHoldsUntilSave() =>
+        typeof(PanelForge.Application.Common.ITransactionalCommand).IsAssignableFrom(typeof(UseAiImageDraftCommand)).Should().BeTrue();
 
     [Fact]
     public void ModelNames_FloatingAliasRejected_SeedOnlyForModelsThatTakeIt()

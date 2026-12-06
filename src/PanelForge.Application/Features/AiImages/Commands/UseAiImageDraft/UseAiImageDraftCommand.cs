@@ -19,10 +19,12 @@ namespace PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 /// nguyên (BR-01). Chỉ ở mức "Nháp theo bước", chỉ nháp để nộp, chỉ người đang giữ ĐÚNG bước của nháp (luật 1), Chapter sửa
 /// được (BR-12). Công cụ biến đổi: bản đã duyệt của bước trước phải còn là bản lúc sinh (luật 3), không thì sinh lại.
 /// Dữ liệu panel đổi sau khi sinh ("dựa trên nội dung cũ", TASK-425.31): chỉ dùng khi <paramref name="AcceptOutdatedContent"/>.
+/// Chạy trong transaction và khoá Chapter trước khi kiểm trạng thái và tính số version (BR-11, Plan 19 AIIMG-01): hai lượt "Dùng" /
+/// tải ảnh cùng ô không lấy trùng số version, và Chapter không bị khoá duyệt giữa lúc kiểm và lúc ghi.
 /// ponytail: chưa lưu việc đồng ý dùng nội dung cũ vào truy vết; thêm cột trên nháp nếu cần kiểm toán
 /// </summary>
 public sealed record UseAiImageDraftCommand(Guid SeriesId, Guid DraftId, Guid UserId, bool AcceptOutdatedContent = false)
-    : IRequest<Result<AssetReferenceDto>>;
+    : IRequest<Result<AssetReferenceDto>>, ITransactionalCommand;
 
 public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDraftCommand, Result<AssetReferenceDto>>
 {
@@ -50,6 +52,7 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
         if (draft.Status != AiImageDraftStatus.Ready)
             return Fail($"Nháp đang ở trạng thái {draft.Status}, không dùng được.", ResultErrorCodes.Conflict);
 
+        await _db.LockChapterAsync(draft.ChapterId, ct);
         var level = await _db.Series.AsNoTracking().Where(s => s.Id == draft.SeriesId).Select(s => s.AiImageLevel).FirstOrDefaultAsync(ct);
         if (level != AiImageLevel.DraftPerStep)
             return Fail(level == AiImageLevel.SuggestOnly

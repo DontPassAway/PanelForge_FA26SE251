@@ -78,13 +78,16 @@ internal static class CopilotGate
     /// <summary>Key chỉ giải mã trong bộ nhớ cho lần gọi này; rỗng = Studio chưa có key dùng được.</summary>
     public static string ApiKey(IAiKeyProtector protector, CopilotProvider p) => p.ApiKey ?? "";
 
-    /// <summary>Ghi step (provenance BR-10) + usage cho một lần gọi Copilot; chưa SaveChanges.</summary>
+    /// <summary>
+    /// Ghi step (provenance BR-10) + usage cho một lần gọi Copilot; chưa SaveChanges. <paramref name="stepIndex"/> tăng dần khi một run
+    /// gọi nhiều lần (model dự phòng), vì (run_id, step_index) là unique.
+    /// </summary>
     public static async Task<AiAgentStep> RecordStepAsync(
         IPanelForgeDbContext db, IAiUsageService usage, AiAgentSettings settings, AiWorkflowRun run, AiAgentType agent,
         CopilotProvider p, string task, CopilotResponse response, object parameters, object input, string? outputJson,
-        Guid userId, CancellationToken ct)
+        Guid userId, CancellationToken ct, int stepIndex = 1)
     {
-        var step = AiAgentStep.Create(run.Id, 1, agent, 0, null,
+        var step = AiAgentStep.Create(run.Id, stepIndex, agent, 0, null,
             response.Succeeded ? AiStepStatus.Succeeded : AiStepStatus.Failed, p.Provider, p.Model,
             response.PromptVersion is { Length: > 0 } pv ? pv : task, response.PromptRef is { Length: > 0 } pr ? pr : task,
             AiJson.Serialize(parameters), AiJson.Serialize(input), outputJson,

@@ -150,11 +150,16 @@ internal static class AiImageDraftRules
         return sb.ToString().Trim();
     }
 
-    /// <summary>Prompt gửi model = phần sửa được + ràng buộc khoá. Phần sửa được bị cắt nếu có dòng giả ràng buộc khoá.</summary>
+    /// <summary>
+    /// Prompt gửi model = phần sửa được + ràng buộc khoá. Phần sửa được bị cắt nếu có dòng giả ràng buộc khoá, và cắt bớt để cả prompt
+    /// không vượt <see cref="ImageGenRequest.MaxPromptChars"/> (AI service từ chối prompt dài hơn); ràng buộc khoá luôn giữ nguyên.
+    /// </summary>
     public static string Compose(string editable, string locked)
     {
         var i = editable.IndexOf(LockedHeader, StringComparison.OrdinalIgnoreCase);
-        return (i >= 0 ? editable[..i] : editable).Trim() + "\n" + locked;
+        var head = (i >= 0 ? editable[..i] : editable).Trim();
+        var room = Math.Max(0, ImageGenRequest.MaxPromptChars - locked.Length - 1);
+        return Clip(head, room) + "\n" + locked;
     }
 
     private static string Clip(string s, int max) => (s = s.Trim()).Length <= max ? s : s[..max];

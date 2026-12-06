@@ -135,12 +135,12 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         }
         if (draft.PreviousPanelAssetReferenceId is { } previousId && provider == ImageProviders.Gemini
             && await ReadArtworkAsync(previousId, ct) is { } previous)
-            references.Add(previous with { Label = "previous panel" });
+            references.Add(previous with { Label = ImageReference.PreviousPanelLabel });
         if (provider == ImageProviders.Gemini && !draft.BackgroundOnly)
             references.AddRange(await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
                 JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
                 JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [],
-                Math.Max(0, AiImageDraftRules.MaxReferences + 1 - references.Count), ct));
+                Math.Max(0, Math.Min(AiImageDraftRules.MaxReferences, ImageGenRequest.MaxReferences - references.Count)), ct));
 
         // TASK-425.34: model chính lỗi phía nhà cung cấp → thử model dự phòng (cùng key). Một lượt gọi AI đã tính ở trên; lượt lỗi vẫn ghi log.
         // Bị chặn an toàn thì KHÔNG thử model khác.
@@ -150,7 +150,8 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         var attempt = 0;
         foreach (var candidate in new[] { choice.Model, choice.FallbackModel }.OfType<string>())
         {
-            if (attempt++ > 0) await RecordStepAsync(run, config, provider, model, references.Count, draft, response, null, ct);
+            if (attempt > 0) await RecordStepAsync(run, config, provider, model, references.Count, draft, response, null, attempt, ct);
+            attempt++;
             model = candidate;
             response = await _aiClient.GenerateImageAsync(new ImageGenRequest(provider, model, apiKey, draft.Prompt, references,
                 AccountId: keyFromCred ? cred.AccountId : null, Seed: ImageProviders.SupportsSeed(provider, model) ? draft.Seed : null), ct);
@@ -191,7 +192,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             }
         }
 
-        await RecordStepAsync(run, config, provider, model, references.Count, draft, response, asset, ct);
+        await RecordStepAsync(run, config, provider, model, references.Count, draft, response, asset, attempt, ct);
 
         if (!response.Succeeded)
             return await FailAsync(draft, run, response.SafetyBlocked ? "SAFETY_BLOCKED" : response.ErrorCode ?? ResultErrorCodes.AiUnavailable,
@@ -216,7 +217,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
     }
 
     private async Task RecordStepAsync(AiWorkflowRun run, WorkspaceAiConfig config, string provider, string model, int referenceCount,
-        AiImageDraft draft, ImageGenResponse response, Asset? asset, CancellationToken ct) =>
+        AiImageDraft draft, ImageGenResponse response, Asset? asset, int stepIndex, CancellationToken ct) =>
         await CopilotGate.RecordStepAsync(_db, _usage, _settings, run, AiAgentType.Artist,
             new CopilotProvider(provider, model, config), draft.PromptTemplate,
             new CopilotResponse(response.Succeeded, null, null, draft.PromptTemplate, $"image:{provider}", response.PromptTokens,
@@ -224,7 +225,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             new { provider, model, references = referenceCount, timeoutSeconds = _settings.ImageTimeoutSeconds },
             new { draftId = draft.Id, draft.Tool, draft.Prompt, draft.InputAssetReferenceId, response.SafetyBlocked },
             response.Succeeded ? AiJson.Serialize(new { draftId = draft.Id, assetId = asset!.Id, asset.Sha256 }) : null,
-            draft.RequestedByUserId, ct);
+            draft.RequestedByUserId, ct, stepIndex);
 
     /// <summary>Ưu tiên người lâu nhất chưa được chạy job (không ai chiếm hết hàng đợi), rồi job tạo sớm nhất.</summary>
     private async Task<AiImageDraft?> PickFairAsync(CancellationToken ct)
@@ -280,7 +281,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         if (stream is null) return null;
         using var ms = new MemoryStream();
         await stream.CopyToAsync(ms, ct);
-        return new ImageReference("input", asset.ContentType, Convert.ToBase64String(ms.ToArray()));
+        return new ImageReference(ImageReference.InputLabel, asset.ContentType, Convert.ToBase64String(ms.ToArray()));
     }
 
     private static byte[]? TryDecode(string b64)
