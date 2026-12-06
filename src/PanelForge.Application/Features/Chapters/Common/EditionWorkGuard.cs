@@ -254,6 +254,10 @@ internal static class EditionWorkGuard
 
     public static bool IsAiSeries(PanelForge.Domain.Entities.Content.Series? series) => series is not null && series.AiImageLevel != AiImageLevel.Off;
 
+    /// <summary>Vai trò được làm bản dịch: Letterer; series bật ảnh AI thì cả Editor (Plan 19 §6.7).</summary>
+    public static bool IsTranslatorRole(WorkspaceRole? role, PanelForge.Domain.Entities.Content.Series? series)
+        => role == WorkspaceRole.Letterer || (role == WorkspaceRole.Editor && IsAiSeries(series));
+
     public static string TranslationLockMessage(string reason) => reason == AiSubmittedLock
         ? "Chương đã nộp cho Producer; bấm \"Chỉnh sửa\" ở màn AI sinh ảnh để sửa bản dịch."
         : "Chờ Editor duyệt Pencil của trang.";
