@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
@@ -35,7 +36,13 @@ internal static class WorkScopeGuard
 
         var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => (Guid?)c.SeriesId).FirstOrDefaultAsync(ct);
         if (seriesId is null) return null;
-        var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
+        var series = await db.Series.AsNoTracking().Where(s => s.Id == seriesId)
+            .Select(s => new { s.WorkspaceId, s.AiImageLevel }).FirstOrDefaultAsync(ct);
+        var workspaceId = series?.WorkspaceId ?? Guid.Empty;
+        // Plan 19 §6: chương ảnh AI đã nộp thì khoá cả lớp chữ tới khi Editor bấm "Chỉnh sửa"
+        if (series is { AiImageLevel: not AiImageLevel.Off }
+            && (await AiChapterSubmissionRules.EvaluateAsync(db, chapterId.Value, ct)).State != AiChapterSubmissionState.Editing)
+            return new WorkScopeDenial(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
         // BC-03: trang đã duyệt thì không ai sửa thẳng, kể cả người từng giữ ô; trả 409 để giao diện chỉ lối mở lại trang
         if (await IsPageApprovedAsync(db, chapterId.Value, pageId, ct))
             return new WorkScopeDenial(ApprovedPageMessage, ResultErrorCodes.PageApproved);

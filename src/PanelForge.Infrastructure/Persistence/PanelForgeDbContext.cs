@@ -59,6 +59,8 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<AiSuggestion> AiSuggestions => Set<AiSuggestion>();
     public DbSet<AiImageDraft> AiImageDrafts => Set<AiImageDraft>();
     public DbSet<AiImageDraftDownload> AiImageDraftDownloads => Set<AiImageDraftDownload>();
+    public DbSet<AiPageReview> AiPageReviews => Set<AiPageReview>();
+    public DbSet<AiChapterSubmission> AiChapterSubmissions => Set<AiChapterSubmission>();
     public DbSet<AiSuggestionDecision> AiSuggestionDecisions => Set<AiSuggestionDecision>();
     public DbSet<ContentRevision> ContentRevisions => Set<ContentRevision>();
     public DbSet<ChapterSnapshot> ChapterSnapshots => Set<ChapterSnapshot>();

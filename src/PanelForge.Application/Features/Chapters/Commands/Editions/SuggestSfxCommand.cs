@@ -38,8 +38,9 @@ public sealed class SuggestSfxCommandHandler(
         var guard = await EditionWorkGuard.ForWriteAsync(db, cmd.ChapterId, cmd.Language, cmd.PageId, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorCode!, guard.ErrorMessage!);
         var ctx = guard.Value!;
-        if (await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct) != WorkspaceRole.Letterer)
-            return Fail(ResultErrorCodes.Forbidden, "Chỉ Letterer được giao trang mới có thể gọi gợi ý SFX.");
+        if (!EditionWorkGuard.IsTranslatorRole(
+                await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct), ctx.Chapter.Series))
+            return Fail(ResultErrorCodes.Forbidden, "Chỉ người được giao dịch trang mới có thể gọi gợi ý SFX.");
         if (await db.PageTranslationReviews.AsNoTracking().AnyAsync(r => r.EditionId == ctx.Edition.Id
             && r.PageId == cmd.PageId && r.Status == PageTranslationStatus.Submitted, ct))
             return Fail(ResultErrorCodes.Conflict, "Hãy rút trang đã nộp trước khi yêu cầu gợi ý mới.");

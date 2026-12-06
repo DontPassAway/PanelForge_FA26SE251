@@ -43,8 +43,9 @@ public sealed class AutoTranslateCommandHandler(
         var guard = await EditionWorkGuard.ForWriteAsync(db, cmd.ChapterId, cmd.Language, cmd.PageId, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorCode!, guard.ErrorMessage!);
         var ctx = guard.Value!;
-        if (await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct) != WorkspaceRole.Letterer)
-            return Fail(ResultErrorCodes.Forbidden, "Chỉ Letterer được giao trang mới có thể gọi dịch.");
+        if (!EditionWorkGuard.IsTranslatorRole(
+                await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct), ctx.Chapter.Series))
+            return Fail(ResultErrorCodes.Forbidden, "Chỉ người được giao dịch trang mới có thể gọi dịch.");
         if (!await db.Pages.AnyAsync(p => p.Id == cmd.PageId && p.ChapterId == cmd.ChapterId, ct))
             return Fail(ResultErrorCodes.NotFound, "Trang không thuộc chương này.");
         if (await db.PageTranslationReviews.AsNoTracking().AnyAsync(r => r.EditionId == ctx.Edition.Id

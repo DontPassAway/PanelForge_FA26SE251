@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Consistency.Commands;
@@ -94,6 +95,17 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
         {
             _db.Notifications.Add(ChapterReviewRules.Notify(
                 memberId, NotificationType.AssignmentApproved, $"Chương {chapter.ChapterNumber} đã được duyệt", chapter));
+        }
+
+        if (series is { AiImageLevel: not AiImageLevel.Off })
+        {
+            // Plan 19 §6 (quyết định 7, 2026-12-06): nháp AI chưa dùng của chương tự bỏ khi chương được duyệt
+            var leftovers = await _db.AiImageDrafts.Where(d => d.ChapterId == chapter.Id && d.Status == AiImageDraftStatus.Ready).ToListAsync(ct);
+            foreach (var draft in leftovers) draft.Expire();
+            var submission = await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct);
+            if (submission.SubmittedByUserId is { } editorId && editorId != cmd.UserId)
+                _db.Notifications.Add(ChapterReviewRules.Notify(editorId, NotificationType.AiChapterApproved,
+                    $"Chương {chapter.ChapterNumber} đã duyệt ảnh AI", chapter));
         }
 
         await _db.SaveChangesAsync(ct);

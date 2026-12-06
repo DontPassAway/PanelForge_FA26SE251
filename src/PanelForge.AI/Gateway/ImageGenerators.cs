@@ -71,7 +71,12 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
         var parts = new JsonArray();
         foreach (var r in req.References)
         {
-            parts.Add(new JsonObject { ["text"] = $"Ảnh tham chiếu nhân vật: {r.Label}. Giữ đúng khuôn mặt, tóc, trang phục." });
+            parts.Add(new JsonObject { ["text"] = r.Label switch
+            {
+                ImageReference.InputLabel => "Ảnh đầu vào cần biến đổi theo yêu cầu bên dưới. Giữ bố cục và nét của ảnh này.",
+                ImageReference.PreviousPanelLabel => "Ảnh panel liền trước: giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
+                _ => $"Ảnh tham chiếu nhân vật: {r.Label}. Giữ đúng khuôn mặt, tóc, trang phục."
+            } });
             parts.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = r.MimeType, ["data"] = r.Base64 } });
         }
         parts.Add(new JsonObject { ["text"] = req.Prompt });

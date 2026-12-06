@@ -122,7 +122,7 @@ public static class AiImageRegressionRunner
                     log.WriteLine($"{s.Id}: ảnh đầu vào không phải PNG/JPEG/WebP, bỏ qua.");
                     continue;
                 }
-                references.Add(new ImageReference("input", type, Convert.ToBase64String(bytes)));
+                references.Add(new ImageReference(ImageReference.InputLabel, type, Convert.ToBase64String(bytes)));
             }
 
             await File.WriteAllTextAsync(Path.Combine(outDir, $"{s.Id}.prompt.txt"), $"{template}\n\n{prompt}", ct);

@@ -33,7 +33,7 @@ public sealed record GetAiImageUsageQuery(Guid WorkspaceId, Guid? SeriesId, Guid
 
 public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsageQuery, Result<AiImageUsageDto>>
 {
-    private sealed record DraftRow(Guid SeriesId, Guid ChapterId, Guid RequestedByUserId, AiImageTool Tool, AiImageDraftStatus Status,
+    private sealed record DraftRow(Guid SeriesId, Guid? ChapterId, Guid RequestedByUserId, AiImageTool Tool, AiImageDraftStatus Status,
         Guid? AssetId, Guid? ParentDraftId, DateTime? StartedAt, DateTime? CompletedAt);
 
     private readonly IPanelForgeDbContext _db;

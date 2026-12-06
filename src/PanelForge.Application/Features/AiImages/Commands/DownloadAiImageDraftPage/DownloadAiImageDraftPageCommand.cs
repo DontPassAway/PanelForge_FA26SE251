@@ -63,9 +63,9 @@ public sealed class DownloadAiImageDraftPageCommandHandler : IRequestHandler<Dow
         var zip = new MemoryStream();
         using (var archive = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
         {
-            foreach (var f in files.OrderBy(f => panels.GetValueOrDefault(f.Draft.PanelId)?.ReadingOrder ?? int.MaxValue))
+            foreach (var f in files.OrderBy(f => panels.GetValueOrDefault(f.Draft.PanelId!.Value)?.ReadingOrder ?? int.MaxValue))
             {
-                var number = panels.GetValueOrDefault(f.Draft.PanelId)?.PanelNumber ?? 0;
+                var number = panels.GetValueOrDefault(f.Draft.PanelId!.Value)?.PanelNumber ?? 0;
                 var entry = archive.CreateEntry($"panel-{number:00}-{f.FileName}", CompressionLevel.NoCompression);
                 await using var es = entry.Open();
                 await es.WriteAsync(f.Bytes, ct);

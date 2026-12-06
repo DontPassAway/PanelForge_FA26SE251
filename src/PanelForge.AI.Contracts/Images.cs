@@ -2,8 +2,14 @@ using System.Text;
 
 namespace PanelForge.AI.Contracts;
 
-/// <summary>Ảnh tham chiếu (character sheet) gửi kèm prompt. Provider không hỗ trợ ảnh đầu vào (Cloudflare text-to-image) sẽ bỏ qua.</summary>
-public sealed record ImageReference(string Label, string MimeType, string Base64);
+/// <summary>
+/// Ảnh tham chiếu gửi kèm prompt. Provider không hỗ trợ ảnh đầu vào (Cloudflare text-to-image) sẽ bỏ qua. <see cref="Label"/> là
+/// <see cref="InputLabel"/> (ảnh cần biến đổi), <see cref="PreviousPanelLabel"/> (panel liền trước) hoặc tên nhân vật (character sheet).
+/// </summary>
+public sealed record ImageReference(string Label, string MimeType, string Base64)
+{
+    public const string InputLabel = "input", PreviousPanelLabel = "previous panel";
+}
 
 /// <summary>Backend → AI service: sinh MỘT ảnh. ApiKey (Gemini của Workspace) chỉ nằm trong bộ nhớ, không log.</summary>
 public sealed record ImageGenRequest(
@@ -16,6 +22,9 @@ public sealed record ImageGenRequest(
     string? AccountId = null,
     int? Seed = null)   // TASK-425.34: chỉ gửi tới model có trong ImageProviders.SupportsSeed
 {
+    /// <summary>Trần dùng chung Backend ↔ AI service (Plan 19 AIIMG-01): 1 ảnh đầu vào/panel trước + tối đa 3 character sheet.</summary>
+    public const int MaxReferences = 4, MaxPromptChars = 4000;
+
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, References = {References.Count}, Seed = {Seed}");
