@@ -86,5 +86,13 @@ public enum NotificationType
     /// <summary>Gửi Producer của Studio khi quota ảnh AI (tháng hoặc ngày) vừa dùng tới 80% (KE_HOACH_AI_SINH_ANH mục 13).</summary>
     AiImageQuotaWarning = 41,
     /// <summary>Gửi Artist khi Editor giao vẽ thiết kế một mục Bible (cả mục hoặc một thời kỳ).</summary>
-    BibleDesignAssigned = 42
+    BibleDesignAssigned = 42,
+    /// <summary>Gửi Producer của Studio khi Editor nộp chương ảnh AI để duyệt (Plan 19 §6).</summary>
+    AiChapterSubmitted = 43,
+    /// <summary>Gửi Editor đã nộp khi Producer trả sửa một trang ảnh AI, kèm lý do.</summary>
+    AiPageReturned = 44,
+    /// <summary>Gửi Editor đã nộp khi Producer duyệt cả chương ảnh AI.</summary>
+    AiChapterApproved = 45,
+    /// <summary>Gửi Producer của Studio khi Editor tự khoá Canon cho Model Sheet do AI sinh.</summary>
+    BibleCanonSelfLocked = 46
 }

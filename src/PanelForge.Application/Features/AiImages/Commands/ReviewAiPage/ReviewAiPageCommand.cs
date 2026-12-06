@@ -9,6 +9,7 @@ using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Audit;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Commands.ReviewAiPage;
@@ -55,6 +56,11 @@ public sealed class ReviewAiPageCommandHandler : IRequestHandler<ReviewAiPageCom
         if (chapter.Status != ChapterStatus.InProduction)
             return Fail($"Chương đang ở trạng thái {chapter.Status}; chỉ duyệt ảnh AI khi chương đang sản xuất.", ResultErrorCodes.Conflict);
 
+        var submission = await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct);
+        if (submission.State == AiChapterSubmissionState.Editing)
+            return Fail("Editor chưa nộp chương này (hoặc đã rút về để chỉnh sửa); chỉ duyệt khi chương đã được nộp.",
+                ResultErrorCodes.AiChapterNotSubmitted);
+
         var page = (await AiPageReviewRules.EvaluateAsync(_db, series.Id, chapter.Id, ct)).FirstOrDefault(p => p.PageId == cmd.PageId);
         if (page is null) return Fail("Trang không thuộc chương này.", ResultErrorCodes.NotFound);
         if (page.State is AiPageState.Empty or AiPageState.InProgress && cmd.Decision == AiPageReviewDecision.Approved)
@@ -72,6 +78,11 @@ public sealed class ReviewAiPageCommandHandler : IRequestHandler<ReviewAiPageCom
             nameof(AiPageReview), review.Id.ToString(), series.WorkspaceId, cmd.UserId,
             changesJson: JsonSerializer.Serialize(new { chapter.Id, page.PageId, page.PageNumber, Decision = cmd.Decision.ToString() }),
             details: note));
+        if (cmd.Decision == AiPageReviewDecision.ChangesRequested && submission.SubmittedByUserId is { } editorId)
+            _db.Notifications.Add(Notification.Create(editorId, NotificationType.AiPageReturned,
+                $"Trang {page.PageNumber} bị trả sửa",
+                $"Producer trả sửa ảnh AI trang {page.PageNumber} chương {chapter.ChapterNumber}: {note}",
+                chapterId: chapter.Id, seriesId: series.Id));
         await _db.SaveChangesAsync(ct);
 
         var updated = (await AiPageReviewRules.EvaluateAsync(_db, series.Id, chapter.Id, ct)).First(p => p.PageId == page.PageId);

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
@@ -166,6 +167,52 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
+    /// <summary>GET /api/chapters/{chapterId}/ai-submission — trạng thái nộp chương ảnh AI (Editing | Submitted | Returned).</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/ai-submission")]
+    [ProducesResponseType(typeof(AiChapterSubmissionDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AiSubmission([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetAiChapterSubmissionQuery(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/ai-submission — Editor nộp cả chương ảnh AI cho Producer. 409 nếu còn trang chưa đủ ảnh, còn ảnh
+    /// đang sinh hoặc còn trang bị trả sửa chưa chốt lại.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/ai-submission")]
+    [ProducesResponseType(typeof(AiChapterSubmissionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SubmitAiChapter([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new SubmitAiChapterCommand(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/ai-submission/reopen — Editor bấm "Chỉnh sửa" để rút chương đã nộp về sửa ảnh.</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/ai-submission/reopen")]
+    [ProducesResponseType(typeof(AiChapterSubmissionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReopenAiChapter([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ReopenAiChapterCommand(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/ai-review/approve-all — Producer duyệt mọi trang còn chờ của chương đã nộp. 409 nếu còn trang bị trả
+    /// sửa / chưa đủ ảnh; 403 nếu người gọi đã sinh hoặc chốt ảnh (BR-06). Sau đó gọi duyệt chương như thường.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/ai-review/approve-all")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiPageReviewStateDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ApproveAllAiPages([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ApproveAllAiPagesCommand(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
     private static DateTime? Utc(DateTime? d) => d is null ? null : DateTime.SpecifyKind(d.Value.ToUniversalTime(), DateTimeKind.Utc);
 
     /// <summary>GET /api/series/{seriesId}/panels/{panelId}/ai-image-drafts — nháp của panel, mới nhất trước (includeDiscarded=true để xem cả nháp đã bỏ).</summary>
@@ -323,7 +370,8 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated => Conflict(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
+                or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),

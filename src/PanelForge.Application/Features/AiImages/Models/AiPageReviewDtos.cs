@@ -18,7 +18,15 @@ public sealed record AiPageReviewStateDto(
 /// <summary>Tiến độ ảnh AI của một chương trên bảng Series (màn "AI sinh ảnh" của Producer).</summary>
 public sealed record AiChapterProgressDto(
     Guid ChapterId, decimal ChapterNumber, string? Title, ChapterStatus Status, int PagesTotal, int PanelsTotal, int PanelsChosen,
-    int PagesAwaitingReview, int PagesChangesRequested, int PagesApproved);
+    int PagesAwaitingReview, int PagesChangesRequested, int PagesApproved,
+    AiChapterSubmissionState SubmissionState = AiChapterSubmissionState.Editing, DateTime? SubmittedAt = null);
+
+/// <summary>Trạng thái nộp chương ảnh AI: Editing | Submitted | Returned (Plan 19 §6).</summary>
+public sealed record AiChapterSubmissionDto(Guid ChapterId, AiChapterSubmissionState State, Guid? SubmittedByUserId, DateTime? SubmittedAt)
+{
+    public static AiChapterSubmissionDto From(Guid chapterId, AiChapterSubmissionInfo s) =>
+        new(chapterId, s.State, s.SubmittedByUserId, s.SubmittedAt);
+}
 
 /// <summary>Body duyệt / trả sửa ảnh AI của một trang. Trả sửa bắt buộc có <c>Note</c>.</summary>
 public sealed record ReviewAiPageRequest(AiPageReviewDecision Decision, string? Note);

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Features.Consistency.Common;
@@ -109,12 +110,18 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         var seriesInfo = _dbContext.Series is not null
             ? await _dbContext.Series.AsNoTracking()
                 .Where(s => s.Id == cmd.SeriesId)
-                .Select(s => new { s.AllowSoloCreatorReview, s.WorkspaceId })
+                .Select(s => new { s.AllowSoloCreatorReview, s.WorkspaceId, s.AiImageLevel })
                 .FirstOrDefaultAsync(ct)
             : null;
-        var allowSoloCreatorReview = seriesInfo?.AllowSoloCreatorReview ?? false;
-
         var currentEvent = revision.Events.FirstOrDefault(e => e.Id == targetConceptEventId.Value);
+
+        // Plan 19 §6 (quyết định 1–2, 2026-12-06): Series bật AI, Concept hiện hành là Model Sheet AI Editor đã dùng → Editor tự khoá Canon;
+        // Producer không duyệt lại, chỉ nhận thông báo, có dòng audit.
+        var isAiModelSheet = seriesInfo is { AiImageLevel: not AiImageLevel.Off } && currentEvent?.AssetSha256 is { } conceptSha
+            && _dbContext.AiImageDrafts is not null
+            && await _dbContext.AiImageDrafts.AsNoTracking().AnyAsync(d => d.BibleEntryId == entry.Id
+                && d.Status == AiImageDraftStatus.Used && d.UsedBibleRevisionId == revision.Id && d.Sha256 == conceptSha, ct);
+        var allowSoloCreatorReview = (seriesInfo?.AllowSoloCreatorReview ?? false) || isAiModelSheet;
         var isSelfApproval = (currentEvent?.ActorId.HasValue == true && currentEvent.ActorId.Value == cmd.UserId)
             || (revision.ArtistUserId.HasValue && revision.ArtistUserId.Value == cmd.UserId);
         if (isSelfApproval && !allowSoloCreatorReview)
@@ -140,7 +147,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
                         ["self-approved"] = true,
                         ["bibleEntryId"] = entry.Id,
                         ["revisionId"] = revision.Id,
-                        ["versionNumber"] = revision.VersionNumber
+                        ["versionNumber"] = revision.VersionNumber,
+                        ["aiModelSheet"] = isAiModelSheet
                     })));
             }
 
@@ -172,6 +180,11 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         }
 
         await BibleNotifications.NotifyCanonLockedAsync(_dbContext, cmd.SeriesId, entry, revision, cmd.UserId, ct);
+        if (isAiModelSheet && isSelfApproval)
+            await AiChapterSubmissionRules.NotifyProducersAsync(_dbContext, seriesInfo!.WorkspaceId, NotificationType.BibleCanonSelfLocked,
+                $"Editor tự khoá Canon: {entry.Name}",
+                $"Editor khoá Canon v{revision.VersionNumber} của \"{entry.Name}\" từ Model Sheet AI (không cần duyệt lại).",
+                cmd.SeriesId, null, ct, bibleEntryId: entry.Id);
 
         entry.UpdatedBy = cmd.UserId.ToString();
         await _dbContext.SaveChangesAsync(ct);

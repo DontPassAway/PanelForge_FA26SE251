@@ -69,6 +69,8 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
             return Fail("Panel của nháp không còn tồn tại trong Chapter.", ResultErrorCodes.Conflict);
         if (!chapter.IsContentEditable)
             return Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc).", ResultErrorCodes.Conflict);
+        if ((await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct)).State != AiChapterSubmissionState.Editing)
+            return Fail(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
         // Q45 (Plan 19): chỉ Editor của Series chốt ảnh AI cho panel trên AI Studio (không cần giữ ô Artist); Producer duyệt sau (BR-06)
         if (await _auth.GetSeriesMemberRoleAsync(cmd.UserId, draft.SeriesId, ct) != WorkspaceRole.Editor)
             return Fail("Chỉ Editor của Series chốt được ảnh AI (Q45).", ResultErrorCodes.Forbidden);

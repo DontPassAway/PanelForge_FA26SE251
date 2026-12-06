@@ -148,6 +148,57 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("ai_agent_steps", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiChapterSubmission", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("action");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("SeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("series_id");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChapterId", "CreatedAt")
+                        .HasDatabaseName("ix_ai_chapter_submissions_chapter_created");
+
+                    b.ToTable("ai_chapter_submissions", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiImageDraft", b =>
                 {
                     b.Property<Guid>("Id")

@@ -34,12 +34,15 @@ public sealed class GetSeriesAiProgressQueryHandler : IRequestHandler<GetSeriesA
         var pages = (await AiPageReviewRules.EvaluateAsync(_db, q.SeriesId, null, ct)).ToLookup(p => p.ChapterId);
         var chapters = await _db.Chapters.AsNoTracking().Where(c => c.SeriesId == q.SeriesId)
             .OrderBy(c => c.ChapterNumber).Select(c => new { c.Id, c.ChapterNumber, c.Title, c.Status }).ToListAsync(ct);
+        var submissions = await AiChapterSubmissionRules.EvaluateAsync(_db, chapters.Select(c => c.Id).ToList(), ct);
         return Result<IReadOnlyList<AiChapterProgressDto>>.Success(chapters.Select(c =>
         {
             var p = pages[c.Id].ToList();
+            var sub = submissions[c.Id];
             return new AiChapterProgressDto(c.Id, c.ChapterNumber, c.Title, c.Status, p.Count, p.Sum(x => x.PanelsTotal),
                 p.Sum(x => x.PanelsChosen), p.Count(x => x.State == AiPageState.AwaitingReview),
-                p.Count(x => x.State == AiPageState.ChangesRequested), p.Count(x => x.State == AiPageState.Approved));
+                p.Count(x => x.State == AiPageState.ChangesRequested), p.Count(x => x.State == AiPageState.Approved),
+                sub.State, sub.SubmittedAt);
         }).ToList());
     }
 }

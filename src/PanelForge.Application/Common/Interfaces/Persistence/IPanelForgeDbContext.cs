@@ -35,6 +35,7 @@ public interface IPanelForgeDbContext
     DbSet<AiImageDraft> AiImageDrafts { get; }
     DbSet<AiImageDraftDownload> AiImageDraftDownloads { get; }
     DbSet<AiPageReview> AiPageReviews { get; }
+    DbSet<AiChapterSubmission> AiChapterSubmissions { get; }
     DbSet<AiSuggestionDecision> AiSuggestionDecisions { get; }
     DbSet<ContentRevision> ContentRevisions { get; }
     DbSet<ChapterSnapshot> ChapterSnapshots { get; }

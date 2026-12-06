@@ -132,3 +132,30 @@ internal sealed class AiPageReviewConfiguration : IEntityTypeConfiguration<AiPag
         builder.HasIndex(r => new { r.ChapterId, r.PageId, r.CreatedAt }).HasDatabaseName("ix_ai_page_reviews_chapter_page_created");
     }
 }
+
+/// <summary>Sự kiện nộp / rút chương ảnh AI (Plan 19 §6). Chỉ thêm, không khoá ngoại như các bảng AI khác.</summary>
+internal sealed class AiChapterSubmissionConfiguration : IEntityTypeConfiguration<AiChapterSubmission>
+{
+    public void Configure(EntityTypeBuilder<AiChapterSubmission> builder)
+    {
+        builder.ToTable("ai_chapter_submissions");
+        builder.HasKey(s => s.Id);
+        builder.Property(s => s.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
+        builder.Property(s => s.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
+        builder.Property(s => s.SeriesId).HasColumnName("series_id").HasColumnType("uuid").IsRequired();
+        builder.Property(s => s.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
+        builder.Property(s => s.Action).HasColumnName("action").HasColumnType("varchar(20)")
+               .HasConversion(v => v.ToString(), v => Enum.Parse<AiChapterSubmissionAction>(v)).IsRequired();
+        builder.Property(s => s.UserId).HasColumnName("user_id").HasColumnType("uuid").IsRequired();
+
+        builder.Property(s => s.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
+        builder.Property(s => s.CreatedBy).HasColumnName("created_by").HasColumnType("varchar(100)");
+        builder.Property(s => s.UpdatedAt).HasColumnName("updated_at").HasColumnType("timestamptz");
+        builder.Property(s => s.UpdatedBy).HasColumnName("updated_by").HasColumnType("varchar(100)");
+        builder.Ignore(s => s.IsDeleted);
+        builder.Ignore(s => s.DeletedAt);
+        builder.Ignore(s => s.DeletedBy);
+
+        builder.HasIndex(s => new { s.ChapterId, s.CreatedAt }).HasDatabaseName("ix_ai_chapter_submissions_chapter_created");
+    }
+}

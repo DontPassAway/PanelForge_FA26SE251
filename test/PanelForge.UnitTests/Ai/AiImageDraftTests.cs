@@ -12,6 +12,7 @@ using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Queries.ListBibleAiImageDrafts;
+using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
 using PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
@@ -855,6 +856,24 @@ public sealed class AiImageDraftTests
         new ReviewAiPageCommandHandler(c.H.Db, c.H.Auth).Handle(
             new ReviewAiPageCommand(AiDemoSeeder.ChapterId, c.Panel.PageId, user, decision, note), default);
 
+    private static Task<Result<AiChapterSubmissionDto>> SubmitAsync(Ctx c, Guid? user = null) =>
+        new SubmitAiChapterCommandHandler(c.H.Db, c.H.Auth).Handle(new SubmitAiChapterCommand(AiDemoSeeder.ChapterId, user ?? AiHarness.Editor), default);
+
+    private static async Task<AiChapterSubmissionDto> SubmissionAsync(Ctx c) =>
+        (await new GetAiChapterSubmissionQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new GetAiChapterSubmissionQuery(AiDemoSeeder.ChapterId, AiHarness.Producer), default)).Value!;
+
+    private static Task<Result<IReadOnlyList<AiPageReviewStateDto>>> ApproveAllAsync(Ctx c, Guid? user = null) =>
+        new ApproveAllAiPagesCommandHandler(c.H.Db, c.H.Auth).Handle(new ApproveAllAiPagesCommand(AiDemoSeeder.ChapterId, user ?? AiHarness.Producer), default);
+
+    /// <summary>Chốt ảnh cho mọi panel của các trang khác trong chương (nộp cần đủ cả chương).</summary>
+    private static async Task ChooseRemainingPagesAsync(Ctx c)
+    {
+        var others = await c.H.Db.Pages.Where(p => p.ChapterId == AiDemoSeeder.ChapterId && p.Id != c.Panel.PageId).Select(p => p.Id).ToListAsync();
+        foreach (var panelId in await c.H.Db.Panels.Where(p => others.Contains(p.PageId)).Select(p => p.Id).ToListAsync())
+            await ChooseImageAsync(c, panelId);
+    }
+
     [Fact]
     public async Task ProducerReviewsAiPage_FourEyes_ChangesRequestedThenApproved_UnlocksChapterGate()
     {
@@ -868,9 +887,22 @@ public sealed class AiImageDraftTests
 
         await ChooseImageAsync(c, panels[0].Id);
         if (panels.Count > 1)
-            (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved)).ErrorCode
-                .Should().Be(ResultErrorCodes.Conflict, "còn panel chưa có ảnh chốt");
+            (await SubmitAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "còn panel chưa có ảnh chốt");
         foreach (var panel in panels.Skip(1)) await ChooseImageAsync(c, panel.Id);
+        await ChooseRemainingPagesAsync(c);
+
+        (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved)).ErrorCode
+            .Should().Be(ResultErrorCodes.AiChapterNotSubmitted, "Producer chỉ duyệt khi Editor đã nộp chương");
+        (await SubmitAsync(c, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var submitted = await SubmitAsync(c);
+        submitted.IsSuccess.Should().BeTrue(submitted.ErrorMessage);
+        submitted.Value!.State.Should().Be(AiChapterSubmissionState.Submitted);
+        (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Producer && n.Type == NotificationType.AiChapterSubmitted))
+            .Should().Be(1);
+        (await SubmitAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "đã nộp rồi");
+        (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
+                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panels[0].Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, null), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "ảnh bị khoá khi chương đã nộp");
 
         (await ReviewPageAsync(c, AiHarness.Editor, AiPageReviewDecision.Approved)).ErrorCode
             .Should().Be(ResultErrorCodes.Forbidden, "Editor sinh và chốt ảnh không tự duyệt (BR-06)");
@@ -886,10 +918,18 @@ public sealed class AiImageDraftTests
             (await ChapterLockGate.EvaluateAsync(c.H.Db, await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId), default))
             .FirstOrDefault(i => i.Code == "AI_PAGES_NOT_APPROVED");
         (await GateItemAsync())!.Blocking.Should().BeTrue();
+        (await SubmissionAsync(c)).State.Should().Be(AiChapterSubmissionState.Returned);
+        (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Editor && n.Type == NotificationType.AiPageReturned))
+            .Should().Be(1, "Editor nộp chương nhận thông báo trả sửa");
+        (await ApproveAllAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "còn trang bị trả sửa");
 
-        // Editor chốt lại ảnh: quyết định cũ hết hiệu lực, trang chờ duyệt lại
+        // Editor bấm "Chỉnh sửa", chốt lại ảnh: quyết định cũ hết hiệu lực, trang chờ duyệt lại; nộp lại
+        var reopened = await new ReopenAiChapterCommandHandler(c.H.Db, c.H.Auth)
+            .Handle(new ReopenAiChapterCommand(AiDemoSeeder.ChapterId, AiHarness.Editor), default);
+        reopened.Value!.State.Should().Be(AiChapterSubmissionState.Editing);
         await Task.Delay(5);
         await ChooseImageAsync(c, panels[0].Id);
+        (await SubmitAsync(c)).IsSuccess.Should().BeTrue();
         var list = await new GetChapterAiReviewQueryHandler(c.H.Db, c.H.Auth)
             .Handle(new GetChapterAiReviewQuery(AiDemoSeeder.ChapterId, AiHarness.Editor), default);
         list.Value!.Single(p => p.PageId == c.Panel.PageId).State.Should().Be(AiPageState.AwaitingReview);
@@ -901,19 +941,23 @@ public sealed class AiImageDraftTests
         approved.Value!.State.Should().Be(AiPageState.Approved);
         (await c.H.Db.AiPageReviews.CountAsync()).Should().Be(2, "quyết định chỉ thêm, không sửa dòng cũ");
 
-        var otherPages = await c.H.Db.Pages.CountAsync(p => p.ChapterId == AiDemoSeeder.ChapterId && p.Id != c.Panel.PageId);
-        var gate = await GateItemAsync();
-        if (otherPages == 0) gate.Should().BeNull("mọi trang đã được duyệt");
-        else gate!.Count.Should().Be(otherPages);
+        // "Duyệt cả chương": duyệt nốt các trang còn chờ; Editor không tự duyệt (BR-06)
+        (await ApproveAllAsync(c, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var all = await ApproveAllAsync(c);
+        all.IsSuccess.Should().BeTrue(all.ErrorMessage);
+        all.Value!.Should().OnlyContain(p => p.State == AiPageState.Approved);
+        (await GateItemAsync()).Should().BeNull("mọi trang đã được duyệt");
+        (await c.H.Db.AiChapterSubmissions.CountAsync()).Should().Be(3, "nộp / rút / nộp lại, chỉ thêm");
 
         var progress = await new GetSeriesAiProgressQueryHandler(c.H.Db, c.H.Auth)
             .Handle(new GetSeriesAiProgressQuery(AiDemoSeeder.SeriesId, AiHarness.Producer), default);
         var row = progress.Value!.Single(r => r.ChapterId == AiDemoSeeder.ChapterId);
-        (row.PagesApproved, row.PanelsChosen).Should().Be((1, panels.Count));
+        row.PagesApproved.Should().Be(await c.H.Db.Pages.CountAsync(p => p.ChapterId == AiDemoSeeder.ChapterId));
+        row.SubmissionState.Should().Be(AiChapterSubmissionState.Submitted);
     }
 
     [Fact]
-    public async Task EditorMakesBibleModelSheet_UseSubmitsConcept_CanonNeedsAnotherEditor_LockedEntryConflicts()
+    public async Task EditorMakesBibleModelSheet_UseSubmitsConcept_EditorSelfLocksCanon_LockedEntryConflicts()
     {
         var c = await SetupAsync();
         var bible = await c.H.Db.SeriesBibles.SingleAsync(b => b.SeriesId == AiDemoSeeder.SeriesId);
@@ -972,7 +1016,11 @@ public sealed class AiImageDraftTests
         var confirm = await new ConfirmBibleEntryRevisionCommandHandler(c.H.Db, Mock.Of<IChapterCastInheritanceResolver>(), c.H.Auth)
             .Handle(new ConfirmBibleEntryRevisionCommand(AiDemoSeeder.SeriesId, mai.Id, revision.Id, AiHarness.Editor,
                 revision.CurrentConceptEventId!.Value), default);
-        confirm.ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Editor dùng ảnh AI không tự khoá Canon (BR-06)");
+        confirm.IsSuccess.Should().BeTrue("Series AI: Editor tự khoá Canon từ Model Sheet AI (Plan 19 §6) — " + confirm.ErrorMessage);
+        (await c.H.Db.BibleEntryRevisions.SingleAsync(r => r.Id == revision.Id)).IsLocked.Should().BeTrue();
+        (await c.H.Db.AuditLogs.CountAsync(a => a.Action == "CANON_LOCK_SELF_APPROVED")).Should().Be(1);
+        (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Producer && n.Type == NotificationType.BibleCanonSelfLocked))
+            .Should().Be(1, "Producer không duyệt lại, chỉ nhận thông báo");
 
         // Mục đã khoá Canon (An trong dữ liệu mẫu): Dùng → 409, Writer phải tạo bản Thay thế
         var an = await c.H.Db.BibleEntries.FirstAsync(e => e.Name == "An");

@@ -65,6 +65,10 @@ public static class ResultErrorCodes
     public const string PaymentProviderUnavailable = "PAYMENT_PROVIDER_UNAVAILABLE";
     public const string AiInvalidOutput = "AI_INVALID_OUTPUT";
     public const string AiDisabled = "AI_DISABLED";
+    /// <summary>Chương ảnh AI đã nộp, ảnh bị khoá tới khi Editor bấm "Chỉnh sửa" → HTTP 409.</summary>
+    public const string AiChapterSubmitted = "AI_CHAPTER_SUBMITTED";
+    /// <summary>Chương ảnh AI chưa nộp (hoặc đã rút về) nên Producer chưa duyệt được → HTTP 409.</summary>
+    public const string AiChapterNotSubmitted = "AI_CHAPTER_NOT_SUBMITTED";
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
     /// <summary>
     /// Panel đã đủ nháp AI chờ duyệt ở bước này (TASK-425.30) → HTTP 409; ErrorDetails có <c>discardDraftIds</c> = (các) bản cũ nhất sẽ bị bỏ
