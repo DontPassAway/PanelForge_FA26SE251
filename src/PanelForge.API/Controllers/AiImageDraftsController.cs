@@ -8,11 +8,14 @@ using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage;
+using PanelForge.Application.Features.AiImages.Commands.ReviewAiPage;
 using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Application.Features.AiImages.Queries.GetAiImageDraft;
 using PanelForge.Application.Features.AiImages.Queries.GetAiImageDraftImage;
 using PanelForge.Application.Features.AiImages.Queries.GetAiImageUsage;
+using PanelForge.Application.Features.AiImages.Queries.GetChapterAiReview;
+using PanelForge.Application.Features.AiImages.Queries.GetSeriesAiProgress;
 using PanelForge.Application.Features.AiImages.Queries.GetPanelAiVersionGraph;
 using PanelForge.Domain.Enums;
 using PanelForge.Application.Features.AiImages.Queries.ListPanelAiImageDrafts;
@@ -123,6 +126,39 @@ public sealed class AiImageDraftsController : ControllerBase
     public async Task<IActionResult> WorkspaceUsage([FromRoute] Guid workspaceId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct)
     {
         var result = await _mediator.Send(new GetAiImageUsageQuery(workspaceId, null, CurrentUserId, Utc(from), Utc(to)), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/series/{seriesId}/ai-progress — tiến độ ảnh AI theo chương (panel đã chốt, trang chờ duyệt / trả sửa / đã duyệt). Producer/Editor.</summary>
+    [HttpGet("api/series/{seriesId:guid}/ai-progress")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiChapterProgressDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SeriesAiProgress([FromRoute] Guid seriesId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetSeriesAiProgressQuery(seriesId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/chapters/{chapterId}/ai-page-reviews — trạng thái ảnh AI và quyết định mới nhất của từng trang (Q45). Producer/Editor.</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/ai-page-reviews")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiPageReviewStateDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ChapterAiReview([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetChapterAiReviewQuery(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/pages/{pageId}/ai-review — Producer duyệt (<c>Approved</c>) hoặc trả sửa (<c>ChangesRequested</c>, cần
+    /// <c>note</c>) ảnh AI của trang. 403 nếu người gọi đã sinh/chốt ảnh của trang (BR-06); 409 nếu trang còn panel chưa có ảnh chốt.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/pages/{pageId:guid}/ai-review")]
+    [ProducesResponseType(typeof(AiPageReviewStateDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReviewAiPage(
+        [FromRoute] Guid chapterId, [FromRoute] Guid pageId, [FromBody] ReviewAiPageRequest body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ReviewAiPageCommand(chapterId, pageId, CurrentUserId, body.Decision, body.Note), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

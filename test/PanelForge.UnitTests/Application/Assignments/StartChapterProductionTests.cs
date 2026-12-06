@@ -86,6 +86,24 @@ public sealed class StartChapterProductionTests
     }
 
     [Fact]
+    public async Task AiSeries_StartsWithoutArtistRanges_AndBuildsNoGrid_OtherSeriesStillNeedRanges()
+    {
+        var f = new Fixture();
+
+        (await f.Handler.Handle(f.Command([]), default)).ErrorMessage.Should().Contain("Artist");
+
+        // Q45: Series bật AI sinh ảnh, Editor làm ảnh trên AI Studio nên Gate 1 không ép giao Artist/Letterer
+        f.Db.Series.Single().SetAiImageLevel(AiImageLevel.DraftPerStep);
+        await f.Db.SaveChangesAsync();
+        var result = await f.Handler.Handle(f.Command([]), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+        result.Value.Lots.Should().BeEmpty();
+        f.Db.StageTasks.Should().BeEmpty("không sinh lưới: ô trống sẽ chặn duyệt chương");
+    }
+
+    [Fact]
     public async Task HappyPath_FreezesScript_BuildsGridLots_AndStartsProduction()
     {
         var f = new Fixture();

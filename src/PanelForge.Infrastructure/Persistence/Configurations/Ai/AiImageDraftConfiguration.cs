@@ -96,3 +96,32 @@ internal sealed class AiImageDraftDownloadConfiguration : IEntityTypeConfigurati
                .HasDatabaseName("ix_ai_image_draft_downloads_pending");
     }
 }
+
+internal sealed class AiPageReviewConfiguration : IEntityTypeConfiguration<AiPageReview>
+{
+    public void Configure(EntityTypeBuilder<AiPageReview> builder)
+    {
+        builder.ToTable("ai_page_reviews");
+        builder.HasKey(r => r.Id);
+        builder.Property(r => r.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
+        builder.Property(r => r.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
+        builder.Property(r => r.SeriesId).HasColumnName("series_id").HasColumnType("uuid").IsRequired();
+        builder.Property(r => r.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
+        builder.Property(r => r.PageId).HasColumnName("page_id").HasColumnType("uuid").IsRequired();
+        builder.Property(r => r.Decision).HasColumnName("decision").HasColumnType("varchar(20)")
+               .HasConversion(v => v.ToString(), v => Enum.Parse<AiPageReviewDecision>(v)).IsRequired();
+        builder.Property(r => r.Note).HasColumnName("note").HasColumnType("varchar(2000)");
+        builder.Property(r => r.ReviewedByUserId).HasColumnName("reviewed_by_user_id").HasColumnType("uuid").IsRequired();
+
+        builder.Property(r => r.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
+        builder.Property(r => r.CreatedBy).HasColumnName("created_by").HasColumnType("varchar(100)");
+        builder.Property(r => r.UpdatedAt).HasColumnName("updated_at").HasColumnType("timestamptz");
+        builder.Property(r => r.UpdatedBy).HasColumnName("updated_by").HasColumnType("varchar(100)");
+        builder.Ignore(r => r.IsDeleted);
+        builder.Ignore(r => r.DeletedAt);
+        builder.Ignore(r => r.DeletedBy);
+
+        // Quyết định mới nhất của từng trang trong chương
+        builder.HasIndex(r => new { r.ChapterId, r.PageId, r.CreatedAt }).HasDatabaseName("ix_ai_page_reviews_chapter_page_created");
+    }
+}

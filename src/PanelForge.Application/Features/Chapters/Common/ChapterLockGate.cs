@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -49,12 +50,25 @@ public static class ChapterLockGate
             await db.StageTasks.CountAsync(t => t.ChapterId == chapter.Id && t.IsInputOutdated && t.Status != StageTaskStatus.Cancelled, ct);
         Block("IMPACT_FLAGS", impactFlags, $"Còn {impactFlags} cờ ảnh hưởng ⚑ chưa quyết định Keep/Rework, chưa thể duyệt Chapter.");
 
-        // Trang chưa từng được giao cho Artist/Letterer thì không có lượt duyệt Gate 2 nào. Đang để cảnh báo vì luồng cũ
-        // vẫn cho phép duyệt chương không qua giao việc; chuyển thành Block khi Gate 1 tự giao Page (P1-02).
-        var unassignedPages = await PagesWithoutProductionWorkAsync(db, chapter.Id, ct);
-        if (unassignedPages.Count > 0)
-            items.Add(new("PAGES_WITHOUT_WORK", false, unassignedPages.Count,
-                $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa qua duyệt Gate 2."));
+        // Q45 (Plan 19 §2.6): chương AI không dùng lưới thì cổng là Producer duyệt ảnh AI từng trang (thay cho duyệt ô lưới)
+        var aiSeries = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId)
+            .Select(s => s.AiImageLevel).FirstOrDefaultAsync(ct) == AiImageLevel.DraftPerStep;
+        if (aiSeries && !usesGrid)
+        {
+            var aiPages = await AiPageReviewRules.EvaluateAsync(db, chapter.SeriesId, chapter.Id, ct);
+            var notApproved = aiPages.Where(p => p.State != AiPageState.Approved).Select(p => p.PageNumber).ToList();
+            Block("AI_PAGES_NOT_APPROVED", notApproved.Count,
+                $"Trang {string.Join(", ", notApproved)} chưa được Producer duyệt ảnh AI, chưa thể duyệt Chapter.");
+        }
+        else
+        {
+            // Trang chưa từng được giao cho Artist/Letterer thì không có lượt duyệt Gate 2 nào. Đang để cảnh báo vì luồng cũ
+            // vẫn cho phép duyệt chương không qua giao việc; chuyển thành Block khi Gate 1 tự giao Page (P1-02).
+            var unassignedPages = await PagesWithoutProductionWorkAsync(db, chapter.Id, ct);
+            if (unassignedPages.Count > 0)
+                items.Add(new("PAGES_WITHOUT_WORK", false, unassignedPages.Count,
+                    $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa qua duyệt Gate 2."));
+        }
 
         // Cảnh báo (không chặn Approve): script chưa đóng băng, đề xuất AI còn chờ quyết định (sẽ không Accept được sau khi duyệt)
         if (!chapter.IsScriptFrozen) items.Add(new("SCRIPT_NOT_FROZEN", false, 0, "Kịch bản chưa được đóng băng (freeze-script)."));

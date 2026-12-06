@@ -12,6 +12,10 @@ using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.ProcessNextAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.ReviewAiPage;
+using PanelForge.Application.Features.AiImages.Queries.GetChapterAiReview;
+using PanelForge.Application.Features.AiImages.Queries.GetSeriesAiProgress;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.AiImages.Models;
@@ -828,4 +832,78 @@ public sealed class AiImageDraftTests
         var uploaded = await UploadAsync(c, ArtistPng(1));
         uploaded.Value!.AiDownloadDraftIds.Should().Equal(new[] { first }, "tải lên panel đầu mang nguồn AI của nháp panel đó");
     }
+
+    // ── Q45 / Plan 19 §2.6: Producer duyệt ảnh AI theo trang (bốn mắt BR-06), cổng duyệt chương ──
+
+    private static async Task<Guid> ChooseImageAsync(Ctx c, Guid panelId)
+    {
+        var created = await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panelId, AiHarness.Editor, AiImageDraftPurpose.Draft, false, "trời mưa"), default);
+        created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+        (await ProcessAsync(c)).Should().BeTrue();
+        (await UseAsync(c, created.Value!.Id, AiHarness.Editor)).IsSuccess.Should().BeTrue();
+        return created.Value.Id;
+    }
+
+    private static Task<Result<AiPageReviewStateDto>> ReviewPageAsync(Ctx c, Guid user, AiPageReviewDecision decision, string? note = null) =>
+        new ReviewAiPageCommandHandler(c.H.Db, c.H.Auth).Handle(
+            new ReviewAiPageCommand(AiDemoSeeder.ChapterId, c.Panel.PageId, user, decision, note), default);
+
+    [Fact]
+    public async Task ProducerReviewsAiPage_FourEyes_ChangesRequestedThenApproved_UnlocksChapterGate()
+    {
+        var c = await SetupAsync();
+        var chapter = await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
+        c.H.Db.Entry(chapter).Property(x => x.Status).CurrentValue = ChapterStatus.InProduction;
+        // Chương AI không dùng lưới (Gate 1 không giao Artist): bỏ ô lưới của Setup
+        c.H.Db.StageTasks.RemoveRange(c.H.Db.StageTasks);
+        await c.H.Db.SaveChangesAsync();
+        var panels = await c.H.Db.Panels.Where(p => p.PageId == c.Panel.PageId).OrderBy(p => p.ReadingOrder).ToListAsync();
+
+        await ChooseImageAsync(c, panels[0].Id);
+        if (panels.Count > 1)
+            (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved)).ErrorCode
+                .Should().Be(ResultErrorCodes.Conflict, "còn panel chưa có ảnh chốt");
+        foreach (var panel in panels.Skip(1)) await ChooseImageAsync(c, panel.Id);
+
+        (await ReviewPageAsync(c, AiHarness.Editor, AiPageReviewDecision.Approved)).ErrorCode
+            .Should().Be(ResultErrorCodes.Forbidden, "Editor sinh và chốt ảnh không tự duyệt (BR-06)");
+        (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.ChangesRequested, "  ")).ErrorCode
+            .Should().Be(ResultErrorCodes.Validation, "trả sửa cần lý do");
+
+        var returned = await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.ChangesRequested, "Nhân vật sai màu tóc");
+        returned.IsSuccess.Should().BeTrue(returned.ErrorMessage);
+        returned.Value!.State.Should().Be(AiPageState.ChangesRequested);
+        returned.Value.LatestReview!.Note.Should().Be("Nhân vật sai màu tóc");
+
+        async Task<ChapterLockGateItem?> GateItemAsync() =>
+            (await ChapterLockGate.EvaluateAsync(c.H.Db, await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId), default))
+            .FirstOrDefault(i => i.Code == "AI_PAGES_NOT_APPROVED");
+        (await GateItemAsync())!.Blocking.Should().BeTrue();
+
+        // Editor chốt lại ảnh: quyết định cũ hết hiệu lực, trang chờ duyệt lại
+        await Task.Delay(5);
+        await ChooseImageAsync(c, panels[0].Id);
+        var list = await new GetChapterAiReviewQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new GetChapterAiReviewQuery(AiDemoSeeder.ChapterId, AiHarness.Editor), default);
+        list.Value!.Single(p => p.PageId == c.Panel.PageId).State.Should().Be(AiPageState.AwaitingReview);
+        (await new GetChapterAiReviewQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new GetChapterAiReviewQuery(AiDemoSeeder.ChapterId, AiHarness.Artist), default)).ErrorCode
+            .Should().Be(ResultErrorCodes.Forbidden);
+
+        var approved = await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved);
+        approved.Value!.State.Should().Be(AiPageState.Approved);
+        (await c.H.Db.AiPageReviews.CountAsync()).Should().Be(2, "quyết định chỉ thêm, không sửa dòng cũ");
+
+        var otherPages = await c.H.Db.Pages.CountAsync(p => p.ChapterId == AiDemoSeeder.ChapterId && p.Id != c.Panel.PageId);
+        var gate = await GateItemAsync();
+        if (otherPages == 0) gate.Should().BeNull("mọi trang đã được duyệt");
+        else gate!.Count.Should().Be(otherPages);
+
+        var progress = await new GetSeriesAiProgressQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new GetSeriesAiProgressQuery(AiDemoSeeder.SeriesId, AiHarness.Producer), default);
+        var row = progress.Value!.Single(r => r.ChapterId == AiDemoSeeder.ChapterId);
+        (row.PagesApproved, row.PanelsChosen).Should().Be((1, panels.Count));
+    }
 }
+
