@@ -55,6 +55,10 @@ public static class ChapterLockGate
             .Select(s => s.AiImageLevel).FirstOrDefaultAsync(ct) == AiImageLevel.DraftPerStep;
         if (aiSeries && !usesGrid)
         {
+            // Plan 19 §6: Editor rút chương về chỉnh sửa thì Producer chưa duyệt chương được, kể cả khi mọi trang còn "Đã duyệt"
+            var submission = await AiChapterSubmissionRules.EvaluateAsync(db, chapter.Id, ct);
+            Block("AI_CHAPTER_NOT_SUBMITTED", submission.State == AiChapterSubmissionState.Editing ? 1 : 0,
+                "Editor chưa nộp chương ảnh AI (hoặc đã rút về để chỉnh sửa), chưa thể duyệt Chapter.");
             var aiPages = await AiPageReviewRules.EvaluateAsync(db, chapter.SeriesId, chapter.Id, ct);
             var notApproved = aiPages.Where(p => p.State != AiPageState.Approved).Select(p => p.PageNumber).ToList();
             Block("AI_PAGES_NOT_APPROVED", notApproved.Count,

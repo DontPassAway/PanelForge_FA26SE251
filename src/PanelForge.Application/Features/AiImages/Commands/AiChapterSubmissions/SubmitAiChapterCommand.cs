@@ -63,7 +63,9 @@ public sealed class SubmitAiChapterCommandHandler : IRequestHandler<SubmitAiChap
         if (await StageProgressRules.LetteringPagesBlockReasonAsync(_db, _pages, pages.Select(p => p.PageId).ToList(), ct) is { } lettering)
             return Result<AiChapterSubmissionDto>.Failure(lettering, ResultErrorCodes.Conflict);
 
-        var row = AiChapterSubmission.Create(series.WorkspaceId, series.Id, chapter.Id, AiChapterSubmissionAction.Submitted, cmd.UserId);
+        var versions = await _pages.GetStreamVersionsAsync(pages.Select(p => p.PageId).ToList(), ct);
+        var row = AiChapterSubmission.Create(series.WorkspaceId, series.Id, chapter.Id, AiChapterSubmissionAction.Submitted, cmd.UserId,
+            JsonSerializer.Serialize(versions));
         _db.AiChapterSubmissions.Add(row);
         _db.AuditLogs.Add(AuditLog.Create("AI_CHAPTER_SUBMITTED", nameof(Chapter), chapter.Id.ToString(), series.WorkspaceId, cmd.UserId,
             changesJson: JsonSerializer.Serialize(new { ChapterId = chapter.Id, Pages = pages.Count,
@@ -109,6 +111,10 @@ public sealed class ReopenAiChapterCommandHandler : IRequestHandler<ReopenAiChap
         _db.AiChapterSubmissions.Add(AiChapterSubmission.Create(series.WorkspaceId, series.Id, chapter.Id,
             AiChapterSubmissionAction.Reopened, cmd.UserId));
         _db.AuditLogs.Add(AuditLog.Create("AI_CHAPTER_REOPENED", nameof(Chapter), chapter.Id.ToString(), series.WorkspaceId, cmd.UserId));
+        await AiChapterSubmissionRules.NotifyProducersAsync(_db, series.WorkspaceId, NotificationType.AiChapterReopened,
+            $"Chương {chapter.ChapterNumber} rút về chỉnh sửa",
+            $"Editor rút chương {chapter.ChapterNumber} ({series.Title}) về để sửa ảnh / chữ; chờ Editor nộp lại rồi mới duyệt tiếp.",
+            series.Id, chapter.Id, ct);
         await _db.SaveChangesAsync(ct);
 
         return Result<AiChapterSubmissionDto>.Success(

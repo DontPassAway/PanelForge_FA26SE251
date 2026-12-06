@@ -32,10 +32,10 @@ public static class AiChapterSubmissionRules
         var latest = (await db.AiChapterSubmissions.AsNoTracking().Where(s => chapterIds.Contains(s.ChapterId))
                 .Select(s => new { s.ChapterId, s.Action, s.UserId, s.CreatedAt }).ToListAsync(ct))
             .GroupBy(s => s.ChapterId).ToDictionary(g => g.Key, g => g.MaxBy(s => s.CreatedAt)!);
-        var returnedAt = (await db.AiPageReviews.AsNoTracking()
-                .Where(r => chapterIds.Contains(r.ChapterId) && r.Decision == AiPageReviewDecision.ChangesRequested)
-                .Select(r => new { r.ChapterId, r.CreatedAt }).ToListAsync(ct))
-            .GroupBy(r => r.ChapterId).ToDictionary(g => g.Key, g => g.Max(r => r.CreatedAt));
+        // Quyết định mới nhất của từng trang: trang bị trả rồi Producer đổi ý duyệt thì chương không còn "bị trả"
+        var latestByPage = (await db.AiPageReviews.AsNoTracking().Where(r => chapterIds.Contains(r.ChapterId))
+                .Select(r => new { r.ChapterId, r.PageId, r.Decision, r.CreatedAt }).ToListAsync(ct))
+            .GroupBy(r => r.PageId).Select(g => g.MaxBy(r => r.CreatedAt)!).ToList();
 
         var result = new Dictionary<Guid, AiChapterSubmissionInfo>();
         foreach (var id in chapterIds)
@@ -45,7 +45,9 @@ public static class AiChapterSubmissionRules
                 result[id] = new AiChapterSubmissionInfo(AiChapterSubmissionState.Editing, null, null);
                 continue;
             }
-            var returned = returnedAt.TryGetValue(id, out var at) && at >= s.CreatedAt;
+            // Ảnh và chữ khoá khi đã nộp, nên quyết định trả sau lần nộp vẫn còn hiệu lực tới khi Editor rút về
+            var returned = latestByPage.Any(r => r.ChapterId == id && r.CreatedAt >= s.CreatedAt
+                && r.Decision == AiPageReviewDecision.ChangesRequested);
             result[id] = new AiChapterSubmissionInfo(
                 returned ? AiChapterSubmissionState.Returned : AiChapterSubmissionState.Submitted, s.UserId, s.CreatedAt);
         }

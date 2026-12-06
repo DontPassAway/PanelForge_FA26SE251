@@ -50,6 +50,21 @@ public static class AiPageReviewRules
             .Select(r => new { r.PageId, r.Decision, r.Note, r.ReviewedByUserId, r.CreatedAt }).ToListAsync(ct);
         var latestReview = reviews.GroupBy(r => r.PageId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.CreatedAt).First());
+        // Lớp chữ (Plan 19 §6.4): phiên bản trang ở mỗi lần nộp; trang đổi phiên bản giữa lần nộp trước quyết định và lần nộp mới nhất
+        // là trang Editor đã sửa chữ sau quyết định đó → quyết định hết hiệu lực
+        var submits = (await db.AiChapterSubmissions.AsNoTracking()
+                .Where(x => chapterIds.Contains(x.ChapterId) && x.Action == AiChapterSubmissionAction.Submitted && x.PageVersionsJson != null)
+                .Select(x => new { x.ChapterId, x.CreatedAt, x.PageVersionsJson }).ToListAsync(ct))
+            .Select(x => (x.ChapterId, x.CreatedAt, Versions: ParseVersions(x.PageVersionsJson)))
+            .OrderBy(x => x.CreatedAt).ToList();
+        bool TextChangedSince(Guid chapterId, Guid pageId, DateTime reviewedAt)
+        {
+            var mine = submits.Where(x => x.ChapterId == chapterId).ToList();
+            if (mine.Count == 0) return false;
+            var atReview = mine.LastOrDefault(x => x.CreatedAt <= reviewedAt);
+            return atReview.Versions is { } before && before.TryGetValue(pageId, out var v0)
+                && mine[^1].Versions.TryGetValue(pageId, out var v1) && v0 != v1;
+        }
 
         var result = new List<AiPageStatus>(pages.Count);
         foreach (var page in pages.OrderBy(p => p.PageNumber))
@@ -63,7 +78,8 @@ public static class AiPageReviewRules
             var lastChosenAt = used.Max(d => d.DecidedAt);
             var review = latestReview.TryGetValue(page.Id, out var r)
                 ? new AiPageReviewInfo(r.Decision, r.Note, r.ReviewedByUserId, r.CreatedAt) : null;
-            var reviewStillValid = review is not null && (lastChosenAt is null || review.CreatedAt >= lastChosenAt);
+            var reviewStillValid = review is not null && (lastChosenAt is null || review.CreatedAt >= lastChosenAt)
+                && !TextChangedSince(page.ChapterId, page.Id, review.CreatedAt);
             var complete = total > 0 && current.Count >= total && running == 0;
 
             var state = current.Count == 0 && review is null ? AiPageState.Empty
@@ -77,4 +93,7 @@ public static class AiPageReviewRules
         }
         return result;
     }
+
+    private static Dictionary<Guid, long> ParseVersions(string? json) =>
+        string.IsNullOrEmpty(json) ? [] : System.Text.Json.JsonSerializer.Deserialize<Dictionary<Guid, long>>(json) ?? [];
 }

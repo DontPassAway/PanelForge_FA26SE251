@@ -171,6 +171,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("created_by");
 
+                    b.Property<string>("PageVersionsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("page_versions");
+
                     b.Property<Guid>("SeriesId")
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");

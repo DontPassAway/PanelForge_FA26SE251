@@ -14,6 +14,7 @@ using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Queries.ListBibleAiImageDrafts;
 using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
 using PanelForge.Application.Features.CanvasElements.Commands.AddElement;
+using PanelForge.Application.Features.CanvasElements.Commands.UpdateElementText;
 using PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
@@ -950,6 +951,11 @@ public sealed class AiImageDraftTests
         (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Editor && n.Type == NotificationType.AiPageReturned))
             .Should().Be(1, "Editor nộp chương nhận thông báo trả sửa");
         (await ApproveAllAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "còn trang bị trả sửa");
+        // Producer đổi ý, duyệt luôn trang vừa trả: chương hết "bị trả"
+        var changedMind = await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved);
+        changedMind.Value!.State.Should().Be(AiPageState.Approved);
+        (await SubmissionAsync(c)).State.Should().Be(AiChapterSubmissionState.Submitted);
+        (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.ChangesRequested, "Vẫn sai màu tóc")).IsSuccess.Should().BeTrue();
 
         // Editor bấm "Chỉnh sửa", chốt lại ảnh: quyết định cũ hết hiệu lực, trang chờ duyệt lại; nộp lại
         var reopened = await new ReopenAiChapterCommandHandler(c.H.Db, c.H.Auth)
@@ -967,7 +973,7 @@ public sealed class AiImageDraftTests
 
         var approved = await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved);
         approved.Value!.State.Should().Be(AiPageState.Approved);
-        (await c.H.Db.AiPageReviews.CountAsync()).Should().Be(2, "quyết định chỉ thêm, không sửa dòng cũ");
+        (await c.H.Db.AiPageReviews.CountAsync()).Should().Be(4, "quyết định chỉ thêm, không sửa dòng cũ");
 
         // "Duyệt cả chương": duyệt nốt các trang còn chờ; Editor không tự duyệt (BR-06)
         (await ApproveAllAsync(c, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
@@ -976,6 +982,22 @@ public sealed class AiImageDraftTests
         all.Value!.Should().OnlyContain(p => p.State == AiPageState.Approved);
         (await GateItemAsync()).Should().BeNull("mọi trang đã được duyệt");
         (await c.H.Db.AiChapterSubmissions.CountAsync()).Should().Be(3, "nộp / rút / nộp lại, chỉ thêm");
+
+        // Rút về sau khi đã duyệt hết: Producer chưa duyệt chương được; sửa chữ một trang thì trang đó phải duyệt lại khi nộp lại
+        (await new ReopenAiChapterCommandHandler(c.H.Db, c.H.Auth)
+            .Handle(new ReopenAiChapterCommand(AiDemoSeeder.ChapterId, AiHarness.Editor), default)).IsSuccess.Should().BeTrue();
+        (await ChapterLockGate.EvaluateAsync(c.H.Db, await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId), default))
+            .Should().Contain(i => i.Code == "AI_CHAPTER_NOT_SUBMITTED" && i.Blocking);
+        var balloon = c.H.SavedPages[c.Panel.PageId].Elements.Values.First(e => !e.IsRemoved && e.ScriptLineId != null);
+        (await new UpdateElementTextCommandHandler(c.H.Pages.Object, c.H.Db).Handle(new UpdateElementTextCommand(
+            c.Panel.PageId, balloon.ElementId, "Câu thoại rút gọn", balloon.ScriptLineId, AiHarness.Editor), default))
+            .IsSuccess.Should().BeTrue();
+        (await SubmitAsync(c)).IsSuccess.Should().BeTrue();
+        var afterText = await new GetChapterAiReviewQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new GetChapterAiReviewQuery(AiDemoSeeder.ChapterId, AiHarness.Producer), default);
+        afterText.Value!.Single(p => p.PageId == c.Panel.PageId).State.Should().Be(AiPageState.AwaitingReview, "chữ đổi sau lần duyệt");
+        afterText.Value!.Where(p => p.PageId != c.Panel.PageId).Should().OnlyContain(p => p.State == AiPageState.Approved);
+        (await ApproveAllAsync(c)).IsSuccess.Should().BeTrue();
 
         var progress = await new GetSeriesAiProgressQueryHandler(c.H.Db, c.H.Auth)
             .Handle(new GetSeriesAiProgressQuery(AiDemoSeeder.SeriesId, AiHarness.Producer), default);

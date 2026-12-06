@@ -147,6 +147,7 @@ internal sealed class AiChapterSubmissionConfiguration : IEntityTypeConfiguratio
         builder.Property(s => s.Action).HasColumnName("action").HasColumnType("varchar(20)")
                .HasConversion(v => v.ToString(), v => Enum.Parse<AiChapterSubmissionAction>(v)).IsRequired();
         builder.Property(s => s.UserId).HasColumnName("user_id").HasColumnType("uuid").IsRequired();
+        builder.Property(s => s.PageVersionsJson).HasColumnName("page_versions").HasColumnType("jsonb");
 
         builder.Property(s => s.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
         builder.Property(s => s.CreatedBy).HasColumnName("created_by").HasColumnType("varchar(100)");

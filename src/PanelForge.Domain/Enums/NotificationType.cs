@@ -94,5 +94,7 @@ public enum NotificationType
     /// <summary>Gửi Editor đã nộp khi Producer duyệt cả chương ảnh AI.</summary>
     AiChapterApproved = 45,
     /// <summary>Gửi Producer của Studio khi Editor tự khoá Canon cho Model Sheet do AI sinh.</summary>
-    BibleCanonSelfLocked = 46
+    BibleCanonSelfLocked = 46,
+    /// <summary>Gửi Producer khi Editor rút chương ảnh AI đã nộp về để chỉnh sửa.</summary>
+    AiChapterReopened = 47
 }
