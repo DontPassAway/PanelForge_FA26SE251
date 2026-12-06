@@ -70,6 +70,39 @@ public class SeriesCommandTests
         result.Value.WorkspaceId.Should().Be(workspaceId);
     }
 
+    /// <summary>Q45 (Plan 19): Producer bật AI sinh ảnh ngay trong modal tạo Series, chỉ khi Studio đã bật AI.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task CreateSeries_WithAiImageOn_RequiresStudioAi(bool studioAiEnabled, bool expectSuccess)
+    {
+        var workspaceId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Test Studio", Guid.NewGuid());
+        typeof(StudioWorkspace).GetProperty("Id")!.SetValue(workspace, workspaceId);
+        var configs = new List<WorkspaceAiConfig>();
+        if (studioAiEnabled) configs.Add(WorkspaceAiConfig.Create(workspaceId));
+
+        _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
+        _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<WorkspaceMember> { WorkspaceMember.Create(workspaceId, userId, WorkspaceRole.Producer) }));
+        _dbContextMock.Setup(db => db.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(configs));
+        _dbContextMock.Setup(db => db.PipelineTemplates).Returns(
+            DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.MasterData.PipelineTemplate>()));
+        _dbContextMock.Setup(db => db.PipelineDefinitions).Returns(
+            DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Workflow.PipelineDefinition>()));
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series>()));
+        _dbContextMock.Setup(db => db.SeriesBibles).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesBible>()));
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.DraftPerStep), CancellationToken.None);
+
+        result.IsSuccess.Should().Be(expectSuccess, result.ErrorMessage);
+        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
+        else result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.AiDisabled);
+    }
+
     /// <summary>
     /// F-02 / RF-11: Manga là trắng đen, nên template chuẩn có Color vẫn tạo pipeline với Color tắt.
     /// Quyết định 2026-11-29: cổng Editor theo trang là Pencil và Letter ở mọi định dạng; nhánh tranh (Ink/Color) không có cổng.

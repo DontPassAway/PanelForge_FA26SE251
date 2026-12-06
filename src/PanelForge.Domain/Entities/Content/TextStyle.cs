@@ -18,7 +18,7 @@ public sealed record TextStyle(
     double LineHeight = 1.2,
     string? Preset = null,
     // Hình bóng chứa chữ (độc lập với loại element). null = mặc định theo loại (FE `defaultAppearance`):
-    // SPEECH oval trắng viền đen, THOUGHT mây, NARRATION hộp kem, SFX răng cưa đỏ. Event cũ không có các trường này → null.
+    // SPEECH oval trắng viền đen, THOUGHT mây, NARRATION hộp kem, SFX chữ trần ("none"). Event cũ không có các trường này → null.
     string? BalloonShape = null,  // none | oval | cloud | spiky | box ("none" = chỉ chữ, đặt vào bóng Artist đã vẽ)
     string? FillColor = null,     // #RRGGBB
     double? FillOpacity = null,   // 0..1
@@ -64,11 +64,16 @@ public sealed record TextStyle(
 
     private static readonly Regex HexColor = new("^#[0-9A-Fa-f]{6}$", RegexOptions.Compiled);
 
-    /// <summary>Ném <see cref="ArgumentException"/> nếu kiểu chữ không hợp lệ.</summary>
-    public TextStyle Validated()
+    /// <summary>
+    /// Ném <see cref="ArgumentException"/> nếu kiểu chữ không hợp lệ. Có <paramref name="language"/> (lớp dịch)
+    /// thì font phải có hệ chữ của ngôn ngữ đó, để bản xuất không rơi về ô vuông thiếu glyph.
+    /// </summary>
+    public TextStyle Validated(string? language = null)
     {
         if (!AllowedFonts.Contains(FontFamily))
             throw new ArgumentException($"Font '{FontFamily}' không nằm trong danh sách: {string.Join(", ", AllowedFonts)}.");
+        if (language is not null && !FontCatalog.Supports(FontFamily, language))
+            throw new ArgumentException($"Font '{FontFamily}' không có hệ chữ {FontCatalog.ScriptOf(language)} để viết ngôn ngữ '{language}'.");
         if (FontSize is < MinFontSize or > MaxFontSize)
             throw new ArgumentException($"Cỡ chữ phải từ {MinFontSize} đến {MaxFontSize}px (chữ nhỏ hơn không đọc được khi in).");
         if (!AllowedAligns.Contains(Align))

@@ -403,7 +403,7 @@ public sealed class Page : AggregateRoot
         if (newGloss is { Length: > MaxGlossLength })
             throw new ArgumentException($"Chú thích SFX tối đa {MaxGlossLength} ký tự.", nameof(gloss));
         if (newGloss is null) newGlossX = newGlossY = null;
-        var newStyle = style?.Validated();
+        var newStyle = style?.Validated(lang);
         var effectiveProvider = providerUsed ?? current?.ProviderUsed;
         var effectiveFallback = isFallbackUsed ?? current?.IsFallbackUsed;
         var humanEdited = isHumanEdited ?? (newText == current?.Content ? current?.IsHumanEdited : true);
@@ -509,7 +509,7 @@ public sealed class Page : AggregateRoot
         var element = GetActiveElementOrThrow(elementId);
         if (!TextElementTypes.Contains(element.ElementType))
             throw new InvalidOperationException($"Element loại {element.ElementType} không phải element chữ.");
-        var validated = style?.Validated();
+        var validated = style?.Validated(Enums.ContentLanguages.Original);
         if (element.Style == validated) return;
 
         RaiseEvent(new ElementStyleUpdatedEvent(

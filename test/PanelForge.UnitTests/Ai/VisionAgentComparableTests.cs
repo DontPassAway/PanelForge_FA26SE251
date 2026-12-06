@@ -130,4 +130,17 @@ public sealed class VisionAgentComparableTests
 
         r!.Comparable.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task InvalidBase64_ReturnsInvalidJob_InsteadOfThrowing()
+    {
+        var bad = new ImageReference("x", "image/png", "not-valid-base64!!!");
+        var ok = new ImageReference("y", "image/png", Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47]));
+
+        var r = await new VisionAgent(new FixedChat("{}")).RunAsync(
+            new VisionCompareRequest(AiProtocol.ProviderGemini, "m", null, "Rin", bad, ok), default);
+
+        r.Succeeded.Should().BeFalse();
+        r.ErrorCode.Should().Be("INVALID_JOB");
+    }
 }

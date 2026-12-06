@@ -24,7 +24,8 @@ public sealed record CreateSeriesCommand(
     string? Synopsis = null,
     string? Genre = null,
     string? StoryArc = null,
-    Guid? PipelineTemplateId = null
+    Guid? PipelineTemplateId = null,
+    AiImageLevel AiImageLevel = AiImageLevel.Off
 ) : IRequest<Result<SeriesDto>>;
 
 /// <summary>
@@ -70,6 +71,11 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             ? ReadingDirection.RightToLeft
             : ReadingDirection.Vertical);
 
+        // Q45: Producer bật AI sinh ảnh ở cấp Series ngay khi tạo, chỉ khi Studio đã bật AI
+        if (command.AiImageLevel != AiImageLevel.Off
+            && !await _dbContext.WorkspaceAiConfigs.AnyAsync(c => c.WorkspaceId == command.WorkspaceId && c.IsEnabled, cancellationToken))
+            return Result<SeriesDto>.Failure("Studio chưa bật AI nên chưa bật được AI sinh ảnh cho Series.", ResultErrorCodes.AiDisabled);
+
         // 4. Tạo Series entity
         DomainSeries series;
         try
@@ -89,6 +95,7 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 series.SetStoryArc(command.StoryArc.Trim());
             }
 
+            series.SetAiImageLevel(command.AiImageLevel);
             series.CreatedBy = command.UserId.ToString();
         }
         catch (ArgumentException ex)
@@ -147,7 +154,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             BannerUrl: SetSeriesImageCommandHandler.ImageUrl(series.Id, SeriesImageKind.Banner, series.BannerImageSha256),
             IsCompleted: series.IsCompleted,
             OriginalLanguage: series.OriginalLanguage,
-            ReleaseLanguages: series.ReleaseLanguages
+            ReleaseLanguages: series.ReleaseLanguages,
+            AiImageLevel: series.AiImageLevel
         ));
     }
 }

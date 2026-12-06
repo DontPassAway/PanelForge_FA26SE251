@@ -132,8 +132,11 @@ internal static class EditionWorkGuard
         IPanelForgeDbContext db, EditionWorkContext ctx, Guid assigneeUserId, CancellationToken ct)
     {
         var role = await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, assigneeUserId, ct);
-        return role == WorkspaceRole.Letterer
-            ? null
+        // Quyết định 2026-12-06 (Plan 19): series dùng AI không có Letterer, Editor tự chèn chữ và dịch trước khi nộp chương.
+        if (role == WorkspaceRole.Letterer || (role == WorkspaceRole.Editor && IsAiSeries(ctx.Chapter.Series)))
+            return null;
+        return IsAiSeries(ctx.Chapter.Series)
+            ? "Người làm bản dịch phải là Letterer hoặc Editor của Series."
             : "Người làm bản dịch phải là Letterer của Series.";
     }
 
@@ -205,6 +208,15 @@ internal static class EditionWorkGuard
         if (pageIds.Count == 0 || chapter.Status is ChapterStatus.PreProduction or ChapterStatus.Archived)
             return locks;
 
+        // Series dùng AI không có ô Pencil: dịch được khi Editor đang sửa chương, khoá khi chương AI đã nộp / bị trả (chờ "Chỉnh sửa").
+        if (IsAiSeries(chapter.Series))
+        {
+            var open = chapter.Status != ChapterStatus.InProduction
+                || (await AiImages.Common.AiChapterSubmissionRules.EvaluateAsync(db, chapter.Id, ct)).State
+                    == AiImages.Common.AiChapterSubmissionState.Editing;
+            return pageIds.ToDictionary(id => id, _ => open ? null : (string?)AiSubmittedLock);
+        }
+
         var tasks = await db.StageTasks.AsNoTracking()
             .Where(t => t.ChapterId == chapter.Id && t.PageId.HasValue && pageIds.Contains(t.PageId.Value)
                 && t.Status != StageTaskStatus.Cancelled)
@@ -237,7 +249,71 @@ internal static class EditionWorkGuard
         return locks;
     }
 
-    public static string TranslationLockMessage(string reason) => "Chờ Editor duyệt Pencil của trang.";
+    /// <summary>Lý do khoá bản dịch khi chương AI đã nộp hoặc bị trả, chưa bấm "Chỉnh sửa".</summary>
+    public const string AiSubmittedLock = "aiSubmitted";
+
+    public static bool IsAiSeries(PanelForge.Domain.Entities.Content.Series? series) => series is not null && series.AiImageLevel != AiImageLevel.Off;
+
+    /// <summary>Vai trò được làm bản dịch: Letterer; series bật ảnh AI thì cả Editor (Plan 19 §6.7).</summary>
+    public static bool IsTranslatorRole(WorkspaceRole? role, PanelForge.Domain.Entities.Content.Series? series)
+        => role == WorkspaceRole.Letterer || (role == WorkspaceRole.Editor && IsAiSeries(series));
+
+    public static string TranslationLockMessage(string reason) => reason == AiSubmittedLock
+        ? "Chương đã nộp cho Producer; bấm \"Chỉnh sửa\" ở màn AI sinh ảnh để sửa bản dịch."
+        : "Chờ Editor duyệt Pencil của trang.";
+
+    /// <summary>
+    /// Nộp bản dịch của một trang (chưa lưu): bóng gốc đủ, rẽ nhánh lớp dịch nếu chưa có, bóng dịch đủ chữ và không tràn cứng,
+    /// rồi chuyển trang sang Submitted, đóng các yêu cầu sửa bóng còn mở và đưa ấn bản Draft → InReview. Người gọi kiểm quyền và khoá.
+    /// </summary>
+    public static async Task<Result<PageTranslationReview>> SubmitPageCoreAsync(
+        IPanelForgeDbContext db, IPageRepository pages, Chapter chapter, ChapterEdition edition, Page page, Guid userId,
+        IReadOnlySet<Guid> dialoguePages, CancellationToken ct)
+    {
+        var pageAgg = await pages.GetAsync(page.Id, ct);
+        if (pageAgg is null)
+            return Result<PageTranslationReview>.Failure("Không đọc được dữ liệu trang.", ResultErrorCodes.NotFound);
+
+        if (IsMissingDialogueBalloons(pageAgg, dialoguePages.Contains(page.Id)))
+            return Result<PageTranslationReview>.Failure(
+                $"Kịch bản trang {page.PageNumber} có thoại nhưng chưa đặt bóng thoại gốc.", ResultErrorCodes.Conflict);
+
+        pageAgg = await EnsurePageTranslationLayerAsync(pages, pageAgg, edition.LanguageCode, userId, ct);
+
+        var validation = ValidatePageSubmission(pageAgg, edition.LanguageCode, chapter.Series.ReadingDirection,
+            page.PageNumber, dialoguePages.Contains(page.Id), await SfxGloss.ZonesAsync(db, page.Id, ct));
+        if (!validation.IsSuccess)
+            return Result<PageTranslationReview>.Failure(validation.ErrorMessage!, validation.ErrorCode);
+
+        var review = await db.PageTranslationReviews
+            .FirstOrDefaultAsync(r => r.EditionId == edition.Id && r.PageId == page.Id, ct);
+        if (review is null)
+        {
+            review = PageTranslationReview.Create(edition.Id, chapter.Id, page.Id, edition.LanguageCode);
+            db.PageTranslationReviews.Add(review);
+        }
+
+        try
+        {
+            review.Submit(userId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Result<PageTranslationReview>.Failure(ex.Message, ResultErrorCodes.Conflict);
+        }
+
+        // IMP-8.5: nộp lại trang = đã xử lý các bóng Editor yêu cầu sửa; giữ hàng để còn lịch sử.
+        var openRequests = await db.EditionBalloonChangeRequests
+            .Where(r => r.EditionId == edition.Id && r.PageId == page.Id && r.ResolvedAt == null)
+            .ToListAsync(ct);
+        foreach (var request in openRequests)
+            request.Resolve(userId);
+
+        if (edition.Status == EditionStatus.Draft)
+            edition.SubmitTranslation(userId);
+
+        return Result<PageTranslationReview>.Success(review);
+    }
 
     /// <summary>
     /// Rẽ nhánh lười lớp bản dịch khi trang đủ điều kiện dịch và được ghi/nộp lần đầu.
@@ -354,7 +430,7 @@ internal static class EditionWorkGuard
             && (e.ElementType is "SPEECH_BALLOON" or "THOUGHT_BALLOON")
             && !string.IsNullOrWhiteSpace(e.RenderedText ?? e.Content));
 
-    /// <summary>Chặn trang thiếu bóng thoại gốc, bóng dịch chưa có chữ hoặc tràn chữ cứng.</summary>
+    /// <summary>Chặn trang thiếu bóng thoại gốc, bóng dịch chưa có chữ hoặc chú thích SFX lỗi. Tràn chữ chỉ cảnh báo, không chặn nộp.</summary>
     public static Result<bool> ValidatePageSubmission(
         Page pageAgg, string language, ReadingDirection direction, int pageNumber, bool hasScriptDialogue,
         IReadOnlyList<PanelForge.Application.Features.Pages.Models.KeepOutZoneDto>? keepOutZones = null)
@@ -384,14 +460,8 @@ internal static class EditionWorkGuard
                 $"Trang {pageNumber} còn {missingBalloons.Count} bóng thoại chưa có bản dịch: {string.Join(", ", missingBalloons)}.",
                 ResultErrorCodes.Conflict);
 
-        var warnings = LayerWarnings(pageAgg, language, direction);
-        var hardOverflow = warnings.FirstOrDefault(w => w.Code == LetteringWarningRules.TextOverflow);
-        if (hardOverflow is not null)
-            return Result<bool>.Failure(
-                $"Trang {pageNumber} có bóng thoại bị tràn chữ cứng (vượt quá dung lượng bóng): {hardOverflow.Message}",
-                ResultErrorCodes.Conflict);
-
-        // Plan 14 §3.4: chú thích SFX giữ gốc quá dài hoặc đè vùng cấm thì chặn nộp, như chữ tràn cứng
+        // Tràn chữ (TEXT_OVERFLOW) chỉ cảnh báo trên UI/LayerWarnings, không chặn nộp trang dịch.
+        // Plan 14 §3.4: chú thích SFX giữ gốc quá dài hoặc đè vùng cấm thì chặn nộp
         foreach (var e in activeElements.Where(e => e.Gloss is not null))
         {
             if (e.Gloss!.Length > Page.MaxGlossLength)

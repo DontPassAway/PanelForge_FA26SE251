@@ -24,8 +24,8 @@ public class AiImageDraftDownload : BaseEntity
     {
         WorkspaceId = draft.WorkspaceId,
         DraftId = draft.Id,
-        PageId = draft.PageId,
-        PanelId = draft.PanelId,
+        PageId = draft.PageId ?? throw new InvalidOperationException("Nháp Model Sheet Bible không gắn panel."),
+        PanelId = draft.PanelId ?? throw new InvalidOperationException("Nháp Model Sheet Bible không gắn panel."),
         PipelineStageId = draft.PipelineStageId
             ?? throw new InvalidOperationException("Ảnh tham khảo không có bước, không tải ảnh gốc được."),
         UserId = userId,

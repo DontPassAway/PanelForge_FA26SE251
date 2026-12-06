@@ -4,15 +4,23 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
+using PanelForge.Application.Features.AiImages.Queries.ListBibleAiImageDrafts;
+using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Features.AiImages.Commands.DiscardAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage;
+using PanelForge.Application.Features.AiImages.Commands.ReviewAiPage;
 using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Application.Features.AiImages.Queries.GetAiImageDraft;
 using PanelForge.Application.Features.AiImages.Queries.GetAiImageDraftImage;
 using PanelForge.Application.Features.AiImages.Queries.GetAiImageUsage;
+using PanelForge.Application.Features.AiImages.Queries.GetChapterAiReview;
+using PanelForge.Application.Features.AiImages.Queries.GetSeriesAiProgress;
 using PanelForge.Application.Features.AiImages.Queries.GetPanelAiVersionGraph;
 using PanelForge.Domain.Enums;
 using PanelForge.Application.Features.AiImages.Queries.ListPanelAiImageDrafts;
@@ -50,8 +58,7 @@ public sealed class AiImageDraftsController : ControllerBase
         body ??= new CreateAiImageDraftRequest();
         var result = await _mediator.Send(new CreateAiImageDraftCommand(
             seriesId, panelId, CurrentUserId, body.Purpose, body.BackgroundOnly, body.Instruction,
-            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DiscardOldest: body.DiscardOldest,
-            Finished: body.Finished), ct);
+            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DiscardOldest: body.DiscardOldest), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
     }
 
@@ -68,7 +75,7 @@ public sealed class AiImageDraftsController : ControllerBase
         body ??= new CreateAiImageDraftRequest();
         var result = await _mediator.Send(new CreateAiImageDraftCommand(
             seriesId, panelId, CurrentUserId, body.Purpose, body.BackgroundOnly, body.Instruction,
-            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DryRun: true, Finished: body.Finished), ct);
+            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DryRun: true), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -124,6 +131,85 @@ public sealed class AiImageDraftsController : ControllerBase
     public async Task<IActionResult> WorkspaceUsage([FromRoute] Guid workspaceId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct)
     {
         var result = await _mediator.Send(new GetAiImageUsageQuery(workspaceId, null, CurrentUserId, Utc(from), Utc(to)), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/series/{seriesId}/ai-progress — tiến độ ảnh AI theo chương (panel đã chốt, trang chờ duyệt / trả sửa / đã duyệt). Producer/Editor.</summary>
+    [HttpGet("api/series/{seriesId:guid}/ai-progress")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiChapterProgressDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SeriesAiProgress([FromRoute] Guid seriesId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetSeriesAiProgressQuery(seriesId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/chapters/{chapterId}/ai-page-reviews — trạng thái ảnh AI và quyết định mới nhất của từng trang (Q45). Producer/Editor.</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/ai-page-reviews")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiPageReviewStateDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ChapterAiReview([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetChapterAiReviewQuery(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/pages/{pageId}/ai-review — Producer duyệt (<c>Approved</c>) hoặc trả sửa (<c>ChangesRequested</c>, cần
+    /// <c>note</c>) ảnh AI của trang. 403 nếu người gọi đã sinh/chốt ảnh của trang (BR-06); 409 nếu trang còn panel chưa có ảnh chốt.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/pages/{pageId:guid}/ai-review")]
+    [ProducesResponseType(typeof(AiPageReviewStateDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReviewAiPage(
+        [FromRoute] Guid chapterId, [FromRoute] Guid pageId, [FromBody] ReviewAiPageRequest body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ReviewAiPageCommand(chapterId, pageId, CurrentUserId, body.Decision, body.Note), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/chapters/{chapterId}/ai-submission — trạng thái nộp chương ảnh AI (Editing | Submitted | Returned).</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/ai-submission")]
+    [ProducesResponseType(typeof(AiChapterSubmissionDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AiSubmission([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetAiChapterSubmissionQuery(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/ai-submission — Editor nộp cả chương ảnh AI cho Producer. 409 nếu còn trang chưa đủ ảnh, còn ảnh
+    /// đang sinh hoặc còn trang bị trả sửa chưa chốt lại.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/ai-submission")]
+    [ProducesResponseType(typeof(AiChapterSubmissionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SubmitAiChapter([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new SubmitAiChapterCommand(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/ai-submission/reopen — Editor bấm "Chỉnh sửa" để rút chương đã nộp về sửa ảnh.</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/ai-submission/reopen")]
+    [ProducesResponseType(typeof(AiChapterSubmissionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReopenAiChapter([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ReopenAiChapterCommand(chapterId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/ai-review/approve-all — Producer duyệt mọi trang còn chờ của chương đã nộp. 409 nếu còn trang bị trả
+    /// sửa / chưa đủ ảnh; 403 nếu người gọi đã sinh hoặc chốt ảnh (BR-06). Sau đó gọi duyệt chương như thường.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/ai-review/approve-all")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiPageReviewStateDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ApproveAllAiPages([FromRoute] Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ApproveAllAiPagesCommand(chapterId, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -203,6 +289,49 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
+    /// <summary>
+    /// POST /api/series/{seriesId}/bible/entries/{entryId}/ai-image-drafts — Editor xếp job sinh Model Sheet cho mục Bible
+    /// (Plan 19 AIIMG-02). 202 + AiImageDraftDto (bibleEntryId).
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> CreateForBibleEntry(
+        [FromRoute] Guid seriesId, [FromRoute] Guid entryId, [FromBody] CreateBibleAiImageDraftRequest? body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new CreateBibleAiImageDraftCommand(seriesId, entryId, CurrentUserId, body?.Instruction,
+            body?.ParentDraftId), ct);
+        return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/series/{seriesId}/bible/entries/{entryId}/ai-image-drafts — nháp Model Sheet của mục, mới nhất trước.</summary>
+    [HttpGet("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<AiImageDraftDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ListForBibleEntry(
+        [FromRoute] Guid seriesId, [FromRoute] Guid entryId, [FromQuery] bool includeDiscarded, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ListBibleAiImageDraftsQuery(seriesId, entryId, CurrentUserId, includeDiscarded), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/use-in-bible — Editor nộp Model Sheet làm Concept cho bản hiện hành của mục;
+    /// Canon do một Editor khác khoá (BR-06). 200 + BibleEntryRevisionDto.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/use-in-bible")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(BibleEntryRevisionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UseInBible(
+        [FromRoute] Guid seriesId, [FromRoute] Guid draftId, [FromBody] UseBibleAiImageDraftRequest? body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new UseBibleAiImageDraftCommand(seriesId, draftId, CurrentUserId,
+            body?.ExpectedVersionNumber, body?.Note), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
     /// <summary>POST /api/series/{seriesId}/ai-image-drafts/{draftId}/discard — "Bỏ" nháp hoặc huỷ job còn chờ (người tạo hoặc Producer).</summary>
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/discard")]
     [RequireWorkspaceRole]
@@ -225,7 +354,12 @@ public sealed class AiImageDraftsController : ControllerBase
     {
         var parent = await _mediator.Send(new GetAiImageDraftQuery(seriesId, draftId, CurrentUserId), ct);
         if (!parent.IsSuccess) return ToError(parent);
-        var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value!.PanelId, CurrentUserId,
+        if (parent.Value!.BibleEntryId is { } entryId)
+        {
+            var sheet = await _mediator.Send(new CreateBibleAiImageDraftCommand(seriesId, entryId, CurrentUserId, body?.Instruction, draftId), ct);
+            return sheet.IsSuccess ? Accepted(sheet.Value) : ToError(sheet);
+        }
+        var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value.PanelId!.Value, CurrentUserId,
             parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, DiscardOldest: body?.DiscardOldest ?? false), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
     }
@@ -236,7 +370,8 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated => Conflict(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
+                or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),

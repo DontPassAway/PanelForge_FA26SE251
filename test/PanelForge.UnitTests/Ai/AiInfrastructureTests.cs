@@ -132,6 +132,17 @@ public class AiInfrastructureTests
         ReadingDirection.RightToLeft, 2, 0, null, "{}", "[]");
 
     [Fact]
+    public void Run_ImageDraftWithoutScene_IsAllowed_ContentWorkflowStillNeedsScene()
+    {
+        AiWorkflowRun Create(AiWorkflowType type) => AiWorkflowRun.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(),
+            "Gemini", "m", "image-draft:TextToImage", ReadingDirection.RightToLeft, 0, 0, null, "{}", "[]", type);
+
+        // Plan 19 AIIMG-01: panel chưa gán Scene không được làm worker sinh ảnh ném lỗi lặp lại
+        Create(AiWorkflowType.ImageDraft).SceneId.Should().BeNull();
+        ((Action)(() => Create(AiWorkflowType.FullScene))).Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
     public void Run_Lifecycle_QueuedToRunning_Terminal_CannotChangeAgain()
     {
         var run = NewRun();

@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using Moq;
 using PanelForge.AI.Agents;
@@ -210,5 +211,75 @@ public sealed class CopilotTests
         CopilotRules.Validate(CopilotTasks.LettererShorten, "abcdef", "abcdefg", 10).Should().NotBeEmpty();
         CopilotRules.Validate(CopilotTasks.LettererShorten, "abcdef", "abcd", 3).Should().NotBeEmpty();
         CopilotRules.Validate(CopilotTasks.WriterRewrite, "abc", "abc", null).Should().NotBeEmpty();
+    }
+
+    private sealed class SequenceChat(params string[] replies) : IChatClient
+    {
+        private int _i;
+        public int Calls => _i;
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var text = replies[Math.Min(_i++, replies.Length - 1)];
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, text)));
+        }
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task NextLine_LowercaseDialogueKind_NormalizesSpeakerCasing()
+    {
+        var chat = new SequenceChat("""{"speaker":"an","text":"Trời mưa rồi.","reason":"đúng giọng"}""");
+        var agent = new CopilotAgent(new AgentRunner(chat, Options.Create(new ProviderOptions())));
+        var req = new CopilotRequest(CopilotTasks.WriterNextLine, AiProtocol.ProviderGemini, "m", "k", null, [], null, null,
+            NextLine: new NextLineContext("dialogue", ["An"], "Tiệm đồng hồ", null, [], []));
+
+        var res = await agent.RunAsync(req, default);
+
+        res.Succeeded.Should().BeTrue(res.ErrorMessage);
+        res.Speaker.Should().Be("An");
+    }
+
+    [Fact]
+    public async Task RunCopilot_MissingApiKey_ReleasesReservedTokens_AndTranslateReturnsValidation()
+    {
+        var (h, lineId) = await SetupAsync();
+
+        var translate = await Handler(h).Handle(
+            new RunCopilotCommand(AiDemoSeeder.SeriesId, AiHarness.Letterer, CopilotTasks.LettererTranslate, lineId, null, null), default);
+        translate.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("");
+        var missingKey = await Handler(h).Handle(Shorten(lineId), default);
+
+        missingKey.ErrorCode.Should().Be(ResultErrorCodes.AiUnavailable);
+        h.Usage.Verify(u => u.ReleaseReservedTokensAsync(
+            AiDemoSeeder.WorkspaceId, h.Settings.CopilotReservedTokens, It.IsAny<CancellationToken>()), Times.Once);
+        (await h.Db.AiWorkflowRuns.SingleAsync()).ReservedTokens.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ContinuityAgent_NullLineKeyInArray_TriggersRepairInsteadOfProviderError()
+    {
+        var runId = Guid.NewGuid();
+        var sceneId = Guid.NewGuid();
+        var lineId = Guid.NewGuid();
+        var bibleEntry = new BibleEntryContext(Guid.NewGuid(), "AN", "Character", "An", "Thợ học việc.", Guid.NewGuid(), 1, 1);
+        var ctx = new AgentContext(runId, AiDemoSeeder.WorkspaceId, AiDemoSeeder.SeriesId, 1, sceneId, "H", null, "b",
+            "RightToLeft", 0, AiProtocol.ProviderGemini, "m", 2, [bibleEntry], [bibleEntry.RevisionId], []);
+        var draft = new ScriptDraft(1, runId, sceneId, 0, [new ScriptDraftLine(lineId, 1, bibleEntry.EntryId, "Chào", null)],
+            [bibleEntry.RevisionId], null);
+        var chat = new SequenceChat(
+            """{"findings":[{"severity":"Warning","category":"Character","description":"x","lineKeys":[null],"evidence":[{"bibleKey":"B1","quote":"Thợ học việc."}]}],"summary":"s"}""",
+            """{"findings":[],"summary":"Ổn"}""");
+
+        var (call, _) = await new ContinuityAgent(new AgentRunner(chat, Options.Create(new ProviderOptions())))
+            .RunAsync(ctx, new KeyMaps(ctx), draft, default);
+
+        call.Succeeded.Should().BeTrue(call.ErrorMessage);
+        call.RepairAttempts.Should().Be(1);
+        chat.Calls.Should().Be(2);
     }
 }

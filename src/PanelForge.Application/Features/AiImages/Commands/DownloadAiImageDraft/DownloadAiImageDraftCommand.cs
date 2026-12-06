@@ -54,7 +54,7 @@ public sealed class DownloadAiImageDraftCommandHandler : IRequestHandler<Downloa
         static Result<DraftFile> Fail(string message, string code) => AiRunHelpers.Fail<DraftFile>(message, code);
         var draft = await db.AiImageDrafts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == draftId && d.SeriesId == seriesId, ct);
         if (draft is null) return Fail("Nháp ảnh AI không tồn tại trong Series này.", ResultErrorCodes.NotFound);
-        if (draft.Purpose == AiImageDraftPurpose.Reference || draft.PipelineStageId is not { } stageId)
+        if (draft.Purpose == AiImageDraftPurpose.Reference || draft.PipelineStageId is not { } stageId || draft.PanelTarget is not { } at)
             return Fail("Ảnh tham khảo chỉ để xem, không tải ảnh gốc được.", ResultErrorCodes.Forbidden);
         if (draft.Status is not (AiImageDraftStatus.Ready or AiImageDraftStatus.Used) || draft.AssetId is null)
             return Fail($"Nháp đang ở trạng thái {draft.Status}, không tải được.", ResultErrorCodes.Conflict);
@@ -64,12 +64,12 @@ public sealed class DownloadAiImageDraftCommandHandler : IRequestHandler<Downloa
             return Fail(level == AiImageLevel.SuggestOnly
                 ? "Series đang ở mức \"Chỉ gợi ý\": ảnh AI chỉ để xem, không tải ảnh gốc."
                 : "AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.Forbidden);
-        if (await ThumbnailRules.HeldStageAsync(db, userId, draft.ChapterId, draft.PageId, draft.PanelId, stageId, ct) is null)
+        if (await ThumbnailRules.HeldStageAsync(db, userId, at.Chapter, at.Page, at.Panel, stageId, ct) is null)
             return Fail("Chỉ người đang giữ bước của nháp này mới tải ảnh gốc được.", ResultErrorCodes.Forbidden);
         // Luật 3: Lên nét / Tô phẳng chỉ dựa trên bản đã duyệt hiện hành của bước trước
         if (draft.InputAssetReferenceId is not null)
         {
-            var current = await AiImageDraftRules.ApprovedPriorInputAsync(db, draft.ChapterId, draft.PageId, draft.PanelId, stageId, ct);
+            var current = await AiImageDraftRules.ApprovedPriorInputAsync(db, at.Chapter, at.Page, at.Panel, stageId, ct);
             if (current?.Id != draft.InputAssetReferenceId)
                 return Fail("Bản đã duyệt của bước trước đã đổi sau khi sinh nháp. Sinh lại từ bản mới.", ResultErrorCodes.Conflict);
         }

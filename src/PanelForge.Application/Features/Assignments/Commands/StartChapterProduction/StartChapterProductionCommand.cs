@@ -39,6 +39,7 @@ public sealed record StartChapterProductionCommand(
 /// Dải trang của Artist phủ mọi công đoạn cấp trang dành cho Artist (Pencil, Ink, ...) và cả Lettering khi không giao
 /// Letterer phụ việc (Spec §Module 2, BR-31). Ô trong dải đã giao đúng người thì giữ nguyên, nên gọi được cả với chương
 /// đã sinh/giao một phần lưới trước Gate 1; công đoạn sau Pencil mà Producer đã giao người khác thì giữ nguyên người đó.
+/// Series bật AI sinh ảnh (Q45): được bắt đầu mà không giao dải nào; khi đó không sinh lưới, Editor làm ảnh trên AI Studio.
 /// </summary>
 public sealed class StartChapterProductionCommandHandler
     : IRequestHandler<StartChapterProductionCommand, Result<StartChapterProductionResultDto>>
@@ -68,8 +69,9 @@ public sealed class StartChapterProductionCommandHandler
             Result<StartChapterProductionResultDto>.Failure(message, code, details);
 
         var byStage = cmd.StageAssignments is { Count: > 0 };
-        if (!byStage && cmd.PageAssignments is not { Count: > 0 })
-            return Fail("Phải giao ít nhất một dải trang cho Artist.");
+        var pageAssignments = cmd.PageAssignments ?? [];
+        // Q45 (Plan 19 §2.6): Series bật AI sinh ảnh thì Editor làm ảnh trên AI Studio, Gate 1 được phép không giao Artist/Letterer
+        var noAssignments = !byStage && pageAssignments.Count == 0 && cmd.LettererAssignments is not { Count: > 0 };
         // ASG-09: mọi lô tạo ở Gate 1 (và phần kế hoạch R1 giao sau) phải có hạn.
         if (byStage && cmd.StageAssignments!.Any(a => a.DueDate is null))
             return Fail("Mỗi dải trang giao ở Gate 1 phải có hạn.");
@@ -109,6 +111,10 @@ public sealed class StartChapterProductionCommandHandler
                         new ScriptVersionOutdatedDto(expectedVersionId, chapter.LastSubmittedVersionId, current));
                 }
 
+                if (noAssignments && await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId)
+                        .Select(s => s.AiImageLevel).FirstAsync(tct) != AiImageLevel.DraftPerStep)
+                    return Fail("Phải giao ít nhất một dải trang cho Artist.");
+
                 // Gate 1 starts with the single authoritative Bible check. Script comments are deliberately not queried.
                 var bibleGate = await _castGate.EvaluateStartAsync(chapter.Id, tct);
                 if (!bibleGate.CanStart)
@@ -141,7 +147,7 @@ public sealed class StartChapterProductionCommandHandler
                 if (pages.Count == 0)
                     return Fail("Chương chưa có trang để giao việc.");
 
-                if (!byStage && ValidateRanges(cmd.PageAssignments, pages, "Artist") is { } artistError)
+                if (!byStage && ValidateRanges(pageAssignments, pages, "Artist") is { } artistError)
                     return Fail(artistError.Message, artistError.Code);
                 if (!byStage && cmd.LettererAssignments is { Count: > 0 } letterers &&
                     ValidateRanges(letterers, pages, "Letterer") is { } lettererError)
@@ -191,13 +197,13 @@ public sealed class StartChapterProductionCommandHandler
 
                     // Strict = ô đã giao người khác thì báo xung đột (Pencil, Letterer được chỉ định); công đoạn còn lại
                     // chỉ nhận ô còn trống để không đè lựa chọn Producer đã làm trên lưới.
-                    ranges = cmd.PageAssignments
+                    ranges = pageAssignments
                         .SelectMany(r => artistStages.Select(s => (Stage: s, Range: r, Strict: s.Id == firstArtistStage.Id, DueDate: (DateTime?)null)))
                         .Concat(hasLetterers
                             ? cmd.LettererAssignments!.Select(r => (Stage: lettererStage!, Range: r, Strict: true, DueDate: (DateTime?)null))
                             : lettererStage is null || cmd.FirstStageOnly
                                 ? []
-                                : cmd.PageAssignments.Select(r => (Stage: lettererStage, Range: r, Strict: false, DueDate: (DateTime?)null)))
+                                : pageAssignments.Select(r => (Stage: lettererStage, Range: r, Strict: false, DueDate: (DateTime?)null)))
                         .ToList();
                 }
 
@@ -223,44 +229,48 @@ public sealed class StartChapterProductionCommandHandler
                 if (!freeze.IsSuccess)
                     return Fail(freeze.ErrorMessage!, freeze.ErrorCode ?? ResultErrorCodes.Conflict);
 
-                // Từ đây đã ghi DB: lỗi phải ném ra để transaction rollback (ExecuteInTransactionAsync commit cả khi trả Fail).
-                var generated = await new GenerateStageTasksCommandHandler(_db)
-                    .Handle(new GenerateStageTasksCommand(chapter.Id, cmd.UserId), tct);
-                if (!generated.IsSuccess)
-                    throw new Gate1AbortException(generated.ErrorMessage!, generated.ErrorCode ?? ResultErrorCodes.Conflict);
-
-                var cells = await _db.StageTasks.AsNoTracking()
-                    .Where(t => t.ChapterId == chapter.Id && t.PageId != null && t.Status != StageTaskStatus.Cancelled)
-                    .ToListAsync(tct);
-                var lotOwners = await _db.StageTaskLots.AsNoTracking()
-                    .Where(l => l.ChapterId == chapter.Id)
-                    .ToDictionaryAsync(l => l.Id, l => l.AssigneeUserId, tct);
-                var pageIdByNumber = pages.ToDictionary(p => p.PageNumber, p => p.Id);
-
-                var lotRequests = new List<StageTaskLotRequest>();
-                foreach (var (stage, range, strict, dueDate) in ranges)
-                {
-                    var rangePageIds = Enumerable.Range(range.PageFrom, range.PageTo - range.PageFrom + 1)
-                        .Select(n => pageIdByNumber[n]).ToHashSet();
-                    var rangeCells = cells.Where(t => t.PipelineStageId == stage.Id && rangePageIds.Contains(t.PageId!.Value)).ToList();
-                    if (strict && rangeCells.FirstOrDefault(t => t.LotId is { } lotId && lotOwners[lotId] != range.ArtistId) is not null)
-                        throw new Gate1AbortException(
-                            $"Dải trang {range.PageFrom}-{range.PageTo} của '{stage.Name}' đã có ô giao cho người khác trên lưới.",
-                            ResultErrorCodes.Conflict);
-                    var free = rangeCells.Where(t => t.Status == StageTaskStatus.Unassigned).Select(t => t.Id).ToList();
-                    if (free.Count > 0)
-                        lotRequests.Add(new StageTaskLotRequest(stage.Id, range.ArtistId, free,
-                            $"Sản xuất trang {range.PageFrom}-{range.PageTo}", dueDate));
-                }
-
                 var lots = new List<StageTaskLotDto>();
-                if (lotRequests.Count > 0)
+                // Q45: chương AI không giao Artist/Letterer thì không sinh lưới (ô trống sẽ chặn duyệt chương); Gate 3 dùng duyệt ảnh AI
+                if (!noAssignments)
                 {
-                    var assigned = await new AssignStageTaskLotsCommandHandler(_db)
-                        .Handle(new AssignStageTaskLotsCommand(chapter.Id, cmd.UserId, lotRequests, DryRun: false), tct);
-                    if (!assigned.IsSuccess)
-                        throw new Gate1AbortException(assigned.ErrorMessage!, assigned.ErrorCode ?? ResultErrorCodes.Conflict);
-                    lots.AddRange(assigned.Value!.Lots);
+                    // Từ đây đã ghi DB: lỗi phải ném ra để transaction rollback (ExecuteInTransactionAsync commit cả khi trả Fail).
+                    var generated = await new GenerateStageTasksCommandHandler(_db)
+                        .Handle(new GenerateStageTasksCommand(chapter.Id, cmd.UserId), tct);
+                    if (!generated.IsSuccess)
+                        throw new Gate1AbortException(generated.ErrorMessage!, generated.ErrorCode ?? ResultErrorCodes.Conflict);
+
+                    var cells = await _db.StageTasks.AsNoTracking()
+                        .Where(t => t.ChapterId == chapter.Id && t.PageId != null && t.Status != StageTaskStatus.Cancelled)
+                        .ToListAsync(tct);
+                    var lotOwners = await _db.StageTaskLots.AsNoTracking()
+                        .Where(l => l.ChapterId == chapter.Id)
+                        .ToDictionaryAsync(l => l.Id, l => l.AssigneeUserId, tct);
+                    var pageIdByNumber = pages.ToDictionary(p => p.PageNumber, p => p.Id);
+
+                    var lotRequests = new List<StageTaskLotRequest>();
+                    foreach (var (stage, range, strict, dueDate) in ranges)
+                    {
+                        var rangePageIds = Enumerable.Range(range.PageFrom, range.PageTo - range.PageFrom + 1)
+                            .Select(n => pageIdByNumber[n]).ToHashSet();
+                        var rangeCells = cells.Where(t => t.PipelineStageId == stage.Id && rangePageIds.Contains(t.PageId!.Value)).ToList();
+                        if (strict && rangeCells.FirstOrDefault(t => t.LotId is { } lotId && lotOwners[lotId] != range.ArtistId) is not null)
+                            throw new Gate1AbortException(
+                                $"Dải trang {range.PageFrom}-{range.PageTo} của '{stage.Name}' đã có ô giao cho người khác trên lưới.",
+                                ResultErrorCodes.Conflict);
+                        var free = rangeCells.Where(t => t.Status == StageTaskStatus.Unassigned).Select(t => t.Id).ToList();
+                        if (free.Count > 0)
+                            lotRequests.Add(new StageTaskLotRequest(stage.Id, range.ArtistId, free,
+                                $"Sản xuất trang {range.PageFrom}-{range.PageTo}", dueDate));
+                    }
+
+                    if (lotRequests.Count > 0)
+                    {
+                        var assigned = await new AssignStageTaskLotsCommandHandler(_db)
+                            .Handle(new AssignStageTaskLotsCommand(chapter.Id, cmd.UserId, lotRequests, DryRun: false), tct);
+                        if (!assigned.IsSuccess)
+                            throw new Gate1AbortException(assigned.ErrorMessage!, assigned.ErrorCode ?? ResultErrorCodes.Conflict);
+                        lots.AddRange(assigned.Value!.Lots);
+                    }
                 }
 
                 if (byStage)

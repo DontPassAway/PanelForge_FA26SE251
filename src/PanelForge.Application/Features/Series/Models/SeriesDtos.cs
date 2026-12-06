@@ -90,7 +90,8 @@ public sealed record CreateSeriesRequest(
     string? Synopsis = null,
     string? Genre = null,
     string? StoryArc = null,
-    Guid? PipelineTemplateId = null
+    Guid? PipelineTemplateId = null,
+    AiImageLevel AiImageLevel = AiImageLevel.Off
 );
 
 public sealed record UpdateSeriesRequest(

@@ -130,7 +130,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
     {
         var t = elementType.ToUpperInvariant();
         var d = t.Contains("NARRATION") || t.Contains("CAPTION") ? new Appearance("box", "#FFFBEB", 1, "#171717", 2.5)
-            : t.Contains("SFX") || t.Contains("SOUND") ? new Appearance("spiky", "#FEF2F2", 1, "#DC2626", 2.5)
+            : t.Contains("SFX") || t.Contains("SOUND") ? new Appearance("none", "#FEF2F2", 1, "#DC2626", 2.5)
             : t.Contains("THOUGHT") ? new Appearance("cloud", "#FFFFFF", 1, "#171717", 2.5)
             : new Appearance("oval", "#FFFFFF", 1, "#171717", 2.5);
         return s is null ? d : new Appearance(

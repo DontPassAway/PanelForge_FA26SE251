@@ -63,8 +63,9 @@ public class AiWorkflowRun : BaseEntity
         long baseChapterVersion, Guid? baseScriptRevisionId, string contextSnapshotJson, string bibleRevisionIdsJson,
         AiWorkflowType workflowType = AiWorkflowType.FullScene)
     {
-        // Báo cáo Producer và Copilot cấp Series (publisher.metadata) không gắn Scene
-        if (sceneId is null && workflowType is not (AiWorkflowType.Producer or AiWorkflowType.Copilot or AiWorkflowType.Thumbnail))
+        // Báo cáo Producer và Copilot cấp Series (publisher.metadata) không gắn Scene; nháp ảnh AI theo panel cũng vậy (panel chưa gán Scene, Plan 19 AIIMG-01)
+        if (sceneId is null && workflowType is not (AiWorkflowType.Producer or AiWorkflowType.Copilot or AiWorkflowType.Thumbnail
+                or AiWorkflowType.ImageDraft))
             throw new ArgumentException("Workflow nội dung bắt buộc có Scene.", nameof(sceneId));
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);

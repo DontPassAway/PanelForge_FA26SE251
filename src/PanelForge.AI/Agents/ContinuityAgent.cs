@@ -60,18 +60,24 @@ public sealed class ContinuityAgent
         foreach (var f in model.Findings ?? [])
         {
             idx++;
+            if (f is null)
+            {
+                errors.Add($"Finding {idx}: phần tử null.");
+                continue;
+            }
             var ids = new List<Guid>();
             foreach (var key in f.LineKeys ?? [])
             {
-                if (lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
+                if (!string.IsNullOrWhiteSpace(key) && lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
                 else errors.Add($"Finding {idx}: lineKey '{key}' không có trong script.");
             }
             var evidence = new List<BibleEvidence>();
             foreach (var e in f.Evidence ?? [])
             {
-                if (e.BibleKey is not null && keys.Bible.TryGetValue(e.BibleKey.Trim().ToUpperInvariant(), out var b))
+                if (e is not null && !string.IsNullOrWhiteSpace(e.BibleKey)
+                    && keys.Bible.TryGetValue(e.BibleKey.Trim().ToUpperInvariant(), out var b))
                     evidence.Add(new BibleEvidence(b.EntryId, b.RevisionId, e.Quote?.Trim() ?? ""));
-                else errors.Add($"Finding {idx}: bibleKey '{e.BibleKey}' không có trong Bible.");
+                else errors.Add($"Finding {idx}: bibleKey '{e?.BibleKey}' không có trong Bible.");
             }
             findings.Add(new ContinuityFinding($"F{draft.Round}-{idx}", f.Severity?.Trim() ?? "", f.Category?.Trim() ?? "Other",
                 f.Description?.Trim() ?? "", ids, evidence, f.SuggestedFix?.Trim()));

@@ -96,7 +96,7 @@ app.MapPost("/copilot/{task}", async (string task, CopilotRequest req, HttpConte
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request Copilot không hợp lệ."), statusCode: 400);
 
     var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId));
-    var agent = new PanelForge.AI.Agents.CopilotAgent(new PanelForge.AI.Agents.AgentRunner(chat, options, req.Model));
+    var agent = new PanelForge.AI.Agents.CopilotAgent(new PanelForge.AI.Agents.AgentRunner(chat, options, req.Model, req.Provider));
     return Results.Json(await agent.RunAsync(req, ct), AiJson.Options);
 });
 
@@ -106,7 +106,7 @@ app.MapPost("/images/generate", async (ImageGenRequest req, HttpContext http, Im
 {
     if (!KeyOk(http)) return Results.Json(new AiRunAck(false, "UNAUTHORIZED", "Khoá dịch vụ không hợp lệ."), statusCode: 401);
     if (req.SchemaVersion != AiProtocol.SchemaVersion || string.IsNullOrWhiteSpace(req.Model)
-        || string.IsNullOrWhiteSpace(req.Prompt) || req.Prompt.Length > 4000 || req.References.Count > 3
+        || string.IsNullOrWhiteSpace(req.Prompt) || req.Prompt.Length > ImageGenRequest.MaxPromptChars || req.References.Count > ImageGenRequest.MaxReferences
         || (req.Provider == ImageProviders.Gemini && string.IsNullOrWhiteSpace(req.ApiKey))
         || factory.Create(req.Provider) is not { } generator)
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request sinh ảnh không hợp lệ."), statusCode: 400);
@@ -133,7 +133,8 @@ app.MapPost("/vision/compare", async (VisionCompareRequest req, HttpContext http
     if (!KeyOk(http)) return Results.Json(new AiRunAck(false, "UNAUTHORIZED", "Khoá dịch vụ không hợp lệ."), statusCode: 401);
     if (req.SchemaVersion != AiProtocol.SchemaVersion || !AiProtocol.CredentialsOk(req.Provider, req.ApiKey, req.AccountId)
         || string.IsNullOrWhiteSpace(req.Model) || string.IsNullOrWhiteSpace(req.CharacterName)
-        || string.IsNullOrEmpty(req.CharacterSheet.Base64) || string.IsNullOrEmpty(req.Artwork.Base64))
+        || req.CharacterSheet is null || string.IsNullOrEmpty(req.CharacterSheet.Base64)
+        || req.Artwork is null || string.IsNullOrEmpty(req.Artwork.Base64))
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request vision không hợp lệ."), statusCode: 400);
 
     var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId));

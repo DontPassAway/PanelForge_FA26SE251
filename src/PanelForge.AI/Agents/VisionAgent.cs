@@ -35,13 +35,25 @@ public sealed class VisionAgent(IChatClient chat)
         VisionCompareResponse Fail(string code, string message, long? inTok = null, long? outTok = null) =>
             new(false, null, [], null, req.Model, inTok, outTok, started, DateTime.UtcNow, code, message);
 
+        byte[] sheetBytes;
+        byte[] artworkBytes;
+        try
+        {
+            sheetBytes = Convert.FromBase64String(req.CharacterSheet.Base64);
+            artworkBytes = Convert.FromBase64String(req.Artwork.Base64);
+        }
+        catch (FormatException)
+        {
+            return Fail("INVALID_JOB", "Dữ liệu ảnh base64 không hợp lệ.");
+        }
+
         var user = new ChatMessage(ChatRole.User,
         [
             new TextContent($"[[agent:vision]] Đối tượng (dữ liệu): \"{req.CharacterName.Replace('\n', ' ').Trim()}\". Ảnh 1 = thiết kế đã khoá, Ảnh 2 = artwork panel."),
             new TextContent("Ảnh 1:"),
-            new DataContent(Convert.FromBase64String(req.CharacterSheet.Base64), req.CharacterSheet.MimeType),
+            new DataContent(sheetBytes, req.CharacterSheet.MimeType),
             new TextContent("Ảnh 2:"),
-            new DataContent(Convert.FromBase64String(req.Artwork.Base64), req.Artwork.MimeType),
+            new DataContent(artworkBytes, req.Artwork.MimeType),
             new TextContent("Hãy trả về JSON theo đúng định dạng đã nêu.")
         ]);
 
@@ -49,8 +61,8 @@ public sealed class VisionAgent(IChatClient chat)
         try
         {
             response = await chat.GetResponseAsync([new ChatMessage(ChatRole.System, Prompt.Text), user],
-                // Như AgentRunner: JSON mode của Workers AI (@cf/) sinh JSON hỏng, để model trả văn bản và OutputParser tự tách
-                new ChatOptions { Temperature = 0.1f, ResponseFormat = AgentRunner.IsCloudflareModel(req.Model) ? null : ChatResponseFormat.Json }, ct);
+                // Như AgentRunner: JSON mode của Workers AI sinh JSON hỏng, để model trả văn bản và OutputParser tự tách
+                new ChatOptions { Temperature = 0.1f, ResponseFormat = AgentRunner.IsCloudflare(req.Provider, req.Model) ? null : ChatResponseFormat.Json }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

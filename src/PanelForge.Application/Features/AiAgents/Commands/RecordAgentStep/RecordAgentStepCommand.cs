@@ -45,7 +45,14 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
 
         var duplicate = steps.FirstOrDefault(s => s.StepIndex == r.StepIndex);
         if (duplicate is not null)
+        {
+            if (duplicate.UsageRecordId is null
+                && (duplicate.PromptTokens is not null || duplicate.CompletionTokens is not null || (!run.IsActive && run.ReservedTokens > 0)))
+            {
+                await RecordUsageAsync(run, duplicate, ct);
+            }
             return Result<AgentStepAck>.Success(Ack(duplicate, run, duplicate: true));
+        }
 
         if (!run.IsActive)
             return AiRunHelpers.Fail<AgentStepAck>($"Run đã kết thúc ({run.Status}).", ResultErrorCodes.Conflict);

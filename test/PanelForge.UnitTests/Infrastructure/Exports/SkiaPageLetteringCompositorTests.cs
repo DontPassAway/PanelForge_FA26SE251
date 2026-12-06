@@ -78,12 +78,14 @@ public class SkiaPageLetteringCompositorTests
     [InlineData("SPEECH_BALLOON", "oval")]
     [InlineData("THOUGHT_BALLOON", "cloud")]
     [InlineData("NARRATION_BOX", "box")]
-    [InlineData("SOUND_EFFECT", "spiky")]
+    [InlineData("SOUND_EFFECT", "none")]
     public void DefaultShape_FollowsType_AndSavedShapeOverridesIt(string type, string expected)
     {
         SkiaPageLetteringCompositor.ResolveAppearance(type, null).Shape.Should().Be(expected);
         SkiaPageLetteringCompositor.ResolveAppearance(type, new TextStyle("Mali", 26, BalloonShape: "none")).Shape
             .Should().Be("none");
+        SkiaPageLetteringCompositor.ResolveAppearance("SOUND_EFFECT", new TextStyle("Bangers", 56, BalloonShape: "spiky")).Shape
+            .Should().Be("spiky");
     }
 
     [Fact]

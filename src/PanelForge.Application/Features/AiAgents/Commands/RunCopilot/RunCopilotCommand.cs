@@ -59,7 +59,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
 
     public async Task<Result<AiSuggestionDto>> Handle(RunCopilotCommand cmd, CancellationToken ct)
     {
-        if (!CopilotTasks.IsLineTask(cmd.Task))
+        if (cmd.Task is not (CopilotTasks.WriterRewrite or CopilotTasks.LettererShorten))
             return Fail($"task phải là {CopilotTasks.WriterRewrite} hoặc {CopilotTasks.LettererShorten}.", ResultErrorCodes.Validation);
         if (cmd.Instruction is { Length: > CopilotRules.MaxInstructionLength })
             return Fail($"instruction tối đa {CopilotRules.MaxInstructionLength} ký tự.", ResultErrorCodes.Validation);
@@ -170,12 +170,15 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
             string.IsNullOrWhiteSpace(instruction) ? cmd.Task : $"{cmd.Task}: {instruction}",
             ReadingDirection.LeftToRight, 0, chapter.VersionVector, latestScriptRevisionId,
             AiJson.Serialize(snapshot), AiJson.Serialize(bible.Select(b => b.RevisionId)), AiWorkflowType.Copilot);
+        run.HoldReservation(p.ReservedTokens);
         _db.AiWorkflowRuns.Add(run);
         await _db.SaveChangesAsync(ct);
 
         var apiKey = CopilotGate.ApiKey(_keyProtector, p);
         if (apiKey is "")
         {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
             AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
@@ -184,7 +187,19 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
 
         var request = new CopilotRequest(cmd.Task, p.Provider, p.Model, apiKey,
             new CopilotLine(line?.Id ?? element!.ElementId, speakerId, original, line?.StageDirection, neighbors, line?.SpeakerLabel), bible, maxChars, instruction?.Trim(), AccountId: p.AccountId);
-        var response = await _aiClient.RunCopilotAsync(request, ct);
+        CopilotResponse response;
+        try
+        {
+            response = await _aiClient.RunCopilotAsync(request, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+            run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
+            await _db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
 
         // Backend kiểm lại output bằng cùng luật tất định (không tin AI service tuyệt đối)
         if (response.Succeeded && CopilotRules.Validate(cmd.Task, original, response.Text, maxChars) is { Count: > 0 } errors)

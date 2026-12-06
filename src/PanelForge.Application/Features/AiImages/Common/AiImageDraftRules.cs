@@ -8,10 +8,12 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Bible.Common;
+using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Common;
@@ -150,11 +152,57 @@ internal static class AiImageDraftRules
         return sb.ToString().Trim();
     }
 
-    /// <summary>Prompt gửi model = phần sửa được + ràng buộc khoá. Phần sửa được bị cắt nếu có dòng giả ràng buộc khoá.</summary>
+    /// <summary>Template Model Sheet Bible (Plan 19 AIIMG-02); đổi nội dung <see cref="BuildModelSheet"/> / <see cref="ModelSheetConstraints"/> thì tăng số.</summary>
+    public const string ModelSheetTemplate = "bible-model-sheet@1";
+
+    /// <summary>Phần prompt Model Sheet: loại mục → tên + mô tả của Writer → yêu cầu thêm của Editor.</summary>
+    public static string BuildModelSheet(BibleEntryCategory category, string name, string? description, string? instruction)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(category switch
+        {
+            BibleEntryCategory.Location => "Task: draw a manga location design sheet for the setting below: one wide establishing view plus two smaller detail views of key areas.",
+            BibleEntryCategory.Prop => "Task: draw a manga prop design sheet for the object below: front, side, back and three-quarter views, plus one close-up of an important detail.",
+            _ => "Task: draw a manga character model sheet (turnaround) for the character below: full body front, three-quarter, side and back views standing in a neutral pose, plus three head close-ups with different expressions."
+        });
+        sb.AppendLine($"Name: {Clip(name, 200)}");
+        if (!string.IsNullOrWhiteSpace(description)) sb.AppendLine($"Description: {Clip(description, MaxSceneChars)}");
+        if (!string.IsNullOrWhiteSpace(instruction)) sb.AppendLine($"Additional request: {instruction.Trim()}");
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>Ràng buộc khoá của Model Sheet: một bảng thiết kế trên nền trơn, không chữ, mọi góc nhìn cùng một thiết kế.</summary>
+    public static string ModelSheetConstraints(bool hasReference)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(LockedHeader);
+        sb.AppendLine("- No text, labels, names, arrows, color swatches, signatures or watermarks.");
+        sb.AppendLine("- Plain white background; all views on one sheet, evenly spaced, not overlapping, no panel borders.");
+        sb.AppendLine("- Every view shows the same design (proportions, face, hair, outfit, colors). Full color, clean manga line art, hand-drawn, not a photograph.");
+        if (hasReference) sb.AppendLine("- Keep the design of the reference sheet; only apply the changes described above.");
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>
+    /// Q45 (Plan 19): Editor của Series sinh ảnh thuần cho panel mà không cần giữ ô việc Artist. Ảnh gắn vào bước vẽ Artist cuối
+    /// cùng đang bật (StageOrder cao nhất) để <c>FinalArtwork</c> lấy làm ảnh của panel khi đọc, xem trước và xuất file.
+    /// null = Series không có bước vẽ nào đang bật.
+    /// </summary>
+    public static async Task<PipelineStage?> EditorTargetStageAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct) =>
+        (await TaskGridRules.LoadStagesAsync(db, seriesId, ct))
+        .Where(s => s.IsEnabled && s.AllowedRole == WorkspaceRole.Artist)
+        .OrderByDescending(s => s.StageOrder).FirstOrDefault();
+
+    /// <summary>
+    /// Prompt gửi model = phần sửa được + ràng buộc khoá. Phần sửa được bị cắt nếu có dòng giả ràng buộc khoá, và cắt bớt để cả prompt
+    /// không vượt <see cref="ImageGenRequest.MaxPromptChars"/> (AI service từ chối prompt dài hơn); ràng buộc khoá luôn giữ nguyên.
+    /// </summary>
     public static string Compose(string editable, string locked)
     {
         var i = editable.IndexOf(LockedHeader, StringComparison.OrdinalIgnoreCase);
-        return (i >= 0 ? editable[..i] : editable).Trim() + "\n" + locked;
+        var head = (i >= 0 ? editable[..i] : editable).Trim();
+        var room = Math.Max(0, ImageGenRequest.MaxPromptChars - locked.Length - 1);
+        return Clip(head, room) + "\n" + locked;
     }
 
     private static string Clip(string s, int max) => (s = s.Trim()).Length <= max ? s : s[..max];
@@ -217,11 +265,12 @@ internal static class AiImageDraftRules
             var pending = d.Status is AiImageDraftStatus.Queued or AiImageDraftStatus.Running or AiImageDraftStatus.Ready;
             var input = inputs.FirstOrDefault(i => i.Id == d.InputAssetReferenceId);
             bool? inputCurrent = null;
+            if (d.PanelTarget is not { } at) continue;
             if (input is not null && pending && d.PipelineStageId is { } stageId)
             {
-                if (!currentInput.TryGetValue((d.PanelId, stageId), out var cur))
-                    currentInput[(d.PanelId, stageId)] = cur =
-                        (await ApprovedPriorInputAsync(db, d.ChapterId, d.PageId, d.PanelId, stageId, ct))?.Id;
+                if (!currentInput.TryGetValue((at.Panel, stageId), out var cur))
+                    currentInput[(at.Panel, stageId)] = cur =
+                        (await ApprovedPriorInputAsync(db, at.Chapter, at.Page, at.Panel, stageId, ct))?.Id;
                 inputCurrent = cur == input.Id;
             }
             bool? contentChanged = null;
@@ -229,7 +278,7 @@ internal static class AiImageDraftRules
             {
                 if (!fingerprints.TryGetValue((panel.Id, d.BackgroundOnly), out var now))
                     fingerprints[(panel.Id, d.BackgroundOnly)] = now =
-                        await CurrentContentFingerprintAsync(db, panel, d.ChapterId, d.BackgroundOnly, ct);
+                        await CurrentContentFingerprintAsync(db, panel, at.Chapter, d.BackgroundOnly, ct);
                 contentChanged = now != d.ContentFingerprint;
             }
             result[d.Id] = new AiImageDraftFreshness(input is null ? null : stageNames.GetValueOrDefault(input.PipelineStageId),

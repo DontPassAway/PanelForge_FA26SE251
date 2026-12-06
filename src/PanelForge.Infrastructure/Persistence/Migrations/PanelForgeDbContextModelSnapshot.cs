@@ -148,6 +148,61 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("ai_agent_steps", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiChapterSubmission", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("action");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("PageVersionsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("page_versions");
+
+                    b.Property<Guid>("SeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("series_id");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChapterId", "CreatedAt")
+                        .HasDatabaseName("ix_ai_chapter_submissions_chapter_created");
+
+                    b.ToTable("ai_chapter_submissions", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiImageDraft", b =>
                 {
                     b.Property<Guid>("Id")
@@ -162,12 +217,16 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("background_only");
 
+                    b.Property<Guid?>("BibleEntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("bible_entry_id");
+
                     b.Property<string>("BibleRevisionIdsJson")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("bible_revision_ids_json");
 
-                    b.Property<Guid>("ChapterId")
+                    b.Property<Guid?>("ChapterId")
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
 
@@ -216,11 +275,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("model");
 
-                    b.Property<Guid>("PageId")
+                    b.Property<Guid?>("PageId")
                         .HasColumnType("uuid")
                         .HasColumnName("page_id");
 
-                    b.Property<Guid>("PanelId")
+                    b.Property<Guid?>("PanelId")
                         .HasColumnType("uuid")
                         .HasColumnName("panel_id");
 
@@ -313,11 +372,18 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("used_asset_reference_id");
 
+                    b.Property<Guid?>("UsedBibleRevisionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("used_bible_revision_id");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid")
                         .HasColumnName("workspace_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BibleEntryId", "Status")
+                        .HasDatabaseName("ix_ai_image_drafts_bible_entry_status");
 
                     b.HasIndex("PanelId", "Status")
                         .HasDatabaseName("ix_ai_image_drafts_panel_status");
@@ -328,7 +394,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasIndex("WorkspaceId", "Sha256")
                         .HasDatabaseName("ix_ai_image_drafts_workspace_sha256");
 
-                    b.ToTable("ai_image_drafts", (string)null);
+                    b.ToTable("ai_image_drafts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_ai_image_drafts_target", "(chapter_id IS NOT NULL AND page_id IS NOT NULL AND panel_id IS NOT NULL AND bible_entry_id IS NULL) OR (chapter_id IS NULL AND page_id IS NULL AND panel_id IS NULL AND bible_entry_id IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiImageDraftDownload", b =>
@@ -387,6 +456,65 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_ai_image_draft_downloads_pending");
 
                     b.ToTable("ai_image_draft_downloads", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiPageReview", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("decision");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("varchar(2000)")
+                        .HasColumnName("note");
+
+                    b.Property<Guid>("PageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_id");
+
+                    b.Property<Guid>("ReviewedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reviewed_by_user_id");
+
+                    b.Property<Guid>("SeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("series_id");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChapterId", "PageId", "CreatedAt")
+                        .HasDatabaseName("ix_ai_page_reviews_chapter_page_created");
+
+                    b.ToTable("ai_page_reviews", (string)null);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiProviderCredential", b =>
