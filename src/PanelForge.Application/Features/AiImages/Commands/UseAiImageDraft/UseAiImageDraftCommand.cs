@@ -16,7 +16,7 @@ namespace PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 
 /// <summary>
 /// "Dùng" nháp ảnh AI: tạo version artwork MỚI của (Page, Panel, Stage) với nguồn AI (<c>SourceAiImageDraftId</c>); version cũ giữ
-/// nguyên (BR-01). Chỉ ở mức "Nháp theo bước", chỉ nháp để nộp, chỉ người đang giữ ĐÚNG bước của nháp (luật 1), Chapter sửa
+/// nguyên (BR-01). Chỉ ở mức "Nháp theo bước", chỉ nháp để nộp, chỉ Editor của Series (Q45), Chapter sửa
 /// được (BR-12). Công cụ biến đổi: bản đã duyệt của bước trước phải còn là bản lúc sinh (luật 3), không thì sinh lại.
 /// Dữ liệu panel đổi sau khi sinh ("dựa trên nội dung cũ", TASK-425.31): chỉ dùng khi <paramref name="AcceptOutdatedContent"/>.
 /// Chạy trong transaction và khoá Chapter trước khi kiểm trạng thái và tính số version (BR-11, Plan 19 AIIMG-01): hai lượt "Dùng" /
@@ -67,10 +67,9 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
             return Fail("Panel của nháp không còn tồn tại trong Chapter.", ResultErrorCodes.Conflict);
         if (!chapter.IsContentEditable)
             return Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc).", ResultErrorCodes.Conflict);
-        // Q45 (Plan 19): Editor của Series chốt ảnh AI cho panel trên AI Studio mà không giữ ô Artist; người khác phải giữ đúng bước
-        var editorFlow = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, draft.SeriesId, ct) == WorkspaceRole.Editor;
-        if (!editorFlow && await ThumbnailRules.HeldStageAsync(_db, cmd.UserId, chapter.Id, draft.PageId, draft.PanelId, stageId, ct) is null)
-            return Fail("Ảnh AI chỉ gắn vào bước bạn đang làm: bạn không còn giữ việc ở bước của nháp này.", ResultErrorCodes.Forbidden);
+        // Q45 (Plan 19): chỉ Editor của Series chốt ảnh AI cho panel trên AI Studio (không cần giữ ô Artist); Producer duyệt sau (BR-06)
+        if (await _auth.GetSeriesMemberRoleAsync(cmd.UserId, draft.SeriesId, ct) != WorkspaceRole.Editor)
+            return Fail("Chỉ Editor của Series chốt được ảnh AI (Q45).", ResultErrorCodes.Forbidden);
 
         if (draft.InputAssetReferenceId is not null)
         {

@@ -50,8 +50,7 @@ public sealed class AiImageDraftsController : ControllerBase
         body ??= new CreateAiImageDraftRequest();
         var result = await _mediator.Send(new CreateAiImageDraftCommand(
             seriesId, panelId, CurrentUserId, body.Purpose, body.BackgroundOnly, body.Instruction,
-            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DiscardOldest: body.DiscardOldest,
-            Finished: body.Finished), ct);
+            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DiscardOldest: body.DiscardOldest), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
     }
 
@@ -68,7 +67,7 @@ public sealed class AiImageDraftsController : ControllerBase
         body ??= new CreateAiImageDraftRequest();
         var result = await _mediator.Send(new CreateAiImageDraftCommand(
             seriesId, panelId, CurrentUserId, body.Purpose, body.BackgroundOnly, body.Instruction,
-            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DryRun: true, Finished: body.Finished), ct);
+            EditedPrompt: body.EditedPrompt, UsePreviousPanel: body.UsePreviousPanel, DryRun: true), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

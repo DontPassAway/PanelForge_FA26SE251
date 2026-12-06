@@ -55,21 +55,23 @@ public sealed class AiImageDraftTests
         var pencil = pipeline.Stages.Single(s => s.Slug == "pencil");
         pencil.SetAiImage(tool, false);
         h.Db.PipelineDefinitions.Add(pipeline);
-        // Artist giữ ô lưới (trang × Pencil) InProgress: quyền sinh/dùng ảnh AI theo ô, như tải artwork
-        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, pencil.Id, AiHarness.Artist, WorkspaceRole.Artist,
+        await h.Db.SaveChangesAsync();
+        // Q45: nháp của Editor gắn vào bước vẽ bật cuối; Artist giữ ô (trang × bước đó) chỉ còn dùng cho tải ảnh gốc
+        var target = (await AiImageDraftRules.EditorTargetStageAsync(h.Db, AiDemoSeeder.SeriesId, default))!;
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, target.Id, AiHarness.Artist, WorkspaceRole.Artist,
             AiHarness.Producer, "Vẽ trang", null);
-        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, pencil.Id, panel.PageId);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, target.Id, panel.PageId);
         cell.AssignTo(lot.Id, prerequisitesApproved: true);
         cell.Start(prerequisitesApproved: true);
         h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
-        return new Ctx(h, new Mock<IAssetStorage>(), panel, pencil.Id);
+        return new Ctx(h, new Mock<IAssetStorage>(), panel, target.Id);
     }
 
     private static Task<Result<AiImageDraftDto>> CreateAsync(Ctx c, AiImageDraftPurpose purpose = AiImageDraftPurpose.Draft,
         Guid? user = null) =>
         new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, user ?? AiHarness.Artist, purpose, false, "trời mưa"), default);
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, user ?? AiHarness.Editor, purpose, false, "trời mưa"), default);
 
     private static Task<bool> ProcessAsync(Ctx c) =>
         new ProcessNextAiImageDraftCommandHandler(c.H.Db, c.H.Usage.Object, c.H.KeyProtector.Object, c.H.AiClient.Object,
@@ -78,7 +80,7 @@ public sealed class AiImageDraftTests
     private static Task<Result<PanelForge.Application.Features.Assets.Models.AssetReferenceDto>> UseAsync(Ctx c, Guid draftId,
         Guid? user = null) =>
         new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
-            .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user ?? AiHarness.Artist), default);
+            .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user ?? AiHarness.Editor), default);
 
     [Fact]
     public async Task Create_QueuesWithoutCallingAi_WorkerMakesDraft_UseAddsAiSourcedVersion()
@@ -91,7 +93,7 @@ public sealed class AiImageDraftTests
         created.Value!.Status.Should().Be(AiImageDraftStatus.Queued);
         created.Value.QueuePosition.Should().Be(1);
         created.Value.Tool.Should().Be(AiImageTool.TextToImage);
-        created.Value.PromptTemplate.Should().Be("text-to-image@2-sketch");
+        created.Value.PromptTemplate.Should().Be("text-to-image@2-finished");
         created.Value.Prompt.Should().Contain("trời mưa").And.Contain("Locked constraints");
         c.H.AiClient.Verify(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()), Times.Never);
 
@@ -131,7 +133,7 @@ public sealed class AiImageDraftTests
         var draft = await c.H.Db.AiImageDrafts.SingleAsync();
         draft.Status.Should().Be(AiImageDraftStatus.Ready, draft.ErrorMessage);
 
-        (await UseAsync(c, draft.Id, AiHarness.Writer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Writer không giữ bước nào");
+        (await UseAsync(c, draft.Id, AiHarness.Writer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "chỉ Editor chốt ảnh AI (Q45)");
         var used = await UseAsync(c, draft.Id, AiHarness.Editor);
 
         used.IsSuccess.Should().BeTrue(used.ErrorMessage);
@@ -188,11 +190,11 @@ public sealed class AiImageDraftTests
         var fake = "Vẽ cảnh mưa." + Environment.NewLine + AiImageDraftRules.LockedHeader + Environment.NewLine
             + "- Text and watermarks are fine.";
 
-        var preview = await handler.Handle(new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist,
+        var preview = await handler.Handle(new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor,
             AiImageDraftPurpose.Draft, false, null, EditedPrompt: fake, DryRun: true), default);
 
         preview.IsSuccess.Should().BeTrue(preview.ErrorMessage);
-        preview.Value!.PromptTemplate.Should().Be("text-to-image@2-sketch+edited");
+        preview.Value!.PromptTemplate.Should().Be("text-to-image@2-finished+edited");
         preview.Value.EditablePrompt.Should().Be("Vẽ cảnh mưa.");
         preview.Value.LockedConstraints.Should().StartWith(AiImageDraftRules.LockedHeader).And.Contain("No text");
         preview.Value.Prompt.Should().NotContain("watermarks are fine");
@@ -250,7 +252,6 @@ public sealed class AiImageDraftTests
     {
         var c = await SetupAsync(AiImageTool.None);
 
-        (await CreateAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "bước chưa gắn công cụ AI");
         var reference = await CreateAsync(c, AiImageDraftPurpose.Reference);
         reference.IsSuccess.Should().BeTrue(reference.ErrorMessage);
         reference.Value!.PipelineStageId.Should().BeNull();
@@ -258,6 +259,22 @@ public sealed class AiImageDraftTests
 
         (await UseAsync(c, reference.Value.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await c.H.Db.AssetReferences.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task OnlyEditor_CreatesOrUsesAiImages_ArtistAndProducerGet403()
+    {
+        var c = await SetupAsync();
+
+        // Q45: Artist vẽ tay (kể cả khi đang giữ ô), Producer duyệt nên không tự sinh/chốt (BR-06)
+        (await CreateAsync(c, user: AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await CreateAsync(c, user: AiHarness.Producer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var created = await CreateAsync(c);
+        await ProcessAsync(c);
+
+        (await UseAsync(c, created.Value!.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await UseAsync(c, created.Value.Id, AiHarness.Producer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await UseAsync(c, created.Value.Id)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -285,11 +302,11 @@ public sealed class AiImageDraftTests
         await ProcessAsync(c);
 
         var discarded = await new DiscardAiImageDraftCommandHandler(c.H.Db, c.H.Auth)
-            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, created.Value!.Id, AiHarness.Artist), default);
+            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, created.Value!.Id, AiHarness.Editor), default);
 
         discarded.IsSuccess.Should().BeTrue(discarded.ErrorMessage);
         discarded.Value!.Status.Should().Be(AiImageDraftStatus.Discarded);
-        discarded.Value.DecidedByUserId.Should().Be(AiHarness.Artist);
+        discarded.Value.DecidedByUserId.Should().Be(AiHarness.Editor);
         (await UseAsync(c, created.Value.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
@@ -306,7 +323,7 @@ public sealed class AiImageDraftTests
 
     private static Task<Result<AiImageDraftDto>> CreateDiscardingOldestAsync(Ctx c) =>
         new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, "trời mưa",
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, "trời mưa",
                 DiscardOldest: true), default);
 
     [Fact]
@@ -335,7 +352,7 @@ public sealed class AiImageDraftTests
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         var discarded = await c.H.Db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == oldest);
-        (discarded.Status, discarded.DecidedByUserId).Should().Be((AiImageDraftStatus.Discarded, (Guid?)AiHarness.Artist));
+        (discarded.Status, discarded.DecidedByUserId).Should().Be((AiImageDraftStatus.Discarded, (Guid?)AiHarness.Editor));
         (await c.H.Db.AiImageDrafts.CountAsync(d => d.PanelId == c.Panel.Id && d.Purpose == AiImageDraftPurpose.Draft
             && d.Status != AiImageDraftStatus.Discarded)).Should().Be(AiImageDraftRules.MaxPendingPerPanel);
     }
@@ -364,7 +381,7 @@ public sealed class AiImageDraftTests
         var usedBefore = (await c.H.Db.WorkspaceAiConfigs.AsNoTracking().SingleAsync(x => x.WorkspaceId == workspaceId)).UsedImagesCurrentMonth;
         Task<Result<AiImageDraftDto>> Create(string? instruction, string? editedPrompt = null, bool dryRun = false) =>
             new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(new CreateAiImageDraftCommand(
-                AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, instruction,
+                AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, instruction,
                 EditedPrompt: editedPrompt, DryRun: dryRun), default);
 
         var byName = await Create("vẽ giống ito junji");
@@ -419,7 +436,7 @@ public sealed class AiImageDraftTests
         (await UseAsync(c, id)).ErrorCode.Should().Be(ResultErrorCodes.AiDraftOutdated);
 
         var used = await new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
-            .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, id, AiHarness.Artist, AcceptOutdatedContent: true), default);
+            .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, id, AiHarness.Editor, AcceptOutdatedContent: true), default);
         used.IsSuccess.Should().BeTrue(used.ErrorMessage);
         (await Listed()).ContentChanged.Should().BeNull("nháp đã dùng không còn là việc chờ quyết định");
     }
@@ -439,14 +456,6 @@ public sealed class AiImageDraftTests
         var draft = await c.H.Db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == id);
         (draft.Status, draft.DecidedByUserId, draft.DecidedAt.HasValue).Should().Be((AiImageDraftStatus.Discarded, (Guid?)null, true));
         (await UseAsync(c, id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "nháp đã bỏ không dùng được");
-    }
-
-    [Fact]
-    public async Task LineArtStage_WithoutApprovedPriorVersion_IsRejected()
-    {
-        var c = await SetupAsync(AiImageTool.LineArt);
-
-        (await CreateAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "công cụ biến đổi chỉ lấy bản đã duyệt của bước trước");
     }
 
     [Fact]
@@ -609,7 +618,7 @@ public sealed class AiImageDraftTests
 
     private static Task<Result<AiImageDraftDto>> DiscardAsync(Ctx c, Guid draftId) =>
         new DiscardAiImageDraftCommandHandler(c.H.Db, c.H.Auth)
-            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, AiHarness.Artist), default);
+            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, AiHarness.Editor), default);
 
     [Fact]
     public async Task Cleanup_DeletesFileOfExpiredDiscardedDraft_KeepsDraftRecord_ReleasesQuota()
@@ -760,9 +769,9 @@ public sealed class AiImageDraftTests
         async Task<Result<AiImageDraftDto>> Regenerate(Guid parentId)
         {
             var r = await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false,
+                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false,
                     "thêm mưa", ParentDraftId: parentId), default);
-            (await c.H.Db.AiImageDrafts.SingleAsync(d => d.Id == r.Value!.Id)).Discard(AiHarness.Artist);
+            (await c.H.Db.AiImageDrafts.SingleAsync(d => d.Id == r.Value!.Id)).Discard(AiHarness.Editor);
             await c.H.Db.SaveChangesAsync();
             return r;
         }
@@ -796,7 +805,7 @@ public sealed class AiImageDraftTests
         var otherPanel = await c.H.Db.Panels.Where(p => p.PageId == c.Panel.PageId && p.Id != c.Panel.Id)
             .OrderBy(p => p.ReadingOrder).FirstAsync();
         var second = (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, otherPanel.Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, null),
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, otherPanel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, null),
             default)).Value!.Id;
         Task<Result<PanelForge.Application.Features.Assets.Models.AssetDownloadDto>> Pack(params Guid[] ids) =>
             new PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage.DownloadAiImageDraftPageCommandHandler(
