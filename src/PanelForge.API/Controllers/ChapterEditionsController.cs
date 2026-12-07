@@ -71,6 +71,19 @@ public sealed class ChapterEditionsController : ControllerBase
         Guid chapterId, string lang, [FromBody] OpenEditionRequest req, CancellationToken ct) =>
         ToActionResult(await _mediator.Send(new OpenEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId(), req.DueDate), ct));
 
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/open — TASK-56.2: Producer mở nhiều ấn bản dịch trong một lần. Tất cả hoặc
+    /// không; lỗi trả <c>errors[]</c> theo từng ngôn ngữ.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/open")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> OpenEditions(Guid chapterId, [FromBody] OpenEditionsRequest req, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new OpenEditionsCommand(chapterId, req.Editions ?? [], GetCurrentUserId()), ct);
+        if (result.IsSuccess || result.ErrorDetails is null) return ToActionResult(result);
+        var body = new { error = result.ErrorMessage, code = result.ErrorCode, errors = result.ErrorDetails };
+        return result.ErrorCode == ResultErrorCodes.Conflict ? Conflict(body) : BadRequest(body);
+    }
     /// <summary>PUT /api/chapters/{chapterId}/editions/{lang}/assignee — Producer đổi người làm (ấn bản đã mở, đang Draft).</summary>
     [HttpPut("api/chapters/{chapterId:guid}/editions/{lang}/assignee")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]

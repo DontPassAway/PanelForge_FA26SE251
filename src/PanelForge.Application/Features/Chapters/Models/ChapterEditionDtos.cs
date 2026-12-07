@@ -59,6 +59,9 @@ public sealed record PublishEditionRequest(DateTime? PublishAt);
 /// <summary>Producer mở ấn bản dịch và giao cho một Letterer, Writer hoặc Artist của Series.</summary>
 public sealed record OpenEditionRequest(Guid AssigneeUserId, DateTime? DueDate = null);
 
+/// <summary>TASK-56.2: mở nhiều ấn bản dịch của một chương trong một lần, mỗi ngôn ngữ có người dịch và hạn riêng.</summary>
+public sealed record OpenEditionsRequest(IReadOnlyList<PanelForge.Application.Features.Chapters.Commands.Editions.OpenEditionItem> Editions);
+
 /// <summary>Producer đổi người làm ấn bản dịch (khi đang Draft). DueDate null = giữ hạn cũ.</summary>
 public sealed record AssignEditionRequest(Guid AssigneeUserId, DateTime? DueDate = null);
 

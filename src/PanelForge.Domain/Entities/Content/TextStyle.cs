@@ -68,6 +68,10 @@ public sealed record TextStyle(
     /// Ném <see cref="ArgumentException"/> nếu kiểu chữ không hợp lệ. Có <paramref name="language"/> (lớp dịch)
     /// thì font phải có hệ chữ của ngôn ngữ đó, để bản xuất không rơi về ô vuông thiếu glyph.
     /// </summary>
+    /// <summary>Kiểu chữ dùng được cho <paramref name="language"/>: font thiếu hệ chữ của ngôn ngữ được đổi qua <see cref="FontCatalog.FontFor"/>.</summary>
+    public TextStyle ForLanguage(string language) =>
+        FontCatalog.Supports(FontFamily, language) ? this : this with { FontFamily = FontCatalog.FontFor(FontFamily, language) };
+
     public TextStyle Validated(string? language = null)
     {
         if (!AllowedFonts.Contains(FontFamily))

@@ -29,6 +29,9 @@ public interface ITranslationProvider
     long ReserveUnits(TranslationBatch batch, long characters);
     Task<TranslationProviderResult> TranslateAsync(TranslationBatch batch, CancellationToken ct);
 
+    /// <summary>TASK-56.1: provider không dịch được cặp này thì bị bỏ qua trước khi giữ quota.</summary>
+    bool IsLanguagePairUnsupported(string sourceLanguage, string targetLanguage) => false;
+
     /// <summary>Plan 14 §3.5: chỉ provider LLM gợi ý được SFX; dịch máy theo từ cho kết quả vô nghĩa với từ tượng thanh.</summary>
     bool SupportsSfxHints => false;
     long ReserveSfxUnits(SfxHintRequest request) => 0;
@@ -77,4 +80,5 @@ public static class TranslationErrors
     public const string Unavailable = "TRANSLATION_PROVIDER_UNAVAILABLE";
     public const string InvalidOutput = "TRANSLATION_INVALID_OUTPUT";
     public const string SourceUnavailable = "TRANSLATION_SOURCE_UNAVAILABLE";
+    public const string LanguagePairUnsupported = "TRANSLATION_LANGUAGE_PAIR_UNSUPPORTED";
 }

@@ -121,6 +121,30 @@ public class LanguageEditionsAndInsightsTests
     }
 
     [Fact]
+    public async Task ReaderBuysJapanese_ReadsOnlyTheJapaneseEdition()
+    {
+        _series.SetLanguages("vi", ["vi", "en", "ja"]);
+        MakeOriginalPaid(10000m);
+        PublishEdition(ContentLanguages.English, isPaid: true, priceVnd: 15000m);
+        PublishEdition(ContentLanguages.Japanese, isPaid: true, priceVnd: 12000m);
+        var reader = AddUser(balance: 20000m);
+
+        var unlock = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings()).Handle(
+            new UnlockChapterCommand(reader, new UnlockChapterRequest(_chapter.Id, Language: "ja")), default);
+
+        unlock.IsSuccess.Should().BeTrue(unlock.ErrorMessage);
+        unlock.Value!.RemainingBalanceVnd.Should().Be(8000);
+        var ja = (await Read(reader, "ja")).Value!;
+        ja.Language.Should().Be("ja");
+        ja.IsUnlocked.Should().BeTrue();
+        ja.Languages!.Select(l => l.Language).Should().Equal("vi", "en", "ja");
+        ja.Pages[0].ImageUrl.Should().EndWith("?lang=ja");
+        (await Read(reader, "en")).Value!.IsUnlocked.Should().BeFalse();
+        (await Read(reader, "vi")).Value!.IsUnlocked.Should().BeFalse();
+        _db.PaymentTransactions.Single().Language.Should().Be("ja");
+    }
+
+    [Fact]
     public async Task ChapterPurchase_InOneLanguage_LeavesOtherEditionInPreview()
     {
         MakeOriginalPaid(10000m, freePreviewPages: 1);
@@ -172,7 +196,9 @@ public class LanguageEditionsAndInsightsTests
     [Fact]
     public async Task SeriesDetail_ReportsOriginalLanguage_AndFallsBackToItInsteadOfVi()
     {
-        _series.SetLanguages("en", ["en", "vi"]);
+        // Dữ liệu cũ trước Q48 có thể còn gốc khác 'vi'; SetLanguages nay từ chối nên ghi thẳng cột.
+        _db.Entry(_series).Property(s => s.OriginalLanguage).CurrentValue = "en";
+        _db.Entry(_series).Property(s => s.ReleaseLanguages).CurrentValue = ["en", "vi"];
         _db.ChapterEditions.Remove(_vi);
         await _db.SaveChangesAsync();
 
