@@ -277,6 +277,20 @@ public class ChapterEditionTests
     }
 
     [Fact]
+    public async Task GetEditions_DoesNotPersistMissingDrafts_IMP44()
+    {
+        var before = _db.ChapterEditions.Count(e => e.ChapterId == _chapter.Id);
+
+        var result = await new PanelForge.Application.Features.Chapters.Queries.GetChapterEditions.GetChapterEditionsQueryHandler(_db)
+            .Handle(new PanelForge.Application.Features.Chapters.Queries.GetChapterEditions.GetChapterEditionsQuery(_chapter.Id), default);
+
+        // IMP-4.4: ngôn ngữ phát hành chưa có hàng vẫn được trả về (Draft) nhưng GET không ghi DB
+        result.Value!.Should().Contain(e => e.LanguageCode == "en");
+        _db.ChangeTracker.Entries<ChapterEdition>().Should().NotContain(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Added);
+        _db.ChapterEditions.Count(e => e.ChapterId == _chapter.Id).Should().Be(before);
+    }
+
+    [Fact]
     public async Task Publish_OriginalLanguageBeforeChapterRelease_ReturnsConflict_ChapterStaysApproved()
     {
         await new ApproveChapterCommandHandler(_db, _pages.Object).Handle(new ApproveChapterCommand(_chapter.Id, _producerId), default);
