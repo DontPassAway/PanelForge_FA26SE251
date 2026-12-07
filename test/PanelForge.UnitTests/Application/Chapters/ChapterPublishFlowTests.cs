@@ -630,6 +630,27 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
+    public async Task PublishEditionById_TranslationRequiresItsOwnHandover()
+    {
+        await Approve();
+        await HandOff();
+
+        var snapshot = _db.ChapterSnapshots.Single();
+        var translatedEdition = ChapterEdition.Create(_chapter.Id, "en");
+        translatedEdition.Approve(snapshot.Id, _producerId);
+        translatedEdition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _publisherId);
+        _db.ChapterEditions.Add(translatedEdition);
+        await _db.SaveChangesAsync();
+
+        var result = await new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db)
+            .Handle(new(translatedEdition.Id, _publisherId, PublishAt: null), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("bàn giao ấn bản 'en'");
+        translatedEdition.Status.Should().Be(EditionStatus.Approved);
+    }
+
+    [Fact]
     public async Task PublishEditionById_TranslatedEdition_SchedulesIndependently_ThenGoesLiveOnlyAtTime_GAP01()
     {
         await Approve();

@@ -58,6 +58,13 @@ internal sealed class PageTranslationReviewConfiguration : IEntityTypeConfigurat
                .HasColumnName("submitted_at")
                .HasColumnType("timestamptz");
 
+        builder.Property(r => r.SubmittedLayerFingerprint)
+               .HasColumnName("submitted_layer_fingerprint")
+               .HasMaxLength(64);
+
+        builder.Property(r => r.SubmittedPageStreamVersion)
+               .HasColumnName("submitted_page_stream_version");
+
         builder.Property(r => r.ReviewedByUserId)
                .HasColumnName("reviewed_by_user_id")
                .HasColumnType("uuid");

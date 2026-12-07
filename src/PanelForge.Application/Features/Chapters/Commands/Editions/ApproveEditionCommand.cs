@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
@@ -59,18 +60,13 @@ public sealed class ApproveEditionCommandHandler
 
         // AC #4: Producer không Approve Edition khi còn trang chưa Approved (trang không có review = chưa Approved -> 409)
         var pageIds = await _db.Pages.AsNoTracking().Where(p => p.ChapterId == cmd.ChapterId).Select(p => p.Id).ToListAsync(ct);
-        if (pageIds.Count > 0)
-        {
-            var approvedPagesCount = await _db.PageTranslationReviews.CountAsync(r =>
-                r.EditionId == edition.Id && pageIds.Contains(r.PageId) && r.Status == PageTranslationStatus.Approved, ct);
-
-            if (approvedPagesCount < pageIds.Count)
-            {
-                return Result<ChapterEditionDto>.Failure(
-                    $"Chưa thể nghiệm thu ấn bản: còn {pageIds.Count - approvedPagesCount} trang chưa được duyệt (Approved).",
-                    ResultErrorCodes.Conflict);
-            }
-        }
+        var approvedPages = await _db.PageTranslationReviews.AsNoTracking()
+            .Where(r => r.EditionId == edition.Id && pageIds.Contains(r.PageId) && r.Status == PageTranslationStatus.Approved)
+            .ToDictionaryAsync(r => r.PageId, r => r.SubmittedLayerFingerprint, ct);
+        if (approvedPages.Count < pageIds.Count)
+            return Result<ChapterEditionDto>.Failure(
+                $"Chưa thể nghiệm thu ấn bản: còn {pageIds.Count - approvedPages.Count} trang chưa được duyệt (Approved).",
+                ResultErrorCodes.Conflict);
 
         // Ảnh hoàn thiện của ấn bản là Ink/Color bản gốc: trang gốc phải qua duyệt Final trước.
         var finals = await EditionWorkGuard.BatchCheckPageGate2Async(_db, chapter, pageIds, ct);
@@ -81,6 +77,23 @@ public sealed class ApproveEditionCommandHandler
 
         // Tạo Snapshot cho ấn bản ngôn ngữ này
         var snapshot = await ChapterSnapshotBuilder.CreateAsync(_db, _pages, chapter, cmd.UserId, ct, normLang);
+        var manifest = AiJson.Deserialize<SnapshotManifest>(snapshot.ManifestJson)!;
+        if (manifest.Pages.Count != approvedPages.Count || manifest.Pages.Any(p => !approvedPages.ContainsKey(p.PageId)))
+            return Result<ChapterEditionDto>.Failure("Danh sách trang đã thay đổi trong lúc nghiệm thu. Vui lòng tải lại.", ResultErrorCodes.Conflict);
+
+        // Validate the canvas version pinned in the snapshot even if the live page changes concurrently.
+        foreach (var snapshotPage in manifest.Pages)
+        {
+            if (approvedPages[snapshotPage.PageId] is not { } fingerprint) continue;
+            var page = snapshotPage.CanvasStreamVersion > 0
+                ? await _pages.GetAtVersionAsync(snapshotPage.PageId, snapshotPage.CanvasStreamVersion, ct)
+                : null;
+            if (page is null || EditionWorkGuard.TranslationLayerFingerprint(page, normLang) != fingerprint)
+                return Result<ChapterEditionDto>.Failure(
+                    $"Lớp dịch trang {snapshotPage.PageNumber} đã thay đổi sau khi nộp và cần được duyệt lại.",
+                    ResultErrorCodes.Conflict);
+        }
+
         _db.ChapterSnapshots.Add(snapshot);
 
         edition.Approve(snapshot.Id, cmd.UserId);

@@ -190,10 +190,11 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+builder.Services.AddSingleton<IChapterChangePublisher, ChapterChangePublisher>();
+
 builder.Services.AddControllers(options =>
 {
     options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>();
-    options.Filters.Add<PanelForge.API.Hubs.ChapterChangeBroadcastFilter>();
 })
     .AddJsonOptions(options =>
     {
@@ -256,6 +257,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddSignalR();
+builder.Services.AddSingleton(typeof(AuthorizedHubSubscriptions<>));
 builder.Services.AddSingleton<IAiStreamPublisher, AiStreamPublisher>();
 builder.Services.AddSingleton<INotificationSignal, NotificationSignalPublisher>();
 builder.Services.Insert(0, ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(
@@ -326,6 +328,7 @@ app.UseSwaggerUI(options =>
 app.UseForwardedHeaders();
 
 // [THÊM MỚI] 2. Kích hoạt middleware CORS (Phải đặt TRƯỚC UseAuthentication)
+app.UseMiddleware<HubOriginMiddleware>();
 app.UseCors("AllowFrontend");
 
 app.UseRateLimiter();
@@ -334,9 +337,6 @@ app.UseAuthorization();
 
 app.MapGet("/", () => Results.Redirect("/swagger"));
 app.MapControllers();
-// Nằm dưới /api: cookie pf_access có Path=/api nên mới được gửi kèm, và khớp FE (VITE_API_URL đã có /api).
-app.MapHub<AiStreamHub>("/api/hubs/ai-stream");
-app.MapHub<PanelForge.API.Hubs.ProductionHub>("/api/hubs/production");
-app.MapHub<NotificationHub>("/api/hubs/notifications");
+app.MapPanelForgeHubs();
 
 app.Run();
