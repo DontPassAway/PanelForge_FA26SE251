@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
+using PanelForge.Application.Features.AiImages.Commands.CheckAiImageDraftConsistency;
+using PanelForge.Application.Features.Consistency.Models;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
@@ -360,8 +362,23 @@ public sealed class AiImageDraftsController : ControllerBase
             return sheet.IsSuccess ? Accepted(sheet.Value) : ToError(sheet);
         }
         var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value.PanelId!.Value, CurrentUserId,
-            parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, DiscardOldest: body?.DiscardOldest ?? false), ct);
+            parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, EditedPrompt: body?.EditedPrompt,
+            DiscardOldest: body?.DiscardOldest ?? false, UseParentAsReference: body?.UseParentAsReference ?? false), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/check-consistency — Vision so ảnh nháp panel với Model Sheet của các mục
+    /// Bible đã dùng để sinh (Plan 19 §6.8). Chỉ cảnh báo: không lưu finding, không chặn "Dùng". Chỉ Editor của Series.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/check-consistency")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ImageConsistencyResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> CheckConsistency([FromRoute] Guid seriesId, [FromRoute] Guid draftId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new CheckAiImageDraftConsistencyCommand(seriesId, draftId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     private IActionResult ToError<T>(Result<T> result)
@@ -371,7 +388,8 @@ public sealed class AiImageDraftsController : ControllerBase
         {
             ResultErrorCodes.NotFound => NotFound(body),
             ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
-                or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted => Conflict(body),
+                or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted
+                or ResultErrorCodes.AiChapterNotStarted => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),

@@ -33,7 +33,7 @@ namespace PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 public sealed record CreateAiImageDraftCommand(
     Guid SeriesId, Guid PanelId, Guid UserId, AiImageDraftPurpose Purpose, bool BackgroundOnly, string? Instruction,
     Guid? ParentDraftId = null, string? EditedPrompt = null, bool UsePreviousPanel = false, bool DryRun = false,
-    bool DiscardOldest = false)
+    bool DiscardOldest = false, bool UseParentAsReference = false)
     : IRequest<Result<AiImageDraftDto>>;
 
 public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiImageDraftCommand, Result<AiImageDraftDto>>
@@ -83,6 +83,12 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         if (panel is null || page is null || chapter is null) return Fail("Panel không thuộc Series này.", ResultErrorCodes.NotFound);
         if (!chapter.IsContentEditable)
             return Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc).", ResultErrorCodes.Conflict);
+        // Plan 19 §6.8: ảnh panel đọc kịch bản đã chốt, nên chỉ sinh sau Gate 1 như luồng thường (Artist chỉ vẽ khi chương InProduction).
+        if (chapter.Status == ChapterStatus.PreProduction)
+            return Result<AiImageDraftDto>.Failure(
+                "Chương chưa bắt đầu sản xuất: kịch bản cần được duyệt và Producer chốt Gate 1 trước khi sinh ảnh.",
+                ResultErrorCodes.AiChapterNotStarted,
+                new { chapterStatus = chapter.Status.ToString(), scriptStatus = chapter.ScriptStatus.ToString() });
         if ((await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct)).State != AiChapterSubmissionState.Editing)
             return Fail(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
 
@@ -93,6 +99,9 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             if (parent is null || parent.PanelId != panel.Id) return Fail("Nháp gốc không thuộc panel này.", ResultErrorCodes.NotFound);
             if (!parent.IsFinished) return Fail("Nháp gốc còn đang chạy, chờ xong rồi sinh lại.", ResultErrorCodes.Conflict);
         }
+        // Plan 19 §6.8: sinh lại từ ảnh nháp gốc (giữ bố cục, chỉ đổi theo yêu cầu). Cloudflare không nhận ảnh đầu vào nên chỉ Gemini dùng.
+        if (cmd.UseParentAsReference && parent?.AssetId is null)
+            return Fail("Chỉ dùng được ảnh nháp gốc làm tham chiếu khi nháp gốc đã có ảnh.", ResultErrorCodes.Validation);
         var purpose = parent?.Purpose ?? cmd.Purpose;
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();
 
@@ -129,9 +138,12 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         const AiImageDraftRules.ImageMedium medium = AiImageDraftRules.ImageMedium.Finished;
         var editable = edited ? editedPrompt!
             : AiImageDraftRules.BuildEditable(tool, backgroundOnly, _settings.ThumbnailStylePrefix, scene.Scene, characters, instruction,
-                previous is not null, medium);
+                previous is not null, medium, scene.Script);
+        if (cmd.UseParentAsReference && !editable.Contains(AiImageDraftRules.ParentImageLine, StringComparison.Ordinal))
+            editable = editable + Environment.NewLine + AiImageDraftRules.ParentImageLine;
         var prompt = AiImageDraftRules.Compose(editable, AiImageDraftRules.LockedConstraints(tool, backgroundOnly, characters.Count > 0, medium));
-        var template = AiImageDraftRules.Template(tool, medium) + (edited ? "+edited" : "");
+        var template = AiImageDraftRules.Template(tool, medium) + (cmd.UseParentAsReference ? AiImageDraftRules.ParentImageSuffix : "")
+            + (edited ? "+edited" : "");
         var bibleIds = characters.Where(c => c.RevisionId is not null).Select(c => c.RevisionId!.Value).Distinct().ToList();
         AiImageDraft NewDraft(string provider, string model, int? seed = null) => AiImageDraft.Create(series.WorkspaceId, series.Id, chapter.Id, page.Id, panel.Id,
             purpose == AiImageDraftPurpose.Draft ? stage.Id : null, tool, purpose, backgroundOnly, cmd.UserId, instruction,

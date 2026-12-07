@@ -269,7 +269,9 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var deviations = response.Deviations.Select(d => new ImageConsistencyDeviationDto(d.Aspect, d.Description, d.RegionHint)).ToList();
         var summaryReason = string.IsNullOrWhiteSpace(response.SummaryReason) ? "Khớp với tạo hình nhân vật." : response.SummaryReason;
         var passed = score >= threshold;
-        var findingId = await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken);
+        var findingId = input.RecordFinding
+            ? await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken)
+            : null;
 
         return new ImageConsistencyResultDto(
             PanelId: input.PanelId,
