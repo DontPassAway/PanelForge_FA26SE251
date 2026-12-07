@@ -74,7 +74,7 @@ public sealed class GetSeriesInsightsQueryHandler : IRequestHandler<GetSeriesIns
             .Select(s => new
             {
                 s.Id, s.Title, s.CoverImageSha256, s.WorkspaceId, WorkspaceName = s.Workspace.Name,
-                s.OriginalLanguage
+                s.OriginalLanguage, s.ReleaseLanguages
             })
             .FirstOrDefaultAsync(ct);
         if (series is null)
@@ -178,7 +178,9 @@ public sealed class GetSeriesInsightsQueryHandler : IRequestHandler<GetSeriesIns
             SetSeriesCoverCommandHandler.CoverUrl(series.Id, series.CoverImageSha256),
             series.WorkspaceId, series.WorkspaceName, filter,
             Stats(null, filter, includeRatings: true),
-            ContentLanguages.All.Select(l => new LanguageInsightDto(l, Stats(null, l, includeRatings: true))).ToList(),
+            ContentLanguages.All.Where(l => l == series.OriginalLanguage || series.ReleaseLanguages.Contains(l)
+                    || publishedEditions.Any(e => e.LanguageCode == l))
+                .Select(l => new LanguageInsightDto(l, Stats(null, l, includeRatings: true))).ToList(),
             chapterDtos));
     }
 }

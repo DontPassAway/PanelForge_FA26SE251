@@ -172,7 +172,9 @@ public class LanguageEditionsAndInsightsTests
     [Fact]
     public async Task SeriesDetail_ReportsOriginalLanguage_AndFallsBackToItInsteadOfVi()
     {
-        _series.SetLanguages("en", ["en", "vi"]);
+        // Dữ liệu cũ trước Q48 có thể còn gốc khác 'vi'; SetLanguages nay từ chối nên ghi thẳng cột.
+        _db.Entry(_series).Property(s => s.OriginalLanguage).CurrentValue = "en";
+        _db.Entry(_series).Property(s => s.ReleaseLanguages).CurrentValue = ["en", "vi"];
         _db.ChapterEditions.Remove(_vi);
         await _db.SaveChangesAsync();
 

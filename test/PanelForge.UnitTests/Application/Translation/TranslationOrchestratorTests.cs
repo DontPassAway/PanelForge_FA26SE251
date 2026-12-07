@@ -187,6 +187,60 @@ public sealed class TranslationOrchestratorTests
         _settlements.Should().Equal((1, TranslationUsageStatus.Failed));
     }
 
+    [Theory]
+    [InlineData("vi", "ja")]
+    [InlineData("VI", "JA")]
+    public async Task VietnameseToJapanese_IsTranslatedAndCharged(string source, string target)
+    {
+        TranslationBatch? sent = null;
+        _primary.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>()))
+            .Callback((TranslationBatch b, CancellationToken _) => sent = b).ReturnsAsync(Success());
+        var request = Request with { Batch = new(source, target, _sources) };
+
+        var result = await Orchestrator.TranslateAsync(request, _settings, default);
+
+        result.Value!.Provider.Should().Be(TranslationProvider.Gemini);
+        sent!.SourceLanguage.Should().Be("vi");
+        sent.TargetLanguage.Should().Be("ja");
+        _settlements.Should().Equal((1, TranslationUsageStatus.Settled));
+    }
+
+    [Fact]
+    public async Task UnsupportedPair_SkipsProviderBeforeReservingQuota()
+    {
+        _primary.Setup(p => p.IsLanguagePairUnsupported("vi", "ja")).Returns(true);
+        Respond(_fallback, Success());
+
+        var result = await Orchestrator.TranslateAsync(Request with { Batch = new("vi", "ja", _sources) }, _settings, default);
+
+        result.Value!.Provider.Should().Be(TranslationProvider.Azure);
+        _reservations.Should().ContainSingle().Which.Provider.Should().Be(TranslationProvider.Azure);
+    }
+
+    [Fact]
+    public async Task NoProviderSupportsPair_ReturnsBusinessError_WithoutCharging()
+    {
+        _primary.Setup(p => p.IsLanguagePairUnsupported("vi", "ja")).Returns(true);
+        _fallback.Setup(p => p.IsLanguagePairUnsupported("vi", "ja")).Returns(true);
+
+        var result = await Orchestrator.TranslateAsync(Request with { Batch = new("vi", "ja", _sources) }, _settings, default);
+
+        result.ErrorCode.Should().Be(TranslationErrors.LanguagePairUnsupported);
+        _reservations.Should().BeEmpty();
+        _settlements.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("vi", "ko")]
+    [InlineData("vi", "vi")]
+    public async Task LanguageOutsideCatalog_IsRejectedWithoutCharging(string source, string target)
+    {
+        var result = await Orchestrator.TranslateAsync(Request with { Batch = new(source, target, _sources) }, _settings, default);
+
+        result.ErrorCode.Should().Be(TranslationErrors.SourceUnavailable);
+        _reservations.Should().BeEmpty();
+    }
+
     private TranslationProviderResult Success() => new(TranslationProviderOutcome.Success,
         [_sources[0] with { Text = "Hello." }, _sources[1] with { Text = "Let's go." }], Tokens: 50);
 
@@ -204,6 +258,7 @@ public sealed class TranslationOrchestratorTests
         provider.SetupGet(p => p.Provider).Returns(id);
         provider.SetupGet(p => p.Meter).Returns(meter);
         provider.SetupGet(p => p.IsEnabled).Returns(true);
+        provider.Setup(p => p.IsLanguagePairUnsupported(It.IsAny<string>(), It.IsAny<string>())).Returns(false);
         provider.Setup(p => p.ReserveUnits(It.IsAny<TranslationBatch>(), It.IsAny<long>()))
             .Returns((TranslationBatch _, long characters) => meter == QuotaResourceType.TranslationTokens ? 500 : characters);
         return provider;
