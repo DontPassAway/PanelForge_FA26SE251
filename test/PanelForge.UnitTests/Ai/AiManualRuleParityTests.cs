@@ -125,29 +125,6 @@ public sealed class AiManualRuleParityTests
             (await h.Db.StageTasks.AnyAsync(t => t.PageId == pageId)).Should().BeTrue();
     }
 
-    [Theory]
-    [InlineData(false, false, true)]   // ô của Artist khác
-    [InlineData(true, true, true)]     // ô của mình nhưng đầu vào lỗi thời
-    [InlineData(true, false, false)]   // đang giữ ô hợp lệ
-    public async Task ArtistAccept_FollowsGridCell(bool mine, bool outdated, bool blocked)
-    {
-        var h = await AiHarness.CreateAsync();
-        await h.AcceptScriptAndLayoutAsync();
-        var prompt = await h.SuggestionAsync(await h.RunMockAsync(AiWorkflowType.Artist), AiSuggestionKind.ImagePrompt);
-        var page = await h.Db.Pages.FirstAsync(p => p.ChapterId == AiDemoSeeder.ChapterId);
-        var cell = await AddCellAsync(h, page.Id, mine ? AiHarness.Artist : Guid.NewGuid());
-        if (outdated)
-        {
-            cell.MarkInputOutdated("Kịch bản đổi");
-            await h.Db.SaveChangesAsync();
-        }
-
-        var result = await h.ReviewAsync(prompt.Id, AiSuggestionStatus.Accepted, AiHarness.Artist, 2);
-
-        if (blocked) result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        else result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-    }
-
     [Fact]
     public async Task PanelImageCheck_OnReadOnlyChapter_DoesNotCallVision()
     {

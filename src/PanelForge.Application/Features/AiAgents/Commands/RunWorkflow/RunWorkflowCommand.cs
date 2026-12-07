@@ -82,6 +82,11 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         // Quyền theo vai trò: Backend tự tra từ membership, không tin role/agent do client gửi
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct);
         var allowedRoles = AiWorkflowPolicy.RunRoles(type);
+        // Q45: workflow Artist không còn vai trò nào chạy; ảnh AI do Editor tạo trong AI Studio
+        if (allowedRoles.Length == 0)
+            return AiRunHelpers.Fail<RunWorkflowResponse>(
+                $"Nhiệm vụ {AiWorkflowPolicy.Title(type)} đã ngừng. Ảnh AI do Editor tạo trong AI Studio của Series.",
+                ResultErrorCodes.Forbidden);
         if (role is null || !allowedRoles.Contains(role.Value))
             return AiRunHelpers.Fail<RunWorkflowResponse>(
                 $"Chỉ {string.Join("/", allowedRoles)} của Workspace mới được chạy nhiệm vụ {AiWorkflowPolicy.Title(type)}.",
