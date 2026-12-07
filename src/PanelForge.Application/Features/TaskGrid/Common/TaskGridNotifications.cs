@@ -148,7 +148,8 @@ internal static class TaskGridNotifications
         var approvedStageIds = approved.Select(t => t.PipelineStageId).ToHashSet();
         var ready = chapterTasks.Where(t => t.Status == StageTaskStatus.Assigned && t.LotId is not null
                 && stages.FirstOrDefault(s => s.Id == t.PipelineStageId) is { } stage
-                && StageDependencies.DirectPrerequisites(stage, stages).Any(p => approvedStageIds.Contains(p.Id))
+                && StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(t.PageId, stages, chapterTasks))
+                    .Any(p => approvedStageIds.Contains(p.Id))
                 && approved.Any(a => a.PageId is null || t.PageId is null || a.PageId == t.PageId)
                 && TaskGridRules.PrerequisitesApproved(t, stages, chapterTasks))
             .ToList();

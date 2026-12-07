@@ -279,7 +279,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         {
             if (!stageById.TryGetValue(task.PipelineStageId, out var stage)) return null;
             if (IsLettering(stage) == (layer == ChangeRequestLayer.Lettering)) return task;
-            var sibling = StageDependencies.SiblingBranchEnds(stage, stages)
+            var sibling = StageDependencies.SiblingBranchEnds(stage, TaskGridRules.StagesForPage(task.PageId, stages, chapterTasks))
                 .FirstOrDefault(s => IsLettering(s) == (layer == ChangeRequestLayer.Lettering));
             return sibling is null
                 ? null

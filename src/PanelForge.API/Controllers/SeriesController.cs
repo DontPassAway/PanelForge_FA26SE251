@@ -117,7 +117,9 @@ public sealed class SeriesController : ControllerBase
             Genre: body.Genre,
             StoryArc: body.StoryArc,
             PipelineTemplateId: body.PipelineTemplateId,
-            AiImageLevel: body.AiImageLevel
+            AiImageLevel: body.AiImageLevel,
+            ColorMode: body.ColorMode,
+            ColorFirstPageCount: body.ColorFirstPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
