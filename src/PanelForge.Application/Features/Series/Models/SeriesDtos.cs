@@ -117,5 +117,8 @@ public sealed record UpdateSeriesRequest(
     /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt (HoldForReview | PassWithMark); null = giữ nguyên.</summary>
     AiReviewMode? AiReviewMode = null,
     /// <summary>TASK-425.34: true = bỏ ghim model ảnh; ảnh AI kế tiếp ghim theo model hiện tại của Studio (phong cách có thể đổi).</summary>
-    bool ResetAiImageModelPin = false
+    bool ResetAiImageModelPin = false,
+    /// <summary>TASK-36: kiểu màu mới; null = giữ nguyên. ColorFirstPages cần ColorFirstPageCount 1..100.</summary>
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null
 );
