@@ -1,0 +1,64 @@
+name: Security Checks
+
+# Luồng kiểm tra bảo mật BE: quyền API (ApiSecurityRatchetTests + ControllerAuthorizationCoverageTests),
+# gói NuGet không mang lỗ hổng High/Critical, commit không lộ bí mật.
+# Chạy thêm hằng tuần vì advisory mới xuất hiện cả khi code không đổi.
+on:
+  pull_request:
+    branches: [ "main", "dev" ]
+  push:
+    branches: [ "main", "dev", "deploy", "trungkien" ]
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api-authorization:
+    name: API authorization
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Endpoint công khai / endpoint theo ID tài nguyên / Admin / SignalR hub
+        run: >-
+          dotnet test test/PanelForge.UnitTests --configuration Release
+          --filter "FullyQualifiedName~ApiSecurityRatchetTests|FullyQualifiedName~ControllerAuthorizationCoverageTests|FullyQualifiedName~PermissionTests|FullyQualifiedName~AuthorizationTests"
+
+  dependencies:
+    name: Dependency vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - run: dotnet restore PanelForge.slnx
+      - name: NuGet High/Critical (gồm gói gián tiếp)
+        shell: pwsh
+        run: ./scripts/check-vulnerable-packages.ps1
+
+  secrets:
+    name: Secret scan (new commits)
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks trên các commit mới
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            RANGE="-1 $AFTER"
+          else
+            RANGE="$BEFORE..$AFTER"
+          fi
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" zricethezav/gitleaks:v8.24.0 \
+            git /repo --config /repo/.gitleaks.toml --log-opts="$RANGE" --redact --verbose

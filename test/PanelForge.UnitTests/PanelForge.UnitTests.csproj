@@ -18,6 +18,9 @@
     <PackageReference Include="Moq" Version="4.20.72" />
     <PackageReference Include="xunit" Version="2.5.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+    <!-- xunit 2.5 kéo NETStandard.Library 1.6.1 (System.Net.Http/System.Text.RegularExpressions 4.3.0 có lỗ hổng High); ghim bản vá -->
+    <PackageReference Include="System.Net.Http" Version="4.3.4" />
+    <PackageReference Include="System.Text.RegularExpressions" Version="4.3.1" />
   </ItemGroup>
 
   <ItemGroup>
