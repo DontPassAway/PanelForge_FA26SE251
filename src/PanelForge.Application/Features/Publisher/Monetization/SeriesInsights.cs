@@ -178,8 +178,7 @@ public sealed class GetSeriesInsightsQueryHandler : IRequestHandler<GetSeriesIns
             SetSeriesCoverCommandHandler.CoverUrl(series.Id, series.CoverImageSha256),
             series.WorkspaceId, series.WorkspaceName, filter,
             Stats(null, filter, includeRatings: true),
-            ContentLanguages.All.Where(l => l == series.OriginalLanguage || series.ReleaseLanguages.Contains(l)
-                    || publishedEditions.Any(e => e.LanguageCode == l))
+            ContentLanguages.All.Where(l => l == series.OriginalLanguage || series.ReleaseLanguages.Contains(l))
                 .Select(l => new LanguageInsightDto(l, Stats(null, l, includeRatings: true))).ToList(),
             chapterDtos));
     }

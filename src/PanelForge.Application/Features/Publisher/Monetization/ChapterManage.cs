@@ -116,10 +116,9 @@ public static class ChapterManageReader
 
         var pageCount = orderedPages.Count;
         var originalLanguage = ContentLanguages.Normalize(chapter.OriginalLanguage) ?? ContentLanguages.Original;
-        // Chỉ các ngôn ngữ Series phát hành, cộng ngôn ngữ đã có ấn bản làm dở (Series đã bỏ sau đó).
+        // Chỉ ngôn ngữ Series phát hành: ấn bản 'ja' cũ bị ẩn ở migration DropJapaneseReleaseLanguage vẫn ẩn tới khi Series chọn lại.
         var chapterLanguages = ContentLanguages.All
-            .Where(lang => lang == originalLanguage || chapter.ReleaseLanguages.Contains(lang)
-                || editions.Any(e => e.LanguageCode == lang && (e.IsOpened || e.Status != EditionStatus.Draft)))
+            .Where(lang => lang == originalLanguage || chapter.ReleaseLanguages.Contains(lang))
             .ToList();
         var languages = chapterLanguages.Select(lang =>
         {
