@@ -1,5 +1,5 @@
 using System.Reflection;
-using System.Security.Claims;
+using PanelForge.Domain.Entities.Identity;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
@@ -31,45 +31,51 @@ public class NotificationHubTests
     }
 
     [Fact]
-    public async Task Connect_JoinsOwnUserGroupOnly()
-    {
-        var userId = Guid.NewGuid();
-        var (hub, groups, context) = NewHub(new Claim(ClaimTypes.NameIdentifier, userId.ToString()));
-
-        await hub.OnConnectedAsync();
-
-        groups.Verify(g => g.AddToGroupAsync("conn-1", NotificationHub.UserGroup(userId), It.IsAny<CancellationToken>()), Times.Once);
-        context.Verify(c => c.Abort(), Times.Never);
-    }
-
-    [Fact]
     public async Task Connect_WithoutUserId_IsAborted()
     {
-        var (hub, groups, context) = NewHub();
-
+        await using var test = new SignalRTestContext();
+        var connection = SignalRTestContext.Connection("guest", Guid.Empty);
+        var hub = new NotificationHub(test.Subscriptions<NotificationHub>()) { Context = connection.Object };
         await hub.OnConnectedAsync();
-
-        groups.Verify(g => g.AddToGroupAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        context.Verify(c => c.Abort(), Times.Once);
+        connection.Verify(c => c.Abort(), Times.Once);
     }
 
-    [Fact]
-    public async Task Publisher_SendsChangedEvent_ToRecipientGroups()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublisherSendsToOwnAccountUntilAccountOrSessionIsRevoked(bool revokeSession)
     {
-        var a = Guid.NewGuid();
-        var b = Guid.NewGuid();
+        await using var test = new SignalRTestContext();
+        await using var db = test.OpenDatabase();
+        var user = User.Create("artist@example.test", "Artist");
+        var other = User.Create("editor@example.test", "Editor");
+        var token = RefreshToken.Create(user.Id, "token-hash", DateTime.UtcNow.AddDays(1),
+            lastActiveAt: DateTime.UtcNow.AddMinutes(-1));
+        db.AddRange(user, other, token);
+        await db.SaveChangesAsync();
+
+        var subscriptions = test.Subscriptions<NotificationHub>();
+        var connection = SignalRTestContext.Connection("artist", user.Id, token.SessionId);
+        var otherConnection = SignalRTestContext.Connection("editor", other.Id);
+        await new NotificationHub(subscriptions) { Context = connection.Object }.OnConnectedAsync();
+        await new NotificationHub(subscriptions) { Context = otherConnection.Object }.OnConnectedAsync();
+
         var proxy = new Mock<IClientProxy>();
         var clients = new Mock<IHubClients>();
-        IReadOnlyList<string>? sentTo = null;
-        clients.Setup(c => c.Groups(It.IsAny<IReadOnlyList<string>>()))
-            .Callback<IReadOnlyList<string>>(g => sentTo = g)
+        clients.Setup(c => c.Clients(It.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { "artist" }))))
             .Returns(proxy.Object);
         var hub = new Mock<IHubContext<NotificationHub>>();
         hub.SetupGet(h => h.Clients).Returns(clients.Object);
+        var publisher = new NotificationSignalPublisher(hub.Object, subscriptions);
 
-        await new NotificationSignalPublisher(hub.Object).NotifyAsync([a, b]);
+        await publisher.NotifyAsync([user.Id, user.Id]);
+        (await db.RefreshTokens.AsNoTracking().SingleAsync()).LastActiveAt.Should().Be(token.LastActiveAt);
+        if (revokeSession) token.Revoke(); else user.Deactivate();
+        await db.SaveChangesAsync();
+        await publisher.NotifyAsync([user.Id]);
 
-        sentTo.Should().BeEquivalentTo(NotificationHub.UserGroup(a), NotificationHub.UserGroup(b));
+        connection.Verify(c => c.Abort(), Times.Once);
+        otherConnection.Verify(c => c.Abort(), Times.Never);
         proxy.Verify(p => p.SendCoreAsync(NotificationHub.ChangedEvent, It.Is<object?[]>(args => args.Length == 0),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -128,18 +134,6 @@ public class NotificationHubTests
     private static PanelForgeDbContext NewDb(INotificationSignal signal) =>
         new(new DbContextOptionsBuilder<PanelForgeDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,
             currentUser: null, notificationSignal: signal);
-
-    private static (NotificationHub Hub, Mock<IGroupManager> Groups, Mock<HubCallerContext> Context) NewHub(params Claim[] claims)
-    {
-        var context = new Mock<HubCallerContext>();
-        context.SetupGet(c => c.ConnectionId).Returns("conn-1");
-        context.SetupGet(c => c.ConnectionAborted).Returns(CancellationToken.None);
-        context.SetupGet(c => c.User).Returns(new ClaimsPrincipal(new ClaimsIdentity(claims, "test")));
-
-        var groups = new Mock<IGroupManager>();
-        var hub = new NotificationHub { Context = context.Object, Groups = groups.Object };
-        return (hub, groups, context);
-    }
 
     private sealed class RecordingSignal : INotificationSignal
     {

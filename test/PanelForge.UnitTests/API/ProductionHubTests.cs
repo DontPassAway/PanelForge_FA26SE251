@@ -1,40 +1,69 @@
-using System.Security.Claims;
 using FluentAssertions;
-using MediatR;
 using Microsoft.AspNetCore.SignalR;
 using Moq;
 using PanelForge.API.Hubs;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Chapters.Queries.CanJoinChapterStream;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Identity;
+using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
+using PanelForge.Infrastructure.Services;
 using PanelForge.UnitTests.Common;
-using Xunit;
 
 namespace PanelForge.UnitTests.API;
 
-/// <summary>ASG-05: chỉ thành viên Series của chương được nghe sự kiện sản xuất realtime (BR-07, BR-23).</summary>
 public class ProductionHubTests
 {
     [Fact]
-    public async Task JoinChapter_Member_JoinsGroup_NonMember_Throws()
+    public async Task OpenSubscriptionsExcludeRemovedMemberAndKeepAuthorizedMember()
     {
-        var userId = Guid.NewGuid();
-        var chapterId = Guid.NewGuid();
+        await using var test = new SignalRTestContext();
+        await using var db = test.OpenDatabase();
+        var artist = User.Create("artist@example.test", "Artist");
+        var editor = User.Create("editor@example.test", "Editor");
+        var workspace = StudioWorkspace.Create("Studio", editor.Id);
+        var series = Series.Create(workspace.Id, "Series", ReadingDirection.RightToLeft);
+        var chapter = Chapter.Create(series.Id, 1m);
+        var membership = SeriesMember.Create(series.Id, artist.Id, WorkspaceRole.Artist);
+        db.AddRange(artist, editor, workspace, series, chapter, membership,
+            WorkspaceMember.Create(workspace.Id, artist.Id, WorkspaceRole.Artist));
+        await db.SaveChangesAsync();
+        test.Sender.Setup(s => s.Send(It.IsAny<CanJoinChapterStreamQuery>(), It.IsAny<CancellationToken>()))
+            .Returns<CanJoinChapterStreamQuery, CancellationToken>(async (query, ct) =>
+            {
+                await using var read = test.OpenDatabase();
+                return await new CanJoinChapterStreamQueryHandler(read, new WorkspaceAuthorizationService(read))
+                    .Handle(query, ct);
+            });
 
-        var (hub, groups) = NewHub(userId, allowed: true);
-        await hub.JoinChapter(chapterId.ToString());
-        groups.Verify(g => g.AddToGroupAsync("conn-1", ProductionHub.ChapterGroup(chapterId), It.IsAny<CancellationToken>()), Times.Once);
+        var subscriptions = test.Subscriptions<ProductionHub>();
+        var artistContext = SignalRTestContext.Connection("artist", artist.Id);
+        var editorContext = SignalRTestContext.Connection("editor", editor.Id);
+        var artistHub = new ProductionHub(test.Sender.Object, subscriptions) { Context = artistContext.Object };
+        var editorHub = new ProductionHub(test.Sender.Object, subscriptions) { Context = editorContext.Object };
+        await artistHub.JoinChapter(chapter.Id.ToString());
+        await editorHub.JoinChapter(chapter.Id.ToString());
 
-        var (denied, deniedGroups) = NewHub(userId, allowed: false);
-        await denied.Invoking(h => h.JoinChapter(chapterId.ToString())).Should().ThrowAsync<HubException>();
-        deniedGroups.Verify(g => g.AddToGroupAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Task<IReadOnlyList<string>> Recipients() => subscriptions.GetAuthorizedConnectionIdsAsync(
+            ProductionHub.ChapterGroup(chapter.Id), id => new CanJoinChapterStreamQuery(chapter.Id, id), default);
+        (await Recipients()).Should().BeEquivalentTo("artist", "editor");
+
+        db.SeriesMembers.Remove(membership);
+        await db.SaveChangesAsync();
+
+        (await Recipients()).Should().Equal("editor");
+        artistContext.Verify(c => c.Abort(), Times.Once);
+        editorContext.Verify(c => c.Abort(), Times.Never);
+        await editorHub.LeaveChapter(chapter.Id.ToString());
+        (await Recipients()).Should().BeEmpty();
+        await artistHub.Invoking(h => h.JoinChapter(chapter.Id.ToString())).Should().ThrowAsync<HubException>();
     }
 
     [Fact]
     public async Task CanJoin_OnlySeriesMembers()
     {
-        var db = InMemoryDb.Create();
+        await using var db = InMemoryDb.Create();
         var chapter = Chapter.Create(Guid.NewGuid(), 1m);
         db.Chapters.Add(chapter);
         await db.SaveChangesAsync();
@@ -47,19 +76,5 @@ public class ProductionHubTests
         (await handler.Handle(new CanJoinChapterStreamQuery(chapter.Id, member), default)).Should().BeTrue();
         (await handler.Handle(new CanJoinChapterStreamQuery(chapter.Id, Guid.NewGuid()), default)).Should().BeFalse();
         (await handler.Handle(new CanJoinChapterStreamQuery(Guid.NewGuid(), member), default)).Should().BeFalse();
-    }
-
-    private static (ProductionHub Hub, Mock<IGroupManager> Groups) NewHub(Guid userId, bool allowed)
-    {
-        var sender = new Mock<ISender>();
-        sender.Setup(s => s.Send(It.Is<CanJoinChapterStreamQuery>(q => q.UserId == userId), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(allowed);
-        var context = new Mock<HubCallerContext>();
-        context.SetupGet(c => c.ConnectionId).Returns("conn-1");
-        context.SetupGet(c => c.ConnectionAborted).Returns(CancellationToken.None);
-        context.SetupGet(c => c.User).Returns(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "test")));
-        var groups = new Mock<IGroupManager>();
-        return (new ProductionHub(sender.Object) { Context = context.Object, Groups = groups.Object }, groups);
     }
 }
