@@ -190,7 +190,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         }
 
         if (handover && cmd.Takeover == HandoverTakeover.Restart)
-            await RestartFromPreviousStageAsync(tasks.Where(t => startedIds.Contains(t.Id)).ToList(), allStages, workspaceId, cmd.UserId, ct);
+            await RestartFromPreviousStageAsync(tasks.Where(t => startedIds.Contains(t.Id)).ToList(), allStages, chapterTasks, workspaceId, cmd.UserId, ct);
 
         if (moves.Count > 0)
         {
@@ -237,13 +237,15 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
     /// của người cũ vẫn nằm trong lịch sử và khôi phục được. Khung chưa có ảnh ở công đoạn tiền đề thì giữ nguyên.
     /// </summary>
     private async Task RestartFromPreviousStageAsync(
-        List<StageTask> cells, IReadOnlyList<PipelineStage> allStages, Guid workspaceId, Guid userId, CancellationToken ct)
+        List<StageTask> cells, IReadOnlyList<PipelineStage> allStages, IReadOnlyList<StageTask> chapterTasks,
+        Guid workspaceId, Guid userId, CancellationToken ct)
     {
         foreach (var cell in cells.Where(c => c.PageId != null))
         {
             var stage = allStages.FirstOrDefault(s => s.Id == cell.PipelineStageId);
             if (stage is null) continue;
-            var previous = StageDependencies.DirectPrerequisites(stage, allStages)
+            // Trang không màu (ColorFirstPages) không có ô Color: đi xuyên qua Color để lấy bản Ink.
+            var previous = StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(cell.PageId, allStages, chapterTasks))
                 .Where(s => s.AllowedRole == WorkspaceRole.Artist).OrderByDescending(s => s.StageOrder).FirstOrDefault();
             if (previous is null) continue;
 
