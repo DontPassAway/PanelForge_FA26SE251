@@ -340,3 +340,6 @@ app.MapHub<PanelForge.API.Hubs.ProductionHub>("/api/hubs/production");
 app.MapHub<NotificationHub>("/api/hubs/notifications");
 
 app.Run();
+
+// Cho test HTTP (WebApplicationFactory<Program>) thấy được lớp Program sinh từ top-level statements.
+public partial class Program;
