@@ -19,10 +19,8 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Commands.RunThumbnail;
 
 /// <summary>
-/// Artist Thumbnail (kế hoạch AI đa vai trò, Tuần 3): sinh MỘT ảnh cho panel từ prompt ảnh đã Accept (revision ImagePrompt mới nhất của Scene).
-/// Guard TRƯỚC khi tốn tiền ảnh: vai trò Artist (BR-07), panel thuộc Series (BR-03), Chapter InProduction (BR-12), người gọi đang giữ việc
-/// InProgress cho panel/trang, AI bật + quota ảnh Workspace + model được phép + tối đa N job ảnh đồng thời/Series.
-/// Ảnh lưu vào kho (BR-13 dùng lại theo hash) nhưng CHƯA gắn vào panel: kết quả là AiSuggestion Thumbnail chờ người Accept (BR-02).
+/// Endpoint Artist Thumbnail đã ngừng theo Q45. Mọi lời gọi đều bị từ chối trước khi ghi DB hoặc gọi dịch vụ AI;
+/// ảnh AI chỉ do Editor sinh trong AI Studio.
 /// </summary>
 public sealed record RunThumbnailCommand(Guid SeriesId, Guid PanelId, Guid UserId, string? Instruction)
     : IRequest<Result<AiSuggestionDto>>;
@@ -58,6 +56,9 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
 
     public async Task<Result<AiSuggestionDto>> Handle(RunThumbnailCommand cmd, CancellationToken ct)
     {
+        return Fail("Sinh thumbnail cho Artist đã gỡ (Q45); ảnh AI do Editor sinh ở AI Studio.", ResultErrorCodes.Forbidden);
+
+#pragma warning disable CS0162 // Q45 chặn tuyệt đối; giữ phần triển khai cũ để endpoint vẫn tồn tại.
         if (cmd.Instruction is { Length: > CopilotRules.MaxInstructionLength })
             return Fail($"instruction tối đa {CopilotRules.MaxInstructionLength} ký tự.", ResultErrorCodes.Validation);
 
@@ -67,8 +68,6 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
             return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
 
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
-        if (role != WorkspaceRole.Artist)
-            return Fail("Chỉ Artist của Workspace mới được sinh thumbnail.", ResultErrorCodes.Forbidden);
 
         // BR-03: panel → page → chapter thuộc Series trên route
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == cmd.PanelId, ct);
@@ -279,6 +278,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
         }
         return result;
     }
+#pragma warning restore CS0162
 }
 
 /// <summary>Luật dùng chung cho sinh thumbnail và Accept thumbnail.</summary>

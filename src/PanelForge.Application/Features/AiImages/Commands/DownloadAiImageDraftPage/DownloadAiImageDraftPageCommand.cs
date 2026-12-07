@@ -11,8 +11,8 @@ using PanelForge.Domain.Entities.Ai;
 namespace PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage;
 
 /// <summary>
-/// "Tải cả trang" (KE_HOACH_AI_SINH_ANH mục 6, 7; TASK-425.35): gói ZIP ảnh nháp của các panel Artist chọn trên MỘT trang, để lót làm
-/// lớp tham chiếu. Mỗi ảnh qua đúng điều kiện và nhãn AI của "Tải PNG gốc" và được ghi một lượt tải, nên lần tải lên kế tiếp của người
+/// "Tải cả trang" (KE_HOACH_AI_SINH_ANH mục 6, 7; TASK-425.35): gói ZIP ảnh nháp do Editor chọn trên MỘT trang.
+/// Mỗi ảnh qua đúng điều kiện và nhãn AI của "Tải PNG gốc" và được ghi một lượt tải, nên lần tải lên kế tiếp của người
 /// này ở trang + bước đó mang nguồn AI. Tất cả hoặc không: một nháp không tải được thì không trả gói, không ghi lượt nào.
 /// </summary>
 public sealed record DownloadAiImageDraftPageCommand(Guid SeriesId, Guid PageId, IReadOnlyList<Guid> DraftIds, Guid UserId)
@@ -25,11 +25,13 @@ public sealed class DownloadAiImageDraftPageCommandHandler : IRequestHandler<Dow
 {
     private readonly IPanelForgeDbContext _db;
     private readonly IAssetStorage _storage;
+    private readonly IWorkspaceAuthorizationService _auth;
 
-    public DownloadAiImageDraftPageCommandHandler(IPanelForgeDbContext db, IAssetStorage storage)
+    public DownloadAiImageDraftPageCommandHandler(IPanelForgeDbContext db, IAssetStorage storage, IWorkspaceAuthorizationService auth)
     {
         _db = db;
         _storage = storage;
+        _auth = auth;
     }
 
     private static Result<AssetDownloadDto> Fail(string message, string code) => Result<AssetDownloadDto>.Failure(message, code);
@@ -44,7 +46,7 @@ public sealed class DownloadAiImageDraftPageCommandHandler : IRequestHandler<Dow
         var files = new List<DownloadAiImageDraftCommandHandler.DraftFile>();
         foreach (var id in ids)
         {
-            var loaded = await DownloadAiImageDraftCommandHandler.LoadAsync(_db, _storage, cmd.SeriesId, id, cmd.UserId, ct);
+            var loaded = await DownloadAiImageDraftCommandHandler.LoadAsync(_db, _storage, _auth, cmd.SeriesId, id, cmd.UserId, ct);
             if (!loaded.IsSuccess)
                 return Result<AssetDownloadDto>.Failure($"Nháp {id}: {loaded.ErrorMessage}", loaded.ErrorCode, new { draftId = id });
             if (loaded.Value!.Draft.PageId != cmd.PageId)

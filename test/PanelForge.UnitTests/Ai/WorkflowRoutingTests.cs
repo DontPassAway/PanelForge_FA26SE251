@@ -34,7 +34,7 @@ public class WorkflowRoutingTests
         {
             AiWorkflowType.FullScene or AiWorkflowType.Script => ["Producer", "Writer"],
             AiWorkflowType.Storyboard => ["Producer", "Writer", "Artist"],
-            AiWorkflowType.Artist => ["Artist"],
+            AiWorkflowType.Artist => [],
             AiWorkflowType.Editor => ["Producer", "Editor"],
             _ => ["Producer"]
         };
@@ -67,16 +67,14 @@ public class WorkflowRoutingTests
     }
 
     [Fact]
-    public async Task Run_Artist_ByProducerOrWriter_IsForbidden_EvenWithCompleteContext()
+    public async Task Run_Artist_IsForbiddenForEveryRole_EvenWithCompleteContext()
     {
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
 
-        foreach (var user in new[] { AiHarness.Producer, AiHarness.Writer, AiHarness.Editor, AiHarness.Letterer })
+        foreach (var user in new[] { AiHarness.Producer, AiHarness.Writer, AiHarness.Artist, AiHarness.Editor, AiHarness.Letterer })
             (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist, user), default))
                 .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist, AiHarness.Artist), default))
-            .IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -142,16 +140,9 @@ public class WorkflowRoutingTests
     }
 
     [Fact]
-    public async Task Run_Artist_RequiresOwnWorkingCellWhenChapterHasArtistCells()
+    public void Policy_ArtistRunRoles_IsEmpty()
     {
-        var h = await AiHarness.CreateAsync();
-        await h.AcceptScriptAndLayoutAsync();
-        await AssignAsync(h, AiHarness.Producer /* người khác */, WorkspaceRole.Artist);
-
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-
-        await AssignAsync(h, AiHarness.Artist, WorkspaceRole.Artist, StageTaskStatus.InProgress);
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).IsSuccess.Should().BeTrue();
+        PanelForge.Application.Features.AiAgents.Common.AiWorkflowPolicy.RunRoles(AiWorkflowType.Artist).Should().BeEmpty();
     }
 
     [Fact]
@@ -161,10 +152,9 @@ public class WorkflowRoutingTests
 
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Storyboard), default)).ErrorMessage.Should().Contain("script");
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Editor), default)).ErrorMessage.Should().Contain("script");
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).ErrorMessage.Should().Contain("layout");
+        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
         await h.AcceptScriptAndLayoutAsync();
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).IsSuccess.Should().BeTrue();
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Editor), default)).IsSuccess.Should().BeTrue();
         // Scene đã có Page do layout đã Accept → Storyboard không còn áp dụng được
         var storyboard = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Storyboard), default);
@@ -178,7 +168,7 @@ public class WorkflowRoutingTests
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
 
-        foreach (var type in new[] { AiWorkflowType.Artist, AiWorkflowType.Editor })
+        foreach (var type in new[] { AiWorkflowType.Editor })
         {
             var cmd = await h.CommandAsync(type);
             (await h.RunHandler().Handle(cmd with { ChapterVersion = cmd.ChapterVersion - 1 }, default)).ErrorCode
@@ -220,7 +210,7 @@ public class WorkflowRoutingTests
         artist.CanRun.Should().BeFalse();
         artist.Missing.Should().Contain(m => m.Code == "ROLE_NOT_ALLOWED" && m.Kind == "Permission");
         artist.Missing.Should().Contain(m => m.Code == "NO_LAYOUT" && m.Kind == "Context");
-        artist.RequiredRoles.Should().Equal(WorkspaceRole.Artist);
+        artist.RequiredRoles.Should().BeEmpty();
         artist.ResultKinds.Should().Equal("ImagePrompt");
 
         var storyboard = res.Workflows.Single(w => w.WorkflowType == AiWorkflowType.Storyboard);
