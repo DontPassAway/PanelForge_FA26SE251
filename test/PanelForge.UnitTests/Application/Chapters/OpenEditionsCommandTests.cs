@@ -86,6 +86,10 @@ public class OpenEditionsCommandTests
         var notices = _db.Notifications.Where(n => n.UserId == _letterer1).Select(n => n.Title).ToList();
         notices.Should().HaveCount(2);
         notices.Should().Contain(t => t.Contains("EN")).And.Contain(t => t.Contains("JA"));
+
+        var tasks = await new PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks.GetMyEditionTasksQueryHandler(_db)
+            .Handle(new PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks.GetMyEditionTasksQuery(_letterer1), default);
+        tasks.Value!.Select(t => t.LanguageCode).Should().BeEquivalentTo(["en", "ja"]);
     }
 
     [Theory]
