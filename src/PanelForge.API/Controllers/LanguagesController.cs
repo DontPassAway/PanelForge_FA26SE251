@@ -5,7 +5,7 @@ using PanelForge.Application.Features.Languages;
 
 namespace PanelForge.API.Controllers;
 
-/// <summary>Danh mục ngôn ngữ nội dung (BR-34, Q48). Mở cho khách vì Catalog công khai cũng cần tên ngôn ngữ.</summary>
+/// <summary>Danh mục ngôn ngữ nội dung (BR-34, Q49). Mở cho khách vì Catalog công khai cũng cần tên ngôn ngữ.</summary>
 [ApiController]
 [AllowAnonymous]
 [Route("api/languages")]

@@ -16,7 +16,7 @@ using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 namespace PanelForge.UnitTests.Application.Chapters;
 
 /// <summary>
-/// TASK-56.5 (Q48): một chương tiếng Việt phát hành song song bản en và ja. Mỗi ngôn ngữ đi riêng máy trạng thái D5:
+/// TASK-56.5 (Q49): một chương tiếng Việt phát hành song song bản en và ja. Mỗi ngôn ngữ đi riêng máy trạng thái D5:
 /// trả lại, mở lại hay phát hành một ngôn ngữ không đổi trạng thái ngôn ngữ kia.
 /// </summary>
 public class MultilingualEditionsAcceptanceTests

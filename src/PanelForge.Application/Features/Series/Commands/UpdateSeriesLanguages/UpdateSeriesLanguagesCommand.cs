@@ -52,7 +52,7 @@ public sealed class UpdateSeriesLanguagesCommandHandler
             return Result<SeriesDto>.Failure($"Ngôn ngữ gốc '{command.OriginalLanguage}' không được hệ thống hỗ trợ.", ResultErrorCodes.Validation);
         if (normOriginal != ContentLanguages.Original)
             return Result<SeriesDto>.Failure(
-                $"Ngôn ngữ gốc của Series cố định là '{ContentLanguages.Original}' (Q48).", ResultErrorCodes.Validation);
+                $"Ngôn ngữ gốc của Series cố định là '{ContentLanguages.Original}' (Q49).", ResultErrorCodes.Validation);
 
         if (command.ReleaseLanguages is null || command.ReleaseLanguages.Count == 0)
             return Result<SeriesDto>.Failure("Danh sách ngôn ngữ phát hành không được rỗng.", ResultErrorCodes.Validation);

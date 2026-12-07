@@ -83,7 +83,7 @@ public sealed record SeriesDetailDto(
     int? ColorFirstPageCount = null
 );
 
-/// <param name="OriginalLanguage">Bỏ trống = 'vi'. Mọi giá trị khác 'vi' bị từ chối (Q48c).</param>
+/// <param name="OriginalLanguage">Bỏ trống = 'vi'. Mọi giá trị khác 'vi' bị từ chối (Q49c).</param>
 public sealed record UpdateSeriesLanguagesRequest(
     string? OriginalLanguage,
     IReadOnlyList<string> ReleaseLanguages

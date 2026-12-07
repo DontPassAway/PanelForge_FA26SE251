@@ -13,7 +13,7 @@ using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.UnitTests.Application.Chapters;
 
-/// <summary>TASK-56.2 (Q48b): mở nhiều ấn bản dịch của một chương trong một lần.</summary>
+/// <summary>TASK-56.2 (Q49b): mở nhiều ấn bản dịch của một chương trong một lần.</summary>
 public class OpenEditionsCommandTests
 {
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();

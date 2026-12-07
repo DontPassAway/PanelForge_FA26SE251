@@ -12,7 +12,7 @@ using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.UnitTests.Application.SeriesTests;
 
-/// <summary>TASK-56.1 (Q48): ngôn ngữ nội dung vi/en/ja, gốc cố định vi, ngôn ngữ phát hành en/ja.</summary>
+/// <summary>TASK-56.1 (Q49): ngôn ngữ nội dung vi/en/ja, gốc cố định vi, ngôn ngữ phát hành en/ja.</summary>
 public class SeriesContentLanguagesTests
 {
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();

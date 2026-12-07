@@ -1,7 +1,7 @@
 namespace PanelForge.Domain.Enums;
 
 /// <summary>
-/// Ngôn ngữ nội dung (BR-34, Q48). Bản Studio sản xuất luôn là <see cref="Original"/> (tiếng Việt);
+/// Ngôn ngữ nội dung (BR-34, Q49). Bản Studio sản xuất luôn là <see cref="Original"/> (tiếng Việt);
 /// các ngôn ngữ còn lại là ngôn ngữ dịch, mỗi cặp (Chương, Ngôn ngữ) là một ấn bản riêng.
 /// </summary>
 public static class ContentLanguages
@@ -10,7 +10,7 @@ public static class ContentLanguages
     public const string English = "en";
     public const string Japanese = "ja";
 
-    /// <summary>Ngôn ngữ gốc của mọi Series (Q48c).</summary>
+    /// <summary>Ngôn ngữ gốc của mọi Series (Q49c).</summary>
     public const string Original = Vietnamese;
 
     public static readonly IReadOnlyList<string> All = [Vietnamese, English, Japanese];

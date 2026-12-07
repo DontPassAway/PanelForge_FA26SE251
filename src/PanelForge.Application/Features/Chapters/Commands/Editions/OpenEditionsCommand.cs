@@ -8,14 +8,14 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
-/// <summary>Một ngôn ngữ trong lệnh mở nhiều ấn bản: người dịch và hạn riêng (Q48b).</summary>
+/// <summary>Một ngôn ngữ trong lệnh mở nhiều ấn bản: người dịch và hạn riêng (Q49b).</summary>
 public sealed record OpenEditionItem(string LanguageCode, Guid AssigneeUserId, DateTime? DueDate = null);
 
 /// <summary>Lỗi của một ngôn ngữ khi mở nhiều ấn bản; trả trong <c>errors</c> để FE chỉ đúng dòng hỏng.</summary>
 public sealed record OpenEditionError(string LanguageCode, string Code, string Error);
 
 /// <summary>
-/// TASK-56.2 (Q48b): Producer mở nhiều ấn bản dịch của một chương trong một lần. Tất cả hoặc không: một ngôn ngữ lỗi thì
+/// TASK-56.2 (Q49b): Producer mở nhiều ấn bản dịch của một chương trong một lần. Tất cả hoặc không: một ngôn ngữ lỗi thì
 /// không ấn bản nào được mở. Sau khi mở, mỗi ấn bản đi riêng theo máy trạng thái D5.
 /// </summary>
 public sealed record OpenEditionsCommand(Guid ChapterId, IReadOnlyList<OpenEditionItem> Items, Guid UserId)
