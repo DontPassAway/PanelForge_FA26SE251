@@ -253,7 +253,7 @@ public sealed class AiImageDraftsController : ControllerBase
 
     /// <summary>
     /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/download — "Tải PNG gốc": trả file gốc và ghi lượt tải; lần tải lên artwork kế tiếp
-    /// của người này ở cùng trang và bước mang nguồn AI (trừ khi khai báo declineDownloadedAi). Chỉ mức "Nháp theo bước", người giữ đúng bước.
+    /// của người này ở cùng trang và bước mang nguồn AI (trừ khi khai báo declineDownloadedAi). Chỉ Editor của Series, ở mức "Nháp theo bước".
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/download")]
     [RequireWorkspaceRole]
@@ -266,7 +266,7 @@ public sealed class AiImageDraftsController : ControllerBase
 
     /// <summary>
     /// POST /api/series/{seriesId}/pages/{pageId}/ai-image-drafts/download — "Tải cả trang" (TASK-425.35): ZIP ảnh gốc của các nháp đã chọn
-    /// (mỗi panel một nháp, cùng trang). Mỗi ảnh ghi nhận như "Tải PNG gốc"; một nháp không tải được → lỗi kèm details.draftId, không ghi gì.
+    /// (mỗi panel một nháp, cùng trang), chỉ dành cho Editor của Series. Mỗi ảnh ghi nhận như "Tải PNG gốc"; một nháp không tải được → lỗi kèm details.draftId, không ghi gì.
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/pages/{pageId:guid}/ai-image-drafts/download")]
     [RequireWorkspaceRole]

@@ -13,11 +13,12 @@ namespace PanelForge.Application.Features.AiAgents.Common;
 /// </summary>
 internal static class AiWorkflowPolicy
 {
+    /// <summary>Vai trò được chạy workflow; Artist không còn vai trò chạy AI theo Q45.</summary>
     public static WorkspaceRole[] RunRoles(AiWorkflowType type) => type switch
     {
         AiWorkflowType.FullScene or AiWorkflowType.Script => [WorkspaceRole.Producer, WorkspaceRole.Writer],
         AiWorkflowType.Storyboard => [WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist],
-        AiWorkflowType.Artist => [WorkspaceRole.Artist],
+        AiWorkflowType.Artist => [],
         AiWorkflowType.Editor => [WorkspaceRole.Producer, WorkspaceRole.Editor],
         _ => []
     };
