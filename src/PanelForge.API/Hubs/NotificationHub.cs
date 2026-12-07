@@ -1,31 +1,28 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.SignalR;
 
 namespace PanelForge.API.Hubs;
 
 /// <summary>
-/// UC-14: báo realtime "có thông báo mới" (sự kiện <c>NotificationsChanged</c>, không kèm nội dung).
-/// Client nhận tín hiệu thì gọi lại GET /api/notifications; polling vẫn chạy làm dự phòng.
-/// Mỗi kết nối tự vào group của chính người đăng nhập, client không chọn được group của người khác.
+/// UC-14: báo realtime có thông báo mới, client tải lại qua GET /api/notifications.
+/// Mỗi kết nối tự đăng ký nhóm của chính người đăng nhập.
 /// </summary>
 [Authorize]
-public sealed class NotificationHub : Hub
+public sealed class NotificationHub(AuthorizedHubSubscriptions<NotificationHub> subscriptions)
+    : AuthorizedHub<NotificationHub>(subscriptions)
 {
     public const string ChangedEvent = "NotificationsChanged";
-
     public static string UserGroup(Guid userId) => $"user_{userId:D}";
 
-    public override async Task OnConnectedAsync()
+    public override Task OnConnectedAsync()
     {
-        var claim = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier) ?? Context.User?.FindFirstValue("sub");
-        if (!Guid.TryParse(claim, out var userId))
+        var userId = CurrentUserId();
+        if (userId == Guid.Empty)
         {
             Context.Abort();
-            return;
+            return Task.CompletedTask;
         }
 
-        await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(userId));
-        await base.OnConnectedAsync();
+        Subscribe(UserGroup(userId), userId);
+        return base.OnConnectedAsync();
     }
 }

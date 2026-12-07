@@ -4,14 +4,19 @@ using PanelForge.Application.Common.Interfaces.Services;
 
 namespace PanelForge.API.Services;
 
-public sealed class NotificationSignalPublisher : INotificationSignal
+public sealed class NotificationSignalPublisher(
+    IHubContext<NotificationHub> hub, AuthorizedHubSubscriptions<NotificationHub> subscriptions) : INotificationSignal
 {
-    private readonly IHubContext<NotificationHub> _hub;
+    public async Task NotifyAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default)
+    {
+        var recipients = new List<string>();
+        foreach (var userId in userIds.Distinct())
+        {
+            recipients.AddRange(await subscriptions.GetAuthorizedConnectionIdsAsync(
+                NotificationHub.UserGroup(userId), null, ct));
+        }
 
-    public NotificationSignalPublisher(IHubContext<NotificationHub> hub) => _hub = hub;
-
-    public Task NotifyAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default) =>
-        userIds.Count == 0
-            ? Task.CompletedTask
-            : _hub.Clients.Groups(userIds.Select(NotificationHub.UserGroup).ToList()).SendAsync(NotificationHub.ChangedEvent, ct);
+        if (recipients.Count > 0)
+            await hub.Clients.Clients(recipients).SendAsync(NotificationHub.ChangedEvent, ct);
+    }
 }
