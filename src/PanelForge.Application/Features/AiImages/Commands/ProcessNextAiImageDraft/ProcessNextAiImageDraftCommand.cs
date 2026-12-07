@@ -138,6 +138,10 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         if (draft.PreviousPanelAssetReferenceId is { } previousId && provider == ImageProviders.Gemini
             && await ReadArtworkAsync(previousId, ct) is { } previous)
             references.Add(previous with { Label = ImageReference.PreviousPanelLabel });
+        // Plan 19 §6.8: "Sinh lại từ ảnh này" gửi ảnh nháp gốc; ảnh gốc đã mất thì vẫn sinh theo prompt (không làm hỏng lượt)
+        if (provider == ImageProviders.Gemini && draft.ParentDraftId is { } parentId && AiImageDraftRules.UsesParentImage(draft.PromptTemplate)
+            && await ReadDraftImageAsync(parentId, ct) is { } parentImage)
+            references.Add(parentImage);
         if (provider == ImageProviders.Gemini && !draft.BackgroundOnly)
             references.AddRange(await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
                 JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
@@ -390,18 +394,33 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         return true;
     }
 
+    private async Task<ImageReference?> ReadDraftImageAsync(Guid draftId, CancellationToken ct)
+    {
+        var asset = await (from d in _db.AiImageDrafts.AsNoTracking()
+                           join a in _db.Assets.AsNoTracking() on d.AssetId equals a.Id
+                           where d.Id == draftId
+                           select new { a.StorageKey, a.ContentType, a.SizeBytes }).FirstOrDefaultAsync(ct);
+        return asset is null ? null : (await ReadAsync(asset.StorageKey, asset.ContentType, asset.SizeBytes, ct)) is { } image
+            ? image with { Label = ImageReference.ParentDraftLabel } : null;
+    }
+
     private async Task<ImageReference?> ReadArtworkAsync(Guid assetReferenceId, CancellationToken ct)
     {
         var asset = await (from r in _db.AssetReferences.AsNoTracking()
                            join a in _db.Assets.AsNoTracking() on r.AssetId equals a.Id
                            where r.Id == assetReferenceId
                            select new { a.StorageKey, a.ContentType, a.SizeBytes }).FirstOrDefaultAsync(ct);
-        if (asset is null || asset.SizeBytes > AiImageDraftRules.MaxReferenceBytes * 2) return null;
-        await using var stream = await _storage.OpenReadAsync(asset.StorageKey, ct);
+        return asset is null ? null : await ReadAsync(asset.StorageKey, asset.ContentType, asset.SizeBytes, ct);
+    }
+
+    private async Task<ImageReference?> ReadAsync(string storageKey, string contentType, long sizeBytes, CancellationToken ct)
+    {
+        if (sizeBytes > AiImageDraftRules.MaxReferenceBytes * 2) return null;
+        await using var stream = await _storage.OpenReadAsync(storageKey, ct);
         if (stream is null) return null;
         using var ms = new MemoryStream();
         await stream.CopyToAsync(ms, ct);
-        return new ImageReference(ImageReference.InputLabel, asset.ContentType, Convert.ToBase64String(ms.ToArray()));
+        return new ImageReference(ImageReference.InputLabel, contentType, Convert.ToBase64String(ms.ToArray()));
     }
 
     private static byte[]? TryDecode(string b64)

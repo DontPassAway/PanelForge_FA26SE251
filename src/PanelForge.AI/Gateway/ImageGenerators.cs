@@ -75,6 +75,7 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
             {
                 ImageReference.InputLabel => "Ảnh đầu vào cần biến đổi theo yêu cầu bên dưới. Giữ bố cục và nét của ảnh này.",
                 ImageReference.PreviousPanelLabel => "Ảnh panel liền trước: giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
+                ImageReference.ParentDraftLabel => "Bản nháp trước của chính panel này: giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
                 _ => $"Ảnh tham chiếu nhân vật: {r.Label}. Giữ đúng khuôn mặt, tóc, trang phục."
             } });
             parts.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = r.MimeType, ["data"] = r.Base64 } });

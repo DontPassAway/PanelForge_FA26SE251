@@ -4,11 +4,12 @@ namespace PanelForge.AI.Contracts;
 
 /// <summary>
 /// Ảnh tham chiếu gửi kèm prompt. Provider không hỗ trợ ảnh đầu vào (Cloudflare text-to-image) sẽ bỏ qua. <see cref="Label"/> là
-/// <see cref="InputLabel"/> (ảnh cần biến đổi), <see cref="PreviousPanelLabel"/> (panel liền trước) hoặc tên nhân vật (character sheet).
+/// <see cref="InputLabel"/> (ảnh cần biến đổi), <see cref="PreviousPanelLabel"/> (panel liền trước), <see cref="ParentDraftLabel"/>
+/// (nháp trước của chính panel, khi "Sinh lại từ ảnh này") hoặc tên nhân vật (character sheet).
 /// </summary>
 public sealed record ImageReference(string Label, string MimeType, string Base64)
 {
-    public const string InputLabel = "input", PreviousPanelLabel = "previous panel";
+    public const string InputLabel = "input", PreviousPanelLabel = "previous panel", ParentDraftLabel = "previous version";
 }
 
 /// <summary>Backend → AI service: sinh MỘT ảnh. ApiKey (Gemini của Workspace) chỉ nằm trong bộ nhớ, không log.</summary>
