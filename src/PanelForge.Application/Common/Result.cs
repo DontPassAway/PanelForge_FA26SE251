@@ -3,7 +3,12 @@ namespace PanelForge.Application.Common;
 /// <summary>
 /// Generic result wrapper — thay thế việc throw exception cho business errors.
 /// </summary>
-public sealed class Result<T>
+public interface IOperationResult
+{
+    bool IsSuccess { get; }
+}
+
+public sealed class Result<T> : IOperationResult
 {
     public bool IsSuccess { get; }
     public T? Value { get; }

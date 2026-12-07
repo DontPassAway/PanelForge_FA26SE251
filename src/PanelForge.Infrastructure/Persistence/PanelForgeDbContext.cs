@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Common;
@@ -20,10 +21,11 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.Persistence;
 
-public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
+public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContext
 {
     private readonly ICurrentUserService? _currentUser;
     private readonly INotificationSignal? _notificationSignal;
+    private readonly ChapterChangeBatch? _chapterChanges;
 
     // Người nhận thông báo đã lưu nhưng chưa báo realtime: chờ transaction commit (NotificationSignalInterceptor)
     private readonly HashSet<Guid> _unsignaledRecipients = [];
@@ -33,11 +35,13 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public PanelForgeDbContext(
         DbContextOptions<PanelForgeDbContext> options,
         ICurrentUserService? currentUser = null,
-        INotificationSignal? notificationSignal = null)
+        INotificationSignal? notificationSignal = null,
+        ChapterChangeBatch? chapterChanges = null)
         : base(options)
     {
         _currentUser = currentUser;
         _notificationSignal = notificationSignal;
+        _chapterChanges = chapterChanges;
     }
 
     public DbSet<User> Users => Set<User>();
@@ -189,9 +193,10 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         var actorId = _currentUser?.UserId?.ToString();
 
         // Chụp trạng thái TRƯỚC khi đổi Deleted → Modified (soft-delete), để audit ghi đúng hành động DELETE.
+        var tracked = ChangeTracker.Entries().ToList();
+        Guid[] chapterIds = _chapterChanges is null ? [] : await ResolveChangedChaptersAsync(tracked, cancellationToken);
         var pending = new List<(EntityEntry Entry, string Action, string? ChangesJson)>();
-
-        foreach (var entry in ChangeTracker.Entries().ToList())
+        foreach (var entry in tracked)
         {
             if (entry.State is EntityState.Detached or EntityState.Unchanged)
                 continue;
@@ -278,11 +283,11 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
             .ToList();
 
         var saved = await base.SaveChangesAsync(cancellationToken);
-
+        await RecordChapterChangesAsync(chapterIds);
         _unsignaledRecipients.UnionWith(recipients);
         // Trong transaction: đợi commit mới báo, để client tải lại thấy đúng dữ liệu (NotificationSignalInterceptor)
         if (Database.CurrentTransaction is null)
-            await FlushNotificationSignalsAsync(cancellationToken);
+            await FlushNotificationSignalsAsync();
 
         return saved;
     }

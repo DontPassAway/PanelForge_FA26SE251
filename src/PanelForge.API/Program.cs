@@ -190,10 +190,11 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+builder.Services.AddSingleton<IChapterChangePublisher, ChapterChangePublisher>();
+
 builder.Services.AddControllers(options =>
 {
     options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>();
-    options.Filters.Add<PanelForge.API.Hubs.ChapterChangeBroadcastFilter>();
 })
     .AddJsonOptions(options =>
     {
