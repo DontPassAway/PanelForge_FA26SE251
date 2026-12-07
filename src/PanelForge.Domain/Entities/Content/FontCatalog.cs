@@ -26,6 +26,7 @@ public static class FontCatalog
         new("Patrick Hand", FontRole.Both, ["latin", "vietnamese"], "OFL-1.1"),
         new("Bangers", FontRole.Both, ["latin", "vietnamese"], "OFL-1.1"),
         new("Dela Gothic One", FontRole.Sfx, ["latin", "vietnamese", "japanese"], "OFL-1.1"),
+        new("M PLUS Rounded 1c", FontRole.Dialogue, ["latin", "vietnamese", "japanese"], "OFL-1.1"),
     ];
 
     public static readonly IReadOnlySet<string> Families = All.Select(f => f.Family).ToHashSet();
@@ -48,4 +49,18 @@ public static class FontCatalog
 
     public static bool Supports(string family, string language) =>
         All.Any(f => f.Family == family && f.Scripts.Contains(ScriptOf(language)));
+
+    /// <summary>
+    /// Font viết được <paramref name="language"/> thay cho <paramref name="family"/>: giữ nguyên nếu font đã có hệ chữ, không thì
+    /// lấy font thoại của ngôn ngữ, hoặc font SFX nếu font cũ chỉ dùng cho SFX.
+    /// </summary>
+    public static string FontFor(string family, string language)
+    {
+        if (Supports(family, language)) return family;
+        var role = All.FirstOrDefault(f => f.Family == family)?.Role ?? FontRole.Dialogue;
+        var wanted = role.HasFlag(FontRole.Dialogue) ? FontRole.Dialogue : FontRole.Sfx;
+        var script = ScriptOf(language);
+        return All.FirstOrDefault(f => f.Role.HasFlag(wanted) && f.Scripts.Contains(script))?.Family
+            ?? DialogueFontFor(language);
+    }
 }
