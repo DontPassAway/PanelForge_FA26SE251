@@ -205,7 +205,9 @@ public sealed class SeriesController : ControllerBase
             AllowSoloCreatorReview: body.AllowSoloCreatorReview,
             AiImageLevel: body.AiImageLevel,
             AiReviewMode: body.AiReviewMode,
-            ResetAiImageModelPin: body.ResetAiImageModelPin
+            ResetAiImageModelPin: body.ResetAiImageModelPin,
+            ColorMode: body.ColorMode,
+            ColorFirstPageCount: body.ColorFirstPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -213,6 +215,8 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Conflict)
+                return Conflict(new { error = result.ErrorMessage });
 
             return BadRequest(new { error = result.ErrorMessage });
         }

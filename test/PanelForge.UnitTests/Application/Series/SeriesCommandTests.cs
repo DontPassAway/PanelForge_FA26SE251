@@ -207,11 +207,12 @@ public class SeriesCommandTests
         // Assert
         result.IsSuccess.Should().BeTrue();
         var stages = pipelines.Single().GetOrderedStages();
-        // SCR-12 (D1): kịch bản không còn là stage pipeline; nhóm bỏ Thumbnail → 5 công đoạn, bắt đầu từ Pencil
-        stages.Should().HaveCount(5);
-        stages.Should().NotContain(s => s.Slug == "script");
-        stages.First().Slug.Should().Be("pencil");
+        // SCR-12 (D1): kịch bản không còn là stage pipeline; nhóm bỏ Thumbnail → bắt đầu từ Pencil.
+        // TASK-36: có Color sau Ink; Series mặc định Manga không màu nên Color tắt.
+        stages.Select(s => s.Slug).Should().Equal("pencil", "ink", "color", "letter", "review", "approved");
         stages.Single(s => s.Slug == "ink").Track.Should().Be("A");
+        stages.Single(s => s.Slug == "color").Track.Should().Be("A");
+        stages.Single(s => s.Slug == "color").IsEnabled.Should().BeFalse();
         stages.Single(s => s.Slug == "letter").Track.Should().Be("B");
         stages.Single(s => s.Slug == "review").Track.Should().BeNull();
         stages.Single(s => s.Slug == "review").AllowedRole.Should().Be(WorkspaceRole.Editor);

@@ -41,16 +41,17 @@ public static class SeriesPipelineFactory
         }
         else
         {
-            // Fallback: công đoạn chuẩn manga trắng đen (F-02 & RF-11: không có Color mặc định).
+            // Fallback: công đoạn chuẩn. TASK-36: có Color sau Ink để Series có màu dùng được; truyện không màu tắt Color ở dưới.
             // D1 / SCR-12: kịch bản không còn là stage pipeline; vòng đời riêng theo ScriptStatus (D12).
             // Nhóm không dùng công đoạn Thumbnail nữa: bắt đầu từ Pencil.
             // Quyết định 2026-11-29: Editor duyệt Pencil theo trang trước khi sang Ink (giảm rủi ro), rồi duyệt Letter
             // là trang ghép tranh mực + chữ (bước cuối, vẫn trả sửa được lớp tranh về Ink). Ink không có cổng riêng.
             pipeline.AddStage("Pencil", "pencil", 1, null, WorkspaceRole.Artist, isApprovalGate: true, isInitial: true, isTerminal: false);
             pipeline.AddStage("Ink", "ink", 2, null, WorkspaceRole.Artist, isApprovalGate: false, isInitial: false, isTerminal: false);
-            pipeline.AddStage("Letter", "letter", 3, null, WorkspaceRole.Letterer, isApprovalGate: true, isInitial: false, isTerminal: false);
-            pipeline.AddStage("Review", "review", 4, null, WorkspaceRole.Editor, isApprovalGate: true, isInitial: false, isTerminal: false);
-            pipeline.AddStage("Approved", "approved", 5, null, WorkspaceRole.Editor, false, isInitial: false, isTerminal: true);
+            pipeline.AddStage("Color", "color", 3, null, WorkspaceRole.Artist, isApprovalGate: false, isInitial: false, isTerminal: false);
+            pipeline.AddStage("Letter", "letter", 4, null, WorkspaceRole.Letterer, isApprovalGate: true, isInitial: false, isTerminal: false);
+            pipeline.AddStage("Review", "review", 5, null, WorkspaceRole.Editor, isApprovalGate: true, isInitial: false, isTerminal: false);
+            pipeline.AddStage("Approved", "approved", 6, null, WorkspaceRole.Editor, false, isInitial: false, isTerminal: true);
         }
 
         // BR-19: sau Pencil, nhánh A (Ink → Color) và nhánh B (Letter) chạy song song; Review chờ cả hai.
