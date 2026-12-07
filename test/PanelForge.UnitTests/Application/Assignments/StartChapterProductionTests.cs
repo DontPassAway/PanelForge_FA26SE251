@@ -34,7 +34,7 @@ public sealed class StartChapterProductionTests
         public readonly Chapter Chapter;
         public readonly Scene Scene;
 
-        public Fixture()
+        public Fixture(bool legacySubmittedVersion = false)
         {
             var studio = StudioWorkspace.Create("Studio", ProducerId);
             var series = DomainSeries.Create(studio.Id, "Series", ReadingDirection.LeftToRight);
@@ -67,7 +67,7 @@ public sealed class StartChapterProductionTests
                 Chapter.Id, 1, "Submitted", WriterId, snapshot.Hash, rowsJson, snapshot.LineCount);
             version.MarkSubmitted(WriterId);
             Db.ScriptVersions.Add(version);
-            Chapter.SubmitScript(WriterId, version.Id);
+            Chapter.SubmitScript(WriterId, legacySubmittedVersion ? null : version.Id);
             Db.SaveChanges();
 
             Gate.Setup(g => g.EvaluateStartAsync(Chapter.Id, It.IsAny<CancellationToken>()))
@@ -82,7 +82,7 @@ public sealed class StartChapterProductionTests
             [
                 new(Artist1Id, 1, 2),
                 new(Artist2Id, 3, 4)
-            ]);
+            ], ExpectedSubmittedVersionId: Chapter.LastSubmittedVersionId);
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public sealed class StartChapterProductionTests
         g.Db.SaveChanges();
         var names = g.Db.PipelineStages.ToDictionary(s => s.Id, s => s.Name);
         var withLetterer = await g.Handler.Handle(
-            new StartChapterProductionCommand(g.Chapter.Id, g.ProducerId, [new(g.Artist1Id, 1, 4)], [new(lettererId, 1, 4)], FirstStageOnly: true),
+            g.Command([new(g.Artist1Id, 1, 4)]) with { LettererAssignments = [new(lettererId, 1, 4)], FirstStageOnly = true },
             default);
         withLetterer.IsSuccess.Should().BeTrue(withLetterer.ErrorMessage);
         withLetterer.Value!.Lots.Select(l => (names[l.PipelineStageId], l.AssigneeUserId))
@@ -185,8 +185,7 @@ public sealed class StartChapterProductionTests
         f.Db.SaveChanges();
 
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId,
-                [new(f.Artist1Id, 1, 4)], [new(lettererId, 1, 4)]),
+            f.Command([new(f.Artist1Id, 1, 4)]) with { LettererAssignments = [new(lettererId, 1, 4)] },
             default);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -295,6 +294,19 @@ public sealed class StartChapterProductionTests
     }
 
     [Fact]
+    public async Task ExpectedSubmittedVersionMatchesLegacySubmission_PinsThatVersion()
+    {
+        var f = new Fixture(legacySubmittedVersion: true);
+        var submittedVersionId = f.Db.ScriptVersions.Single().Id;
+
+        var result = await f.Handler.Handle(
+            f.Command() with { ExpectedSubmittedVersionId = submittedVersionId }, default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.FrozenScriptVersionId.Should().Be(submittedVersionId);
+    }
+
+    [Fact]
     public async Task ExpectedSubmittedVersionOutdated_Returns409WithCurrentVersion_AndFreezesNothing()
     {
         var f = new Fixture();
@@ -315,15 +327,23 @@ public sealed class StartChapterProductionTests
         f.UnitOfWork.ExecutionCount.Should().Be(1);
     }
 
-    [Fact]
-    public async Task NullExpectedVersion_KeepsLegacyBehaviour_WithoutVersionCheck()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task MissingExpectedVersion_ReturnsValidation_WithoutStartingProduction(string? versionId)
     {
         var f = new Fixture();
 
-        var result = await f.Handler.Handle(f.Command(), default);
+        var command = f.Command() with { ExpectedSubmittedVersionId = versionId is null ? null : Guid.Parse(versionId) };
+        var result = await f.Handler.Handle(command, default);
 
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
+        f.Chapter.ScriptStatus.Should().Be(ScriptStatus.InReview);
+        f.Db.StageTaskLots.Should().BeEmpty();
+        f.Db.StageTasks.Should().BeEmpty();
+        f.Db.AuditLogs.Should().BeEmpty();
     }
 
     // ── D2: manifest lúc gửi duyệt ──
@@ -400,7 +420,7 @@ public sealed class StartChapterProductionTests
 
         // Mode Kết hợp: Pencil chia 2 người, Ink một người cả chương, Letter cho Letterer.
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], ExpectedSubmittedVersionId: f.Chapter.LastSubmittedVersionId, StageAssignments:
             [
                 new(pencil, f.Artist1Id, 1, 2, due1),
                 new(pencil, f.Artist2Id, 3, 4, due1),
@@ -429,7 +449,7 @@ public sealed class StartChapterProductionTests
 
         // A5: trang 4 của Pencil chưa ai nhận chỉ là cảnh báo ở FE; A6: Artist được nhận Letter.
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], ExpectedSubmittedVersionId: f.Chapter.LastSubmittedVersionId, StageAssignments:
             [
                 new(pencil, f.Artist1Id, 1, 3, Due),
                 new(letter, f.Artist2Id, 1, 4, Due),
@@ -451,7 +471,7 @@ public sealed class StartChapterProductionTests
         var (pencil, ink, letter, lettererId) = AddInkAndLetterer(f);
 
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], FirstStageOnly: true, StageAssignments:
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], ExpectedSubmittedVersionId: f.Chapter.LastSubmittedVersionId, FirstStageOnly: true, StageAssignments:
             [
                 new(pencil, f.Artist1Id, 1, 4, Due),
                 new(ink, f.Artist2Id, 1, 4, Due),
@@ -470,7 +490,7 @@ public sealed class StartChapterProductionTests
         var (pencil, ink, _, _) = AddInkAndLetterer(f);
 
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], ExpectedSubmittedVersionId: f.Chapter.LastSubmittedVersionId, StageAssignments:
                 [new(pencil, f.Artist1Id, 1, 4, Due), new(ink, f.Artist2Id, 1, 4)], FirstStageOnly: true),
             default);
 
@@ -489,7 +509,7 @@ public sealed class StartChapterProductionTests
         f.Db.SaveChanges();
 
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], ExpectedSubmittedVersionId: f.Chapter.LastSubmittedVersionId, StageAssignments:
                 [new(review.Id, f.Artist1Id, 1, 4, Due)]),
             default);
 
@@ -504,7 +524,7 @@ public sealed class StartChapterProductionTests
         var (pencil, _, _, _) = AddInkAndLetterer(f);
 
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], StageAssignments:
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], ExpectedSubmittedVersionId: f.Chapter.LastSubmittedVersionId, StageAssignments:
             [
                 new(pencil, f.Artist1Id, 1, 3, Due),
                 new(pencil, f.Artist2Id, 3, 4, Due),
@@ -524,7 +544,7 @@ public sealed class StartChapterProductionTests
 
         // ASG-10: chỉ giao công đoạn đầu nhưng vẫn lưu Ink trong kế hoạch để R1 giao sau.
         var result = await f.Handler.Handle(
-            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], FirstStageOnly: true,
+            new StartChapterProductionCommand(f.Chapter.Id, f.ProducerId, [], ExpectedSubmittedVersionId: f.Chapter.LastSubmittedVersionId, FirstStageOnly: true,
                 StageAssignments: [new(pencil, f.Artist1Id, 1, 4, Due), new(ink, f.Artist2Id, 1, 4, Due)],
                 SplitMode: ProductionSplitMode.ByStage, SaveSplitModeAsSeriesDefault: true),
             default);
@@ -538,7 +558,7 @@ public sealed class StartChapterProductionTests
         var g = new Fixture();
         var (gPencil, _, _, _) = AddInkAndLetterer(g);
         (await g.Handler.Handle(
-            new StartChapterProductionCommand(g.Chapter.Id, g.ProducerId, [],
+            new StartChapterProductionCommand(g.Chapter.Id, g.ProducerId, [], ExpectedSubmittedVersionId: g.Chapter.LastSubmittedVersionId,
                 StageAssignments: [new(gPencil, g.Artist1Id, 1, 4, Due)], SplitMode: ProductionSplitMode.Combined),
             default)).IsSuccess.Should().BeTrue();
         g.Db.Series.Single().DefaultSplitMode.Should().BeNull("không tích lưu mặc định");

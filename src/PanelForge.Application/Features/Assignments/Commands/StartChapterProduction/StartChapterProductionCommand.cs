@@ -94,21 +94,25 @@ public sealed class StartChapterProductionCommandHandler
                         ResultErrorCodes.Conflict);
 
                 // Q26: Producer phải chốt đúng bản đang xem. Kiểm trước mọi ghi DB (freeze, lưới, giao lô).
-                if (cmd.ExpectedSubmittedVersionId is { } expectedVersionId &&
-                    expectedVersionId != chapter.LastSubmittedVersionId)
+                if (cmd.ExpectedSubmittedVersionId is not { } expectedVersionId || expectedVersionId == Guid.Empty)
+                    return Fail("Cần xác nhận phiên bản kịch bản đã nộp. Vui lòng tải lại kịch bản trước khi bắt đầu sản xuất.");
+
+                // Mirror readiness for older chapters with submitted versions but no pointer on the chapter row.
+                var submittedPointer = chapter.LastSubmittedVersionId;
+                var submittedVersion = await _db.ScriptVersions.AsNoTracking()
+                    .Where(v => v.ChapterId == chapter.Id &&
+                        (submittedPointer.HasValue ? v.Id == submittedPointer : v.SubmittedAt != null))
+                    .OrderByDescending(v => v.VersionNumber)
+                    .Select(v => new { v.Id, v.VersionNumber })
+                    .FirstOrDefaultAsync(tct);
+                if (expectedVersionId != submittedVersion?.Id)
                 {
-                    var current = chapter.LastSubmittedVersionId is { } currentId
-                        ? await _db.ScriptVersions.AsNoTracking()
-                            .Where(v => v.Id == currentId)
-                            .Select(v => (int?)v.VersionNumber)
-                            .FirstOrDefaultAsync(tct)
-                        : null;
                     return Fail(
-                        current is { } n
+                        submittedVersion?.VersionNumber is { } n
                             ? $"Writer đã nộp kịch bản mới v{n}. Vui lòng xem lại thay đổi và xác nhận bắt đầu sản xuất lại."
                             : "Kịch bản đã thay đổi so với bản bạn đang xem. Vui lòng tải lại và xác nhận lại.",
                         ResultErrorCodes.ScriptVersionOutdated,
-                        new ScriptVersionOutdatedDto(expectedVersionId, chapter.LastSubmittedVersionId, current));
+                        new ScriptVersionOutdatedDto(expectedVersionId, submittedVersion?.Id, submittedVersion?.VersionNumber));
                 }
 
                 if (noAssignments && await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId)
@@ -125,9 +129,8 @@ public sealed class StartChapterProductionCommandHandler
 
                 // D2: Bible chương đang dùng (đã tính lại ở trên) phải trùng manifest lúc Writer gửi duyệt bản này.
                 // Lần gửi trước khi có manifest (dữ liệu cũ) thì bỏ qua.
-                if (chapter.LastSubmittedVersionId is { } submittedVersionId &&
-                    await _db.SubmittedScriptManifests.AsNoTracking()
-                        .Where(m => m.ChapterId == chapter.Id && m.ScriptVersionId == submittedVersionId)
+                if (await _db.SubmittedScriptManifests.AsNoTracking()
+                        .Where(m => m.ChapterId == chapter.Id && m.ScriptVersionId == expectedVersionId)
                         .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(tct) is { } manifest)
                 {
                     var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, chapter.Id, tct);
@@ -139,7 +142,7 @@ public sealed class StartChapterProductionCommandHandler
                             $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
                             "Writer cần gửi duyệt lại để Editor đọc đúng bản thiết kế đang dùng.",
                             ResultErrorCodes.ScriptManifestOutdated,
-                            new ScriptManifestOutdatedDto(submittedVersionId, changes));
+                            new ScriptManifestOutdatedDto(expectedVersionId, changes));
                     }
                 }
 
@@ -225,7 +228,7 @@ public sealed class StartChapterProductionCommandHandler
 
                 // Reuse D12's submitted-version hash check and freeze implementation.
                 var freeze = await new FreezeChapterScriptCommandHandler(_db, _castGate)
-                    .Handle(new FreezeChapterScriptCommand(chapter.Id, cmd.UserId), tct);
+                    .Handle(new FreezeChapterScriptCommand(chapter.Id, cmd.UserId, expectedVersionId), tct);
                 if (!freeze.IsSuccess)
                     return Fail(freeze.ErrorMessage!, freeze.ErrorCode ?? ResultErrorCodes.Conflict);
 

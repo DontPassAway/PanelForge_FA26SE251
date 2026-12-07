@@ -18,7 +18,8 @@ namespace PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 /// chương PreProduction → InProduction. Không chặn theo ý kiến Editor (Editor chỉ góp ý), không kiểm Bible Gate
 /// <c>@Tag</c> (D11: kịch bản là chữ thuần), không tự dựng trang (khung Trang/Panel đã lưu theo kịch bản).
 /// </summary>
-public sealed record FreezeChapterScriptCommand(Guid ChapterId, Guid UserId) : IRequest<Result<ChapterDetailDto>>;
+public sealed record FreezeChapterScriptCommand(Guid ChapterId, Guid UserId, Guid? SubmittedVersionId = null)
+    : IRequest<Result<ChapterDetailDto>>;
 
 public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeChapterScriptCommand, Result<ChapterDetailDto>>
 {
@@ -55,9 +56,9 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
                 "Kịch bản chương phải có ít nhất một dòng trước khi bắt đầu sản xuất.", ResultErrorCodes.Validation);
 
         // Producer chốt đúng bản đã nộp (push); Writer lưu thêm sau lần nộp thì phải nộp lại trước
-        var pushed = chapter.LastSubmittedVersionId is { } pushedId
+        var pushed = (cmd.SubmittedVersionId ?? chapter.LastSubmittedVersionId) is { } pushedId
             ? await _dbContext.ScriptVersions.AsNoTracking()
-                .Where(v => v.Id == pushedId)
+                .Where(v => v.Id == pushedId && v.ChapterId == chapter.Id)
                 .Select(v => new { v.Id, v.VersionNumber, v.ContentHash })
                 .FirstOrDefaultAsync(ct)
             : null;

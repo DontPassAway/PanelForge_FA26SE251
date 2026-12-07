@@ -3623,6 +3623,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("submitted_by_user_id");
 
+                    b.Property<string>("SubmittedLayerFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("submitted_layer_fingerprint");
+
+                    b.Property<long?>("SubmittedPageStreamVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("submitted_page_stream_version");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("updated_at");

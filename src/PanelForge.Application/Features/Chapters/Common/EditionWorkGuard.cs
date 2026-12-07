@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.SeriesMembers.Common;
@@ -116,6 +118,12 @@ internal static class EditionWorkGuard
         e.SourceElementId is { } sid
         && (!page.Elements.TryGetValue(sid, out var source) || source.IsRemoved
             || (source.RenderedText ?? source.Content) != e.SourceText);
+
+    // Only translation element revisions participate. Original-layer changes are informational (BC-01).
+    public static string TranslationLayerFingerprint(Page page, string language) =>
+        AiContentValidator.Sha256(AiJson.Serialize(page.ActiveTranslationLayer(language)
+            .OrderBy(element => element.ElementId)
+            .Select(element => new { element.ElementId, element.Version })));
 
     /// <summary>Bóng lớp bản dịch → DTO. IsSourceChanged: chữ bóng gốc đã khác lúc rẽ nhánh, hoặc bóng gốc đã bị xóa.</summary>
     public static TranslationElementDto ToDto(Page page, ElementState e)
@@ -295,7 +303,8 @@ internal static class EditionWorkGuard
 
         try
         {
-            review.Submit(userId);
+            review.Submit(userId, TranslationLayerFingerprint(pageAgg, edition.LanguageCode),
+                pageAgg.Version > 0 ? pageAgg.Version : null);
         }
         catch (InvalidOperationException ex)
         {
