@@ -69,6 +69,9 @@ public sealed class AiImageDraftTests
         var pencil = pipeline.Stages.Single(s => s.Slug == "pencil");
         pencil.SetAiImage(tool, false);
         h.Db.PipelineDefinitions.Add(pipeline);
+        // Plan 19 §6.8: ảnh panel chỉ sinh sau Gate 1
+        h.Db.Entry(await h.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId)).Property(x => x.Status).CurrentValue =
+            ChapterStatus.InProduction;
         await h.Db.SaveChangesAsync();
         // Q45: nháp của Editor gắn vào bước vẽ bật cuối; Artist giữ ô (trang × bước đó) chỉ còn dùng cho tải ảnh gốc
         var target = (await AiImageDraftRules.EditorTargetStageAsync(h.Db, AiDemoSeeder.SeriesId, default))!;
@@ -95,6 +98,28 @@ public sealed class AiImageDraftTests
         Guid? user = null) =>
         new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
             .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user ?? AiHarness.Editor), default);
+
+    [Fact]
+    public async Task Create_BeforeGate1_IsChapterNotStarted_ProgressShowsScriptStatus()
+    {
+        var c = await SetupAsync();
+        var chapter = await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
+        c.H.Db.Entry(chapter).Property(x => x.Status).CurrentValue = ChapterStatus.PreProduction;
+        c.H.Db.Entry(chapter).Property(x => x.ScriptStatus).CurrentValue = ScriptStatus.InReview;
+        await c.H.Db.SaveChangesAsync();
+
+        var created = await CreateAsync(c);
+
+        created.ErrorCode.Should().Be(ResultErrorCodes.AiChapterNotStarted, "ảnh panel chỉ sinh sau Gate 1 (Plan 19 §6.8)");
+        created.ErrorDetails.Should().BeEquivalentTo(new { chapterStatus = "PreProduction", scriptStatus = "InReview" });
+        (await c.H.Db.AiImageDrafts.CountAsync()).Should().Be(0);
+
+        var progress = await new GetSeriesAiProgressQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new GetSeriesAiProgressQuery(AiDemoSeeder.SeriesId, AiHarness.Producer), default);
+        var row = progress.Value!.Single(r => r.ChapterId == AiDemoSeeder.ChapterId);
+        row.ScriptStatus.Should().Be(ScriptStatus.InReview);
+        row.Status.Should().Be(ChapterStatus.PreProduction);
+    }
 
     [Fact]
     public async Task Create_QueuesWithoutCallingAi_WorkerMakesDraft_UseAddsAiSourcedVersion()

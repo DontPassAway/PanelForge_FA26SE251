@@ -69,6 +69,11 @@ public static class ResultErrorCodes
     public const string AiChapterSubmitted = "AI_CHAPTER_SUBMITTED";
     /// <summary>Chương ảnh AI chưa nộp (hoặc đã rút về) nên Producer chưa duyệt được → HTTP 409.</summary>
     public const string AiChapterNotSubmitted = "AI_CHAPTER_NOT_SUBMITTED";
+    /// <summary>
+    /// Chương chưa qua Gate 1 (kịch bản chưa chốt, Producer chưa bắt đầu sản xuất) nên chưa sinh ảnh panel được → HTTP 409;
+    /// ErrorDetails có <c>chapterStatus</c>, <c>scriptStatus</c> (Plan 19 §6.8).
+    /// </summary>
+    public const string AiChapterNotStarted = "AI_CHAPTER_NOT_STARTED";
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
     /// <summary>
     /// Panel đã đủ nháp AI chờ duyệt ở bước này (TASK-425.30) → HTTP 409; ErrorDetails có <c>discardDraftIds</c> = (các) bản cũ nhất sẽ bị bỏ

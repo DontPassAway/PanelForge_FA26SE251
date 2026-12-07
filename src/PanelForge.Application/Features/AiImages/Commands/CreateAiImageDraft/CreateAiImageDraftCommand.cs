@@ -83,6 +83,12 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         if (panel is null || page is null || chapter is null) return Fail("Panel không thuộc Series này.", ResultErrorCodes.NotFound);
         if (!chapter.IsContentEditable)
             return Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc).", ResultErrorCodes.Conflict);
+        // Plan 19 §6.8: ảnh panel đọc kịch bản đã chốt, nên chỉ sinh sau Gate 1 như luồng thường (Artist chỉ vẽ khi chương InProduction).
+        if (chapter.Status == ChapterStatus.PreProduction)
+            return Result<AiImageDraftDto>.Failure(
+                "Chương chưa bắt đầu sản xuất: kịch bản cần được duyệt và Producer chốt Gate 1 trước khi sinh ảnh.",
+                ResultErrorCodes.AiChapterNotStarted,
+                new { chapterStatus = chapter.Status.ToString(), scriptStatus = chapter.ScriptStatus.ToString() });
         if ((await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct)).State != AiChapterSubmissionState.Editing)
             return Fail(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
 

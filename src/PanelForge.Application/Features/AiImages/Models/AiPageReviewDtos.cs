@@ -19,7 +19,8 @@ public sealed record AiPageReviewStateDto(
 public sealed record AiChapterProgressDto(
     Guid ChapterId, decimal ChapterNumber, string? Title, ChapterStatus Status, int PagesTotal, int PanelsTotal, int PanelsChosen,
     int PagesAwaitingReview, int PagesChangesRequested, int PagesApproved,
-    AiChapterSubmissionState SubmissionState = AiChapterSubmissionState.Editing, DateTime? SubmittedAt = null);
+    AiChapterSubmissionState SubmissionState = AiChapterSubmissionState.Editing, DateTime? SubmittedAt = null,
+    ScriptStatus ScriptStatus = ScriptStatus.Draft);
 
 /// <summary>Trạng thái nộp chương ảnh AI: Editing | Submitted | Returned (Plan 19 §6).</summary>
 public sealed record AiChapterSubmissionDto(Guid ChapterId, AiChapterSubmissionState State, Guid? SubmittedByUserId, DateTime? SubmittedAt)
