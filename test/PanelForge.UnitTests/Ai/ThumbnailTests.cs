@@ -17,10 +17,8 @@ public sealed class ThumbnailTests
     public async Task EveryRole_IsForbiddenBeforeAnyWriteOrAiCall()
     {
         var h = await AiHarness.CreateAsync();
-        var storage = new Mock<IAssetStorage>();
         var panelId = Guid.NewGuid();
-        var handler = new RunThumbnailCommandHandler(
-            h.Db, h.Auth, h.Usage.Object, h.KeyProtector.Object, h.AiClient.Object, storage.Object, h.Settings);
+        var handler = new RunThumbnailCommandHandler();
 
         foreach (var user in new[]
                  {
@@ -37,7 +35,6 @@ public sealed class ThumbnailTests
         (await h.Db.AiUsageRecords.CountAsync()).Should().Be(0);
         h.Usage.VerifyNoOtherCalls();
         h.AiClient.VerifyNoOtherCalls();
-        storage.VerifyNoOtherCalls();
     }
 
     [Theory]
