@@ -90,7 +90,9 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             AiImageKeyLogRetentionDays: imageKey.LogRetentionDays,
             AiImageProvider: series.AiImageProvider,
             AiImageModel: series.AiImageModel,
-            AiImageFallbackModel: series.AiImageFallbackModel
+            AiImageFallbackModel: series.AiImageFallbackModel,
+            ColorMode: series.ColorMode,
+            ColorFirstPageCount: series.ColorFirstPageCount
         );
 
         return Result<SeriesDetailDto>.Success(detail);

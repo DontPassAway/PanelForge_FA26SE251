@@ -47,6 +47,13 @@ public class Series : BaseEntity
     public string? AiImageModel { get; private set; }
     public string? AiImageFallbackModel { get; private set; }
 
+    /// <summary>TASK-53: kiểu màu chọn lúc tạo Series (đen trắng, màu mọi trang, màu N trang đầu mỗi chương).</summary>
+    public SeriesColorMode ColorMode { get; private set; } = SeriesColorMode.Monochrome;
+    /// <summary>Số trang đầu mỗi chương được tô màu khi <see cref="ColorMode"/> là ColorFirstPages; null ở kiểu khác.</summary>
+    public int? ColorFirstPageCount { get; private set; }
+
+    public const int MaxColorFirstPageCount = 100;
+
     /// <summary>ASG-10: mode chia việc mặc định ở Gate 1; null = chưa chọn (FE dùng Theo trang). Từng chương được đổi.</summary>
     public ProductionSplitMode? DefaultSplitMode { get; private set; }
 
@@ -107,6 +114,27 @@ public class Series : BaseEntity
         DefaultSplitMode = mode;
         UpdatedAt = DateTime.UtcNow;
     }
+
+    public void SetColorMode(SeriesColorMode mode, int? firstPageCount = null)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentException($"Kiểu màu '{mode}' không hợp lệ.", nameof(mode));
+        if (mode == SeriesColorMode.ColorFirstPages
+            && firstPageCount is not (>= 1 and <= MaxColorFirstPageCount))
+            throw new ArgumentException(
+                $"Kiểu màu vài trang đầu cần số trang màu từ 1 đến {MaxColorFirstPageCount}.", nameof(firstPageCount));
+
+        ColorMode = mode;
+        ColorFirstPageCount = mode == SeriesColorMode.ColorFirstPages ? firstPageCount : null;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Trang số <paramref name="pageNumber"/> của một chương có việc Color không (Color của pipeline vẫn phải bật).</summary>
+    public bool IsColorPage(int pageNumber) => ColorMode switch
+    {
+        SeriesColorMode.Monochrome => false,
+        SeriesColorMode.ColorFirstPages => pageNumber <= (ColorFirstPageCount ?? 0),
+        _ => true
+    };
 
     public void SetAiImageLevel(AiImageLevel level)
     {

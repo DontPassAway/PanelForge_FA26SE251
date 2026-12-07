@@ -4382,6 +4382,17 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(64)")
                         .HasColumnName("banner_image_sha256");
 
+                    b.Property<int?>("ColorFirstPageCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("color_first_page_count");
+
+                    b.Property<string>("ColorMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("Monochrome")
+                        .HasColumnName("color_mode");
+
                     b.Property<string>("CoverImageSha256")
                         .HasColumnType("varchar(64)")
                         .HasColumnName("cover_image_sha256");

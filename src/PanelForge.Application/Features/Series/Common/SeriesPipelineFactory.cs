@@ -8,7 +8,7 @@ namespace PanelForge.Application.Features.Series.Common;
 public static class SeriesPipelineFactory
 {
     public static PipelineDefinition Create(Guid workspaceId, Guid seriesId, string seriesTitle, string formatUpper, PipelineTemplate? template,
-        IReadOnlyCollection<AiImageTool>? disabledAiTools = null)
+        IReadOnlyCollection<AiImageTool>? disabledAiTools = null, bool? colorEnabled = null)
     {
         var pipelineName = template != null
             ? $"{seriesTitle} — {template.Name}"
@@ -66,10 +66,11 @@ public static class SeriesPipelineFactory
         // AI sinh ảnh (KE_HOACH mục 4): công cụ mặc định theo template; Producer đổi được trong cấu hình pipeline
         PanelForge.Application.Features.SeriesPipeline.Common.AiImageStageRules.ApplyDefaults(pipeline.Stages, disabledAiTools);
 
-        // F-02 / RF-11: Manga trắng đen → Color tắt mặc định (template chuẩn vẫn có Color); Webtoon/Comic giữ bật.
+        // TASK-53: Producer chọn kiểu màu lúc tạo Series; đen trắng → Color tắt (template chuẩn vẫn có Color).
+        // Không truyền (dữ liệu demo) thì giữ F-02 / RF-11: Manga trắng đen, Webtoon/Comic có màu.
         // Template cũ còn cổng ở Color thì cổng chuyển sang Ink; template hiện tại không có cổng ở nhánh tranh nên không đổi gì.
         // Producer bật lại được trong cấu hình pipeline.
-        if (formatUpper.Contains("MANGA"))
+        if (!(colorEnabled ?? !formatUpper.Contains("MANGA")))
             foreach (var stage in pipeline.Stages.Where(s => s.Slug == "color").ToList())
             {
                 stage.SetEnabled(false);

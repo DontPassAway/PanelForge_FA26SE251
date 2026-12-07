@@ -26,7 +26,9 @@ public sealed record SeriesDto(
     bool AllowSoloCreatorReview = false,
     WorkspaceRole? CurrentUserRole = null,
     AiImageLevel AiImageLevel = AiImageLevel.Off,
-    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview
+    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
+    SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
+    int? ColorFirstPageCount = null
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -75,7 +77,10 @@ public sealed record SeriesDetailDto(
     /// <summary>TASK-425.34: model ảnh đã ghim cho Series (ghim ở ảnh AI đầu tiên); null = chưa ghim.</summary>
     string? AiImageProvider = null,
     string? AiImageModel = null,
-    string? AiImageFallbackModel = null
+    string? AiImageFallbackModel = null,
+    /// <summary>TASK-53: kiểu màu của Series; số trang màu đầu mỗi chương khi là ColorFirstPages.</summary>
+    SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
+    int? ColorFirstPageCount = null
 );
 
 public sealed record UpdateSeriesLanguagesRequest(
@@ -91,7 +96,9 @@ public sealed record CreateSeriesRequest(
     string? Genre = null,
     string? StoryArc = null,
     Guid? PipelineTemplateId = null,
-    AiImageLevel AiImageLevel = AiImageLevel.Off
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null
 );
 
 public sealed record UpdateSeriesRequest(

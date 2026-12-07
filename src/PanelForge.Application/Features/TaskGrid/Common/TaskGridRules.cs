@@ -61,15 +61,49 @@ internal static class TaskGridRules
         var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
         if (stage is null) return false;
 
+        if (task.PageId is { } pageId) return PrerequisitesApprovedOn(stage, pageId, StagesForPage(pageId, stages, chapterTasks), chapterTasks);
+
+        // Ô cấp Chương: xét từng trang theo công đoạn của trang đó (trang không màu chờ Ink, trang màu chờ Color).
+        var pageIds = LivePageCells(chapterTasks).Select(t => t.PageId!.Value).Distinct().ToList();
+        if (pageIds.Count == 0) return PrerequisitesApprovedOn(stage, null, stages, chapterTasks);
+        return pageIds.All(p => PrerequisitesApprovedOn(stage, p, StagesForPage(p, stages, chapterTasks), chapterTasks));
+    }
+
+    private static bool PrerequisitesApprovedOn(PipelineStage stage, Guid? pageId, IReadOnlyList<PipelineStage> stages,
+        IReadOnlyList<StageTask> chapterTasks)
+    {
         foreach (var prerequisite in StageDependencies.DirectPrerequisites(stage, stages))
         {
             var cells = chapterTasks.Where(t => t.PipelineStageId == prerequisite.Id && t.Status != StageTaskStatus.Cancelled);
-            var needed = (task.PageId is { } pageId ? cells.Where(t => t.PageId == pageId || t.PageId == null) : cells).ToList();
+            var needed = (pageId is { } p ? cells.Where(t => t.PageId == p || t.PageId == null) : cells).ToList();
             if (needed.Count == 0) return false;
             if (needed.Any(t => t.Status != StageTaskStatus.Approved || t.IsInputOutdated)) return false;
         }
         return true;
     }
+
+    /// <summary>
+    /// TASK-53: công đoạn của <paramref name="pageId"/> sau khi bỏ công đoạn cấp Trang chỉ áp dụng cho một số trang
+    /// (vd. Color khi chỉ N trang đầu có màu): có ô ở trang khác nhưng không có ô ở trang này. Công đoạn bị bỏ được
+    /// đi xuyên qua như công đoạn tắt (BR-19), nên Letter của trang không màu ghép với Ink thay vì chờ Color mãi.
+    /// Công đoạn chưa sinh ô ở trang nào thì giữ lại (vẫn coi như chưa xong). <paramref name="pageId"/> null = giữ nguyên.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> StagesForPage(Guid? pageId, IReadOnlyList<PipelineStage> stages,
+        IReadOnlyList<StageTask> chapterTasks)
+    {
+        if (pageId is not { } pid) return stages;
+        var live = LivePageCells(chapterTasks).ToList();
+        var skipped = stages
+            .Where(s => s.AssignmentGranularity != WorkflowEntityType.Chapter
+                        && live.Any(t => t.PipelineStageId == s.Id)
+                        && !live.Any(t => t.PipelineStageId == s.Id && t.PageId == pid))
+            .Select(s => s.Id)
+            .ToHashSet();
+        return skipped.Count == 0 ? stages : stages.Where(s => !skipped.Contains(s.Id)).ToList();
+    }
+
+    private static IEnumerable<StageTask> LivePageCells(IEnumerable<StageTask> chapterTasks) =>
+        chapterTasks.Where(t => t.Status != StageTaskStatus.Cancelled && t.PageId != null);
 
     /// <summary>
     /// Gate 2 ghép (Module 3 mục 1): ô bước cuối của một nhánh chỉ được duyệt khi bước cuối các nhánh song song của cùng trang
@@ -78,6 +112,7 @@ internal static class TaskGridRules
     /// </summary>
     public static string? AwaitingSiblingBranch(StageTask task, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
     {
+        stages = StagesForPage(task.PageId, stages, chapterTasks);
         var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
         if (stage is null) return null;
 
@@ -105,6 +140,7 @@ internal static class TaskGridRules
     /// </summary>
     public static List<StageTask> Downstream(StageTask task, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
     {
+        stages = StagesForPage(task.PageId, stages, chapterTasks);
         var reached = new HashSet<Guid> { task.PipelineStageId };
         var queue = new Queue<Guid>(reached);
         while (queue.TryDequeue(out var current))

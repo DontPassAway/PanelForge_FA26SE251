@@ -859,6 +859,56 @@ public class TaskGridHandlerTests
         plan.Lots.Where(l => l.PipelineStageId == f.Pencil.Id).Should().OnlyContain(l => l.AssigneeUserId == replacement);
     }
 
+    /// <summary>
+    /// TASK-53: series "màu N trang đầu" chỉ sinh ô Color cho N trang đầu. Trang không màu đi xuyên qua Color (như công đoạn tắt):
+    /// Letter ghép với Ink, và duyệt cấp chương không chờ Color của trang đó.
+    /// </summary>
+    [Fact]
+    public async Task ColorFirstPages_ColorOnlyOnFirstPages_PlainPageSkipsColor()
+    {
+        var f = new Fixture();
+        f.SeriesEntity.SetColorMode(SeriesColorMode.ColorFirstPages, 1);
+
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        f.Tasks.Where(t => t.PipelineStageId == f.Color.Id).Select(t => t.PageId).Should().Equal(f.Pages[0].Id);
+        f.Tasks.Count(t => t.PipelineStageId == f.Ink.Id).Should().Be(2);
+
+        (await f.Assign(false, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0), f.Cell(f.Pencil, 1)),
+            f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0), f.Cell(f.Ink, 1)), f.Lot(f.Color, f.ArtistId, f.Cell(f.Color, 0))))
+            .IsSuccess.Should().BeTrue();
+        foreach (var stage in new[] { f.Pencil, f.Ink })
+        {
+            foreach (var i in new[] { 0, 1 }) (await f.Start(f.Cell(stage, i), f.ArtistId)).IsSuccess.Should().BeTrue();
+            (await f.Submit(f.ArtistId, f.Cell(stage, 0), f.Cell(stage, 1))).IsSuccess.Should().BeTrue();
+        }
+        (await f.Start(f.Cell(f.Color, 0), f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, f.Cell(f.Color, 0))).IsSuccess.Should().BeTrue();
+        await f.SubmitLettering(0, 1);
+        f.Cell(f.Lettering, 1).Status.Should().Be(StageTaskStatus.Approved, "trang 2 không màu: Letter ghép với Ink");
+
+        var review = new ConfirmChapterReviewCommandHandler(f.Db.Object);
+        (await review.Handle(new(f.Chapter.Id, f.EditorId), default)).ErrorCode
+            .Should().Be(ResultErrorCodes.Conflict, "Color trang 1 chưa duyệt");
+        (await f.Approve(f.Cell(f.Color, 0), f.EditorId)).IsSuccess.Should().BeTrue();
+        var confirmed = await review.Handle(new(f.Chapter.Id, f.EditorId), default);
+        confirmed.IsSuccess.Should().BeTrue(confirmed.ErrorMessage);
+    }
+
+    /// <summary>TASK-53: giảm số trang màu rồi sinh lại thì ô Color chưa giao của trang không còn màu bị huỷ.</summary>
+    [Fact]
+    public async Task ColorFirstPages_Regenerate_CancelsUnassignedColorOfPagesNoLongerColored()
+    {
+        var f = new Fixture();
+        f.SeriesEntity.SetColorMode(SeriesColorMode.ColorFirstPages, 2);
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        f.Cell(f.Color, 1).Status.Should().Be(StageTaskStatus.Unassigned);
+
+        f.SeriesEntity.SetColorMode(SeriesColorMode.ColorFirstPages, 1);
+        (await f.Generate()).Value!.Cancelled.Should().Be(1);
+        f.Cell(f.Color, 1).Status.Should().Be(StageTaskStatus.Cancelled);
+        f.Cell(f.Color, 0).Status.Should().Be(StageTaskStatus.Unassigned);
+    }
+
     [Fact]
     public async Task Generate_CreatesPageCellsAndOneChapterCell_AndIsIdempotent()
     {
