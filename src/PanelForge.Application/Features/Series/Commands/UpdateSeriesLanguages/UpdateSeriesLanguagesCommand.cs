@@ -13,7 +13,7 @@ namespace PanelForge.Application.Features.Series.Commands.UpdateSeriesLanguages;
 public sealed record UpdateSeriesLanguagesCommand(
     Guid SeriesId,
     Guid UserId,
-    string OriginalLanguage,
+    string? OriginalLanguage,
     IReadOnlyList<string> ReleaseLanguages
 ) : IRequest<Result<SeriesDto>>;
 
@@ -47,18 +47,36 @@ public sealed class UpdateSeriesLanguagesCommandHandler
         if (!isProducer)
             return Result<SeriesDto>.Failure("Chỉ Producer của dự án mới có quyền thay đổi cấu hình ngôn ngữ.", ResultErrorCodes.Forbidden);
 
-        // Xác thực ngôn ngữ thuộc ContentLanguages.All
         var normOriginal = ContentLanguages.Normalize(command.OriginalLanguage);
         if (normOriginal is null)
             return Result<SeriesDto>.Failure($"Ngôn ngữ gốc '{command.OriginalLanguage}' không được hệ thống hỗ trợ.", ResultErrorCodes.Validation);
+        if (normOriginal != ContentLanguages.Original)
+            return Result<SeriesDto>.Failure(
+                $"Ngôn ngữ gốc của Series cố định là '{ContentLanguages.Original}' (Q49).", ResultErrorCodes.Validation);
 
         if (command.ReleaseLanguages is null || command.ReleaseLanguages.Count == 0)
             return Result<SeriesDto>.Failure("Danh sách ngôn ngữ phát hành không được rỗng.", ResultErrorCodes.Validation);
 
+        var requested = new HashSet<string> { normOriginal };
         foreach (var lang in command.ReleaseLanguages)
         {
-            if (ContentLanguages.Normalize(lang) is null)
+            if (string.IsNullOrWhiteSpace(lang) || ContentLanguages.Normalize(lang) is not { } code)
                 return Result<SeriesDto>.Failure($"Ngôn ngữ phát hành '{lang}' không được hệ thống hỗ trợ.", ResultErrorCodes.Validation);
+            requested.Add(code);
+        }
+
+        // Bỏ một ngôn ngữ đang có ấn bản đã mở / đang làm / đã phát hành sẽ làm mất việc của người dịch và quyền đọc đã bán.
+        var removed = series.ReleaseLanguages.Where(l => !requested.Contains(l)).ToList();
+        if (removed.Count > 0)
+        {
+            var busy = await _dbContext.ChapterEditions.AsNoTracking()
+                .Where(e => e.Chapter.SeriesId == series.Id && removed.Contains(e.LanguageCode) && !e.IsDeleted
+                    && (e.OpenedAt != null || e.Status != EditionStatus.Draft))
+                .Select(e => e.LanguageCode).Distinct().ToListAsync(cancellationToken);
+            if (busy.Count > 0)
+                return Result<SeriesDto>.Failure(
+                    $"Không bỏ được ngôn ngữ {string.Join(", ", busy.Order())}: đã có ấn bản được mở hoặc phát hành.",
+                    ResultErrorCodes.Conflict);
         }
 
         try

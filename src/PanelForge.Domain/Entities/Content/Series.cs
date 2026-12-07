@@ -57,7 +57,7 @@ public class Series : BaseEntity
     /// <summary>ASG-10: mode chia việc mặc định ở Gate 1; null = chưa chọn (FE dùng Theo trang). Từng chương được đổi.</summary>
     public ProductionSplitMode? DefaultSplitMode { get; private set; }
 
-    /// <summary>Ngôn ngữ kịch bản gốc (BR-34, mặc định 'vi').</summary>
+    /// <summary>Ngôn ngữ kịch bản gốc (BR-34), luôn là 'vi' (Q49c).</summary>
     public string OriginalLanguage { get; private set; } = ContentLanguages.Original;
 
     /// <summary>Các ngôn ngữ phát hành (BR-34, luôn chứa OriginalLanguage, mặc định ['vi', 'en']).</summary>
@@ -176,11 +176,15 @@ public class Series : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Producer thiết lập ngôn ngữ gốc và danh sách ngôn ngữ phát hành (BR-34).</summary>
+    /// <summary>Producer thiết lập danh sách ngôn ngữ phát hành (BR-34). Ngôn ngữ gốc cố định là tiếng Việt (Q49c).</summary>
     public void SetLanguages(string originalLanguage, IEnumerable<string> releaseLanguages)
     {
         var original = ContentLanguages.Normalize(originalLanguage)
             ?? throw new ArgumentException($"Ngôn ngữ gốc '{originalLanguage}' không thuộc ContentLanguages.", nameof(originalLanguage));
+        if (original != ContentLanguages.Original)
+            throw new ArgumentException(
+                $"Ngôn ngữ gốc của Series cố định là '{ContentLanguages.Original}'; '{original}' chỉ là ngôn ngữ dịch.",
+                nameof(originalLanguage));
 
         var releases = new List<string>();
         foreach (var l in releaseLanguages)

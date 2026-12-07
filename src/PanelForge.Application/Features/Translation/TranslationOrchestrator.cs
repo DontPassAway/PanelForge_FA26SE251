@@ -119,11 +119,20 @@ public sealed class TranslationOrchestrator(
         var quotaExceeded = false;
         var calledProvider = false;
         var invalidOutput = false;
+        var pairUnsupported = false;
+        var sourceLanguage = ContentLanguages.Normalize(request.Batch.SourceLanguage)!;
+        var targetLanguage = ContentLanguages.Normalize(request.Batch.TargetLanguage)!;
 
         foreach (var id in order)
         {
             var provider = providers.FirstOrDefault(p => p.Provider == id && (active?.Contains(p.Provider) ?? p.IsEnabled));
-            if (provider is null || !supports(provider)) continue;
+            if (provider is null) continue;
+            if (provider.IsLanguagePairUnsupported(sourceLanguage, targetLanguage))
+            {
+                pairUnsupported = true;
+                continue;
+            }
+            if (!supports(provider)) continue;
             var units = reserveUnits(provider);
             var timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
             for (var retry = 0; retry <= settings.Retries; retry++)
@@ -164,6 +173,10 @@ public sealed class TranslationOrchestrator(
             }
         }
 
+        if (pairUnsupported && !quotaExceeded && !calledProvider)
+            return Result<Settled<T>>.Failure(
+                $"Nhà cung cấp dịch của Series chưa dịch được {sourceLanguage} → {targetLanguage}.",
+                TranslationErrors.LanguagePairUnsupported);
         if (quotaExceeded && !calledProvider)
             return Result<Settled<T>>.Failure("Studio đã hết hạn mức dịch cho các nhà cung cấp khả dụng.", TranslationErrors.QuotaExceeded);
         return invalidOutput

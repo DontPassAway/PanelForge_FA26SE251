@@ -73,8 +73,12 @@ public class WorkflowRoutingTests
         await h.AcceptScriptAndLayoutAsync();
 
         foreach (var user in new[] { AiHarness.Producer, AiHarness.Writer, AiHarness.Artist, AiHarness.Editor, AiHarness.Letterer })
-            (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist, user), default))
-                .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        {
+            var result = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist, user), default);
+            result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            result.ErrorMessage.Should().Contain("AI Studio").And.NotContain("Chỉ  của");
+        }
+        h.Db.AiWorkflowRuns.Count(r => r.WorkflowType == AiWorkflowType.Artist).Should().Be(0);
     }
 
     [Fact]

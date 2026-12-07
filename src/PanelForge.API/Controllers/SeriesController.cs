@@ -251,9 +251,11 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorCode == ResultErrorCodes.Forbidden)
                 return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Conflict)
+                return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode });
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
-            return BadRequest(new { error = result.ErrorMessage });
+            return BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
         }
 
         return Ok(result.Value);
