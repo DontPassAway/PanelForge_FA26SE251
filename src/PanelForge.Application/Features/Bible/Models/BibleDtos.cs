@@ -368,7 +368,8 @@ public sealed record BibleDesignQueueItemDto(
     bool IsPriorityRework = false,
     Guid? AssignedArtistUserId = null,
     string? AssignedArtistName = null,
-    DateOnly? AssignmentDueDate = null
+    DateOnly? AssignmentDueDate = null,
+    DateOnly? EarliestWaitingDueDate = null
 )
 {
     public BibleRevisionStatus ReviewStatus => Status;
