@@ -33,6 +33,7 @@ public class ApiSecurityRatchetTests
         "CatalogController.GetSeriesCover", "CatalogController.GetSeriesDetail", "CatalogController.GetStudioPlans",
         "CatalogController.ReadChapter", "CatalogController.ReadHeartbeat", "CatalogController.RecordChapterView",
         "ChapterRatingsController.Get", "UsersController.GetAvatar", "AppConfigController.GetMobileConfig",
+        "LanguagesController.Get", // danh mục ngôn ngữ nội dung (Q49), không có dữ liệu riêng
         // Bảo vệ bằng token ký trong URL thay cho JWT
         "AssetsController.Download", "PreviewLinksController.Image", "PreviewLinksController.Open", "PreviewLinksController.SubmitFeedback",
         // Dịch vụ-với-dịch vụ: X-Service-Key + loopback ([ServiceKeyAuth]) và khoá webhook SePay
