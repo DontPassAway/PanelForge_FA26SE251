@@ -62,7 +62,8 @@ public sealed class GetWorkspaceUsageQueryHandler : IRequestHandler<GetWorkspace
         var aiCounted = ai is not null && WorkspaceAiConfig.IsCountedThisMonth(ai.LastResetAt, ai.CreatedAt, DateTime.UtcNow);
 
         var memberUserIds = await _db.WorkspaceMembers.AsNoTracking()
-            .Where(m => m.WorkspaceId == q.WorkspaceId)
+            // Người chỉ mới được mời chưa đồng ý chia sẻ gì với studio: không đếm phiên của họ
+            .Where(m => m.WorkspaceId == q.WorkspaceId && m.Status == WorkspaceMemberStatus.Active)
             .Select(m => m.UserId)
             .ToListAsync(ct);
 

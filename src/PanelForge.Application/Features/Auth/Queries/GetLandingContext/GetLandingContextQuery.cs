@@ -34,7 +34,7 @@ public sealed class GetLandingContextQueryHandler
         // Chỉ lấy các Workspace mà user là thành viên (BR-23 — WorkspaceMember filter)
         var memberships = await _dbContext.WorkspaceMembers
             .Include(m => m.Workspace)
-            .Where(m => m.UserId == query.UserId && !m.IsDeleted)
+            .Where(m => m.UserId == query.UserId && !m.IsDeleted && m.Status == WorkspaceMemberStatus.Active)
             .OrderBy(m => m.JoinedAt)
             .ToListAsync(ct);
 
