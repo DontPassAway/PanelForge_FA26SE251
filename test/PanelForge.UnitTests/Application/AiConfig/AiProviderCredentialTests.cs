@@ -46,12 +46,12 @@ public class AiProviderCredentialTests
     private void Route(AiCapability capability, AiProviderCredential primary, AiProviderCredential? fallback = null) =>
         _routes.Add(AiRoute.Create(capability, primary.Id, fallback?.Id, null, DateTime.UtcNow));
 
-    private static AiProviderCredential Cloudflare(bool enabled = true)
-    {
-        var c = AiProviderCredential.Create("CF", AiProviderCredential.Cloudflare, "acc-1", "enc:cf-token", "@cf/meta/llama", "@cf/flux");
-        if (!enabled) c.Update("CF", "acc-1", null, "@cf/meta/llama", "@cf/flux", isEnabled: false);
-        return c;
-    }
+    private static AiProviderCredential OpenAi() =>
+        AiProviderCredential.Create("OA", AiProviderCredential.OpenAi, null, "enc:oa-key", "gpt-5-mini", "gpt-image-2");
+
+    /// <summary>Bản ghi Cloudflare còn trong DB từ trước khi bỏ Cloudflare (plan 24).</summary>
+    private static AiProviderCredential LegacyCloudflare() =>
+        AiProviderCredential.Create("CF", "Cloudflare", "acc-1", "enc:cf-token", "@cf/meta/llama", "@cf/flux");
 
     private static AiProviderCredential Gemini(string key = "enc:g-key", bool enabled = true)
     {
@@ -69,34 +69,38 @@ public class AiProviderCredentialTests
     }
 
     [Fact]
-    public async Task Resolve_UsesPrimaryAndFallback_WithTheirOwnModelKeyAndAccount()
+    public async Task Resolve_UsesPrimaryAndFallback_WithTheirOwnModelAndKey()
     {
         var gemini = Gemini();
-        var cf = Cloudflare();
-        Credentials(gemini, cf);
-        Route(AiCapability.Text, gemini, cf);
+        var oa = OpenAi();
+        Credentials(gemini, oa);
+        Route(AiCapability.Text, gemini, oa);
 
         var r = (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default)).Value!;
 
         r.Primary.CredentialId.Should().Be(gemini.Id);
         r.Primary.ApiKey.Should().Be("g-key");
-        r.Fallback!.Provider.Should().Be(AiProviderCredential.Cloudflare);
-        r.Fallback.ApiKey.Should().Be("cf-token");
-        r.Fallback.AccountId.Should().Be("acc-1");
-        r.Answered(usedFallback: true).CredentialId.Should().Be(cf.Id);
+        r.Primary.IsRouteFallback.Should().BeFalse();
+        r.Fallback!.Provider.Should().Be(AiProviderCredential.OpenAi);
+        r.Fallback.ApiKey.Should().Be("oa-key");
+        r.Fallback.IsRouteFallback.Should().BeTrue();
+        r.Answered(usedFallback: true).CredentialId.Should().Be(oa.Id);
     }
 
     [Fact]
     public async Task Resolve_PrimaryDisabledOrUndecryptable_PromotesFallback()
     {
         var off = Gemini(enabled: false);
-        var cf = Cloudflare();
-        Credentials(off, cf);
-        Route(AiCapability.Text, off, cf);
+        var oa = OpenAi();
+        Credentials(off, oa);
+        Route(AiCapability.Text, off, oa);
 
         var r = (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default)).Value!;
-        r.Primary.CredentialId.Should().Be(cf.Id);
+        r.Primary.CredentialId.Should().Be(oa.Id);
         r.Fallback.Should().BeNull();
+        r.Primary.IsRouteFallback.Should().BeTrue("dự phòng được đôn lên vẫn tính là lượt dự phòng");
+        (await AiRoutes.AnsweredAsync(_db.Object, AiCapability.Text, usedFallback: false, default))
+            .Should().Be(((Guid?)oa.Id, true), "callback workflow không có tuyến đã giải mã vẫn ghi đúng API dự phòng");
 
         var broken = Gemini("corrupted");
         Credentials(broken);
@@ -107,16 +111,17 @@ public class AiProviderCredentialTests
     }
 
     [Fact]
-    public async Task Resolve_ImageSkipsApiWithoutImageModel_TranslationSkipsCloudflare()
+    public async Task Resolve_ImageSkipsApiWithoutImageModel_LegacyCloudflareSkipped()
     {
         var textOnly = Gemini();
-        var cf = Cloudflare();
-        Credentials(textOnly, cf);
-        Route(AiCapability.Image, textOnly, cf);
+        var oa = OpenAi();
+        var cf = LegacyCloudflare();
+        Credentials(textOnly, oa, cf);
+        Route(AiCapability.Image, textOnly, oa);
         Route(AiCapability.Translation, cf);
 
         var image = (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Image, default)).Value!;
-        image.Primary.CredentialId.Should().Be(cf.Id);
+        image.Primary.CredentialId.Should().Be(oa.Id);
         (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Translation, default)).ErrorCode
             .Should().Be(ResultErrorCodes.AiNotConfigured);
     }
@@ -124,7 +129,7 @@ public class AiProviderCredentialTests
     [Fact]
     public async Task Delete_ApiInRoute_ReturnsConflict()
     {
-        var cred = Cloudflare();
+        var cred = OpenAi();
         Credentials(cred);
         Route(AiCapability.Image, Gemini(), cred);
 
@@ -139,26 +144,26 @@ public class AiProviderCredentialTests
     [Fact]
     public async Task Update_EmptyKeyKeepsOldKey_RejectsMaskedKey_AndBlocksDisablingOrClearingImageModelInRoute()
     {
-        var cred = Cloudflare();
+        var cred = OpenAi();
         Credentials(cred);
         Route(AiCapability.Image, cred);
         var handler = new UpdateAiProviderCredentialCommandHandler(_db.Object, _protector.Object, _validator.Object);
 
         var keep = await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF đổi tên", "acc-1", "   ", "@cf/meta/llama-new", "@cf/flux", true)), default);
+            "OA đổi tên", null, "   ", "gpt-5-mini-new", "gpt-image-2", true)), default);
         keep.IsSuccess.Should().BeTrue();
-        cred.ApiKeyEncrypted.Should().Be("enc:cf-token");
+        cred.ApiKeyEncrypted.Should().Be("enc:oa-key");
         keep.Value!.RouteUses.Should().ContainSingle(u => u.Capability == AiCapability.Image && !u.IsFallback);
         _validator.VerifyNoOtherCalls();
 
         (await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF", "acc-1", "••••token", "@cf/meta/llama-new", "@cf/flux", true)), default))
+            "OA", null, "••••token", "gpt-5-mini-new", "gpt-image-2", true)), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF", "acc-1", null, "@cf/meta/llama-new", "@cf/flux", false)), default))
+            "OA", null, null, "gpt-5-mini-new", "gpt-image-2", false)), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         (await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF", "acc-1", null, "@cf/meta/llama-new", null, true)), default))
+            "OA", null, null, "gpt-5-mini-new", null, true)), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
@@ -168,8 +173,9 @@ public class AiProviderCredentialTests
         var gemini = Gemini();
         var textOnly = Gemini("enc:t");
         var off = Gemini(enabled: false);
-        var cf = Cloudflare();
-        Credentials(gemini, textOnly, off, cf);
+        var oa = OpenAi();
+        var cf = LegacyCloudflare();
+        Credentials(gemini, textOnly, off, oa, cf);
         var handler = new UpdateAiRouteCommandHandler(_db.Object);
         Task<Result<AiRouteDto>> Send(AiCapability cap, Guid primary, Guid? fallback) =>
             handler.Handle(new(cap, new UpdateAiRouteRequest(primary, fallback, null), Guid.NewGuid()), default);
@@ -180,11 +186,11 @@ public class AiProviderCredentialTests
         (await Send(AiCapability.Translation, cf.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         _routes.Should().BeEmpty();
 
-        var ok = await Send(AiCapability.Text, gemini.Id, cf.Id);
+        var ok = await Send(AiCapability.Text, gemini.Id, oa.Id);
 
         ok.IsSuccess.Should().BeTrue();
         _routes.Should().ContainSingle(r => r.Capability == AiCapability.Text && r.PrimaryCredentialId == gemini.Id
-            && r.FallbackCredentialId == cf.Id);
+            && r.FallbackCredentialId == oa.Id);
         _audit.Should().ContainSingle(a => a.Action == "AI_ROUTE_CHANGED");
         _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -204,7 +210,7 @@ public class AiProviderCredentialTests
     }
 
     [Fact]
-    public async Task Create_Cloudflare_WithoutAccountId_IsRejected_WithoutCallingProvider()
+    public async Task Create_Cloudflare_IsRejected_WithoutCallingProvider()
     {
         var handler = new CreateAiProviderCredentialCommandHandler(_db.Object, _protector.Object, _validator.Object);
 
@@ -217,21 +223,21 @@ public class AiProviderCredentialTests
     }
 
     [Fact]
-    public async Task Create_ValidCloudflare_StoresEncryptedKey_AndReturnsOnlyHint()
+    public async Task Create_ValidOpenAiWithImageModel_StoresEncryptedKey_AndReturnsOnlyHint()
     {
         var store = new List<AiProviderCredential>();
         var set = DbSetMockHelper.CreateDbSetMock(store);
         _db.Setup(d => d.AiProviderCredentials).Returns(set);
-        _validator.Setup(v => v.ValidateCloudflareAsync("acc-1", "secret-token-9876", It.IsAny<CancellationToken>()))
+        _validator.Setup(v => v.ValidateCredentialsAsync("OpenAI", "secret-token-9876", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<bool>.Success(true));
         var handler = new CreateAiProviderCredentialCommandHandler(_db.Object, _protector.Object, _validator.Object);
 
         var result = await handler.Handle(new CreateAiProviderCredentialCommand(
-            new CreateAiProviderCredentialRequest("CF", "Cloudflare", " acc-1 ", "secret-token-9876", "@cf/meta/llama", null)), default);
+            new CreateAiProviderCredentialRequest("OA", "OpenAI", null, "secret-token-9876", "gpt-5-mini", "gpt-image-2")), default);
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.KeyHint.Should().Be("••••9876");
-        result.Value.AccountId.Should().Be("acc-1");
+        result.Value.ImageModel.Should().Be("gpt-image-2");
         _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -276,15 +282,15 @@ public class AiProviderCredentialTests
     public async Task Create_WithDataPolicy_StoresIt_AndRejectsOutOfRangeRetention()
     {
         _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
-        _validator.Setup(v => v.ValidateCloudflareAsync("acc-1", "secret-token-9876", It.IsAny<CancellationToken>()))
+        _validator.Setup(v => v.ValidateCredentialsAsync("OpenAI", "secret-token-9876", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<bool>.Success(true));
         var handler = new CreateAiProviderCredentialCommandHandler(_db.Object, _protector.Object, _validator.Object);
-        CreateAiProviderCredentialRequest Req(int? days) => new("CF", "Cloudflare", "acc-1", "secret-token-9876", "@cf/meta/llama", null,
+        CreateAiProviderCredentialRequest Req(int? days) => new("OA", "OpenAI", null, "secret-token-9876", "gpt-5-mini", null,
             AiKeyDataUse.PaidNoTraining, days);
 
         var bad = await handler.Handle(new CreateAiProviderCredentialCommand(Req(-1)), default);
         bad.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        _validator.Verify(v => v.ValidateCloudflareAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _validator.Verify(v => v.ValidateCredentialsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
 
         var ok = await handler.Handle(new CreateAiProviderCredentialCommand(Req(30)), default);
         ok.Value!.DataUse.Should().Be(AiKeyDataUse.PaidNoTraining);

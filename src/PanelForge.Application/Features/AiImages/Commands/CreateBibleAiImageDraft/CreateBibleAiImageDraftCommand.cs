@@ -113,11 +113,10 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
         var hasReference = !string.IsNullOrWhiteSpace(display?.ConceptImageUrl) || !string.IsNullOrWhiteSpace(entry.ReferenceImageUrl);
         var editable = AiImageDraftRules.BuildModelSheet(entry.Category, entry.Name, entry.Description, instruction);
         var prompt = AiImageDraftRules.Compose(editable, AiImageDraftRules.ModelSheetConstraints(hasReference));
-        int? seed = ImageProviders.SupportsSeed(provider, model) ? Random.Shared.Next(1, int.MaxValue) : null;
 
         var draft = AiImageDraft.CreateForBibleEntry(series.WorkspaceId, series.Id, entry.Id, cmd.UserId, instruction, prompt,
             AiImageDraftRules.ModelSheetTemplate, JsonSerializer.Serialize(display is null ? [] : new[] { display.Id }),
-            JsonSerializer.Serialize(hasReference ? new[] { entry.Id } : []), parent?.Id, provider, model, seed);
+            JsonSerializer.Serialize(hasReference ? new[] { entry.Id } : []), parent?.Id, provider, model);
         draft.CreatedBy = cmd.UserId.ToString();
         _db.AiImageDrafts.Add(draft);
         await _db.SaveChangesAsync(ct);

@@ -49,17 +49,17 @@ public static class AiImageModels
                     $"Series đang ghim model ảnh {series.AiImageModel} ({series.AiImageProvider}) nhưng API ảnh của nền tảng đã chuyển sang {primary.Provider}. "
                     + "Producer hãy bỏ ghim model trong cài đặt Series (ảnh mới sẽ theo phong cách của model mới).", ResultErrorCodes.Conflict);
             return Result<AiImageModelChoice>.Success(new AiImageModelChoice(
-                Models(primary, series.AiImageModel, series.AiImageFallbackModel, false), Pinned: true));
+                Models(primary, series.AiImageModel, series.AiImageFallbackModel), Pinned: true));
         }
 
-        var attempts = Models(primary, primary.ImageModel!, primary.ImageFallbackModel, false);
+        var attempts = Models(primary, primary.ImageModel!, primary.ImageFallbackModel);
         if (route.Fallback is { } fallback)
-            attempts.AddRange(Models(fallback, fallback.ImageModel!, fallback.ImageFallbackModel, true));
+            attempts.AddRange(Models(fallback, fallback.ImageModel!, fallback.ImageFallbackModel));
         return Result<AiImageModelChoice>.Success(new AiImageModelChoice(attempts, Pinned: false));
     }
 
-    private static List<AiImageAttempt> Models(ResolvedAiCredential cred, string model, string? fallbackModel, bool fallbackApi) =>
+    private static List<AiImageAttempt> Models(ResolvedAiCredential cred, string model, string? fallbackModel) =>
         fallbackModel is null || fallbackModel == model
-            ? [new(cred, model, fallbackApi)]
-            : [new(cred, model, fallbackApi), new(cred, fallbackModel, fallbackApi)];
+            ? [new(cred, model, cred.IsRouteFallback)]
+            : [new(cred, model, cred.IsRouteFallback), new(cred, fallbackModel, cred.IsRouteFallback)];
 }

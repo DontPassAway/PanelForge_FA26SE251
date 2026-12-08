@@ -10,10 +10,13 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiConfig.Common;
 
-/// <summary>Một API trong tuyến, khoá đã giải mã: chỉ giữ trong bộ nhớ cho lượt gọi, không log.</summary>
+/// <summary>
+/// Một API trong tuyến, khoá đã giải mã: chỉ giữ trong bộ nhớ cho lượt gọi, không log.
+/// <paramref name="IsRouteFallback"/>: đây là API dự phòng Admin đặt cho tuyến, kể cả khi nó được đôn lên chạy thay API chính hỏng.
+/// </summary>
 public sealed record ResolvedAiCredential(
     Guid CredentialId, string Provider, string TextModel, string? ImageModel, string? ApiKey, string? AccountId,
-    string? ImageFallbackModel = null)
+    string? ImageFallbackModel = null, bool IsRouteFallback = false)
 {
     public AiEndpoint TextEndpoint() => new(Provider, TextModel, ApiKey, AccountId);
 
@@ -41,7 +44,7 @@ public static class AiRoutes
 
     /// <summary>
     /// Tuyến dùng được: API chính còn bật và giải mã được key. API chính hỏng mà dự phòng dùng được thì dự phòng lên làm chính.
-    /// Ảnh cần API có model ảnh; Dịch chỉ nhận Gemini/OpenAI.
+    /// Chỉ nhận API Gemini/OpenAI; Ảnh cần API có model ảnh.
     /// </summary>
     public static async Task<Result<ResolvedAiRoute>> ResolveAsync(IPanelForgeDbContext db, IAiKeyProtector protector,
         AiCapability capability, CancellationToken ct)
@@ -50,16 +53,38 @@ public static class AiRoutes
         if (route is null)
             return Result<ResolvedAiRoute>.Failure(NotConfiguredMessage, ResultErrorCodes.AiNotConfigured);
 
-        var ids = route.FallbackCredentialId is { } f ? new[] { route.PrimaryCredentialId, f } : [route.PrimaryCredentialId];
-        var creds = await db.AiProviderCredentials.AsNoTracking().Where(c => ids.Contains(c.Id) && c.IsEnabled).ToListAsync(ct);
-        var usable = ids.Select(id => creds.FirstOrDefault(c => c.Id == id))
-            .Where(c => c is not null && Supports(c, capability))
-            .Select(c => ToResolved(c!, protector))
+        var usable = (await UsableAsync(db, route, capability, ct))
+            .Select(c => ToResolved(c, protector, isRouteFallback: c.Id == route.FallbackCredentialId))
             .Where(c => c.ApiKey is not null)
             .ToList();
         return usable.Count == 0
             ? Result<ResolvedAiRoute>.Failure(NotConfiguredMessage, ResultErrorCodes.AiNotConfigured)
             : Result<ResolvedAiRoute>.Success(new ResolvedAiRoute(capability, usable[0], usable.Count > 1 ? usable[1] : null));
+    }
+
+    /// <summary>
+    /// API đã trả lời một lượt khi chỉ còn cờ "AI service đã chuyển sang dự phòng" (callback của workflow, không giữ tuyến đã giải mã).
+    /// Chọn API như <see cref="ResolveAsync"/> nhưng không giải mã key.
+    /// </summary>
+    public static async Task<(Guid? CredentialId, bool IsRouteFallback)> AnsweredAsync(IPanelForgeDbContext db,
+        AiCapability capability, bool usedFallback, CancellationToken ct)
+    {
+        var route = await db.AiRoutes.AsNoTracking().FirstOrDefaultAsync(r => r.Capability == capability, ct);
+        if (route is null) return (null, false);
+        var usable = await UsableAsync(db, route, capability, ct);
+        var answered = usable.ElementAtOrDefault(usedFallback && usable.Count > 1 ? 1 : 0);
+        return answered is null ? (null, false) : (answered.Id, answered.Id == route.FallbackCredentialId);
+    }
+
+    private static async Task<List<AiProviderCredential>> UsableAsync(IPanelForgeDbContext db, AiRoute route,
+        AiCapability capability, CancellationToken ct)
+    {
+        var ids = route.FallbackCredentialId is { } f ? new[] { route.PrimaryCredentialId, f } : [route.PrimaryCredentialId];
+        var creds = await db.AiProviderCredentials.AsNoTracking().Where(c => ids.Contains(c.Id) && c.IsEnabled).ToListAsync(ct);
+        return ids.Select(id => creds.FirstOrDefault(c => c.Id == id))
+            .Where(c => c is not null && Supports(c, capability))
+            .Select(c => c!)
+            .ToList();
     }
 
     /// <summary>Khai báo dữ liệu của API chính trong tuyến (TASK-425.33), không giải mã key. Chưa có tuyến → (Unknown, null).</summary>
@@ -100,15 +125,14 @@ public static class AiRoutes
             AiCapability.Text => "Chữ", AiCapability.Image => "Ảnh", _ => "Dịch"
         }) + (u.IsFallback ? " (dự phòng)" : "")));
 
-    /// <summary>API có làm được loại việc này không. Dùng cả khi Admin đặt tuyến.</summary>
-    public static bool Supports(AiProviderCredential c, AiCapability capability) => capability switch
-    {
-        AiCapability.Image => c.ImageModel is not null,
-        AiCapability.Translation => c.ProviderType is AiProviderCredential.Gemini or AiProviderCredential.OpenAi,
-        _ => true
-    };
+    /// <summary>
+    /// API có làm được loại việc này không. Dùng cả khi Admin đặt tuyến. Chỉ Gemini/OpenAI: bản ghi Cloudflare cũ bị bỏ qua.
+    /// Ảnh cần API có model ảnh.
+    /// </summary>
+    public static bool Supports(AiProviderCredential c, AiCapability capability) =>
+        AiProviderCredential.IsKnownProvider(c.ProviderType) && (capability != AiCapability.Image || c.ImageModel is not null);
 
-    private static ResolvedAiCredential ToResolved(AiProviderCredential c, IAiKeyProtector protector) =>
+    private static ResolvedAiCredential ToResolved(AiProviderCredential c, IAiKeyProtector protector, bool isRouteFallback) =>
         new(c.Id, c.ProviderType, c.TextModel, c.ImageModel, AiCredentials.Unprotect(protector, c.ApiKeyEncrypted), c.AccountId,
-            c.ImageFallbackModel);
+            c.ImageFallbackModel, isRouteFallback);
 }

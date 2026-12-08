@@ -35,19 +35,6 @@ public sealed class VisionAgentComparableTests
     }
 
     [Fact]
-    public async Task CloudflareModel_SkipsJsonMode_AndParsesFencedText()
-    {
-        // Workers AI: JSON mode làm Llama sinh JSON hỏng nên không gửi response_format; model hay bọc ```json
-        var chat = new FixedChat("Kết quả:\n```json\n{\"comparable\":true,\"score\":0.7,\"deviations\":[],\"summaryReason\":\"Gần khớp\"}\n```");
-
-        var r = await Run("", chat, AiProtocol.ProviderCloudflare, "@cf/meta/llama-4-scout-17b-16e-instruct");
-
-        chat.LastOptions!.ResponseFormat.Should().BeNull();
-        r.Succeeded.Should().BeTrue();
-        r.Score.Should().Be(0.7m);
-    }
-
-    [Fact]
     public async Task NoDeviationItems_AreDropped_RealOnesKept()
     {
         // TASK-412: model liệt kê cả mục khớp

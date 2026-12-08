@@ -151,7 +151,8 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             return Result<AgentStepAck>.Success(Ack(saved, run, duplicate: true));
         }
 
-        if (AiAlerts.PrimaryRejected(r.ErrorCode, r.IsFallbackUsed, r.PrimaryAuthFailed))
+        var answered = await AiRoutes.AnsweredAsync(_db, AiCapability.Text, r.IsFallbackUsed, ct);
+        if (AiAlerts.PrimaryRejected(r.ErrorCode, answered.IsRouteFallback, r.PrimaryAuthFailed))
             await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, ct);
         await RecordUsageAsync(run, step, r.IsFallbackUsed, ct);
         if (_streamPublisher is not null)
@@ -209,15 +210,14 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
     {
         if (step.PromptTokens is not null || step.CompletionTokens is not null)
         {
-            var credentialId = await _db.AiRoutes.AsNoTracking().Where(x => x.Capability == AiCapability.Text)
-                .Select(x => fallback ? x.FallbackCredentialId : x.PrimaryCredentialId).FirstOrDefaultAsync(ct);
+            var (credentialId, isRouteFallback) = await AiRoutes.AnsweredAsync(_db, AiCapability.Text, fallback, ct);
             var status = step.Status == AiStepStatus.Succeeded ? AiUsageStatus.Succeeded
                 : step.ErrorCode == ResultErrorCodes.AiUnavailable ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed;
             var record = await _usage.RecordAsync(new AiUsageEntry(
                 run.WorkspaceId, $"AiAgents.{step.Agent}", status, step.Model,
                 step.PromptTokens ?? 0, step.CompletionTokens ?? 0, null, step.ErrorMessage, step.DurationMs,
                 run.RequestedByUserId, Provider: step.Provider, ReservedTokens: run.TakeReservation(),
-                CredentialId: credentialId, Capability: AiCapability.Text, IsFallback: fallback), ct);
+                CredentialId: credentialId, Capability: AiCapability.Text, IsFallback: isRouteFallback), ct);
             step.LinkUsageRecord(record.Id);
 
             if (run.IsActive)

@@ -687,14 +687,14 @@ public sealed class AiImageDraftTests
         c.Storage.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // ── TASK-425.34: ghim model theo Series, model dự phòng, giữ seed khi sinh lại ──
+    // ── TASK-425.34: ghim model theo Series, model dự phòng ──
 
     /// <summary>Studio dùng API ảnh Admin khai báo (model chính + dự phòng), key giải mã được.</summary>
     private static async Task<PanelForge.Domain.Entities.Ai.AiProviderCredential> UseImageCredentialAsync(Ctx c, string provider,
         string model, string? fallback)
     {
         var cred = PanelForge.Domain.Entities.Ai.AiProviderCredential.Create("Ảnh", provider,
-            provider == ImageProviders.Cloudflare ? "acc-1" : null, "enc", "text-model", model, fallback);
+            null, "enc", "text-model", model, fallback);
         c.H.Db.AiProviderCredentials.Add(cred);
         c.H.Db.AiRoutes.RemoveRange(c.H.Db.AiRoutes.Where(r => r.Capability == PanelForge.Domain.Enums.AiCapability.Image));
         c.H.Db.AiRoutes.Add(PanelForge.Domain.Entities.Ai.AiRoute.Create(
@@ -750,7 +750,7 @@ public sealed class AiImageDraftTests
         (await c.H.Db.AiImageDrafts.OrderBy(d => d.CreatedAt).LastAsync()).ErrorCode.Should().Be("SAFETY_BLOCKED");
 
         // Ghim của nhà cung cấp khác → chặn, Producer phải bỏ ghim; bỏ ghim thì theo model hiện tại
-        series.PinAiImageModel(ImageProviders.Cloudflare, "@cf/x/y", null);
+        series.PinAiImageModel(ImageProviders.OpenAi, "gpt-image-2", null);
         await c.H.Db.SaveChangesAsync();
         (await CreateAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         series.ClearAiImageModelPin();
@@ -774,55 +774,12 @@ public sealed class AiImageDraftTests
         typeof(PanelForge.Application.Common.ITransactionalCommand).IsAssignableFrom(typeof(UseAiImageDraftCommand)).Should().BeTrue();
 
     [Fact]
-    public void ModelNames_FloatingAliasRejected_SeedOnlyForModelsThatTakeIt()
+    public void ModelNames_FloatingAliasRejected()
     {
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", "gemini-flash-image-latest").Should().Contain("latest");
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", "img-a", "img-a").Should().NotBeNull("dự phòng phải khác model chính");
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", null, "img-b").Should().NotBeNull("cần model chính");
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", "img-a", "img-b").Should().BeNull();
-        ImageProviders.SupportsSeed(ImageProviders.Cloudflare, "@cf/stabilityai/stable-diffusion-xl-base-1.0").Should().BeTrue();
-        ImageProviders.SupportsSeed(ImageProviders.Cloudflare, "@cf/black-forest-labs/flux-1-schnell").Should().BeFalse();
-        ImageProviders.SupportsSeed(ImageProviders.Gemini, "gemini-2.5-flash-image").Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task RegenerateWithSameModel_KeepsSeed_NewModelGetsNewSeed_ModelWithoutSeedStoresNone()
-    {
-        var c = await SetupAsync();
-        const string sdxl = "@cf/stabilityai/stable-diffusion-xl-base-1.0";
-        var cred = await UseImageCredentialAsync(c, ImageProviders.Cloudflare, sdxl, null);
-        var sentSeeds = new List<int?>();
-        c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
-            .Returns((ImageGenRequest r, CancellationToken ct) => { sentSeeds.Add(r.Seed); return new MockImageGenerator().GenerateAsync(r, ct); });
-        // Bỏ ngay bản sinh lại để không chạm giới hạn 3 nháp mỗi panel
-        async Task<Result<AiImageDraftDto>> Regenerate(Guid parentId)
-        {
-            var r = await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false,
-                    "thêm mưa", ParentDraftId: parentId), default);
-            (await c.H.Db.AiImageDrafts.SingleAsync(d => d.Id == r.Value!.Id)).Discard(AiHarness.Editor);
-            await c.H.Db.SaveChangesAsync();
-            return r;
-        }
-
-        var first = (await CreateAsync(c)).Value!;
-        first.Seed.Should().NotBeNull();
-        await ProcessAsync(c);
-        sentSeeds.Should().Equal(first.Seed);
-
-        (await Regenerate(first.Id)).Value!.Seed.Should().Be(first.Seed, "sinh lại cùng model giữ seed");
-
-        var series = await c.H.Db.Series.SingleAsync(s => s.Id == AiDemoSeeder.SeriesId);
-        series.ClearAiImageModelPin();
-        cred.Update("Ảnh", "acc-1", null, "text-model", "@cf/bytedance/stable-diffusion-xl-lightning", true);
-        await c.H.Db.SaveChangesAsync();
-        var other = (await Regenerate(first.Id)).Value!;
-        other.Model.Should().Be("@cf/bytedance/stable-diffusion-xl-lightning");
-        other.Seed.Should().NotBeNull().And.NotBe(first.Seed, "seed chỉ có nghĩa trong cùng một model");
-
-        cred.Update("Ảnh", "acc-1", null, "text-model", "@cf/black-forest-labs/flux-1-schnell", true);
-        await c.H.Db.SaveChangesAsync();
-        (await Regenerate(first.Id)).Value!.Seed.Should().BeNull("FLUX schnell không nhận seed");
     }
 
     // ── TASK-425.35: "Tải cả trang" = gói ZIP nháp của các panel đã chọn, mỗi ảnh ghi như "Tải PNG gốc" ──

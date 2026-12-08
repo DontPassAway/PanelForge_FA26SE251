@@ -1,7 +1,6 @@
 using System.ClientModel;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
-using PanelForge.AI.Agents;
 using PanelForge.AI.Contracts;
 using Polly.CircuitBreaker;
 using Polly.Timeout;
@@ -78,18 +77,13 @@ public sealed class FallbackChatClient : IChatClient
     };
 
     /// <summary>
-    /// AgentRunner chọn tham số theo API chính. Khi chạy trên API khác thì bỏ tham số API đó không nhận:
-    /// OpenAI và Cloudflare không nhận reasoning_effort, JSON mode của Cloudflare làm hỏng cú pháp.
+    /// AgentRunner chọn tham số theo API chính. Khi chạy trên OpenAI thì bỏ reasoning_effort (model không suy luận trả 400).
     /// </summary>
     private static ChatOptions? Adapt(ChatOptions? options, AiEndpoint endpoint)
     {
-        if (options is null) return null;
-        var cloudflare = AgentRunner.IsCloudflare(endpoint.Provider, endpoint.Model);
-        var noReasoning = cloudflare || endpoint.Provider == AiProtocol.ProviderOpenAi;
-        if (!(noReasoning && options.Reasoning is not null) && !(cloudflare && options.ResponseFormat is not null)) return options;
+        if (options?.Reasoning is null || endpoint.Provider != AiProtocol.ProviderOpenAi) return options;
         var copy = options.Clone();
-        if (noReasoning) copy.Reasoning = null;
-        if (cloudflare) copy.ResponseFormat = null;
+        copy.Reasoning = null;
         return copy;
     }
 

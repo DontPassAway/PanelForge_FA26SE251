@@ -246,7 +246,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             Fallback: route.Value.Fallback?.TextEndpoint()), cancellationToken);
         var answered = route.Value.Answered(response.IsFallbackUsed);
 
-        if (AiAlerts.PrimaryRejected(response.ErrorCode, response.IsFallbackUsed, response.PrimaryAuthFailed))
+        if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
             await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, cancellationToken);
         var durationMs = (int)(response.CompletedAtUtc - response.StartedAtUtc).TotalMilliseconds;
         await _usageService.RecordAsync(new AiUsageEntry(input.WorkspaceId, feature,
@@ -254,7 +254,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
                 : response.ErrorCode is "AI_UNAVAILABLE" or "PROVIDER_UNAVAILABLE" ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
             Model: response.Model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
             ErrorMessage: response.ErrorMessage, DurationMs: durationMs, UserId: input.UserId, Provider: answered.Provider,
-            CredentialId: answered.CredentialId, Capability: AiCapability.Text, IsFallback: response.IsFallbackUsed), cancellationToken);
+            CredentialId: answered.CredentialId, Capability: AiCapability.Text, IsFallback: answered.IsRouteFallback), cancellationToken);
 
         // TASK-408: AI đọc được ảnh nhưng không có gì để so → "chưa kiểm được", không tạo hay mở lại finding lệch
         if (response.Succeeded && !response.Comparable)

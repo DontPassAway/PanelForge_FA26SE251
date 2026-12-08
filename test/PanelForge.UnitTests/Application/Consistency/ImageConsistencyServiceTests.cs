@@ -183,10 +183,10 @@ public class ImageConsistencyServiceTests
     }
 
     [Fact]
-    public async Task WorkspaceWithoutKey_Throws_NoSystemFallbackKey()
+    public async Task WithoutTextRoute_Throws_NoSystemFallbackKey()
     {
         var fixture = new TestFixture(Reply(0.9m));
-        fixture.Db.WorkspaceAiConfigs.Remove(await fixture.Db.WorkspaceAiConfigs.SingleAsync());
+        fixture.Db.AiRoutes.Remove(await fixture.Db.AiRoutes.SingleAsync());
         fixture.Db.SaveChanges();
 
         var act = () => fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);

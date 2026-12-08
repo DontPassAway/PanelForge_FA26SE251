@@ -133,7 +133,7 @@ public sealed class TranslationOrchestrator(
         for (var index = 0; index < order.Length; index++)
         {
             var credential = order[index];
-            var isFallback = index > 0;
+            var isFallback = credential.IsRouteFallback;
             var provider = providers.FirstOrDefault(p => p.Provider == ProviderOf(credential));
             if (provider is null) continue;
             if (provider.IsLanguagePairUnsupported(sourceLanguage, targetLanguage))
@@ -174,7 +174,8 @@ public sealed class TranslationOrchestrator(
                     return Result<Settled<T>>.Success(new(provider.Provider, result.Value!, isFallback));
 
                 invalidOutput |= outcome is TranslationProviderOutcome.InvalidOutput or TranslationProviderOutcome.Success;
-                if (outcome != TranslationProviderOutcome.TransientFailure) break;
+                // Còn API dự phòng thì chuyển ngay thay vì chờ thử lại API đang lỗi.
+                if (outcome != TranslationProviderOutcome.TransientFailure || index + 1 < order.Length) break;
                 if (retry < Retries)
                     await Task.Delay(TimeSpan.FromMilliseconds(200 * (1 << retry)), ct);
             }
