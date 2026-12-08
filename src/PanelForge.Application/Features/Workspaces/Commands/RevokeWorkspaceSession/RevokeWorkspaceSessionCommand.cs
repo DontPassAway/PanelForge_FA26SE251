@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Domain.Entities.Audit;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Workspaces.Commands.RevokeWorkspaceSession;
 
@@ -33,7 +34,8 @@ public sealed class RevokeWorkspaceSessionCommandHandler
 
         var targetUserId = activeTokens[0].UserId;
         var isMember = await _db.WorkspaceMembers.AnyAsync(
-            m => m.WorkspaceId == command.WorkspaceId && m.UserId == targetUserId, ct);
+            m => m.WorkspaceId == command.WorkspaceId && m.UserId == targetUserId
+                 && m.Status == WorkspaceMemberStatus.Active, ct);
 
         if (!isMember)
             return Result<Unit>.Failure("Phiên đăng nhập này không thuộc thành viên của Workspace.", ResultErrorCodes.Forbidden);
