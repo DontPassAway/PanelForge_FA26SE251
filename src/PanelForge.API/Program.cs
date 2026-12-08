@@ -340,3 +340,6 @@ app.MapControllers();
 app.MapPanelForgeHubs();
 
 app.Run();
+
+// Cho test HTTP (WebApplicationFactory<Program>) thấy được lớp Program sinh từ top-level statements.
+public partial class Program;
