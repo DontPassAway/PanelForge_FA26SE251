@@ -67,11 +67,10 @@ public static class AiDemoSeeder
         var cred = AiProviderCredential.Create("Gemini demo", AiProviderCredential.Gemini, null, "enc:demo",
             "gemini-3.8-flash", null);
         db.AiProviderCredentials.Add(cred);
-        var aiConfig = WorkspaceAiConfig.Create(
-            WorkspaceId, "Google Gemini", apiKey: null, monthlyTokenQuota: 1_000_000,
-            allowedModelsJson: WorkspaceAiConfig.DefaultAllowedModelsJson);
-        aiConfig.UseProviderCredential(cred.Id);
+        var aiConfig = WorkspaceAiConfig.Create(WorkspaceId, monthlyTokenQuota: 1_000_000);
         db.WorkspaceAiConfigs.Add(aiConfig);
+        db.AiRoutes.Add(PanelForge.Domain.Entities.Ai.AiRoute.Create(
+            PanelForge.Domain.Enums.AiCapability.Text, cred.Id, null, null, DateTime.UtcNow));
 
         var series = Series.Create(WorkspaceId, "Thành phố mưa", ReadingDirection.RightToLeft,
             "Thợ học việc An lần theo chiếc chìa khóa bạc bí ẩn giữa thành phố luôn có mưa.", "Mystery", "Manga");

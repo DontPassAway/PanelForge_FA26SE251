@@ -51,9 +51,7 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             ))
             .ToList();
 
-        var aiConfig = await _dbContext.WorkspaceAiConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, cancellationToken);
-        var imageKey = await AiCredentials.ImageKeyPolicyAsync(_dbContext, aiConfig, cancellationToken);
+        var imageKey = await AiRoutes.PrimaryPolicyAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken);
 
         var detail = new SeriesDetailDto(
             Id: series.Id,

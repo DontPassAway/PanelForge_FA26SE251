@@ -365,7 +365,8 @@ public sealed class PagesController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.AiUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable,
+            ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
+                StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new { error = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
         };

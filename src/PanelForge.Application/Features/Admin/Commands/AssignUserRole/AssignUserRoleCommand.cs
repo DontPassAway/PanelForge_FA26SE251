@@ -39,7 +39,7 @@ public sealed class AssignUserRoleCommandHandler
         {
             if (user.Role == SystemRole.Admin)
                 return Result<AssignUserRoleResponse>.Failure(
-                    "Không thể cấp quyền Producer cho tài khoản Administrator (BR-07, BR-22).");
+                    "Không thể cấp quyền Producer cho tài khoản Administrator.");
 
             user.GrantStudioCreation();
             await _dbContext.SaveChangesAsync(cancellationToken);

@@ -23,14 +23,9 @@ public sealed class PanelForgeDbContextFactory : IDesignTimeDbContextFactory<Pan
         {
             apiPath = Path.Combine(currentDir, "..", "PanelForge.API");
         }
-        else
-        {
-            apiPath = Path.Combine(currentDir, "src", "PanelForge.API");
-        }
-
         var configuration = new ConfigurationBuilder()
             .SetBasePath(apiPath)
-            .AddJsonFile("appsettings.json", optional: false)
+            .AddJsonFile("appsettings.json", optional: true)
             .AddJsonFile("appsettings.Development.json", optional: true)
             .AddEnvironmentVariables()
             .Build();

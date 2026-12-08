@@ -84,7 +84,7 @@ public class AiInfrastructureTests
         var updateReq = new PanelForge.Application.Features.AiConfig.Models.UpdateAiProviderCredentialRequest(
             "G", null, "AIza-TOP-SECRET", "gemini-3.8-flash", null, true);
         var resolved = new PanelForge.Application.Features.AiConfig.Common.ResolvedAiCredential(
-            "Gemini", "gemini-3.8-flash", null, "AIza-TOP-SECRET", null, true);
+            Guid.NewGuid(), "Gemini", "gemini-3.8-flash", null, "AIza-TOP-SECRET", null);
 
         foreach (var text in new[] { job.ToString(), createReq.ToString(), updateReq.ToString(), resolved.ToString() })
         {

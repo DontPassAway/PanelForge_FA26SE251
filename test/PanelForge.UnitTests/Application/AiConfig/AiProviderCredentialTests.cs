@@ -6,11 +6,12 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiConfig.Commands.CreateAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.DeleteAiProviderCredential;
-using PanelForge.Application.Features.AiConfig.Commands.SetWorkspaceAiImageProvider;
-using PanelForge.Application.Features.AiConfig.Commands.SetDefaultAiProvider;
+using PanelForge.Application.Features.AiConfig.Commands.UpdateAiProviderCredential;
+using PanelForge.Application.Features.AiConfig.Commands.UpdateAiRoute;
 using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.AiConfig.Models;
 using PanelForge.Domain.Entities.Ai;
+using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
@@ -18,19 +19,31 @@ using Xunit;
 
 namespace PanelForge.UnitTests.Application.AiConfig;
 
-/// <summary>UC-02 mở rộng: nhiều API AI. Workspace gắn credential thì dùng provider/model/key của credential.</summary>
+/// <summary>Plan 24: một bảng API, mỗi loại việc một tuyến chính + dự phòng do Admin đặt.</summary>
 public class AiProviderCredentialTests
 {
     private readonly Mock<IPanelForgeDbContext> _db = new();
     private readonly Mock<IAiKeyProtector> _protector = new();
     private readonly Mock<IAiProviderValidator> _validator = new();
+    private readonly List<AiRoute> _routes = [];
+    private readonly List<AuditLog> _audit = [];
 
     public AiProviderCredentialTests()
     {
         _protector.Setup(p => p.Protect(It.IsAny<string>())).Returns<string>(k => "enc:" + k);
         _protector.Setup(p => p.Unprotect(It.IsAny<string>())).Returns<string>(k => k.StartsWith("enc:") ? k[4..] : "");
         _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
+        _db.Setup(d => d.AiRoutes).Returns(DbSetMockHelper.CreateDbSetMock(_routes));
+        _db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(_audit));
+        _db.Setup(d => d.AiUsageRecords).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiUsageRecord>()));
+        _db.Setup(d => d.TranslationUsageEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<TranslationUsageEntry>()));
     }
+
+    private void Credentials(params AiProviderCredential[] creds) =>
+        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(creds.ToList()));
+
+    private void Route(AiCapability capability, AiProviderCredential primary, AiProviderCredential? fallback = null) =>
+        _routes.Add(AiRoute.Create(capability, primary.Id, fallback?.Id, null, DateTime.UtcNow));
 
     private static AiProviderCredential Cloudflare(bool enabled = true)
     {
@@ -39,84 +52,153 @@ public class AiProviderCredentialTests
         return c;
     }
 
-    [Fact]
-    public async Task Resolve_WithoutCredential_HasNoKey_EvenIfLegacyStudioKeyExists()
+    private static AiProviderCredential Gemini(string key = "enc:g-key", bool enabled = true)
     {
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid(), apiKey: "enc:gemini-key");
-
-        var r = await AiCredentials.ResolveAsync(_db.Object, _protector.Object, config, "gemini-x", default);
-
-        r.ApiKey.Should().BeNull("TASK-350: không còn rơi về key Gemini riêng của Studio");
+        var c = AiProviderCredential.Create("G", AiProviderCredential.Gemini, null, key, "gemini-2.5-flash", null);
+        if (!enabled) c.Update("G", null, null, "gemini-2.5-flash", null, isEnabled: false);
+        return c;
     }
 
     [Fact]
-    public async Task Resolve_WithCloudflareCredential_UsesItsModelKeyAndAccount()
+    public async Task Resolve_WithoutRoute_IsNotConfigured()
+    {
+        var r = await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default);
+
+        r.ErrorCode.Should().Be(ResultErrorCodes.AiNotConfigured);
+    }
+
+    [Fact]
+    public async Task Resolve_UsesPrimaryAndFallback_WithTheirOwnModelKeyAndAccount()
+    {
+        var gemini = Gemini();
+        var cf = Cloudflare();
+        Credentials(gemini, cf);
+        Route(AiCapability.Text, gemini, cf);
+
+        var r = (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default)).Value!;
+
+        r.Primary.CredentialId.Should().Be(gemini.Id);
+        r.Primary.ApiKey.Should().Be("g-key");
+        r.Fallback!.Provider.Should().Be(AiProviderCredential.Cloudflare);
+        r.Fallback.ApiKey.Should().Be("cf-token");
+        r.Fallback.AccountId.Should().Be("acc-1");
+        r.Answered(usedFallback: true).CredentialId.Should().Be(cf.Id);
+    }
+
+    [Fact]
+    public async Task Resolve_PrimaryDisabledOrUndecryptable_PromotesFallback()
+    {
+        var off = Gemini(enabled: false);
+        var cf = Cloudflare();
+        Credentials(off, cf);
+        Route(AiCapability.Text, off, cf);
+
+        var r = (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default)).Value!;
+        r.Primary.CredentialId.Should().Be(cf.Id);
+        r.Fallback.Should().BeNull();
+
+        var broken = Gemini("corrupted");
+        Credentials(broken);
+        _routes.Clear();
+        Route(AiCapability.Text, broken);
+        (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default)).ErrorCode
+            .Should().Be(ResultErrorCodes.AiNotConfigured);
+    }
+
+    [Fact]
+    public async Task Resolve_ImageSkipsApiWithoutImageModel_TranslationSkipsCloudflare()
+    {
+        var textOnly = Gemini();
+        var cf = Cloudflare();
+        Credentials(textOnly, cf);
+        Route(AiCapability.Image, textOnly, cf);
+        Route(AiCapability.Translation, cf);
+
+        var image = (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Image, default)).Value!;
+        image.Primary.CredentialId.Should().Be(cf.Id);
+        (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Translation, default)).ErrorCode
+            .Should().Be(ResultErrorCodes.AiNotConfigured);
+    }
+
+    [Fact]
+    public async Task Delete_ApiInRoute_ReturnsConflict()
     {
         var cred = Cloudflare();
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { cred }));
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid(), apiKey: "enc:gemini-key");
-        config.UseProviderCredential(cred.Id);
+        Credentials(cred);
+        Route(AiCapability.Image, Gemini(), cred);
 
-        var r = await AiCredentials.ResolveAsync(_db.Object, _protector.Object, config, "gemini-x", default);
+        var result = await new DeleteAiProviderCredentialCommandHandler(_db.Object)
+            .Handle(new DeleteAiProviderCredentialCommand(cred.Id), default);
 
-        r.Should().Be(new ResolvedAiCredential("Cloudflare", "@cf/meta/llama", "@cf/flux", "cf-token", "acc-1", true));
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Ảnh (dự phòng)");
+        _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task Resolve_WithDisabledCredential_HasNoKey_AndDoesNotFallBackToLegacyKey()
-    {
-        var cred = Cloudflare(enabled: false);
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { cred }));
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid(), apiKey: "enc:gemini-key");
-        config.UseProviderCredential(cred.Id);
-
-        var r = await AiCredentials.ResolveAsync(_db.Object, _protector.Object, config, "gemini-x", default);
-
-        r.ApiKey.Should().BeNull();
-        r.FromCredential.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task ResolveImage_UsesSeparateImageCredential_WhileTextWithoutCredentialHasNoKey()
+    public async Task Update_EmptyKeyKeepsOldKey_RejectsMaskedKey_AndBlocksDisablingOrClearingImageModelInRoute()
     {
         var cred = Cloudflare();
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { cred }));
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid(), apiKey: "enc:gemini-key");
-        config.UseImageProviderCredential(cred.Id);
+        Credentials(cred);
+        Route(AiCapability.Image, cred);
+        var handler = new UpdateAiProviderCredentialCommandHandler(_db.Object, _protector.Object, _validator.Object);
 
-        var text = await AiCredentials.ResolveAsync(_db.Object, _protector.Object, config, "gemini-x", default);
-        var image = await AiCredentials.ResolveImageAsync(_db.Object, _protector.Object, config, "gemini-x", default);
+        var keep = await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
+            "CF đổi tên", "acc-1", "   ", "@cf/meta/llama-new", "@cf/flux", true)), default);
+        keep.IsSuccess.Should().BeTrue();
+        cred.ApiKeyEncrypted.Should().Be("enc:cf-token");
+        keep.Value!.RouteUses.Should().ContainSingle(u => u.Capability == AiCapability.Image && !u.IsFallback);
+        _validator.VerifyNoOtherCalls();
 
-        text.ApiKey.Should().BeNull();
-        image.Should().Be(new ResolvedAiCredential("Cloudflare", "@cf/meta/llama", "@cf/flux", "cf-token", "acc-1", true));
+        (await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
+            "CF", "acc-1", "••••token", "@cf/meta/llama-new", "@cf/flux", true)), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
+            "CF", "acc-1", null, "@cf/meta/llama-new", "@cf/flux", false)), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
+            "CF", "acc-1", null, "@cf/meta/llama-new", null, true)), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
     [Fact]
-    public async Task ResolveImage_WithDisabledImageCredential_HasNoModelOrKey()
+    public async Task UpdateRoute_ValidatesApis_ThenSavesRouteWithAudit()
     {
-        var cred = Cloudflare(enabled: false);
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { cred }));
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid(), apiKey: "enc:gemini-key");
-        config.UseImageProviderCredential(cred.Id);
+        var gemini = Gemini();
+        var textOnly = Gemini("enc:t");
+        var off = Gemini(enabled: false);
+        var cf = Cloudflare();
+        Credentials(gemini, textOnly, off, cf);
+        var handler = new UpdateAiRouteCommandHandler(_db.Object);
+        Task<Result<AiRouteDto>> Send(AiCapability cap, Guid primary, Guid? fallback) =>
+            handler.Handle(new(cap, new UpdateAiRouteRequest(primary, fallback, null), Guid.NewGuid()), default);
 
-        var image = await AiCredentials.ResolveImageAsync(_db.Object, _protector.Object, config, "gemini-x", default);
+        (await Send(AiCapability.Text, gemini.Id, gemini.Id)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Send(AiCapability.Text, off.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Send(AiCapability.Image, textOnly.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Send(AiCapability.Translation, cf.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        _routes.Should().BeEmpty();
 
-        image.ImageModel.Should().BeNull();
-        image.ApiKey.Should().BeNull();
+        var ok = await Send(AiCapability.Text, gemini.Id, cf.Id);
+
+        ok.IsSuccess.Should().BeTrue();
+        _routes.Should().ContainSingle(r => r.Capability == AiCapability.Text && r.PrimaryCredentialId == gemini.Id
+            && r.FallbackCredentialId == cf.Id);
+        _audit.Should().ContainSingle(a => a.Action == "AI_ROUTE_CHANGED");
+        _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task SetImageProvider_RejectsCredentialWithoutImageModel()
+    public async Task UpdateRoute_StaleVersion_ReturnsConflict()
     {
-        var textOnly = AiProviderCredential.Create("CF chữ", AiProviderCredential.Cloudflare, "acc-1", "enc:t", "@cf/meta/llama", null);
-        var workspace = StudioWorkspace.Create("Studio", Guid.NewGuid());
-        _db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { textOnly }));
+        var gemini = Gemini();
+        Credentials(gemini);
+        Route(AiCapability.Text, gemini);
 
-        var result = await new SetWorkspaceAiImageProviderCommandHandler(_db.Object)
-            .Handle(new SetWorkspaceAiImageProviderCommand(workspace.Id, textOnly.Id), default);
+        var result = await new UpdateAiRouteCommandHandler(_db.Object)
+            .Handle(new(AiCapability.Text, new UpdateAiRouteRequest(gemini.Id, null, Version: 42), Guid.NewGuid()), default);
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -167,131 +249,6 @@ public class AiProviderCredentialTests
     }
 
     [Fact]
-    public async Task Delete_WhenWorkspaceStillUsesCredential_ReturnsConflict()
-    {
-        var cred = Cloudflare();
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid());
-        config.UseProviderCredential(cred.Id);
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { cred }));
-        _db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig> { config }));
-
-        var result = await new DeleteAiProviderCredentialCommandHandler(_db.Object)
-            .Handle(new DeleteAiProviderCredentialCommand(cred.Id), default);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    // ── TASK-355: API mặc định ────────────────────────────────────────────────
-    private static AiProviderCredential Gemini(string key = "enc:g-key")
-        => AiProviderCredential.Create("G", AiProviderCredential.Gemini, null, key, "gemini-2.5-flash", null);
-
-    [Fact]
-    public async Task Resolve_StudioWithoutChoice_UsesDefaultText_AndDefaultImage()
-    {
-        var text = Gemini(); text.SetDefaultText(true);
-        var img = Cloudflare(); img.SetDefaultImage(true);
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { text, img }));
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid());
-
-        var t = await AiCredentials.ResolveAsync(_db.Object, _protector.Object, config, "gemini-x", default);
-        var i = await AiCredentials.ResolveImageAsync(_db.Object, _protector.Object, config, "gemini-x", default);
-
-        t.ApiKey.Should().Be("g-key");
-        t.TextModel.Should().Be("gemini-2.5-flash");
-        i.ApiKey.Should().Be("cf-token");
-        i.ImageModel.Should().Be("@cf/flux");
-    }
-
-    [Fact]
-    public async Task Resolve_StudioChoice_BeatsDefault_AndDisabledDefaultIsIgnored()
-    {
-        var def = Gemini("enc:default"); def.SetDefaultText(true);
-        var own = Gemini("enc:own");
-        var off = Gemini("enc:off"); off.SetDefaultText(true); off.Update("G", null, null, "gemini-2.5-flash", null, isEnabled: false);
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid());
-        config.UseProviderCredential(own.Id);
-
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { def, own }));
-        (await AiCredentials.ResolveAsync(_db.Object, _protector.Object, config, "x", default)).ApiKey.Should().Be("own");
-
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { off }));
-        (await AiCredentials.ResolveAsync(_db.Object, _protector.Object, WorkspaceAiConfig.Create(Guid.NewGuid()), "x", default))
-            .ApiKey.Should().BeNull("API mặc định đang tắt thì không dùng");
-    }
-
-    [Fact]
-    public async Task SetDefault_MovesTheFlag_AndValidatesKindAndImageModel()
-    {
-        var a = Gemini(); a.SetDefaultText(true);
-        var b = Gemini();
-        var cf = Cloudflare();
-        var textOnly = Gemini();
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { a, b, cf, textOnly }));
-        _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
-        var handler = new SetDefaultAiProviderCommandHandler(_db.Object);
-
-        (await handler.Handle(new("text", b.Id), default)).IsSuccess.Should().BeTrue();
-        a.IsDefaultText.Should().BeFalse();
-        b.IsDefaultText.Should().BeTrue();
-
-        (await handler.Handle(new("image", cf.Id), default)).IsSuccess.Should().BeTrue();
-        cf.IsDefaultImage.Should().BeTrue();
-        (await handler.Handle(new("image", textOnly.Id), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        (await handler.Handle(new("video", b.Id), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
-
-        (await handler.Handle(new("text", null), default)).IsSuccess.Should().BeTrue();
-        b.IsDefaultText.Should().BeFalse("null = bỏ API mặc định");
-    }
-
-    [Fact]
-    public async Task Delete_DefaultCredential_ReturnsConflict_EvenWhenZeroWorkspacesExplicitlyAssigned()
-    {
-        var def = Gemini(); def.SetDefaultText(true);
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { def }));
-        _db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
-
-        var result = await new DeleteAiProviderCredentialCommandHandler(_db.Object)
-            .Handle(new DeleteAiProviderCredentialCommand(def.Id), default);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task Update_EmptyKeyKeepsOldKey_RejectsMaskedKey_AndBlocksDisablingOrClearingImageModelOnDefault()
-    {
-        var cred = Cloudflare();
-        cred.SetDefaultImage(true);
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { cred }));
-        _db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
-        var handler = new PanelForge.Application.Features.AiConfig.Commands.UpdateAiProviderCredential.UpdateAiProviderCredentialCommandHandler(
-            _db.Object, _protector.Object, _validator.Object);
-
-        // 1) Để trống ApiKey → giữ nguyên key cũ, không gọi validator
-        var keep = await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF đổi tên", "acc-1", "   ", "@cf/meta/llama-new", "@cf/flux", true)), default);
-        keep.IsSuccess.Should().BeTrue();
-        cred.ApiKeyEncrypted.Should().Be("enc:cf-token");
-        _validator.VerifyNoOtherCalls();
-
-        // 2) Dán nhầm chuỗi mask "••••" → chặn Validation
-        var masked = await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF", "acc-1", "••••token", "@cf/meta/llama-new", "@cf/flux", true)), default);
-        masked.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-
-        // 3) Tắt API đang là mặc định → chặn Validation
-        var disableDefault = await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF", "acc-1", null, "@cf/meta/llama-new", "@cf/flux", false)), default);
-        disableDefault.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-
-        // 4) Xoá trống ImageModel trên API đang là mặc định sinh ảnh → chặn Validation
-        var clearImage = await handler.Handle(new(cred.Id, new UpdateAiProviderCredentialRequest(
-            "CF", "acc-1", null, "@cf/meta/llama-new", null, true)), default);
-        clearImage.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-    }
-
-    [Fact]
     public async Task Test_UsesStrictProbe_AndReportsUndecryptableKey()
     {
         var ok = Gemini("enc:good");
@@ -310,23 +267,8 @@ public class AiProviderCredentialTests
         rateLimited.IsSuccess.Should().BeFalse();
         rateLimited.ErrorMessage.Should().Contain("429");
 
-        AiCredentials.ToDto(broken, _protector.Object, 0).KeyDecryptable.Should().BeFalse();
-        AiCredentials.ToDto(ok, _protector.Object, 0).KeyDecryptable.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task ImageKeyPolicy_FollowsTheImageKeyStudioUses_StudioChoiceThenDefault()
-    {
-        var def = Cloudflare(); def.SetDefaultImage(true); def.SetDataPolicy(AiKeyDataUse.FreeMayTrain, 30);
-        var paid = Cloudflare(); paid.SetDataPolicy(AiKeyDataUse.PaidNoTraining, 0);
-        _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential> { def, paid }));
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid());
-
-        (await AiCredentials.ImageKeyPolicyAsync(_db.Object, config, default)).Should().Be((AiKeyDataUse.FreeMayTrain, (int?)30));
-        (await AiCredentials.ImageKeyPolicyAsync(_db.Object, null, default)).Should().Be((AiKeyDataUse.FreeMayTrain, (int?)30),
-            "Series chưa có cấu hình AI vẫn thấy khoá mặc định sẽ dùng");
-        config.UseImageProviderCredential(paid.Id);
-        (await AiCredentials.ImageKeyPolicyAsync(_db.Object, config, default)).Should().Be((AiKeyDataUse.PaidNoTraining, (int?)0));
+        AiCredentials.ToDto(broken, _protector.Object, []).KeyDecryptable.Should().BeFalse();
+        AiCredentials.ToDto(ok, _protector.Object, []).KeyDecryptable.Should().BeTrue();
     }
 
     [Fact]

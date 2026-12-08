@@ -88,8 +88,9 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
         if (!config.HasImageQuotaFor(pendingInWorkspace + 1))
             return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}, đang chờ {pendingInWorkspace}).",
                 ResultErrorCodes.AiQuotaExceeded);
-        var chosen = AiImageModels.Choose(_settings, config,
-            await AiCredentials.ResolveImageAsync(_db, _keyProtector, config, _settings.GeminiModel, ct), series);
+        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
+        if (!route.IsSuccess) return Fail(route.ErrorMessage!, route.ErrorCode!);
+        var chosen = AiImageModels.Choose(route.Value!, series);
         if (!chosen.IsSuccess) return Fail(chosen.ErrorMessage!, chosen.ErrorCode!);
         var (provider, model) = (chosen.Value!.Provider, chosen.Value.Model);
 

@@ -27,6 +27,7 @@ public interface IPanelForgeDbContext
     DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests { get; }
     DbSet<UploadLimitPolicy> UploadLimitPolicies { get; }
     DbSet<AiProviderCredential> AiProviderCredentials { get; }
+    DbSet<AiRoute> AiRoutes { get; }
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<AiUsageRecord> AiUsageRecords { get; }
     DbSet<AiWorkflowRun> AiWorkflowRuns { get; }

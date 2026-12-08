@@ -39,7 +39,7 @@ public sealed class GrantStudioCreationPermissionCommandHandler
 
         // BR-07 & BR-22: Administrator manages the platform and holds no Workspace/Studio creation role
         if (user.Role == PanelForge.Domain.Enums.SystemRole.Admin)
-            return Result<GrantStudioPermissionDto>.Failure("Không thể cấp quyền tạo Studio cho tài khoản Administrator (BR-07, BR-22).");
+            return Result<GrantStudioPermissionDto>.Failure("Không thể cấp quyền tạo Studio cho tài khoản Administrator.");
 
         user.GrantStudioCreation();
         await _dbContext.SaveChangesAsync(cancellationToken);

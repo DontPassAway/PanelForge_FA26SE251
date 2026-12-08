@@ -45,4 +45,7 @@ public sealed record AiUsageEntry(
     int? DurationMs = null,
     Guid? UserId = null,
     string? Provider = null,
-    long ReservedTokens = 0);
+    long ReservedTokens = 0,
+    Guid? CredentialId = null,
+    AiCapability? Capability = null,
+    bool IsFallback = false);

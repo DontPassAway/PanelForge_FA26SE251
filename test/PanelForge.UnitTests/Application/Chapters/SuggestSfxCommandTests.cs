@@ -59,8 +59,9 @@ public sealed class SuggestSfxCommandTests : IDisposable
             SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
 
         var config = SeriesTranslationConfig.Create(_series.Id);
-        config.Update(new(TranslationStrategy.Ai, TranslationProvider.Gemini));
+        config.Update(new(TranslationStrategy.Ai));
         _db.SeriesTranslationConfigs.Add(config);
+        TranslationRouteFixture.Seed(_db, withFallback: false);
 
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1").InProduction();
         _db.Chapters.Add(_chapter);
@@ -119,18 +120,15 @@ public sealed class SuggestSfxCommandTests : IDisposable
     public void Dispose() => _db.Dispose();
 
     private SuggestSfxCommandHandler CreateHandler(ITranslationProvider provider) =>
-        new(_db, _pages.Object, new TranslationOrchestrator(_db, _ledger.Object, [provider]), _tokens);
+        new(_db, _pages.Object, new TranslationOrchestrator(_db, _ledger.Object, [provider], TranslationRouteFixture.Protector()), _tokens);
 
     private static Mock<ITranslationProvider> LlmProvider(Action<SfxHintRequest>? capture = null)
     {
         var p = new Mock<ITranslationProvider>();
         p.SetupGet(x => x.Provider).Returns(TranslationProvider.Gemini);
-        p.SetupGet(x => x.Meter).Returns(QuotaResourceType.TranslationTokens);
-        p.SetupGet(x => x.IsEnabled).Returns(true);
-        p.SetupGet(x => x.SupportsSfxHints).Returns(true);
         p.Setup(x => x.ReserveSfxUnits(It.IsAny<SfxHintRequest>())).Returns(500);
-        p.Setup(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<SfxHintRequest, CancellationToken>((req, _) => capture?.Invoke(req))
+        p.Setup(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
+            .Callback<SfxHintRequest, TranslationEndpoint, CancellationToken>((req, _, _) => capture?.Invoke(req))
             .ReturnsAsync(new SfxHintProviderResult(
                 TranslationProviderOutcome.Success,
                 new SfxHint("xoet", "tiếng kiếm chém", ["SLASH", "SWISH"], "blade slash"),
@@ -181,7 +179,7 @@ public sealed class SuggestSfxCommandTests : IDisposable
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(TranslationErrors.SourceUnavailable);
-        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -194,7 +192,7 @@ public sealed class SuggestSfxCommandTests : IDisposable
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -212,6 +210,6 @@ public sealed class SuggestSfxCommandTests : IDisposable
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

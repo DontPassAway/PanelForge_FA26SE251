@@ -238,14 +238,6 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
-    options.AddPolicy("translation-probe", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = 6,
-            Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0
-        }));
     options.AddPolicy(PanelForge.API.Common.ReadHeartbeatRateLimit.Policy, httpContext => RateLimitPartition.GetFixedWindowLimiter(
         httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
@@ -340,3 +332,6 @@ app.MapControllers();
 app.MapPanelForgeHubs();
 
 app.Run();
+
+// Cho test HTTP (WebApplicationFactory<Program>) thấy được lớp Program sinh từ top-level statements.
+public partial class Program;

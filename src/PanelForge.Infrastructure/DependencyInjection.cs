@@ -96,21 +96,16 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<ITranslationUsageLedger>(sp => new TranslationUsageLedger(
             sp.GetRequiredService<IPanelForgeDbContext>(), sp.GetRequiredService<IUnitOfWork>(), TimeProvider.System));
-        services.Configure<TranslationProviderOptions>(configuration.GetSection(TranslationProviderOptions.SectionName));
-        services.AddHttpClient(TranslationHttpProvider.HttpClientName, client =>
+        services.AddHttpClient(StructuredTranslationProvider.HttpClientName, client =>
             {
                 client.Timeout = Timeout.InfiniteTimeSpan;
                 client.MaxResponseContentBufferSize = 512 * 1024;
             })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
-        services.AddScoped<AdminAiTranslationKeys>();
-        services.AddScoped<ITranslationProvider, AzureTranslationProvider>();
         services.AddScoped<ITranslationProvider, GeminiTranslationProvider>();
         services.AddScoped<ITranslationProvider, OpenAiTranslationProvider>();
         services.AddScoped<TranslationOrchestrator>();
-        services.AddScoped<TranslationProviderHealthCheck>();
-        services.AddScoped<TranslationProviderAvailability>();
         services.AddSingleton<ITranslationSuggestionTokens, TranslationSuggestionTokens>();
 
         // ── Auth infrastructure ────────────────────────────────────────────────

@@ -49,6 +49,10 @@ internal static class ImageGen
         new(true, Convert.ToBase64String(bytes), mime, false, promptTokens, outTokens, started, DateTime.UtcNow, null, null);
 
     /// <summary>Không retry: mỗi ảnh tốn quota. 429/5xx báo người dùng thử lại sau.</summary>
+    /// <summary>401/403 tách riêng để Backend chuyển sang API dự phòng và báo Admin (plan 24).</summary>
+    public static string HttpCode(HttpStatusCode status) =>
+        (int)status is 401 or 403 ? "PROVIDER_AUTH_FAILED" : "PROVIDER_ERROR";
+
     public static string HttpError(HttpStatusCode status) => (int)status switch
     {
         401 or 403 => "Key không hợp lệ hoặc không có quyền dùng model ảnh này.",
@@ -94,7 +98,7 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
         };
         msg.Headers.Add("x-goog-api-key", req.ApiKey);
         using var res = await http.SendAsync(msg, ct);
-        if (!res.IsSuccessStatusCode) return ImageGen.Fail(started, "PROVIDER_ERROR", ImageGen.HttpError(res.StatusCode));
+        if (!res.IsSuccessStatusCode) return ImageGen.Fail(started, ImageGen.HttpCode(res.StatusCode), ImageGen.HttpError(res.StatusCode));
 
         var json = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct));
         long? inTok = json?["usageMetadata"]?["promptTokenCount"]?.GetValue<long>();
@@ -178,7 +182,7 @@ public sealed class CloudflareImageGenerator(HttpClient http, ImageGenOptions op
                     ? "Cloudflare chặn nội dung prompt. Sửa prompt rồi sinh lại."
                     : "Bộ lọc an toàn của Cloudflare chặn ảnh vừa sinh (có thể chặn nhầm). Bấm sinh lại để thử lần khác.")
                 + $" ({error.Trim()})", safety: true)
-            : ImageGen.Fail(started, "PROVIDER_ERROR", res.IsSuccessStatusCode
+            : ImageGen.Fail(started, res.IsSuccessStatusCode ? "PROVIDER_ERROR" : ImageGen.HttpCode(res.StatusCode), res.IsSuccessStatusCode
                 ? "Cloudflare không trả ảnh."
                 : ImageGen.HttpError(res.StatusCode));
     }

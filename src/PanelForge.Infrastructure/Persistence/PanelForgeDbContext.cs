@@ -56,6 +56,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests => Set<QuotaIncreaseRequest>();
     public DbSet<UploadLimitPolicy> UploadLimitPolicies => Set<UploadLimitPolicy>();
     public DbSet<AiProviderCredential> AiProviderCredentials => Set<AiProviderCredential>();
+    public DbSet<AiRoute> AiRoutes => Set<AiRoute>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AiUsageRecord> AiUsageRecords => Set<AiUsageRecord>();
     public DbSet<AiWorkflowRun> AiWorkflowRuns => Set<AiWorkflowRun>();

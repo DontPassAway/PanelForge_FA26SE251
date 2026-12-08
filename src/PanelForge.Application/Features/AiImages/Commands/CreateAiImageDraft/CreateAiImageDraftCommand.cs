@@ -174,8 +174,9 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}, đang chờ {pendingInWorkspace}).",
                 ResultErrorCodes.AiQuotaExceeded);
         // TASK-425.34: model theo API ảnh của Studio / model ghim của Series (worker chọn lại lúc chạy, có thể sang model dự phòng)
-        var chosen = AiImageModels.Choose(_settings, config,
-            await AiCredentials.ResolveImageAsync(_db, _keyProtector, config, _settings.GeminiModel, ct), series);
+        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
+        if (!route.IsSuccess) return Fail(route.ErrorMessage!, route.ErrorCode!);
+        var chosen = AiImageModels.Choose(route.Value!, series);
         if (!chosen.IsSuccess) return Fail(chosen.ErrorMessage!, chosen.ErrorCode!);
         var (provider, model) = (chosen.Value!.Provider, chosen.Value.Model);
 

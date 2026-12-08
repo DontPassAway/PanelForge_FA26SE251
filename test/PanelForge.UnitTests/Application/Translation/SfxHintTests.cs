@@ -1,18 +1,20 @@
 using FluentAssertions;
 using Moq;
-using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Application.Features.Translation;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.ExternalServices.Translation;
+using PanelForge.Infrastructure.Persistence;
+using PanelForge.UnitTests.Common;
 
 namespace PanelForge.UnitTests.Application.Translation;
 
-/// <summary>Plan 14 §3.5 (TASK-14.9): gợi ý SFX đi cùng quota dịch và chỉ chạy với provider LLM.</summary>
+/// <summary>Plan 14 §3.5 (TASK-14.9): gợi ý SFX đi cùng quota dịch, chạy qua tuyến Dịch (plan 24).</summary>
 public sealed class SfxHintTests
 {
+    private readonly PanelForgeDbContext _db = InMemoryDb.Create();
     private readonly Mock<ITranslationUsageLedger> _ledger = new(MockBehavior.Strict);
     private readonly List<TranslationReservation> _reservations = [];
     private readonly List<TranslationUsageStatus> _settlements = [];
@@ -35,60 +37,61 @@ public sealed class SfxHintTests
             });
     }
 
-    private static Mock<ITranslationProvider> Provider(TranslationProvider id, bool llm, SfxHintProviderResult? result = null)
+    private static Mock<ITranslationProvider> Provider(TranslationProvider id, SfxHintProviderResult? result = null)
     {
         var p = new Mock<ITranslationProvider>();
         p.SetupGet(x => x.Provider).Returns(id);
-        p.SetupGet(x => x.Meter).Returns(QuotaResourceType.TranslationTokens);
-        p.SetupGet(x => x.IsEnabled).Returns(true);
-        p.SetupGet(x => x.SupportsSfxHints).Returns(llm);
         p.Setup(x => x.ReserveSfxUnits(It.IsAny<SfxHintRequest>())).Returns(800);
         if (result is not null)
-            p.Setup(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
+            p.Setup(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(result);
         return p;
     }
 
     private Task<PanelForge.Application.Common.Result<SfxHintResult>> Suggest(
-        TranslationSettings settings, params ITranslationProvider[] providers) =>
-        new TranslationOrchestrator(Mock.Of<IPanelForgeDbContext>(), _ledger.Object, providers)
-            .SuggestSfxAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), _hint, settings, default);
+        TranslationSettings settings, SfxHintRequest hint, params ITranslationProvider[] providers) =>
+        new TranslationOrchestrator(_db, _ledger.Object, providers, TranslationRouteFixture.Protector())
+            .SuggestSfxAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), hint, settings, default);
+
+    private static readonly TranslationSettings Ai = new(TranslationStrategy.Ai);
 
     [Fact]
-    public async Task LlmProvider_ReturnsNormalizedHint_AndSettlesQuota()
+    public async Task RouteApi_ReturnsNormalizedHint_AndSettlesQuota()
     {
-        var gemini = Provider(TranslationProvider.Gemini, llm: true, new(TranslationProviderOutcome.Success,
+        TranslationRouteFixture.Seed(_db);
+        var gemini = Provider(TranslationProvider.Gemini, new(TranslationProviderOutcome.Success,
             new SfxHint("don", "tiếng đấm mạnh", ["BỤP", " RẦM ", "bụp", "QUÁ DÀI ĐỂ VỪA SFX"], "tiếng đấm"), Tokens: 300));
 
-        var result = await Suggest(new(TranslationStrategy.Ai, TranslationProvider.Gemini), gemini.Object);
+        var result = await Suggest(Ai, _hint, gemini.Object);
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Hint.Options.Should().Equal("BỤP", "RẦM");
         result.Value.Hint.Gloss.Should().Be("tiếng đấm");
         _settlements.Should().Equal(TranslationUsageStatus.Settled);
-        _reservations.Should().ContainSingle(r => r.Units == 800);
+        _reservations.Should().ContainSingle(r => r.Units == 800 && r.Meter == QuotaResourceType.TranslationTokens);
     }
 
     [Fact]
-    public async Task MachineTranslationOnly_IsUnavailable_WithoutChargingQuota()
+    public async Task ManualStrategy_IsUnavailable_WithoutChargingQuota()
     {
-        var azure = Provider(TranslationProvider.Azure, llm: false);
+        TranslationRouteFixture.Seed(_db);
+        var gemini = Provider(TranslationProvider.Gemini);
 
-        var result = await Suggest(new(TranslationStrategy.Machine, TranslationProvider.Azure), azure.Object);
+        var result = await Suggest(new TranslationSettings(), _hint, gemini.Object);
 
         result.ErrorCode.Should().Be(TranslationErrors.Unavailable);
         _reservations.Should().BeEmpty();
-        azure.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task NonLlmPrimary_FallsBackToLlm()
+    public async Task PrimaryRateLimited_FallsBackToSecondApi()
     {
-        var azure = Provider(TranslationProvider.Azure, llm: false);
-        var openAi = Provider(TranslationProvider.OpenAI, llm: true, new(TranslationProviderOutcome.Success,
+        TranslationRouteFixture.Seed(_db);
+        var gemini = Provider(TranslationProvider.Gemini, new(TranslationProviderOutcome.RateLimited));
+        var openAi = Provider(TranslationProvider.OpenAI, new(TranslationProviderOutcome.Success,
             new SfxHint(null, null, ["BÙM"], null), Tokens: 100));
 
-        var result = await Suggest(new(TranslationStrategy.Ai, TranslationProvider.Azure, TranslationProvider.OpenAI,
-            AutoFallback: true), azure.Object, openAi.Object);
+        var result = await Suggest(Ai, _hint, gemini.Object, openAi.Object);
 
         result.Value!.Provider.Should().Be(TranslationProvider.OpenAI);
         result.Value.IsFallbackUsed.Should().BeTrue();
@@ -97,10 +100,11 @@ public sealed class SfxHintTests
     [Fact]
     public async Task OutputWithoutUsableOption_IsInvalid_AndReleasesQuota()
     {
-        var gemini = Provider(TranslationProvider.Gemini, llm: true, new(TranslationProviderOutcome.Success,
+        TranslationRouteFixture.Seed(_db, withFallback: false);
+        var gemini = Provider(TranslationProvider.Gemini, new(TranslationProviderOutcome.Success,
             new SfxHint("don", "đấm", ["MỘT CHỮ RẤT RẤT DÀI"], null), Tokens: 120));
 
-        var result = await Suggest(new(TranslationStrategy.Ai, TranslationProvider.Gemini), gemini.Object);
+        var result = await Suggest(Ai, _hint, gemini.Object);
 
         result.ErrorCode.Should().Be(TranslationErrors.InvalidOutput);
         _settlements.Should().Equal(TranslationUsageStatus.Failed);
@@ -109,10 +113,10 @@ public sealed class SfxHintTests
     [Fact]
     public async Task SameLanguage_IsRejectedBeforeAnyCall()
     {
-        var gemini = Provider(TranslationProvider.Gemini, llm: true);
-        var result = await new TranslationOrchestrator(Mock.Of<IPanelForgeDbContext>(), _ledger.Object, [gemini.Object])
-            .SuggestSfxAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), _hint with { TargetLanguage = "vi" },
-                new(TranslationStrategy.Ai, TranslationProvider.Gemini), default);
+        TranslationRouteFixture.Seed(_db);
+        var gemini = Provider(TranslationProvider.Gemini);
+
+        var result = await Suggest(Ai, _hint with { TargetLanguage = "vi" }, gemini.Object);
 
         result.ErrorCode.Should().Be(TranslationErrors.SourceUnavailable);
         _reservations.Should().BeEmpty();
