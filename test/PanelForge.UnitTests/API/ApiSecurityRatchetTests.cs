@@ -147,11 +147,11 @@ public class ApiSecurityRatchetTests
         "BibleController.EndorseBibleRevision",               // entry lọc SeriesBibleId && Revisions.Any(revisionId)
         "BibleController.GetBibleEntryHistory",               // entry thuộc bible của seriesId; revision lọc theo entryId
         "BibleController.GetBibleEntryUsages",                // entry lọc SeriesBibleId; chương lọc SeriesId == seriesId
-        "BibleController.GetConceptComments",                 // CÒN MỞ (TASK-63): bình luận lọc theo revisionId, không ràng revision vào entryId
+        "BibleController.GetConceptComments",                 // entry thuộc bible của seriesId và entry.Revisions chứa revisionId (TASK-63)
         "BibleController.PreviewChapterCastRevision",         // cần ChapterBibleBinding(chapterId, entryId); revision từ entry
-        "BibleController.ReplyConceptComment",                // CÒN MỞ (TASK-63): comment lọc Id + RevisionId, revision không ràng vào entryId
+        "BibleController.ReplyConceptComment",                // entry.Revisions chứa revisionId; comment lọc Id + RevisionId (TASK-63)
         "BibleController.RequestReworkBibleEntryRevision",    // entry lọc SeriesBibleId; revision từ entry.Revisions
-        "BibleController.ResolveConceptComment",              // CÒN MỞ (TASK-63): comment lọc Id + RevisionId, revision không ràng vào entryId
+        "BibleController.ResolveConceptComment",              // entry.Revisions chứa revisionId; comment lọc Id + RevisionId (TASK-63)
         "BibleController.SetBibleEntryCrowd",                 // lọc e.Id == entryId && e.SeriesBibleId == bible của seriesId
         "BibleController.SetChapterCastRevision",             // cần ChapterBibleBinding(chapterId, entryId); revision từ entry
         "BibleController.SubmitConceptArt",                   // entry lọc SeriesBibleId; revisionId lấy từ entry.Revisions
@@ -255,7 +255,6 @@ public class ApiSecurityRatchetTests
         "PanelForge.Application/Features/Admin/Queries/GetSystemStats/GetSystemStatsQuery.cs", // đếm tổng số hàng
         "PanelForge.Application/Features/Auth/Queries/GetLandingContext/GetLandingContextQuery.cs", // dữ liệu của chính người gọi; CÒN MỞ (thấp): lời mời Pending được tính như studio đã tham gia khi định tuyến
         // CÒN MỞ (TASK-63): gồm cả người chỉ mới được mời
-        "PanelForge.Application/Features/Auth/Common/SessionPolicy.cs", // CÒN MỞ: mời email bất kỳ là áp hạn phiên/số thiết bị của studio lên người đó
         "PanelForge.Application/Features/Workspaces/Queries/GetWorkspaceUsage/GetWorkspaceUsageQuery.cs", // CÒN MỞ (thấp): đếm phiên của người chỉ mới được mời
         "PanelForge.Application/Features/Chapters/Common/ChapterReviewRules.cs", // CÒN MỞ (thấp): MemberIdsAsync gửi thông báo chương cho người chưa tham gia
     ];

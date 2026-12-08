@@ -111,7 +111,9 @@ public sealed class ReplyBibleConceptCommentCommandHandler
             .FirstOrDefaultAsync(ct);
 
         var entryExists = bibleId is not null && await _db.BibleEntries
-            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value, ct);
+            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value
+                           // Bình luận chỉ gắn RevisionId: revision phải thuộc entry đã kiểm, nếu không là trỏ sang series khác
+                           && e.Revisions.Any(r => r.Id == cmd.RevisionId), ct);
         if (!entryExists)
             return Result<BibleConceptCommentDto>.Failure("Mục Bible không tồn tại.", ResultErrorCodes.NotFound);
 
@@ -178,7 +180,9 @@ public sealed class ResolveBibleConceptCommentCommandHandler
             .FirstOrDefaultAsync(ct);
 
         var entryExists = bibleId is not null && await _db.BibleEntries
-            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value, ct);
+            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value
+                           // Bình luận chỉ gắn RevisionId: revision phải thuộc entry đã kiểm, nếu không là trỏ sang series khác
+                           && e.Revisions.Any(r => r.Id == cmd.RevisionId), ct);
         if (!entryExists)
             return Result<BibleConceptCommentDto>.Failure("Mục Bible không tồn tại.", ResultErrorCodes.NotFound);
 
