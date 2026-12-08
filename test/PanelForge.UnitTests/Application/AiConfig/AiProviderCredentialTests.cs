@@ -33,7 +33,8 @@ public class AiProviderCredentialTests
         _protector.Setup(p => p.Protect(It.IsAny<string>())).Returns<string>(k => "enc:" + k);
         _protector.Setup(p => p.Unprotect(It.IsAny<string>())).Returns<string>(k => k.StartsWith("enc:") ? k[4..] : "");
         _db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
-        _db.Setup(d => d.AiRoutes).Returns(DbSetMockHelper.CreateDbSetMock(_routes));
+        // DbSet giả dựng mới mỗi lần đọc: enumerator của mock chỉ duyệt được một lần, handler đọc tuyến nhiều lần
+        _db.Setup(d => d.AiRoutes).Returns(() => DbSetMockHelper.CreateDbSetMock(_routes));
         _db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(_audit));
         _db.Setup(d => d.AiUsageRecords).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiUsageRecord>()));
         _db.Setup(d => d.TranslationUsageEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<TranslationUsageEntry>()));

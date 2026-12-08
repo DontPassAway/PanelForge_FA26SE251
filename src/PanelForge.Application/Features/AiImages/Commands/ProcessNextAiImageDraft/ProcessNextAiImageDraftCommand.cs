@@ -345,8 +345,8 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         var series = await _db.Series.FirstOrDefaultAsync(s => s.Id == seriesId, ct);
         if (series is null || series.AiImageModel is not null) return;
         var cred = succeeded.Credential;
-        // Ghim cặp model của API chính; ảnh ra từ model dự phòng thì model dự phòng làm chính
-        series.PinAiImageModel(cred.Provider, succeeded.Model, succeeded.Model == cred.ImageModel ? cred.ImageFallbackModel : null);
+        // Ghim cả cặp model của API đã trả lời, kể cả khi ảnh ra từ model dự phòng: Series đã ghim vẫn được thử model dự phòng (Q3)
+        series.PinAiImageModel(cred.Provider, cred.ImageModel ?? succeeded.Model, cred.ImageFallbackModel);
         try { await _db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { } // Series vừa được sửa: ảnh kế tiếp ghim lại
     }

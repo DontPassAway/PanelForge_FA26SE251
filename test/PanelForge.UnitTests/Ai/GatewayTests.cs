@@ -88,7 +88,7 @@ public class GatewayTests
 
         var noKey = () => f.Create(new AiRunJob(Guid.NewGuid(), "Gemini", "gemini-2.5-flash", null, 2));
         noKey.Should().Throw<InvalidOperationException>();
-        f.Create(new AiRunJob(Guid.NewGuid(), "Gemini", "gemini-2.5-flash", "k", 2)).Should().BeOfType<LlmGateway>();
+        f.Create(new AiRunJob(Guid.NewGuid(), "Gemini", "gemini-2.5-flash", "k", 2)).Should().BeOfType<FallbackChatClient>();
     }
 
     [Fact]

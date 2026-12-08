@@ -254,10 +254,11 @@ public sealed class CopilotTests
         h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("");
         var missingKey = await Handler(h).Handle(Shorten(lineId), default);
 
-        missingKey.ErrorCode.Should().Be(ResultErrorCodes.AiUnavailable);
-        h.Usage.Verify(u => u.ReleaseReservedTokensAsync(
-            AiDemoSeeder.WorkspaceId, h.Settings.CopilotReservedTokens, It.IsAny<CancellationToken>()), Times.Once);
-        (await h.Db.AiWorkflowRuns.SingleAsync()).ReservedTokens.Should().Be(0);
+        // Plan 24 (AC #6): key không giải mã được thì tuyến coi như chưa đặt, không gọi provider với key rỗng
+        missingKey.ErrorCode.Should().Be(ResultErrorCodes.AiNotConfigured);
+        // Tuyến được kiểm trước khi giữ chỗ token: không giữ thì không có gì phải trả lại
+        h.Usage.Verify(u => u.TryStartRequestAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await h.Db.AiWorkflowRuns.AnyAsync(r => r.ReservedTokens > 0)).Should().BeFalse();
     }
 
     [Fact]

@@ -77,6 +77,8 @@ public class ImageQuotaTests
         db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
         db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig> { config }));
         db.Setup(d => d.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiProviderCredential>()));
+        db.Setup(d => d.AiRoutes).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiRoute>()));
+        db.Setup(d => d.AiUsageRecords).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiUsageRecord>()));
         db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
         var handler = new UpdateWorkspaceAiConfigCommandHandler(db.Object);
         UpdateWorkspaceAiConfigCommand Cmd(long? images) =>
