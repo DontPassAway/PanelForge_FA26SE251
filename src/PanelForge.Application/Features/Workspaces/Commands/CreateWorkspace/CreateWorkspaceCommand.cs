@@ -52,12 +52,6 @@ public sealed class CreateWorkspaceCommandHandler : IRequestHandler<CreateWorksp
             .FirstOrDefaultAsync(p => p.OwnerId == owner.Id && !p.IsDeleted, cancellationToken);
         if (pool is not null)
         {
-            storageQuota = command.StorageQuotaBytes ?? policy.StorageQuotaBytes;
-            tokenQuota = command.TokenQuota ?? policy.MonthlyTokenQuota;
-            if (storageQuota <= 0 || tokenQuota <= 0)
-                return Result<WorkspaceDto>.Failure(
-                    "Dung lượng và token AI chia cho Studio mới phải lớn hơn 0.", ResultErrorCodes.Validation);
-
             var owned = await StudioResourceLedger.OwnedStudiosAsync(_dbContext, owner.Id, cancellationToken);
             // OPS-43: số Studio theo gói mở Studio cao nhất đã có; kho trước OPS-43 (null) không giới hạn.
             if (pool.MaxStudios is { } maxStudios && owned.Count >= maxStudios)
@@ -66,7 +60,17 @@ public sealed class CreateWorkspaceCommandHandler : IRequestHandler<CreateWorksp
                     ResultErrorCodes.StudioLimitReached);
             var storageLeft = Math.Max(0, pool.StorageBytes - owned.Sum(s => s.StorageQuotaBytes));
             var tokensLeft = Math.Max(0, pool.Tokens - owned.Sum(s => s.TokenQuota));
-            if (storageQuota > storageLeft || tokenQuota > tokensLeft)
+
+            // Client không gửi phần chia: lấy chính sách mặc định nhưng không vượt kho còn lại,
+            // để kho nhỏ (gói Miễn phí 1 GB / 200.000 token) vẫn tạo được Studio đầu tiên.
+            storageQuota = command.StorageQuotaBytes ?? Math.Min(policy.StorageQuotaBytes, storageLeft);
+            tokenQuota = command.TokenQuota ?? Math.Min(policy.MonthlyTokenQuota, tokensLeft);
+            if ((command.StorageQuotaBytes is not null && storageQuota <= 0)
+                || (command.TokenQuota is not null && tokenQuota <= 0))
+                return Result<WorkspaceDto>.Failure(
+                    "Dung lượng và token AI chia cho Studio mới phải lớn hơn 0.", ResultErrorCodes.Validation);
+
+            if (storageQuota <= 0 || tokenQuota <= 0 || storageQuota > storageLeft || tokenQuota > tokensLeft)
                 return Result<WorkspaceDto>.Failure(
                     $"Kho tài nguyên không đủ để tạo Studio: còn {StudioResourceLedger.FormatBytes(storageLeft)} và " +
                     $"{tokensLeft:N0} token. Giảm phần chia, thu bớt từ Studio khác hoặc mua thêm.",

@@ -46,10 +46,12 @@ public class StudioResourcePoolTests
         _db.SaveChanges();
     }
 
-    private async Task BuyPackage(int maxStudios = 10, int priceVnd = 100_000, string name = "Khởi đầu")
+    private async Task BuyPackage(int maxStudios = 10, int priceVnd = 100_000, string name = "Khởi đầu",
+        long? storageBytes = null, long? aiTokens = null)
     {
         var plans = await new SaveStudioPlanCommandHandler(_db).Handle(new SaveStudioPlanCommand(_admin.Id, null,
-            new SaveStudioPlanRequest(name, null, priceVnd, _defaults.StorageQuotaBytes, _defaults.MonthlyTokenQuota,
+            new SaveStudioPlanRequest(name, null, priceVnd, storageBytes ?? _defaults.StorageQuotaBytes,
+                aiTokens ?? _defaults.MonthlyTokenQuota,
                 false, 1, true, MaxStudios: maxStudios)), default);
         plans.IsSuccess.Should().BeTrue(plans.ErrorMessage);
         if (!await _db.ReaderWallets.AnyAsync(w => w.UserId == _producer.Id))
@@ -105,6 +107,37 @@ public class StudioResourcePoolTests
         var fits = await Create("Studio B", 2 * Gb, 400_000);
         fits.IsSuccess.Should().BeTrue("một gói tạo được nhiều Studio khi kho còn đủ");
         (await Resources()).Studios.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task FreePlanPool_SmallerThanPolicy_DefaultShareIsPoolRemainder()
+    {
+        await BuyPackage(maxStudios: 1, priceVnd: 0, name: "Miễn phí", storageBytes: Gb, aiTokens: 200_000);
+
+        var before = await Resources();
+        before.SuggestedStorageBytes.Should().Be(Gb, "gợi ý không vượt kho còn lại");
+        before.SuggestedTokens.Should().Be(200_000);
+
+        var created = await Create("Studio đầu tiên");
+        created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+        var workspace = await _db.StudioWorkspaces.SingleAsync();
+        workspace.StorageQuotaBytes.Should().Be(Gb);
+        (await _db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == workspace.Id)).MonthlyTokenQuota.Should().Be(200_000);
+
+        var after = await Resources();
+        after.Storage!.Remaining.Should().Be(0);
+        after.SuggestedStorageBytes.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CreateStudio_WithoutShare_WhenPoolEmpty_IsInsufficientResources()
+    {
+        await BuyPackage(maxStudios: 3, storageBytes: Gb, aiTokens: 200_000);
+        (await Create("A")).IsSuccess.Should().BeTrue();
+
+        var second = await Create("B");
+
+        second.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
     }
 
     [Fact]
