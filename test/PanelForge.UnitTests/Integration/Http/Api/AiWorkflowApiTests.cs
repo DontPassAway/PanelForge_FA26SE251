@@ -605,16 +605,18 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
     }
 
     [Fact]
-    public async Task TC_F19_07_ProvenanceReport_AllowedForEditor200_ForbiddenForWriterAndArtist403()
+    public async Task TC_F19_07_ProvenanceReport_AllowedForEditorAndWriter200_ForbiddenForArtist403()
     {
         var seed = await fx.SeedAiSceneAsync();
         var url = $"/api/series/{seed.SeriesId}/ai/chapters/{seed.ChapterId}/provenance";
 
-        var editorRes = await fx.EditorClient.GetAsync(url);
-        editorRes.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await editorRes.Content.ReadAsStringAsync()).Should().Contain(seed.ChapterId.ToString());
+        foreach (var client in new[] { fx.EditorClient, fx.WriterClient })
+        {
+            var res = await client.GetAsync(url);
+            res.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await res.Content.ReadAsStringAsync()).Should().Contain(seed.ChapterId.ToString());
+        }
 
-        (await fx.WriterClient.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await fx.ArtistClient.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 

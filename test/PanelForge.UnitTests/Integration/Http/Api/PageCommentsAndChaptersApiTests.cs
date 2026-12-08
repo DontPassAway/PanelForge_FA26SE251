@@ -345,6 +345,25 @@ public sealed class PageCommentsAndChaptersApiTests(ApiTestSuiteFixture fx)
         chapter.HandedOffAt.Should().BeNull();
     }
 
+    /// <summary>Q32 (Master Spec V2.6): mở lại chương đã duyệt để sửa tranh không mở lại kịch bản; kịch bản vẫn Frozen, hash giữ nguyên.</summary>
+    [Fact]
+    public async Task TC_TR24_ReopenApprovedChapter_KeepsScriptFrozen_AndContentHashUnchanged()
+    {
+        var (_, _, chapterId) = await SeedChapterWithStatusAsync(ChapterStatus.ChapterApproved);
+        var before = await fx.WithDbAsync(db => db.Chapters.AsNoTracking().SingleAsync(c => c.Id == chapterId));
+        before.ScriptStatus.Should().Be(ScriptStatus.Frozen);
+
+        var response = await ApiTestSuiteFixture.PostJsonAsync(
+            fx.ProducerClient, $"/api/chapters/{chapterId}/reopen", new ReopenChapterRequest("Sửa lại nét trang 1"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var after = await fx.WithDbAsync(db => db.Chapters.AsNoTracking().SingleAsync(c => c.Id == chapterId));
+        after.Status.Should().Be(ChapterStatus.InProduction);
+        after.ScriptStatus.Should().Be(ScriptStatus.Frozen);
+        after.IsScriptFrozen.Should().BeTrue();
+        after.ScriptContentHash.Should().Be(before.ScriptContentHash);
+    }
+
     [Fact]
     public async Task TC_TR41_PublisherPublishInProductionChapter_Returns409_AndStaysInProduction()
     {

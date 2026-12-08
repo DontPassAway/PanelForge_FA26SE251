@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Features.Assignments.Models;
@@ -280,6 +281,70 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
             fx.WriterClient, $"/api/chapters/{chapterId}/script/submit", ValidScriptBody("Thử nộp lại khi đã đóng băng."));
         submitRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
 
+        var status = await fx.WithDbAsync(db =>
+            db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => c.ScriptStatus).SingleAsync());
+        status.Should().Be(ScriptStatus.Frozen);
+    }
+
+    /// <summary>Writer nộp kịch bản qua API rồi Producer bắt đầu sản xuất (Gate 1): kịch bản Frozen, có ScriptVersion thật.</summary>
+    private async Task<Guid> SubmitAndStartProductionViaApiAsync(Guid chapterId, Guid? expectedRevisionId = null)
+    {
+        var submitRes = await ApiTestSuiteFixture.PostJsonAsync(
+            fx.WriterClient, $"/api/chapters/{chapterId}/script/submit",
+            ValidScriptBody() with { ExpectedRevisionId = expectedRevisionId });
+        submitRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var startRes = await ApiTestSuiteFixture.PostJsonAsync(
+            fx.ProducerClient, $"/api/chapters/{chapterId}/start-production", StartProductionBody());
+        startRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        return chapterId;
+    }
+
+    private StartChapterProductionRequest StartProductionBody() => new(
+        PageAssignments: [new ProductionPageAssignmentRequest(fx.Artist.Id, 1, 1)],
+        LettererAssignments: [new ProductionPageAssignmentRequest(fx.Letterer.Id, 1, 1)]);
+
+    /// <summary>Q32 (Master Spec V2.6): Frozen là vĩnh viễn, không có "chốt lại" (refreeze); bấm Bắt đầu sản xuất lần hai bị từ chối.</summary>
+    [Fact]
+    public async Task TC_TR22_SecondStartProductionOnFrozenScript_Returns409_AndKeepsFreezeUnchanged()
+    {
+        var (_, chapterId, _) = await SeedChapterWithPipelineAsync();
+        await SubmitAndStartProductionViaApiAsync(chapterId);
+        var before = await fx.WithDbAsync(db => db.Chapters.AsNoTracking().SingleAsync(c => c.Id == chapterId));
+
+        var again = await ApiTestSuiteFixture.PostJsonAsync(
+            fx.ProducerClient, $"/api/chapters/{chapterId}/start-production", StartProductionBody());
+
+        again.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var after = await fx.WithDbAsync(db => db.Chapters.AsNoTracking().SingleAsync(c => c.Id == chapterId));
+        after.ScriptStatus.Should().Be(ScriptStatus.Frozen);
+        after.Status.Should().Be(ChapterStatus.InProduction);
+        after.ScriptContentHash.Should().Be(before.ScriptContentHash);
+        after.ScriptFrozenAt.Should().Be(before.ScriptFrozenAt);
+    }
+
+    /// <summary>Q32: không có đường ra khỏi Frozen; Writer khôi phục một phiên bản cũ cũng bị từ chối và không thêm phiên bản.</summary>
+    [Fact]
+    public async Task TC_TR23_WriterRestoresOldVersionOfFrozenScript_Returns409_AndAddsNoVersion()
+    {
+        var (_, chapterId, _) = await SeedChapterWithPipelineAsync();
+        // Bản nháp đầu khác bản nộp để có phiên bản cũ thật sự khác kịch bản đã chốt
+        var draft = await ApiTestSuiteFixture.PutJsonAsync(
+            fx.WriterClient, $"/api/chapters/{chapterId}/script", ValidScriptBody("Bản nháp đầu tiên."));
+        draft.StatusCode.Should().Be(HttpStatusCode.OK);
+        var draftRevision = (await draft.Content.ReadFromJsonAsync<SaveChapterScriptResult>())!.RevisionId;
+        await SubmitAndStartProductionViaApiAsync(chapterId, draftRevision);
+        var versions = await fx.WithDbAsync(db => db.ScriptVersions.AsNoTracking()
+            .Where(v => v.ChapterId == chapterId).OrderBy(v => v.VersionNumber).Select(v => v.Id).ToListAsync());
+        versions.Should().HaveCountGreaterThan(1);
+
+        var res = await ApiTestSuiteFixture.PostJsonAsync(
+            fx.WriterClient, $"/api/chapters/{chapterId}/script-versions/{versions[0]}/restore",
+            new { expectedRevisionId = (Guid?)versions[^1] }); // đúng revision mới nhất: 409 chỉ có thể do Frozen
+
+        res.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var after = await fx.WithDbAsync(db => db.ScriptVersions.AsNoTracking().CountAsync(v => v.ChapterId == chapterId));
+        after.Should().Be(versions.Count);
         var status = await fx.WithDbAsync(db =>
             db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => c.ScriptStatus).SingleAsync());
         status.Should().Be(ScriptStatus.Frozen);

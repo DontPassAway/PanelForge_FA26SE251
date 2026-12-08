@@ -71,12 +71,12 @@ public class HistoryProvenanceTests
     }
 
     [Fact]
-    public async Task Report_ForEditor_IsAllowed_ButWriterAndArtistAreForbidden()
+    public async Task Report_ForEditorAndWriter_IsAllowed_ButArtistIsForbidden()
     {
         var h = await AiHarness.CreateAsync();
 
         (await Report(h, AiHarness.Editor)).IsSuccess.Should().BeTrue();
-        (await Report(h, AiHarness.Writer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await Report(h, AiHarness.Writer)).IsSuccess.Should().BeTrue();
         (await Report(h, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 

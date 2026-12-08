@@ -227,10 +227,10 @@ public sealed class AiAgentsController : ControllerBase
 
     /// <summary>
     /// GET /api/series/{seriesId}/ai/chapters/{chapterId}/provenance?sceneId= — UC-19: Provenance Report của chương
-    /// (Run → Step → Suggestion → Decision → Revision → Snapshot). Producer; Editor xem chỉ đọc.
+    /// (Run → Step → Suggestion → Decision → Revision → Snapshot). Producer, Editor và Writer xem chỉ đọc (F-19).
     /// </summary>
     [HttpGet("api/series/{seriesId:guid}/ai/chapters/{chapterId:guid}/provenance")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer)]
     [ProducesResponseType(typeof(ProvenanceReportResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetProvenanceReport(
         [FromRoute] Guid seriesId,

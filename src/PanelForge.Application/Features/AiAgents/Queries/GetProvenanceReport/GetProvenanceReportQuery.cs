@@ -15,7 +15,7 @@ namespace PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 /// UC-19 / CF4 bước 3 và 8: Provenance Report của một Chapter (lọc thêm theo Scene nếu cần). Dựng chuỗi
 /// Run → Step (agent, model, prompt version, tham số) → Suggestion (revision script/Bible đầu vào) → Decision (ai quyết, mức sửa)
 /// → Content Revision → Snapshot đã duyệt, để trả lời "agent nào, từ revision nào, tạo ra nội dung này và ai duyệt" (BR-10).
-/// Producer xem; Editor xem chỉ đọc. Chỉ đọc dữ liệu append-only, không ghi gì.
+/// Producer, Editor và Writer xem (chỉ đọc; F-19 / DS-04a bước 5: Writer mở provenance view). Chỉ đọc dữ liệu append-only, không ghi gì.
 /// </summary>
 public sealed record GetProvenanceReportQuery(Guid SeriesId, Guid ChapterId, Guid? SceneId, Guid UserId)
     : IRequest<Result<ProvenanceReportResponse>>;
@@ -70,7 +70,7 @@ public sealed record ProvenanceReportResponse(
 
 public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvenanceReportQuery, Result<ProvenanceReportResponse>>
 {
-    private static readonly WorkspaceRole[] ViewerRoles = [WorkspaceRole.Producer, WorkspaceRole.Editor];
+    private static readonly WorkspaceRole[] ViewerRoles = [WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer];
 
     private readonly IPanelForgeDbContext _db;
     private readonly IWorkspaceAuthorizationService _auth;
@@ -90,7 +90,7 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
             return AiRunHelpers.Fail<ProvenanceReportResponse>("Series không tồn tại.", ResultErrorCodes.NotFound);
         if (!await _auth.HasWorkspaceRoleAsync(q.UserId, workspaceId.Value, ViewerRoles, ct))
             return AiRunHelpers.Fail<ProvenanceReportResponse>(
-                "Chỉ Producer hoặc Editor của Workspace xem được Provenance Report.", ResultErrorCodes.Forbidden);
+                "Chỉ Producer, Editor hoặc Writer của Workspace xem được Provenance Report.", ResultErrorCodes.Forbidden);
 
         // BR-03: Chapter thuộc Series, Scene (nếu lọc) thuộc Chapter
         if (!await _db.Chapters.AsNoTracking().AnyAsync(c => c.Id == q.ChapterId && c.SeriesId == q.SeriesId, ct))
