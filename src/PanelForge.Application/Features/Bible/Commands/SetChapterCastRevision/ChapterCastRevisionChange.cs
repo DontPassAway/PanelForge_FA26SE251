@@ -78,7 +78,8 @@ internal sealed class ChapterCastRevisionChange
         if (binding == null)
         {
             return Result<Applied>.Failure(
-                $"Thực thể '{entry.Name}' không thuộc danh sách thực thể của chương này.", ResultErrorCodes.NotFound);
+                // Không nêu tên: entryId có thể là mục Bible của series/studio khác
+                "Thực thể không thuộc danh sách thực thể của chương này.", ResultErrorCodes.NotFound);
         }
 
         if (revisionId.HasValue)

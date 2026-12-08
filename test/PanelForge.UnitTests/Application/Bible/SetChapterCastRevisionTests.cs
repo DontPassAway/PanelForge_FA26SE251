@@ -183,6 +183,27 @@ public class SetChapterCastRevisionTests
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
 
+    // TASK-63: entryId của series khác không được làm lộ tên mục Bible qua thông báo lỗi.
+    [Fact]
+    public async Task SetRevision_WhenEntryBelongsToAnotherSeries_DoesNotRevealEntryName()
+    {
+        var otherBible = SeriesBible.Create(Guid.NewGuid(), Guid.NewGuid(), "Other Bible");
+        var foreign = otherBible.AddEntry(BibleEntryCategory.Character, "CHR-99", "SecretVillain", "Bí mật");
+        var foreignRev = foreign.AddRevision("v1", "{}", "hash-foreign", authorId: _userId, isInitialVersion: true);
+        _db.SeriesBibles.Add(otherBible);
+        _db.BibleEntries.Add(foreign);
+        _db.BibleEntryRevisions.Add(foreignRev);
+        await _db.SaveChangesAsync();
+
+        var handler = new SetChapterCastRevisionCommandHandler(_db, _resolver);
+        var result = await handler.Handle(
+            new SetChapterCastRevisionCommand(_ch1.Id, foreign.Id, foreignRev.Id, _userId), default);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        result.ErrorMessage.Should().NotContain("SecretVillain");
+    }
+
     // TASK-28 / Q23 điểm 6: xem trước trước khi đổi bản
 
     [Theory]
