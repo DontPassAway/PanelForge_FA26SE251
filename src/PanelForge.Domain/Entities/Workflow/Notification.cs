@@ -53,4 +53,19 @@ public class Notification : BaseEntity
 
     /// <summary>Idempotent: giữ nguyên thời điểm đọc đầu tiên.</summary>
     public void MarkRead() => ReadAt ??= DateTime.UtcNow;
+
+    /// <summary>Bỏ vào thùng rác (soft-delete của BaseEntity); khôi phục được bằng <see cref="Restore"/>.</summary>
+    public void MoveToTrash()
+    {
+        if (IsDeleted) return;
+        IsDeleted = true;
+        DeletedAt = DateTime.UtcNow;
+    }
+
+    public void Restore()
+    {
+        IsDeleted = false;
+        DeletedAt = null;
+        DeletedBy = null;
+    }
 }
