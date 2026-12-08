@@ -26,7 +26,8 @@ public sealed record StudioResourcesDto(
     long SuggestedStorageBytes,
     long SuggestedTokens,
     int? PricePerGbVnd = null,
-    int? PricePerMillionTokensVnd = null);
+    int? PricePerMillionTokensVnd = null,
+    int? MaxStudios = null);
 
 public sealed record AllocateStudioResourcesRequest(long StorageQuotaBytes, long TokenQuota);
 

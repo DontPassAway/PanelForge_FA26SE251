@@ -305,6 +305,11 @@ using (var scope = app.Services.CreateScope())
         if (comics > 0)
             app.Logger.LogInformation("DemoComicSeeder: đã seed {Count} bộ truyện hoàn thành.", comics);
     }
+
+    // Sau DevUserSeeder để DB dev mới có Admin seed làm người tạo gói.
+    var studioPlans = await StudioPlanCatalogSeeder.SeedAsync(db);
+    if (studioPlans > 0)
+        app.Logger.LogInformation("StudioPlanCatalogSeeder: đã thêm {Count} gói Studio mặc định.", studioPlans);
 }
 
 app.UseSwagger();

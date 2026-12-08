@@ -46,15 +46,17 @@ public class StudioResourcePoolTests
         _db.SaveChanges();
     }
 
-    private async Task BuyPackage()
+    private async Task BuyPackage(int maxStudios = 10, int priceVnd = 100_000, string name = "Khởi đầu")
     {
         var plans = await new SaveStudioPlanCommandHandler(_db).Handle(new SaveStudioPlanCommand(_admin.Id, null,
-            new SaveStudioPlanRequest("Khởi đầu", null, 100_000, _defaults.StorageQuotaBytes, _defaults.MonthlyTokenQuota,
-                false, 1, true)), default);
-        _db.ReaderWallets.Add(ReaderWallet.Create(_producer.Id, 1_000_000m));
+            new SaveStudioPlanRequest(name, null, priceVnd, _defaults.StorageQuotaBytes, _defaults.MonthlyTokenQuota,
+                false, 1, true, MaxStudios: maxStudios)), default);
+        plans.IsSuccess.Should().BeTrue(plans.ErrorMessage);
+        if (!await _db.ReaderWallets.AnyAsync(w => w.UserId == _producer.Id))
+            _db.ReaderWallets.Add(ReaderWallet.Create(_producer.Id, 1_000_000m));
         await _db.SaveChangesAsync();
         var bought = await new PurchaseStudioPlanCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new PurchaseStudioPlanCommand(_producer.Id, plans.Value!.Plans.Single().Id, 100_000), default);
+            .Handle(new PurchaseStudioPlanCommand(_producer.Id, plans.Value!.Plans.Single(p => p.Name == name).Id, priceVnd), default);
         bought.IsSuccess.Should().BeTrue(bought.ErrorMessage);
     }
 
@@ -103,6 +105,41 @@ public class StudioResourcePoolTests
         var fits = await Create("Studio B", 2 * Gb, 400_000);
         fits.IsSuccess.Should().BeTrue("một gói tạo được nhiều Studio khi kho còn đủ");
         (await Resources()).Studios.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task CreateStudio_BeyondPlanStudioLimit_IsStudioLimitReached_UntilHigherPlan()
+    {
+        await BuyPackage(maxStudios: 1, priceVnd: 50_000, name: "Một Studio");
+        (await Create("Studio 1", 1 * Gb, 100_000)).IsSuccess.Should().BeTrue();
+
+        var second = await Create("Studio 2", 1 * Gb, 100_000);
+
+        second.ErrorCode.Should().Be(ResultErrorCodes.StudioLimitReached);
+        (await Resources()).MaxStudios.Should().Be(1);
+
+        await BuyPackage(maxStudios: 3, priceVnd: 100_000, name: "Ba Studio");
+        (await Create("Studio 2", 1 * Gb, 100_000)).IsSuccess.Should().BeTrue();
+        (await Resources()).MaxStudios.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task StudioLimit_TakesHighestPlan_NotSum()
+    {
+        await BuyPackage(maxStudios: 5, priceVnd: 100_000, name: "Năm Studio");
+        await BuyPackage(maxStudios: 3, priceVnd: 50_000, name: "Ba Studio");
+
+        (await Resources()).MaxStudios.Should().Be(5);
+    }
+
+    [Fact]
+    public void LegacyUnlimitedPool_StaysUnlimited_WhenOwnerBuysAnotherOpenStudioPlan()
+    {
+        var pool = StudioResourcePool.Create(_producer.Id, 0, 0);
+
+        pool.ApplyPlanStudioLimit(3, opensStudio: false);
+
+        pool.MaxStudios.Should().BeNull();
     }
 
     [Fact]

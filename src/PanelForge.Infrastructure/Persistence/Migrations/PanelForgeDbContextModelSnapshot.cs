@@ -5923,6 +5923,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_highlighted");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<int?>("MaxStudios")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_studios");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("varchar(80)")
@@ -5957,7 +5966,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.ToTable("studio_plans", null, t =>
                         {
-                            t.HasCheckConstraint("ck_studio_plans_price_positive", "price_vnd > 0");
+                            t.HasCheckConstraint("ck_studio_plans_max_studios", "(kind = 'OpenStudio' AND max_studios BETWEEN 1 AND 100) OR (kind = 'TopUp' AND max_studios IS NULL)");
+
+                            t.HasCheckConstraint("ck_studio_plans_price_valid", "price_vnd > 0 OR (price_vnd = 0 AND kind = 'OpenStudio')");
 
                             t.HasCheckConstraint("ck_studio_plans_resources_non_negative", "storage_bytes >= 0 AND ai_tokens >= 0");
                         });
@@ -8253,6 +8264,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("is_deleted");
+
+                    b.Property<int?>("MaxStudios")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_studios");
 
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid")

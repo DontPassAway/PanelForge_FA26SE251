@@ -101,6 +101,7 @@ public class WalletController : ControllerBase
     /// <summary>
     /// POST /api/wallet/studio-plans/{id}/purchase
     /// Mua gói Studio bằng số dư Ví (D13): lần đầu cấp quyền tạo Studio, mọi lần cộng tài nguyên của gói vào kho.
+    /// OPS-43: gói mở Studio 0đ nhận một lần khi chưa có quyền (409 ALREADY_OWNED nếu đã có); gói mua thêm cần quyền trước (403).
     /// </summary>
     [HttpPost("studio-plans/{id:guid}/purchase")]
     [ProducesResponseType(typeof(PurchaseStudioPlanResponse), StatusCodes.Status200OK)]
@@ -122,7 +123,7 @@ public class WalletController : ControllerBase
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.PriceChanged => Conflict(body),
+            ResultErrorCodes.PriceChanged or ResultErrorCodes.AlreadyOwned => Conflict(body),
             _ => BadRequest(body),
         };
     }

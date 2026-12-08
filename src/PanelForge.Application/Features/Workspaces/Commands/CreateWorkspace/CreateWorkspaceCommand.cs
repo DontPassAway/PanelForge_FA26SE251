@@ -59,6 +59,11 @@ public sealed class CreateWorkspaceCommandHandler : IRequestHandler<CreateWorksp
                     "Dung lượng và token AI chia cho Studio mới phải lớn hơn 0.", ResultErrorCodes.Validation);
 
             var owned = await StudioResourceLedger.OwnedStudiosAsync(_dbContext, owner.Id, cancellationToken);
+            // OPS-43: số Studio theo gói mở Studio cao nhất đã có; kho trước OPS-43 (null) không giới hạn.
+            if (pool.MaxStudios is { } maxStudios && owned.Count >= maxStudios)
+                return Result<WorkspaceDto>.Failure(
+                    $"Gói hiện tại cho tạo tối đa {maxStudios} Studio và bạn đã tạo đủ. Nâng gói mở Studio để tạo thêm.",
+                    ResultErrorCodes.StudioLimitReached);
             var storageLeft = Math.Max(0, pool.StorageBytes - owned.Sum(s => s.StorageQuotaBytes));
             var tokensLeft = Math.Max(0, pool.Tokens - owned.Sum(s => s.TokenQuota));
             if (storageQuota > storageLeft || tokenQuota > tokensLeft)

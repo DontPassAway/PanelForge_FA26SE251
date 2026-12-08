@@ -97,6 +97,8 @@ public static class ResultErrorCodes
     public const string FileTooLarge = "FILE_TOO_LARGE";
     /// <summary>D12: kho tài nguyên của Producer không đủ để chia cho Studio (tạo mới / tăng hạn mức) → HTTP 409.</summary>
     public const string InsufficientStudioResources = "INSUFFICIENT_STUDIO_RESOURCES";
+    /// <summary>OPS-43: đã tạo đủ số Studio của gói mở Studio cao nhất đã có → HTTP 409.</summary>
+    public const string StudioLimitReached = "STUDIO_LIMIT_REACHED";
 
     /// <summary>Không gửi được email chứa mã OTP (SMTP chưa cấu hình / lỗi) → HTTP 503, người dùng thử lại sau.</summary>
     public const string EmailDeliveryFailed = "EMAIL_DELIVERY_FAILED";
