@@ -13,12 +13,18 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiAgents.Common;
 
-internal sealed record CopilotProvider(string Provider, string Model, WorkspaceAiConfig Config, string? ApiKey = null, string? AccountId = null,
-    long ReservedTokens = 0)
+/// <summary>Tuyến Chữ cho một lượt Copilot. Provider/Model là API chính; API trả lời thật nằm trong CopilotResponse.</summary>
+internal sealed record CopilotProvider(ResolvedAiRoute Route, WorkspaceAiConfig Config, long ReservedTokens = 0)
 {
+    public string Provider => Route.Primary.Provider;
+    public string Model => Route.Primary.TextModel;
+    public string? ApiKey => Route.Primary.ApiKey;
+    public string? AccountId => Route.Primary.AccountId;
+    public AiEndpoint? Fallback => Route.Fallback?.TextEndpoint();
+
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, AccountId = {AccountId}");
+        builder.Append($"Route = {Route}");
         return true;
     }
 }
@@ -45,13 +51,9 @@ internal static class CopilotGate
             return Result<CopilotProvider>.Failure(availability.Message ?? "AI không khả dụng.",
                 availability.BlockedReason == AiUsageStatus.QuotaExceeded ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled);
         }
-        var cred = await AiCredentials.ResolveAsync(db, protector, config, settings.GeminiModel, ct);
-        var (provider, model) = (cred.Provider, cred.TextModel);
-        var models = JsonSerializer.Deserialize<List<string>>(config.AllowedModelsJson) ?? [];
-        // Credential Admin khai báo đã chọn model riêng: không cần nằm trong AllowedModels (danh sách cho key Gemini cũ)
-        if (!cred.FromCredential && !models.Contains(model, StringComparer.OrdinalIgnoreCase))
-            return Result<CopilotProvider>.Failure(
-                $"Model '{model}' chưa nằm trong danh sách model được phép của Workspace.", ResultErrorCodes.Validation);
+        var route = await AiRoutes.ResolveAsync(db, protector, AiCapability.Text, ct);
+        if (!route.IsSuccess)
+            return Result<CopilotProvider>.Failure(route.ErrorMessage!, route.ErrorCode);
 
         // ponytail: đếm trên DB nên 2 request song song có thể cùng lọt ở ngưỡng; đủ để chặn lạm dụng.
         var since = DateTime.UtcNow.AddMinutes(-1);
@@ -72,7 +74,7 @@ internal static class CopilotGate
             return Result<CopilotProvider>.Failure(started.Message!, ResultErrorCodes.AiQuotaExceeded);
         }
 
-        return Result<CopilotProvider>.Success(new CopilotProvider(provider, model, config, cred.ApiKey, cred.AccountId, reserved));
+        return Result<CopilotProvider>.Success(new CopilotProvider(route.Value!, config, reserved));
     }
 
     /// <summary>Key chỉ giải mã trong bộ nhớ cho lần gọi này; rỗng = Studio chưa có key dùng được.</summary>
@@ -82,33 +84,52 @@ internal static class CopilotGate
     /// Ghi step (provenance BR-10) + usage cho một lần gọi Copilot; chưa SaveChanges. <paramref name="stepIndex"/> tăng dần khi một run
     /// gọi nhiều lần (model dự phòng), vì (run_id, step_index) là unique.
     /// </summary>
-    public static async Task<AiAgentStep> RecordStepAsync(
+    public static Task<AiAgentStep> RecordStepAsync(
         IPanelForgeDbContext db, IAiUsageService usage, AiAgentSettings settings, AiWorkflowRun run, AiAgentType agent,
         CopilotProvider p, string task, CopilotResponse response, object parameters, object input, string? outputJson,
         Guid userId, CancellationToken ct, int stepIndex = 1)
     {
+        var answered = p.Route.Answered(response.IsFallbackUsed);
+        return RecordAttemptAsync(db, usage, run, agent, answered, response.Model ?? answered.TextModel, AiCapability.Text,
+            response.IsFallbackUsed, p.ReservedTokens, $"AiAgents.Copilot.{task}", task, response, parameters, input, outputJson,
+            userId, ct, stepIndex);
+    }
+
+    /// <summary>Ghi step + usage cho một lần gọi trên đúng API đã nhận lượt (chữ hoặc ảnh); chưa SaveChanges.</summary>
+    public static async Task<AiAgentStep> RecordAttemptAsync(
+        IPanelForgeDbContext db, IAiUsageService usage, AiWorkflowRun run, AiAgentType agent, ResolvedAiCredential answered,
+        string model, AiCapability capability, bool isFallback, long reservedWithoutRun, string feature, string task,
+        CopilotResponse response, object parameters, object input, string? outputJson, Guid userId, CancellationToken ct,
+        int stepIndex = 1)
+    {
         var step = AiAgentStep.Create(run.Id, stepIndex, agent, 0, null,
-            response.Succeeded ? AiStepStatus.Succeeded : AiStepStatus.Failed, p.Provider, p.Model,
+            response.Succeeded ? AiStepStatus.Succeeded : AiStepStatus.Failed, answered.Provider, model,
             response.PromptVersion is { Length: > 0 } pv ? pv : task, response.PromptRef is { Length: > 0 } pr ? pr : task,
             AiJson.Serialize(parameters), AiJson.Serialize(input), outputJson,
             response.StartedAtUtc, response.CompletedAtUtc, response.PromptTokens, response.CompletionTokens,
             response.RepairAttempts, response.ErrorCode, response.ErrorMessage);
         db.AiAgentSteps.Add(step);
 
-        var reserved = run.ReservedTokens > 0 ? run.TakeReservation() : p.ReservedTokens;
-        var record = await usage.RecordAsync(new AiUsageEntry(run.WorkspaceId, $"AiAgents.Copilot.{task}",
+        if (AiAlerts.PrimaryRejected(response.ErrorCode, isFallback, response.PrimaryAuthFailed))
+            await AiAlerts.PrimaryRejectedAsync(db, capability, ct);
+
+        var reserved = run.ReservedTokens > 0 ? run.TakeReservation() : reservedWithoutRun;
+        var record = await usage.RecordAsync(new AiUsageEntry(run.WorkspaceId, feature,
             response.Succeeded ? AiUsageStatus.Succeeded
                 : response.ErrorCode == ResultErrorCodes.AiUnavailable ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
-            Model: p.Model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
-            ErrorMessage: response.ErrorMessage, DurationMs: step.DurationMs, UserId: userId, Provider: p.Provider,
-            ReservedTokens: reserved), ct);
+            Model: model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
+            ErrorMessage: response.ErrorMessage, DurationMs: step.DurationMs, UserId: userId, Provider: answered.Provider,
+            ReservedTokens: reserved, CredentialId: answered.CredentialId, Capability: capability, IsFallback: isFallback), ct);
         step.LinkUsageRecord(record.Id);
         return step;
     }
 
+    /// <summary>Lỗi kết nối sau khi đã thử cả API dự phòng → AI_PROVIDERS_UNAVAILABLE (plan 24).</summary>
     public static string FailureCode(CopilotResponse r) =>
         r.ErrorCode switch
         {
+            ResultErrorCodes.AiUnavailable or "PROVIDER_UNAVAILABLE" or "PROVIDER_ERROR" or "PROVIDER_AUTH_FAILED" or "RUN_TIMEOUT"
+                when r.IsFallbackUsed => ResultErrorCodes.AiProvidersUnavailable,
             ResultErrorCodes.AiUnavailable or "PROVIDER_UNAVAILABLE" or "PROVIDER_ERROR" or "RUN_TIMEOUT" => ResultErrorCodes.AiUnavailable,
             "INVALID_OUTPUT" => ResultErrorCodes.AiInvalidOutput, // lỗi của model, không phải dữ liệu người dùng nhập
             _ => ResultErrorCodes.Validation

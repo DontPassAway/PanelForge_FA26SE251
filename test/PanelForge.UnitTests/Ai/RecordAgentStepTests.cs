@@ -33,7 +33,7 @@ public class RecordAgentStepTests
         if (provider == "Gemini")
         {
             h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("k");
-            (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings("Google Gemini", "cipher", true, 1_000_000, AiHarness.ModelOnlyJson);
+            (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings(true, 1_000_000);
             await h.Db.SaveChangesAsync();
         }
         var runId = await h.StartRunAsync();

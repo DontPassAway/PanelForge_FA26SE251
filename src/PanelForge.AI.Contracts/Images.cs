@@ -94,11 +94,12 @@ public sealed record VisionCompareRequest(
     ImageReference CharacterSheet,
     ImageReference Artwork,
     int SchemaVersion = AiProtocol.SchemaVersion,
-    string? AccountId = null)
+    string? AccountId = null,
+    AiEndpoint? Fallback = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, CharacterName = {CharacterName}");
+        builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, CharacterName = {CharacterName}, Fallback = {Fallback}");
         return true;
     }
 }
@@ -122,4 +123,7 @@ public sealed record VisionCompareResponse(
     DateTime CompletedAtUtc,
     string? ErrorCode,
     string? ErrorMessage,
-    bool Comparable = true);
+    bool Comparable = true,
+    string? Provider = null,
+    bool IsFallbackUsed = false,
+    bool PrimaryAuthFailed = false);

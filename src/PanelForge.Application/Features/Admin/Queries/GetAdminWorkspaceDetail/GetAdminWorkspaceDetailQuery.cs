@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Admin.Models;
 using PanelForge.Application.Features.Audit.Common;
@@ -34,10 +35,7 @@ public sealed class GetAdminWorkspaceDetailQueryHandler(IPanelForgeDbContext db,
         var policy = await QuotaPolicies.GetEffectiveAsync(db, defaults, ct);
         var resources = (await GetAdminResourcesQueryHandler.LoadAsync(db, ws.Id, policy.WarningThresholdPercent, ct)).Single();
 
-        var aiProvider = await db.WorkspaceAiConfigs.AsNoTracking()
-            .Where(c => c.WorkspaceId == ws.Id)
-            .Select(c => c.Provider)
-            .FirstOrDefaultAsync(ct);
+        var aiProvider = await AiRoutes.PrimaryProviderAsync(db, AiCapability.Text, ct);
 
         var members = await db.WorkspaceMembers.AsNoTracking()
             .Where(m => m.WorkspaceId == ws.Id)

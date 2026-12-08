@@ -696,7 +696,9 @@ public sealed class AiImageDraftTests
         var cred = PanelForge.Domain.Entities.Ai.AiProviderCredential.Create("Ảnh", provider,
             provider == ImageProviders.Cloudflare ? "acc-1" : null, "enc", "text-model", model, fallback);
         c.H.Db.AiProviderCredentials.Add(cred);
-        (await c.H.Db.WorkspaceAiConfigs.SingleAsync()).UseImageProviderCredential(cred.Id);
+        c.H.Db.AiRoutes.RemoveRange(c.H.Db.AiRoutes.Where(r => r.Capability == PanelForge.Domain.Enums.AiCapability.Image));
+        c.H.Db.AiRoutes.Add(PanelForge.Domain.Entities.Ai.AiRoute.Create(
+            PanelForge.Domain.Enums.AiCapability.Image, cred.Id, null, null, DateTime.UtcNow));
         await c.H.Db.SaveChangesAsync();
         c.H.KeyProtector.Setup(p => p.Unprotect(It.IsAny<string>())).Returns("image-key");
         return cred;

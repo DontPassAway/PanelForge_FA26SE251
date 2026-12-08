@@ -35,6 +35,6 @@ public sealed class CreateAiProviderCredentialCommandHandler(
         credential.SetDataPolicy(r.DataUse, r.LogRetentionDays);
         db.AiProviderCredentials.Add(credential);
         await db.SaveChangesAsync(ct);
-        return Result<AiProviderCredentialDto>.Success(AiCredentials.ToDto(credential, protector, 0));
+        return Result<AiProviderCredentialDto>.Success(AiCredentials.ToDto(credential, protector, []));
     }
 }

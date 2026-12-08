@@ -9,7 +9,8 @@ namespace PanelForge.Application.Features.Quotas.Common;
 
 public sealed record TranslationReservation(
     Guid WorkspaceId, Guid SeriesId, Guid ChapterId, Guid RequestId, int Attempt,
-    TranslationProvider Provider, QuotaResourceType Meter, long Units, TimeSpan Lease);
+    TranslationProvider Provider, QuotaResourceType Meter, long Units, TimeSpan Lease,
+    Guid? CredentialId = null, bool IsFallback = false);
 
 public enum TranslationReservationResult { Acquired, Duplicate, Exhausted, InvalidScope }
 
@@ -63,7 +64,7 @@ public sealed class TranslationUsageLedger(IPanelForgeDbContext db, IUnitOfWork 
 
             db.TranslationUsageEntries.Add(TranslationUsageEntry.Reserve(request.WorkspaceId, request.RequestId,
                 request.Attempt, request.SeriesId, request.ChapterId, request.Provider, request.Meter, request.Units, now,
-                now.Add(request.Lease)));
+                now.Add(request.Lease), request.CredentialId, request.IsFallback));
             await db.SaveChangesAsync(token);
             return TranslationReservationResult.Acquired;
         }, ct);
@@ -117,11 +118,7 @@ public sealed class TranslationUsageLedger(IPanelForgeDbContext db, IUnitOfWork 
         return new(counts.Used, counts.Reserved, quota, remaining, remaining == 0);
     }
 
-    private static bool IsValidMeter(TranslationProvider provider, QuotaResourceType meter) => provider switch
-    {
-        TranslationProvider.Azure => meter == QuotaResourceType.TranslationCharacters,
-        TranslationProvider.Gemini => meter == QuotaResourceType.TranslationTokens,
-        TranslationProvider.OpenAI => meter is QuotaResourceType.TranslationCharacters or QuotaResourceType.TranslationTokens,
-        _ => false
-    };
+    // Spec Q50: dịch chỉ qua Gemini/OpenAI trong tuyến Dịch, tính theo token
+    private static bool IsValidMeter(TranslationProvider provider, QuotaResourceType meter) =>
+        Enum.IsDefined(provider) && meter == QuotaResourceType.TranslationTokens;
 }

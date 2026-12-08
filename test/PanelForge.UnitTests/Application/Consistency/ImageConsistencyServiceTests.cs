@@ -81,9 +81,8 @@ public class ImageConsistencyServiceTests
                 "panel1.png", Guid.NewGuid(), Panel.Id));
             var cred = AiProviderCredential.Create("Gemini", AiProviderCredential.Gemini, null, "encrypted-workspace-key", "gemini-2.5-flash", null);
             Db.AiProviderCredentials.Add(cred);
-            var aiConfig = WorkspaceAiConfig.Create(WorkspaceId);
-            aiConfig.UseProviderCredential(cred.Id);
-            Db.WorkspaceAiConfigs.Add(aiConfig);
+            Db.WorkspaceAiConfigs.Add(WorkspaceAiConfig.Create(WorkspaceId));
+            Db.AiRoutes.Add(AiRoute.Create(AiCapability.Text, cred.Id, null, null, DateTime.UtcNow));
             Db.SaveChanges();
 
             StorageMock.Setup(s => s.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))

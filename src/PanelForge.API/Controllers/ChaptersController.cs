@@ -664,7 +664,7 @@ public sealed class ChaptersController : ControllerBase
             StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.AiQuotaExceeded =>
             StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.AiUnavailable =>
+        ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
             StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Conflict
             or ResultErrorCodes.ChapterReadOnly

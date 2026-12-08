@@ -2,10 +2,11 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiConfig.Common;
 
 namespace PanelForge.Application.Features.AiConfig.Commands.DeleteAiProviderCredential;
 
-/// <summary>Xoá mềm API AI. Còn Workspace đang dùng thì từ chối (gỡ khỏi Workspace hoặc tắt IsEnabled trước).</summary>
+/// <summary>Xoá mềm API AI. Còn nằm trong tuyến Chữ/Ảnh/Dịch thì từ chối (plan 24): đổi tuyến trước.</summary>
 public sealed record DeleteAiProviderCredentialCommand(Guid Id) : IRequest<Result<bool>>;
 
 public sealed class DeleteAiProviderCredentialCommandHandler(IPanelForgeDbContext db)
@@ -17,14 +18,9 @@ public sealed class DeleteAiProviderCredentialCommandHandler(IPanelForgeDbContex
         if (credential is null)
             return Result<bool>.Failure("Không tìm thấy API AI này.", ResultErrorCodes.NotFound);
 
-        if (credential.IsDefaultText || credential.IsDefaultImage)
-            return Result<bool>.Failure(
-                "API này đang được đặt làm API mặc định. Hãy đổi hoặc bỏ API mặc định trước khi xoá.",
-                ResultErrorCodes.Conflict);
-
-        var inUse = await db.WorkspaceAiConfigs.CountAsync(w => w.ProviderCredentialId == command.Id || w.ImageProviderCredentialId == command.Id, ct);
-        if (inUse > 0)
-            return Result<bool>.Failure($"Còn {inUse} Workspace đang dùng API này. Đổi API cho các Workspace đó trước khi xoá.",
+        var uses = await AiRoutes.UsesOfAsync(db, command.Id, ct);
+        if (uses.Count > 0)
+            return Result<bool>.Failure($"API này đang nằm trong tuyến {AiRoutes.Describe(uses)}. Đổi tuyến trước khi xoá.",
                 ResultErrorCodes.Conflict);
 
         db.AiProviderCredentials.Remove(credential); // SaveChanges chuyển thành soft-delete

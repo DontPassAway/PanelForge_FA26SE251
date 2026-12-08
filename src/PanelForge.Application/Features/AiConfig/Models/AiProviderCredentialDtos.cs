@@ -13,11 +13,9 @@ public sealed record AiProviderCredentialDto(
     string TextModel,
     string? ImageModel,
     bool IsEnabled,
-    int WorkspaceCount,
+    IReadOnlyList<AiRouteUseDto> RouteUses,   // plan 24: tuyến đang dùng API này; còn tuyến thì không tắt/xoá được
     DateTime CreatedAt,
     DateTime? UpdatedAt,
-    bool IsDefaultText = false,
-    bool IsDefaultImage = false,
     bool KeyDecryptable = true,
     AiKeyDataUse DataUse = AiKeyDataUse.Unknown,   // loại gói: miễn phí có thể huấn luyện / trả phí không huấn luyện (TASK-425.33)
     int? LogRetentionDays = null,                  // số ngày nhà cung cấp lưu log; null = chưa rõ
@@ -55,7 +53,5 @@ public sealed record UpdateAiProviderCredentialRequest(
 public sealed record AiProviderModelDto(string Id, string Kind, bool Free, string? Description);
 
 /// <summary>null = bỏ chọn API (Studio không gọi được AI tới khi chọn lại).</summary>
-public sealed record SetWorkspaceAiProviderRequest(Guid? ProviderCredentialId);
 
-/// <summary>TASK-355: Kind "text" | "image"; ProviderCredentialId null = bỏ API mặc định loại đó.</summary>
-public sealed record SetDefaultAiProviderRequest(string Kind, Guid? ProviderCredentialId);
+public sealed record AiRouteUseDto(AiCapability Capability, bool IsFallback);

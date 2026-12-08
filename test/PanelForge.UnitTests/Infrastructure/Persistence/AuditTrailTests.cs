@@ -132,7 +132,7 @@ public class AuditTrailTests
         await db.SaveChangesAsync();
         (await db.AuditLogs.CountAsync(a => a.Action == "UPDATE_WORKSPACEAICONFIG")).Should().Be(0);
 
-        config.UpdateSettings("Google Gemini", null, isEnabled: false, 2_000_000, "[\"gemini-1.5-flash\"]");
+        config.UpdateSettings(isEnabled: false, 2_000_000);
         await db.SaveChangesAsync();
         (await db.AuditLogs.CountAsync(a => a.Action == "UPDATE_WORKSPACEAICONFIG")).Should().Be(1);
     }

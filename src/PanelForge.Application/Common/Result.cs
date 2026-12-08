@@ -68,6 +68,10 @@ public static class ResultErrorCodes
     public const string AiUnavailable = "AI_UNAVAILABLE";
     /// <summary>Không xác thực được với cổng thanh toán (Google Play chưa cấu hình / không phản hồi) → HTTP 503, client thử lại sau.</summary>
     public const string PaymentProviderUnavailable = "PAYMENT_PROVIDER_UNAVAILABLE";
+    /// <summary>Admin chưa đặt tuyến cho loại việc AI này (plan 24) → HTTP 503.</summary>
+    public const string AiNotConfigured = "AI_NOT_CONFIGURED";
+    /// <summary>API chính và API dự phòng của tuyến đều lỗi (plan 24) → HTTP 503.</summary>
+    public const string AiProvidersUnavailable = "AI_PROVIDERS_UNAVAILABLE";
     public const string AiInvalidOutput = "AI_INVALID_OUTPUT";
     public const string AiDisabled = "AI_DISABLED";
     /// <summary>Chương ảnh AI đã nộp, ảnh bị khoá tới khi Editor bấm "Chỉnh sửa" → HTTP 409.</summary>

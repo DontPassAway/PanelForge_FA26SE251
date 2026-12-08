@@ -77,7 +77,7 @@ public sealed class UpdateWorkspaceResourcesCommandHandler(IPanelForgeDbContext 
                 ai = WorkspaceAiConfig.Create(workspace.Id);
                 db.WorkspaceAiConfigs.Add(ai);
             }
-            ai.UpdateSettings(ai.Provider, null, enabled, ai.MonthlyTokenQuota, string.Empty);
+            ai.UpdateSettings(enabled, ai.MonthlyTokenQuota);
         }
 
         if (command.StorageQuotaBytes is not null || command.MonthlyTokenQuota is not null)

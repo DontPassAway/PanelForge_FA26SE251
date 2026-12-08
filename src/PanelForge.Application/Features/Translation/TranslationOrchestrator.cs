@@ -3,6 +3,8 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Domain.Entities.Content;
@@ -11,10 +13,17 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Translation;
 
+/// <summary>
+/// Dịch theo tuyến Dịch của nền tảng (plan 24, spec Q50): API chính, lỗi tạm thời / giới hạn tốc độ / key bị từ chối thì
+/// sang API dự phòng. Series chỉ chọn Thủ công hay AI, có dùng Bible, có ép vừa bóng.
+/// </summary>
 public sealed class TranslationOrchestrator(
     IPanelForgeDbContext db, ITranslationUsageLedger ledger, IEnumerable<ITranslationProvider> providers,
-    TranslationProviderAvailability? availability = null)
+    IAiKeyProtector protector)
 {
+    internal static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(30);
+    internal const int Retries = 1;
+
     public async Task<Result<TranslatedBatch>> TranslateAsync(TranslateBatchRequest request, CancellationToken ct)
     {
         var config = await db.SeriesTranslationConfigs.AsNoTracking()
@@ -28,17 +37,16 @@ public sealed class TranslationOrchestrator(
         var batch = Normalize(request.Batch);
         if (batch is null || request.RequestId == Guid.Empty)
             return Fail(TranslationErrors.SourceUnavailable, "Lô thoại hoặc cặp ngôn ngữ dịch không hợp lệ.");
-        if (settings.Strategy == TranslationStrategy.Manual || settings.PrimaryProvider is null)
+        if (settings.Strategy == TranslationStrategy.Manual)
             return Fail(TranslationErrors.Unavailable, "Series chưa bật dịch tự động.");
         batch = await WithBibleTermsAsync(batch, request.SeriesId, settings, ct);
 
         var characters = batch.Elements.Sum(e => (long)e.Text.EnumerateRunes().Count());
         var run = await RunAsync(request, settings, characters,
-            p => true,
             p => p.ReserveUnits(batch, characters),
-            async (provider, timeout, token) =>
+            async (provider, endpoint, timeout, token) =>
             {
-                var outcome = await CallAsync(provider, batch, timeout, token);
+                var outcome = await CallAsync(provider, batch, endpoint, timeout, token);
                 var elements = outcome.Outcome == TranslationProviderOutcome.Success
                     ? MatchElements(batch.Elements, outcome.Elements)
                     : null;
@@ -53,7 +61,6 @@ public sealed class TranslationOrchestrator(
 
     /// <summary>
     /// Plan 14 §3.5 (TASK-14.9): gợi ý SFX qua cùng provider, quota và cách giữ/quyết toán như dịch thường.
-    /// Chỉ provider LLM (<see cref="ITranslationProvider.SupportsSfxHints"/>); Series chỉ có dịch máy thì báo không khả dụng.
     /// </summary>
     public async Task<Result<SfxHintResult>> SuggestSfxAsync(
         Guid workspaceId, Guid seriesId, Guid chapterId, Guid requestId, SfxHintRequest hint, CancellationToken ct)
@@ -78,14 +85,13 @@ public sealed class TranslationOrchestrator(
         var characters = (long)hint.SourceText.EnumerateRunes().Count() + (hint.ActionContext?.Length ?? 0);
         var request = new TranslateBatchRequest(workspaceId, seriesId, chapterId, requestId, new(source, target, []));
         var run = await RunAsync(request, settings, characters,
-            p => p.SupportsSfxHints,
             p => p.ReserveSfxUnits(hint),
-            async (provider, timeout, token) =>
+            async (provider, endpoint, timeout, token) =>
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(timeout);
                 SfxHintProviderResult outcome;
-                try { outcome = await provider.SuggestSfxAsync(hint, deadline.Token); }
+                try { outcome = await provider.SuggestSfxAsync(hint, endpoint, deadline.Token); }
                 catch (OperationCanceledException) { outcome = new(TranslationProviderOutcome.TransientFailure); }
                 var value = outcome.Outcome == TranslationProviderOutcome.Success ? outcome.Hint?.Normalized() : null;
                 return new Attempt<SfxHint>(outcome.Outcome, value, outcome.Tokens, false);
@@ -100,96 +106,110 @@ public sealed class TranslationOrchestrator(
     private sealed record Settled<T>(TranslationProvider Provider, T Value, bool IsFallbackUsed);
 
     /// <summary>
-    /// Thứ tự provider chính → dự phòng, giữ quota trước mỗi lần gọi và quyết toán ngay cả khi người gọi ngắt.
-    /// Chỉ lỗi truyền tải/máy chủ tạm thời mới thử lại; bị giới hạn tốc độ thì chuyển sang dự phòng.
+    /// API chính → API dự phòng của tuyến Dịch, giữ quota trước mỗi lần gọi và quyết toán ngay cả khi người gọi ngắt.
+    /// Lỗi tạm thời thử lại một lần trên cùng API. Sang API dự phòng khi API chính lỗi tạm thời, giới hạn tốc độ hoặc từ chối key;
+    /// lỗi nội dung và hết hạn mức của Studio thì dừng (plan 24 quy tắc 2–5).
     /// </summary>
     private async Task<Result<Settled<T>>> RunAsync<T>(
         TranslateBatchRequest request, TranslationSettings settings, long characters,
-        Func<ITranslationProvider, bool> supports, Func<ITranslationProvider, long> reserveUnits,
-        Func<ITranslationProvider, TimeSpan, CancellationToken, Task<Attempt<T>>> call, CancellationToken ct)
+        Func<ITranslationProvider, long> reserveUnits,
+        Func<ITranslationProvider, TranslationEndpoint, TimeSpan, CancellationToken, Task<Attempt<T>>> call, CancellationToken ct)
         where T : class
     {
-        if (settings.Strategy == TranslationStrategy.Manual || settings.PrimaryProvider is null)
+        if (settings.Strategy == TranslationStrategy.Manual)
             return Result<Settled<T>>.Failure("Series chưa bật dịch tự động.", TranslationErrors.Unavailable);
+        var route = await AiRoutes.ResolveAsync(db, protector, AiCapability.Translation, ct);
+        if (!route.IsSuccess)
+            return Result<Settled<T>>.Failure(route.ErrorMessage!, route.ErrorCode!);
 
-        var order = new[] { settings.PrimaryProvider, settings.AutoFallback ? settings.FallbackProvider : null };
-        var active = availability is null ? null
-            : (await availability.ListAsync(ct)).Where(x => x.Available).Select(x => x.Provider).ToHashSet();
+        var order = route.Value!.Fallback is { } f ? new[] { route.Value.Primary, f } : [route.Value.Primary];
         var attempt = 0;
-        var quotaExceeded = false;
         var calledProvider = false;
         var invalidOutput = false;
         var pairUnsupported = false;
         var sourceLanguage = ContentLanguages.Normalize(request.Batch.SourceLanguage)!;
         var targetLanguage = ContentLanguages.Normalize(request.Batch.TargetLanguage)!;
 
-        foreach (var id in order)
+        for (var index = 0; index < order.Length; index++)
         {
-            var provider = providers.FirstOrDefault(p => p.Provider == id && (active?.Contains(p.Provider) ?? p.IsEnabled));
+            var credential = order[index];
+            var isFallback = index > 0;
+            var provider = providers.FirstOrDefault(p => p.Provider == ProviderOf(credential));
             if (provider is null) continue;
             if (provider.IsLanguagePairUnsupported(sourceLanguage, targetLanguage))
             {
                 pairUnsupported = true;
                 continue;
             }
-            if (!supports(provider)) continue;
+            var endpoint = new TranslationEndpoint(credential.CredentialId, credential.ApiKey!, credential.TextModel);
             var units = reserveUnits(provider);
-            var timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
-            for (var retry = 0; retry <= settings.Retries; retry++)
+            var outcome = TranslationProviderOutcome.Unavailable;
+            for (var retry = 0; retry <= Retries; retry++)
             {
                 ct.ThrowIfCancellationRequested();
                 var reservation = new TranslationReservation(request.WorkspaceId, request.SeriesId, request.ChapterId,
-                    request.RequestId, ++attempt, provider.Provider, provider.Meter, units, timeout.Add(TimeSpan.FromSeconds(30)));
+                    request.RequestId, ++attempt, provider.Provider, QuotaResourceType.TranslationTokens, units,
+                    CallTimeout.Add(TimeSpan.FromSeconds(30)), credential.CredentialId, isFallback);
                 var reserved = await ledger.ReserveAsync(reservation, ct);
                 if (reserved == TranslationReservationResult.Duplicate)
                     return Result<Settled<T>>.Failure("Yêu cầu dịch này đang chạy hoặc đã hoàn tất.", ResultErrorCodes.Conflict);
                 if (reserved == TranslationReservationResult.InvalidScope)
                     return Result<Settled<T>>.Failure("Chương không thuộc Series hoặc Studio yêu cầu.", TranslationErrors.SourceUnavailable);
                 if (reserved == TranslationReservationResult.Exhausted)
-                {
-                    quotaExceeded = true;
-                    break;
-                }
+                    return Result<Settled<T>>.Failure("Studio đã hết hạn mức dịch của tháng.", TranslationErrors.QuotaExceeded);
 
                 calledProvider = true;
                 var watch = Stopwatch.StartNew();
-                var outcome = await call(provider, timeout, ct);
-                var measured = provider.Meter == QuotaResourceType.TranslationTokens ? outcome.Tokens : characters;
-                var status = outcome.SourceOnly ? TranslationUsageStatus.SourceOnly
-                    : outcome.Value is not null && measured > 0 && measured <= units
+                var result = await call(provider, endpoint, CallTimeout, ct);
+                outcome = result.Outcome;
+                var status = result.SourceOnly ? TranslationUsageStatus.SourceOnly
+                    : result.Value is not null && result.Tokens > 0 && result.Tokens <= units
                         ? TranslationUsageStatus.Settled
                         : TranslationUsageStatus.Failed;
                 // Release a reservation even if the caller disconnects. Never return unaccounted output.
                 var completed = await ledger.CompleteAsync(request.WorkspaceId, request.RequestId, attempt,
-                    status, characters, Math.Max(0, outcome.Tokens), (int)watch.ElapsedMilliseconds, CancellationToken.None);
+                    status, characters, Math.Max(0, result.Tokens), (int)watch.ElapsedMilliseconds, CancellationToken.None);
                 ct.ThrowIfCancellationRequested();
                 if (completed && status == TranslationUsageStatus.Settled)
-                    return Result<Settled<T>>.Success(new(provider.Provider, outcome.Value!, provider.Provider != settings.PrimaryProvider));
+                    return Result<Settled<T>>.Success(new(provider.Provider, result.Value!, isFallback));
 
-                invalidOutput |= outcome.Outcome is TranslationProviderOutcome.InvalidOutput or TranslationProviderOutcome.Success;
-                if (outcome.Outcome != TranslationProviderOutcome.TransientFailure) break;
-                if (retry < settings.Retries)
+                invalidOutput |= outcome is TranslationProviderOutcome.InvalidOutput or TranslationProviderOutcome.Success;
+                if (outcome != TranslationProviderOutcome.TransientFailure) break;
+                if (retry < Retries)
                     await Task.Delay(TimeSpan.FromMilliseconds(200 * (1 << retry)), ct);
             }
+            if (outcome == TranslationProviderOutcome.AuthRejected && !isFallback)
+            {
+                await AiAlerts.PrimaryRejectedAsync(db, AiCapability.Translation, CancellationToken.None);
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+            if (outcome is TranslationProviderOutcome.InvalidOutput or TranslationProviderOutcome.Success) break;
         }
 
-        if (pairUnsupported && !quotaExceeded && !calledProvider)
+        if (pairUnsupported && !calledProvider)
             return Result<Settled<T>>.Failure(
-                $"Nhà cung cấp dịch của Series chưa dịch được {sourceLanguage} → {targetLanguage}.",
+                $"API dịch của nền tảng chưa dịch được {sourceLanguage} → {targetLanguage}.",
                 TranslationErrors.LanguagePairUnsupported);
-        if (quotaExceeded && !calledProvider)
-            return Result<Settled<T>>.Failure("Studio đã hết hạn mức dịch cho các nhà cung cấp khả dụng.", TranslationErrors.QuotaExceeded);
-        return invalidOutput
-            ? Result<Settled<T>>.Failure("Nhà cung cấp chưa trả về lô dịch hợp lệ.", TranslationErrors.InvalidOutput)
-            : Result<Settled<T>>.Failure("Các nhà cung cấp dịch hiện không khả dụng.", TranslationErrors.Unavailable);
+        if (invalidOutput)
+            return Result<Settled<T>>.Failure("Nhà cung cấp chưa trả về lô dịch hợp lệ.", TranslationErrors.InvalidOutput);
+        return order.Length > 1
+            ? Result<Settled<T>>.Failure("API dịch chính và dự phòng đều không phản hồi.", ResultErrorCodes.AiProvidersUnavailable)
+            : Result<Settled<T>>.Failure("API dịch hiện không khả dụng.", TranslationErrors.Unavailable);
     }
 
+    private static TranslationProvider? ProviderOf(ResolvedAiCredential c) => c.Provider switch
+    {
+        Domain.Entities.Ai.AiProviderCredential.Gemini => TranslationProvider.Gemini,
+        Domain.Entities.Ai.AiProviderCredential.OpenAi => TranslationProvider.OpenAI,
+        _ => null
+    };
+
     internal static async Task<TranslationProviderResult> CallAsync(
-        ITranslationProvider provider, TranslationBatch batch, TimeSpan timeout, CancellationToken ct)
+        ITranslationProvider provider, TranslationBatch batch, TranslationEndpoint endpoint, TimeSpan timeout, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(timeout);
-        try { return await provider.TranslateAsync(batch, deadline.Token); }
+        try { return await provider.TranslateAsync(batch, endpoint, deadline.Token); }
         catch (OperationCanceledException) { return new(TranslationProviderOutcome.TransientFailure); }
     }
 
