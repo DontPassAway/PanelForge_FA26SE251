@@ -61,7 +61,7 @@ public class AiUsageServiceTests
         (await _service.CheckAvailabilityAsync(_workspaceId)).IsAvailable.Should().BeTrue();
 
         var record = await _service.RecordAsync(new AiUsageEntry(
-            _workspaceId, "ConsistencyCheck", AiUsageStatus.Succeeded, "gpt-4o", 60, 40, 0.0012m));
+            _workspaceId, "ConsistencyCheck", AiUsageStatus.Succeeded, "gpt-4o", 60, 40, 0.0012m, Provider: "OpenAI"));
 
         record.TotalTokens.Should().Be(100);
         record.UserId.Should().Be(_userId);
