@@ -111,7 +111,8 @@ public sealed record WorkspacePaymentItemDto(
     DateTime CreatedAt,
     DateTime? ConfirmedAt,
     string? ConfirmedByName,
-    string? RejectionReason
+    string? RejectionReason,
+    bool PaidToStudio = false
 );
 
 public sealed record WorkspacePaymentsResponseDto(
@@ -137,6 +138,16 @@ public sealed record PlatformBankAccountDto(
 public sealed record PlatformBankAccountResponseDto(
     PlatformBankAccountDto Current,
     IReadOnlyList<PlatformBankAccountDto> History
+);
+
+/// <summary>
+/// Q52: tài khoản Studio nhận tiền mở khoá. <c>Current = null</c>: Studio chưa khai, độc giả chuyển vào tài khoản nền tảng.
+/// <c>CanEdit</c>: người xem là Producer/Owner (Publisher chỉ xem).
+/// </summary>
+public sealed record StudioBankAccountResponseDto(
+    PlatformBankAccountDto? Current,
+    IReadOnlyList<PlatformBankAccountDto> History,
+    bool CanEdit
 );
 
 /// <summary>Đổi tài khoản nhận tiền bắt buộc mã 2FA (TOTP hoặc mã khôi phục) của Admin.</summary>

@@ -26,31 +26,22 @@ public class PlatformBankAccountTests
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
 
     [Fact]
-    public void WorkspacePaymentsController_EnforcesAdminOnlyWrites_AndPublisherAdminRead()
+    public void WorkspacePaymentsController_LeavesStudioScopeToHandlers_Q52()
     {
-        // Class-level [Authorize] without Roles so BR-32 read endpoint can allow Admin while writes are Publisher-only
-        var controllerAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
-        controllerAttr.Should().NotBeNull();
-        controllerAttr!.Roles.Should().BeNull();
-
-        // BR-32 read-only payments list: Publisher and Admin
-        var getPaymentsAttr = typeof(WorkspacePaymentsController)
-            .GetMethod(nameof(WorkspacePaymentsController.GetWorkspacePayments))!
-            .GetCustomAttribute<AuthorizeAttribute>();
-        getPaymentsAttr.Should().NotBeNull();
-        getPaymentsAttr!.Roles.Should().Be("Publisher,Admin");
-
-        // Q44: VietQR approve / reject move to Admin (platform-level, not a studio role)
-        foreach (var methodName in new[]
+        // Q52: một người có thể là Publisher ở Studio này và Producer ở Studio khác, nên quyền theo Studio
+        // (Producer/Owner cấu hình và đối soát, Publisher chỉ xem) kiểm tra trong handler, không theo vai toàn cục.
+        var type = typeof(WorkspacePaymentsController);
+        type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
+        type.GetCustomAttribute<PanelForge.API.Common.Attributes.RequireStudioPublisherAttribute>().Should().BeNull();
+        foreach (var method in new[]
         {
+            nameof(WorkspacePaymentsController.GetWorkspacePayments),
             nameof(WorkspacePaymentsController.ApprovePayment),
             nameof(WorkspacePaymentsController.RejectPayment),
+            nameof(WorkspacePaymentsController.GetBankAccount),
+            nameof(WorkspacePaymentsController.UpdateBankAccount),
         })
-        {
-            var attr = typeof(WorkspacePaymentsController).GetMethod(methodName)!.GetCustomAttribute<AuthorizeAttribute>();
-            attr.Should().NotBeNull($"{methodName} must declare [Authorize(Roles = \"Admin\")]");
-            attr!.Roles.Should().Be("Admin");
-        }
+            type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>().Should().BeNull($"{method} không gắn vai toàn cục");
     }
 
     [Fact]

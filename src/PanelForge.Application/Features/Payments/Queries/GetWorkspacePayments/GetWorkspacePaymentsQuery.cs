@@ -3,19 +3,24 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Models;
+using PanelForge.Application.Features.Payments.Common;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 
-/// <summary>Giao dịch VietQR/Ví của một Studio; <c>WorkspaceId = null</c> là toàn nền tảng (gồm đơn nạp Ví không thuộc Studio, Q13).</summary>
+/// <summary>
+/// Giao dịch VietQR/Ví của một Studio; <c>WorkspaceId = null</c> là toàn nền tảng (gồm đơn nạp Ví không thuộc Studio, Q13).
+/// <c>ViewerUserId</c> có giá trị khi người xem không phải Admin: phải là Producer/Owner hoặc Publisher của Studio (Q52).
+/// </summary>
 public sealed record GetWorkspacePaymentsQuery(
     Guid? WorkspaceId,
     string? Status = null,
     Guid? SeriesId = null,
     string? Search = null,
     int PageIndex = 1,
-    int PageSize = 20
+    int PageSize = 20,
+    Guid? ViewerUserId = null
 ) : IRequest<Result<WorkspacePaymentsResponseDto>>;
 
 public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorkspacePaymentsQuery, Result<WorkspacePaymentsResponseDto>>
@@ -26,6 +31,11 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
 
     public async Task<Result<WorkspacePaymentsResponseDto>> Handle(GetWorkspacePaymentsQuery q, CancellationToken ct)
     {
+        if (q.ViewerUserId is { } viewerId
+            && (q.WorkspaceId is not { } viewWorkspaceId || !await StudioBank.CanViewAsync(_db, viewWorkspaceId, viewerId, ct)))
+            return Result<WorkspacePaymentsResponseDto>.Failure(
+                "Chỉ Producer hoặc Publisher của Studio xem được giao dịch của Studio.", ResultErrorCodes.Forbidden);
+
         var pageIndex = Math.Max(1, q.PageIndex);
         var pageSize = Math.Clamp(q.PageSize, 1, 100);
 
@@ -107,7 +117,8 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
                 t.ConfirmedAt,
                 t.ConfirmedByUser != null ? t.ConfirmedByUser.FullName
                     : t.Status == PaymentTransactionStatus.Approved ? "SePay (tự động)" : null,
-                t.RejectionReason
+                t.RejectionReason,
+                t.PaidToStudio
             ))
             .ToListAsync(ct);
 

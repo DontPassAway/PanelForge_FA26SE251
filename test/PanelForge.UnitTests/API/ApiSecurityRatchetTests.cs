@@ -47,6 +47,12 @@ public class ApiSecurityRatchetTests
     // Endpoint theo ID tài nguyên chỉ có [Authorize]; handler tự kiểm thành viên/chủ sở hữu. Mỗi dòng: "Controller.Action".
     private static readonly HashSet<string> ReviewedResourceEndpointsWithoutWorkspaceRole =
     [
+        // Rà 2026-12-09 (Q52): StudioBank kiểm quyền theo Studio trong handler
+        "WorkspacePaymentsController.GetWorkspacePayments", // handler (Q52): Admin, hoặc Producer/Owner/Publisher của Studio
+        "WorkspacePaymentsController.ApprovePayment", // handler (Q52): tiền vào TK Studio → Producer/Owner Studio; vào TK nền tảng → Admin
+        "WorkspacePaymentsController.RejectPayment",  // như ApprovePayment
+        "WorkspacePaymentsController.GetBankAccount", // handler (Q52): Producer/Owner hoặc Publisher của Studio
+        "WorkspacePaymentsController.UpdateBankAccount", // handler (Q52): chỉ Producer/Owner của Studio, bắt buộc 2FA
         // Rà 2026-12-07: handler kiểm AiSeriesAccess.CanView/LoadForEditor hoặc IsOwnerOrProducer, và BR-06 (không tự duyệt)
         "AiImageDraftsController.AiSubmission", "AiImageDraftsController.ApproveAllAiPages", "AiImageDraftsController.ChapterAiReview",
         "AiImageDraftsController.ReopenAiChapter", "AiImageDraftsController.ReviewAiPage", "AiImageDraftsController.SeriesAiProgress",

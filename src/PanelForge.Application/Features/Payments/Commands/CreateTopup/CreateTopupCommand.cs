@@ -105,7 +105,7 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
                 break;
         }
 
-        // Q13: mọi tiền chuyển vào tài khoản ngân hàng của nền tảng. Đơn nạp Ví không thuộc Studio nào;
+        // Q13: tiền nạp Ví vào tài khoản ngân hàng của nền tảng. Đơn nạp Ví không thuộc Studio nào;
         // đơn mở chương gắn Workspace của chương để tính doanh thu Studio (BR-32).
         if (type != PaymentTransactionType.ChapterUnlock)
         {
@@ -113,7 +113,12 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
             seriesId = null;
         }
 
-        var bank = await PlatformBank.CurrentAsync(_db, _defaultBank, ct);
+        // Q52: mở khoá chương trả thẳng vào tài khoản Studio khi Studio đã khai; chưa khai thì vào tài khoản nền tảng.
+        var studioBank = type == PaymentTransactionType.ChapterUnlock && workspaceId is { } unlockWorkspaceId
+            ? await StudioBank.CurrentAsync(_db, unlockWorkspaceId, ct)
+            : null;
+        var paidToStudio = studioBank is not null;
+        var bank = studioBank ?? await PlatformBank.CurrentAsync(_db, _defaultBank, ct);
         string bankBin = bank.Bin;
         string bankName = bank.Name;
         string accountNo = bank.AccountNo;
@@ -179,7 +184,8 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
             workspaceId: workspaceId,
             seriesId: seriesId,
             chapterId: chapterId,
-            language: language
+            language: language,
+            paidToStudio: paidToStudio
         );
 
         _db.PaymentTransactions.Add(transaction);
