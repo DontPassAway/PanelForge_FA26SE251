@@ -39,22 +39,23 @@ public sealed class ChatClientFactory
             throw new InvalidOperationException("Provider không hỗ trợ hoặc thiếu API key/AccountId.");
 
         var fallback = job.Fallback is { } f && AiProtocol.CredentialsOk(f.Provider, f.ApiKey, f.AccountId) ? f : null;
-        return new FallbackChatClient(primary, Gateway(primary), fallback, fallback is null ? null : Gateway(fallback));
+        // Có dự phòng thì API chính không thử lại: lỗi tạm thời chuyển sang dự phòng ngay.
+        return new FallbackChatClient(primary, Gateway(primary, retry: fallback is null), fallback,
+            fallback is null ? null : Gateway(fallback, retry: true));
     }
 
-    private LlmGateway Gateway(AiEndpoint endpoint)
+    private LlmGateway Gateway(AiEndpoint endpoint, bool retry)
     {
         var client = new OpenAIClient(
             new ApiKeyCredential(endpoint.ApiKey!),
             new OpenAIClientOptions { Endpoint = EndpointFor(endpoint.Provider, endpoint.AccountId) });
-        return new LlmGateway(client.GetChatClient(endpoint.Model).AsIChatClient(), ResilienceFor(endpoint.ApiKey!));
+        return new LlmGateway(client.GetChatClient(endpoint.Model).AsIChatClient(), ResilienceFor(endpoint.ApiKey!), retry);
     }
 
     public Uri EndpointFor(AiRunJob job) => EndpointFor(job.Provider, job.AccountId);
 
     public Uri EndpointFor(string provider, string? accountId) => provider switch
     {
-        AiProtocol.ProviderCloudflare => new Uri($"{_options.CloudflareBaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(accountId!.Trim())}/ai/v1/"),
         AiProtocol.ProviderOpenAi => new Uri("https://api.openai.com/v1/"),
         _ => new Uri(_options.GeminiOpenAiEndpoint)
     };

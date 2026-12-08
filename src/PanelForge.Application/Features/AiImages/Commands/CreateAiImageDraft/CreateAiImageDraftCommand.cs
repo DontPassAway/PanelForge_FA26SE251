@@ -99,7 +99,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             if (parent is null || parent.PanelId != panel.Id) return Fail("Nháp gốc không thuộc panel này.", ResultErrorCodes.NotFound);
             if (!parent.IsFinished) return Fail("Nháp gốc còn đang chạy, chờ xong rồi sinh lại.", ResultErrorCodes.Conflict);
         }
-        // Plan 19 §6.8: sinh lại từ ảnh nháp gốc (giữ bố cục, chỉ đổi theo yêu cầu). Cloudflare không nhận ảnh đầu vào nên chỉ Gemini dùng.
+        // Plan 19 §6.8: sinh lại từ ảnh nháp gốc (giữ bố cục, chỉ đổi theo yêu cầu).
         if (cmd.UseParentAsReference && parent?.AssetId is null)
             return Fail("Chỉ dùng được ảnh nháp gốc làm tham chiếu khi nháp gốc đã có ảnh.", ResultErrorCodes.Validation);
         var purpose = parent?.Purpose ?? cmd.Purpose;
@@ -145,10 +145,10 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         var template = AiImageDraftRules.Template(tool, medium) + (cmd.UseParentAsReference ? AiImageDraftRules.ParentImageSuffix : "")
             + (edited ? "+edited" : "");
         var bibleIds = characters.Where(c => c.RevisionId is not null).Select(c => c.RevisionId!.Value).Distinct().ToList();
-        AiImageDraft NewDraft(string provider, string model, int? seed = null) => AiImageDraft.Create(series.WorkspaceId, series.Id, chapter.Id, page.Id, panel.Id,
+        AiImageDraft NewDraft(string provider, string model) => AiImageDraft.Create(series.WorkspaceId, series.Id, chapter.Id, page.Id, panel.Id,
             purpose == AiImageDraftPurpose.Draft ? stage.Id : null, tool, purpose, backgroundOnly, cmd.UserId, instruction,
             prompt, template, JsonSerializer.Serialize(bibleIds), JsonSerializer.Serialize(characters.Select(c => c.EntryId)),
-            null, parent?.Id, provider, model, previous?.Id, AiImageDraftRules.ContentFingerprint(scene, characters), seed);
+            null, parent?.Id, provider, model, previous?.Id, AiImageDraftRules.ContentFingerprint(scene, characters));
         // TASK-425.32: từ cấm phía mình (mẫu "theo phong cách hoạ sĩ X" + danh sách của Studio) ở yêu cầu thêm và prompt sửa tay,
         // kiểm trước khi xếp hàng: bị chặn thì không tạo nháp, không trừ quota, không tự thử lại. Xem trước cũng báo luôn.
         // ponytail: từ cấm thêm sau khi nháp đã vào hàng đợi không chặn nháp đó; kiểm lại trong worker nếu cần
@@ -219,14 +219,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             }
         }
 
-        // TASK-425.34: "Sinh lại kèm yêu cầu" cùng model giữ seed của nháp gốc (seed chỉ có nghĩa trong một model);
-        // model không nhận seed thì không lưu
-        int? seed = !ImageProviders.SupportsSeed(provider, model) ? null
-            // Nháp gốc lỗi (vd. bộ lọc an toàn chặn ảnh) thì đổi seed: giữ seed cũ dễ ra lại đúng ảnh bị chặn
-            : parent is { Seed: { } kept, Status: AiImageDraftStatus.Ready or AiImageDraftStatus.Used or AiImageDraftStatus.Discarded }
-              && parent.Provider == provider && parent.Model == model ? kept
-            : Random.Shared.Next(1, int.MaxValue);
-        var draft = NewDraft(provider, model, seed);
+        var draft = NewDraft(provider, model);
         draft.CreatedBy = cmd.UserId.ToString();
         _db.AiImageDrafts.Add(draft);
         await _db.SaveChangesAsync(ct);

@@ -69,7 +69,6 @@ using PanelForge.Application.Features.AiConfig.Commands.TestAiProviderCredential
 using PanelForge.Application.Features.AiConfig.Commands.UpdateAiRoute;
 using PanelForge.Application.Features.AiConfig.Queries.GetAiRoutes;
 using PanelForge.Application.Features.AiConfig.Queries.GetAiProviderCredentials;
-using PanelForge.Application.Features.AiConfig.Queries.GetAiProviderModels;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateWorkspaceSessionPolicy;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceSessionPolicy;
@@ -483,7 +482,7 @@ public class AdminController : ControllerBase
         return Ok(result.Value);
     }
 
-    // ─── UC-02 mở rộng: nhiều API AI (Gemini / Cloudflare Workers AI) ─────────
+    // ─── UC-02 mở rộng: nhiều API AI (Gemini / OpenAI) ─────────
 
     /// <summary>GET /api/admin/ai-providers — danh sách API AI đã khai báo (không trả key, chỉ KeyHint).</summary>
     [HttpGet("ai-providers")]
@@ -520,18 +519,6 @@ public class AdminController : ControllerBase
         var result = await _mediator.Send(new DeleteAiProviderCredentialCommand(id), cancellationToken);
         if (result.IsSuccess) return NoContent();
         return result.ErrorCode == ResultErrorCodes.Conflict ? Conflict(new { message = result.ErrorMessage }) : ToError(result);
-    }
-
-    /// <summary>
-    /// GET /api/admin/ai-providers/{id}/models — model sinh chữ (kind=text) và sinh ảnh (kind=image) của API Cloudflare đã lưu.
-    /// free=true: model @cf/ (phần miễn phí Workers AI); false: model đối tác cần credit.
-    /// </summary>
-    [HttpGet("ai-providers/{id:guid}/models")]
-    [ProducesResponseType(typeof(IReadOnlyList<AiProviderModelDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetAiProviderModels(Guid id, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetAiProviderModelsQuery(id), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     /// <summary>POST /api/admin/ai-providers/{id}/test — gọi thử provider bằng key đã lưu.</summary>

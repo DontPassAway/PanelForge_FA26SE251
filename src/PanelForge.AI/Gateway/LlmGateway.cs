@@ -13,7 +13,10 @@ namespace PanelForge.AI.Gateway;
 /// <summary>Pipeline timeout + retry có giới hạn + circuit breaker, dùng chung (singleton) để trạng thái mạch tồn tại qua nhiều run.</summary>
 public sealed class LlmResilience
 {
-    public ResiliencePipeline Pipeline { get; }
+    /// <summary>Thử lại có giới hạn; mỗi lần thử đi qua <see cref="BreakerPipeline"/>.</summary>
+    public ResiliencePipeline RetryPipeline { get; }
+    /// <summary>Circuit breaker theo key, dùng chung cho cả cách gọi có thử lại và không thử lại.</summary>
+    public ResiliencePipeline BreakerPipeline { get; }
     public ResiliencePipeline TimeoutPipeline { get; }
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -100,7 +103,7 @@ public sealed class LlmResilience
             .Handle<TimeoutRejectedException>()
             .Handle<ClientResultException>(IsTransient);
 
-        Pipeline = new ResiliencePipelineBuilder()
+        RetryPipeline = new ResiliencePipelineBuilder()
             .AddRetry(new RetryStrategyOptions
             {
                 ShouldHandle = transient,
@@ -114,6 +117,9 @@ public sealed class LlmResilience
                     return default;
                 }
             })
+            .Build();
+
+        BreakerPipeline = new ResiliencePipelineBuilder()
             .AddCircuitBreaker(new CircuitBreakerStrategyOptions
             {
                 ShouldHandle = transient,
@@ -149,16 +155,18 @@ public sealed class ProviderPausedException(string? cause, int seconds)
 /// <summary>
 /// Cổng duy nhất tới model: mọi agent gọi qua IChatClient này. Thêm timeout/retry/circuit breaker;
 /// lỗi tạm thời được thử lại có giới hạn, mạch mở thì trả lỗi ngay (BrokenCircuitException) mà không gọi provider.
+/// <paramref name="retry"/> = false khi API này còn API dự phòng phía sau: lỗi tạm thời ném ra ngay để
+/// <see cref="FallbackChatClient"/> chuyển sang dự phòng, thay vì chờ vài phút thử lại API đang lỗi (plan 24).
 /// </summary>
 public sealed class LlmGateway : DelegatingChatClient
 {
-    private readonly ResiliencePipeline _pipeline;
     private readonly LlmResilience _resilience;
+    private readonly bool _retry;
 
-    public LlmGateway(IChatClient inner, LlmResilience resilience) : base(inner)
+    public LlmGateway(IChatClient inner, LlmResilience resilience, bool retry = true) : base(inner)
     {
-        _pipeline = resilience.Pipeline;
         _resilience = resilience;
+        _retry = retry;
     }
 
     public override async Task<ChatResponse> GetResponseAsync(
@@ -177,7 +185,29 @@ public sealed class LlmGateway : DelegatingChatClient
 
     private async Task<ChatResponse> ExecuteAsync(IList<ChatMessage> list, ChatOptions? options, CancellationToken cancellationToken)
     {
-        return await _pipeline.ExecuteAsync(async ct =>
+        if (!_retry)
+        {
+            // Đang nghỉ sau 429: không chờ hết giờ nghỉ mà báo ngay để chuyển sang API dự phòng.
+            if (_resilience.CooldownRemaining is { TotalSeconds: > 0 } wait)
+                throw new ProviderPausedException(_resilience.LastFailure, (int)Math.Ceiling(wait.TotalSeconds));
+            try
+            {
+                return await AttemptAsync(list, options, cancellationToken);
+            }
+            catch (Exception e) when (e is HttpRequestException or TimeoutRejectedException
+                || e is ClientResultException c && LlmResilience.IsTransient(c))
+            {
+                _resilience.RecordFailure(e, 0);
+                throw;
+            }
+        }
+        return await _resilience.RetryPipeline.ExecuteAsync(ct => new ValueTask<ChatResponse>(AttemptAsync(list, options, ct)),
+            cancellationToken);
+    }
+
+    private async Task<ChatResponse> AttemptAsync(IList<ChatMessage> list, ChatOptions? options, CancellationToken cancellationToken)
+    {
+        return await _resilience.BreakerPipeline.ExecuteAsync(async ct =>
         {
             // Mỗi lần thử (kể cả retry) đều qua cổng giãn cách bên ngoài timeout từng lần gọi: tránh sleep 429 gây TimeoutRejectedException giả
             await _resilience.ThrottleAsync(ct);

@@ -91,7 +91,7 @@ internal static class CopilotGate
     {
         var answered = p.Route.Answered(response.IsFallbackUsed);
         return RecordAttemptAsync(db, usage, run, agent, answered, response.Model ?? answered.TextModel, AiCapability.Text,
-            response.IsFallbackUsed, p.ReservedTokens, $"AiAgents.Copilot.{task}", task, response, parameters, input, outputJson,
+            answered.IsRouteFallback, p.ReservedTokens, $"AiAgents.Copilot.{task}", task, response, parameters, input, outputJson,
             userId, ct, stepIndex);
     }
 

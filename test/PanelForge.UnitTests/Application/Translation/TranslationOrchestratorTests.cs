@@ -196,8 +196,28 @@ public sealed class TranslationOrchestratorTests
     }
 
     [Fact]
-    public async Task TransientPrimaryFailure_RetriesOnSameApiWithSameRequestId()
+    public async Task TransientPrimaryFailure_SwitchesToFallbackRightAway_WithSameRequestId()
     {
+        _gemini.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TranslationProviderResult(TranslationProviderOutcome.TransientFailure));
+        _openAi.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Success());
+
+        var result = await Orchestrator.TranslateAsync(Request, _settings, default);
+
+        result.Value!.Provider.Should().Be(TranslationProvider.OpenAI);
+        result.Value.IsFallbackUsed.Should().BeTrue();
+        _gemini.Verify(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()),
+            Times.Once, "còn API dự phòng thì không thử lại API đang lỗi");
+        _reservations.Select(r => r.RequestId).Distinct().Should().ContainSingle();
+        _settlements.Should().Equal((1, TranslationUsageStatus.Failed), (2, TranslationUsageStatus.Settled));
+    }
+
+    [Fact]
+    public async Task TransientFailure_WithoutFallback_RetriesOnSameApiWithSameRequestId()
+    {
+        _routes.Clear();
+        _routes.Add(AiRoute.Create(AiCapability.Translation, _primaryApi.Id, null, null, DateTime.UtcNow));
         _gemini.SetupSequence(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new TranslationProviderResult(TranslationProviderOutcome.TransientFailure)).ReturnsAsync(Success());
 

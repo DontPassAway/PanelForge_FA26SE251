@@ -46,7 +46,6 @@ internal static class ThumbnailRules
 
     public static (string? Provider, string Model) ResolveProvider(AiAgentSettings s) =>
         s.ImageProvider.Equals(ImageProviders.Gemini, StringComparison.OrdinalIgnoreCase) ? (ImageProviders.Gemini, s.GeminiImageModel)
-        : s.ImageProvider.Equals(ImageProviders.Cloudflare, StringComparison.OrdinalIgnoreCase) ? (ImageProviders.Cloudflare, s.CloudflareImageModel)
         : (null, "");
 
     /// <summary>

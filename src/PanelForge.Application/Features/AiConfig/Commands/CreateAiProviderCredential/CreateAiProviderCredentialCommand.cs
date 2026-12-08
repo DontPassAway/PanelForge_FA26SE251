@@ -8,7 +8,7 @@ using PanelForge.Domain.Entities.Ai;
 
 namespace PanelForge.Application.Features.AiConfig.Commands.CreateAiProviderCredential;
 
-/// <summary>Admin thêm một API AI (Gemini/Cloudflare). Key được gọi thử rồi mã hoá trước khi lưu (UC-02, NFR-03).</summary>
+/// <summary>Admin thêm một API AI (Gemini/OpenAI). Key được gọi thử rồi mã hoá trước khi lưu (UC-02, NFR-03).</summary>
 public sealed record CreateAiProviderCredentialCommand(CreateAiProviderCredentialRequest Request)
     : IRequest<Result<AiProviderCredentialDto>>;
 

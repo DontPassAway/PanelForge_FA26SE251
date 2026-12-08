@@ -2,6 +2,7 @@ using System.ClientModel;
 using System.ClientModel.Primitives;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Options;
 using Moq;
 using Polly.Timeout;
 using PanelForge.AI.Contracts;
@@ -48,7 +49,7 @@ public class TextRouteFallbackTests
 
     private static ClientResultException Http(int status)
     {
-        var response = new Mock<PipelineResponse>();
+        var response = new Mock<PipelineResponse> { DefaultValue = DefaultValue.Mock };
         response.SetupGet(r => r.Status).Returns(status);
         return new ClientResultException($"HTTP {status}", response.Object);
     }
@@ -152,16 +153,17 @@ public class TextRouteFallbackTests
         backup.Calls.Should().Be(0, "người dùng huỷ lượt thì không tốn thêm lượt gọi API dự phòng");
     }
 
-    [Fact]
-    public async Task FallbackTurn_RecordsUsageOnce_AgainstTheApiThatAnswered()
+    private static readonly ResolvedAiCredential PrimaryApi = new(Guid.NewGuid(), "Gemini", "gemini-3.8-flash", null, "k1", null);
+    private static readonly ResolvedAiCredential BackupApi =
+        new(Guid.NewGuid(), AiProtocol.ProviderOpenAi, "gpt-5-mini", null, "k2", null, IsRouteFallback: true);
+
+    /// <summary>Ghi step + usage của một lượt Copilot trên tuyến cho trước, trả các dòng usage đã ghi.</summary>
+    private static async Task<List<AiUsageEntry>> RecordTurnAsync(ResolvedAiRoute route, bool aiServiceUsedFallback)
     {
         var workspaceId = Guid.NewGuid();
-        var primaryApi = new ResolvedAiCredential(Guid.NewGuid(), "Gemini", "gemini-3.8-flash", null, "k1", null);
-        var backupApi = new ResolvedAiCredential(Guid.NewGuid(), AiProtocol.ProviderOpenAi, "gpt-5-mini", null, "k2", null);
-        var provider = new CopilotProvider(
-            new ResolvedAiRoute(AiCapability.Text, primaryApi, backupApi), WorkspaceAiConfig.Create(workspaceId), ReservedTokens: 4_000);
+        var provider = new CopilotProvider(route, WorkspaceAiConfig.Create(workspaceId), ReservedTokens: 4_000);
         var run = AiWorkflowRun.Create(workspaceId, Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(),
-            primaryApi.Provider, primaryApi.TextModel, "brief", ReadingDirection.RightToLeft, 0, 1, null, "{}", "[]",
+            route.Primary.Provider, route.Primary.TextModel, "brief", ReadingDirection.RightToLeft, 0, 1, null, "{}", "[]",
             AiWorkflowType.Copilot);
 
         var db = new Mock<IPanelForgeDbContext>();
@@ -175,10 +177,18 @@ public class TextRouteFallbackTests
 
         var now = DateTime.UtcNow;
         var response = new CopilotResponse(true, "Câu thoại", null, "v1", "copilot", 120, 30, 0, now, now, null, null,
-            Provider: AiProtocol.ProviderOpenAi, Model: "gpt-5-mini", IsFallbackUsed: true);
+            Provider: AiProtocol.ProviderOpenAi, Model: "gpt-5-mini", IsFallbackUsed: aiServiceUsedFallback);
 
         await CopilotGate.RecordStepAsync(db.Object, usage.Object, new AiAgentSettings(), run, AiAgentType.Writer,
             provider, "next-line", response, new { }, new { }, "{}", Guid.NewGuid(), CancellationToken.None);
+        return entries;
+    }
+
+    [Fact]
+    public async Task FallbackTurn_RecordsUsageOnce_AgainstTheApiThatAnswered()
+    {
+        var backupApi = BackupApi;
+        var entries = await RecordTurnAsync(new ResolvedAiRoute(AiCapability.Text, PrimaryApi, backupApi), aiServiceUsedFallback: true);
 
         var entry = entries.Should().ContainSingle("lượt chuyển dự phòng vẫn chỉ trừ hạn mức một lần").Subject;
         entry.CredentialId.Should().Be(backupApi.CredentialId);
@@ -189,6 +199,66 @@ public class TextRouteFallbackTests
         entry.ReservedTokens.Should().Be(4_000, "phần token giữ chỗ được trả về đúng một lần");
         entry.PromptTokens.Should().Be(120);
         entry.CompletionTokens.Should().Be(30);
+    }
+
+    [Fact]
+    public async Task PromotedFallback_PrimaryUnusable_UsageStillCountsAsFallback()
+    {
+        // API chính tắt/hỏng key: ResolveAsync đôn API dự phòng lên làm chính, AI service không thấy lượt nào "chuyển"
+        var entries = await RecordTurnAsync(new ResolvedAiRoute(AiCapability.Text, BackupApi, null), aiServiceUsedFallback: false);
+
+        var entry = entries.Should().ContainSingle().Subject;
+        entry.CredentialId.Should().Be(BackupApi.CredentialId);
+        entry.IsFallback.Should().BeTrue("số lượt dự phòng 24 giờ và ghi chú \"Đã dùng dự phòng\" phải đếm cả lượt này");
+    }
+
+    private static LlmResilience Resilience() => new(Options.Create(new ProviderOptions
+    {
+        MaxRetries = 3, RetryBaseDelaySeconds = 0, MinCallIntervalMs = 0, CallTimeoutSeconds = 5,
+        BreakerMinimumThroughput = 100, RateLimitCooldownSeconds = 30, RateLimitCooldownMaxSeconds = 60
+    }));
+
+    [Fact]
+    public async Task PrimaryWithFallback_DoesNotRetry_FallbackAnswersRightAway()
+    {
+        var primary = new ScriptedClient(() => Http(503));
+        var backup = new ScriptedClient(() => null);
+        var client = new FallbackChatClient(Primary, new LlmGateway(primary, Resilience(), retry: false),
+            Backup, new LlmGateway(backup, Resilience()));
+
+        await client.GetResponseAsync(Messages);
+
+        primary.Calls.Should().Be(1, "có API dự phòng thì không chờ thử lại API chính đang lỗi");
+        backup.Calls.Should().Be(1);
+        client.UsedFallback.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PrimaryRateLimited_NextTurnSkipsPrimaryWhileCoolingDown()
+    {
+        var resilience = Resilience();
+        var primary = new ScriptedClient(() => Http(429));
+        var backup = new ScriptedClient(() => null);
+        FallbackChatClient Turn() => new(Primary, new LlmGateway(primary, resilience, retry: false), Backup, new LlmGateway(backup, Resilience()));
+
+        await Turn().GetResponseAsync(Messages);
+        var second = Turn();
+        await second.GetResponseAsync(Messages);
+
+        primary.Calls.Should().Be(1, "API chính đang nghỉ sau 429: lượt sau đi thẳng sang dự phòng, không ngồi chờ");
+        backup.Calls.Should().Be(2);
+        second.UsedFallback.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PrimaryWithoutFallback_KeepsRetrying()
+    {
+        var calls = 0;
+        var primary = new ScriptedClient(() => ++calls < 3 ? Http(503) : null);
+
+        await new LlmGateway(primary, Resilience()).GetResponseAsync(Messages);
+
+        primary.Calls.Should().Be(3);
     }
 
     [Theory]

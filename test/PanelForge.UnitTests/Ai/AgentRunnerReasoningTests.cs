@@ -87,16 +87,4 @@ public class AgentRunnerReasoningTests
         Assert.False(body.TryGetProperty("reasoning_effort", out _));
         Assert.Equal(new ProviderOptions().MaxOutputTokens, Cap(body));
     }
-
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Cloudflare_never_receives_reasoning_effort_or_json_response_format(bool light, bool lowReasoning)
-    {
-        var body = await SendAsync("@hf/meta-llama/Llama-3.3-70B-Instruct", light, lowReasoning,
-            PanelForge.AI.Contracts.AiProtocol.ProviderCloudflare);
-
-        Assert.False(body.TryGetProperty("reasoning_effort", out _));
-        Assert.False(body.TryGetProperty("response_format", out _));
-    }
 }

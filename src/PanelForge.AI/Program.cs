@@ -110,7 +110,7 @@ app.MapPost("/images/generate", async (ImageGenRequest req, HttpContext http, Im
     if (!KeyOk(http)) return Results.Json(new AiRunAck(false, "UNAUTHORIZED", "Khoá dịch vụ không hợp lệ."), statusCode: 401);
     if (req.SchemaVersion != AiProtocol.SchemaVersion || string.IsNullOrWhiteSpace(req.Model)
         || string.IsNullOrWhiteSpace(req.Prompt) || req.Prompt.Length > ImageGenRequest.MaxPromptChars || req.References.Count > ImageGenRequest.MaxReferences
-        || (req.Provider == ImageProviders.Gemini && string.IsNullOrWhiteSpace(req.ApiKey))
+        || string.IsNullOrWhiteSpace(req.ApiKey)
         || factory.Create(req.Provider) is not { } generator)
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request sinh ảnh không hợp lệ."), statusCode: 400);
 

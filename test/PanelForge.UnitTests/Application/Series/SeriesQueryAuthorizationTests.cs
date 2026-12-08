@@ -26,6 +26,7 @@ public class SeriesQueryAuthorizationTests
         // GetSeriesById đọc khai báo khoá sinh ảnh của Studio (TASK-425.33)
         _dbContextMock.Setup(db => db.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
         _dbContextMock.Setup(db => db.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
+        _dbContextMock.Setup(db => db.AiRoutes).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiRoute>()));
     }
 
     [Fact]

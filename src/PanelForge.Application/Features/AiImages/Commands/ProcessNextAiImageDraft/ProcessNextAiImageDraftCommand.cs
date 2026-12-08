@@ -99,12 +99,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             return await FailAsync(draft, null, chosen.ErrorCode!, chosen.ErrorMessage!, ct);
         var choice = chosen.Value!;
         var (provider, model) = (choice.Provider, choice.Model);
-        // Lên nét / Tô phẳng cần nhà cung cấp nhận ảnh đầu vào: bỏ lần thử trên API khác loại
-        var attempts = draft.InputAssetReferenceId is null ? choice.Attempts
-            : choice.Attempts.Where(a => a.Provider == ImageProviders.Gemini).ToList();
-        if (attempts.Count == 0)
-            return await FailAsync(draft, null, ResultErrorCodes.Validation,
-                "Provider ảnh hiện tại không nhận ảnh đầu vào nên không chạy được Lên nét / Tô phẳng.", ct);
+        var attempts = choice.Attempts;
 
         // ── Nhận job: xmin chặn hai worker (hoặc người bấm Bỏ) cùng lúc ──
         var run = AiWorkflowRun.Create(draft.WorkspaceId, draft.SeriesId, chapter.Id, panel.SceneId, draft.RequestedByUserId,
@@ -135,14 +130,14 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
                 return await FailAsync(draft, run, ResultErrorCodes.Conflict, "Ảnh đầu vào của bước trước không còn trong kho.", ct);
             references.Add(input);
         }
-        if (draft.PreviousPanelAssetReferenceId is { } previousId && provider == ImageProviders.Gemini
+        if (draft.PreviousPanelAssetReferenceId is { } previousId
             && await ReadArtworkAsync(previousId, ct) is { } previous)
             references.Add(previous with { Label = ImageReference.PreviousPanelLabel });
         // Plan 19 §6.8: "Sinh lại từ ảnh này" gửi ảnh nháp gốc; ảnh gốc đã mất thì vẫn sinh theo prompt (không làm hỏng lượt)
-        if (provider == ImageProviders.Gemini && draft.ParentDraftId is { } parentId && AiImageDraftRules.UsesParentImage(draft.PromptTemplate)
+        if (draft.ParentDraftId is { } parentId && AiImageDraftRules.UsesParentImage(draft.PromptTemplate)
             && await ReadDraftImageAsync(parentId, ct) is { } parentImage)
             references.Add(parentImage);
-        if (provider == ImageProviders.Gemini && !draft.BackgroundOnly)
+        if (!draft.BackgroundOnly)
             references.AddRange(await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
                 JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
                 JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [],
@@ -165,8 +160,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             (current, attempt) = (attempts[i], i + 1);
             (provider, model) = (current.Provider, current.Model);
             response = await _aiClient.GenerateImageAsync(new ImageGenRequest(provider, model, current.Credential.ApiKey, draft.Prompt,
-                provider == ImageProviders.Gemini ? references : [],
-                AccountId: current.Credential.AccountId, Seed: ImageProviders.SupportsSeed(provider, model) ? draft.Seed : null), ct);
+                references, AccountId: current.Credential.AccountId), ct);
             bytes = response is { Succeeded: true, ImageBase64: { Length: > 0 } b64 } ? TryDecode(b64) : null;
             contentType = bytes is null ? null : AssetRules.DetectImageContentType(bytes);
             if (response.Succeeded && (contentType is null || bytes!.Length > AssetRules.MaxArtworkBytes))
@@ -260,7 +254,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
                 ErrorMessage: started.Message, UserId: draft.RequestedByUserId), ct);
             return await FailAsync(draft, null, ResultErrorCodes.AiQuotaExceeded, started.Message ?? "Đã chạm giới hạn lượt gọi AI.", ct);
         }
-        var references = !choice.Attempts.Any(a => a.Provider == ImageProviders.Gemini) ? [] : await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
+        var references = await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
             JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
             JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [], 1, ct);
 
@@ -275,8 +269,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             current = choice.Attempts[i];
             (provider, model) = (current.Provider, current.Model);
             response = await _aiClient.GenerateImageAsync(new ImageGenRequest(provider, model, current.Credential.ApiKey, draft.Prompt,
-                provider == ImageProviders.Gemini ? references : [],
-                AccountId: current.Credential.AccountId, Seed: ImageProviders.SupportsSeed(provider, model) ? draft.Seed : null), ct);
+                references, AccountId: current.Credential.AccountId), ct);
             bytes = response is { Succeeded: true, ImageBase64: { Length: > 0 } b64 } ? TryDecode(b64) : null;
             contentType = bytes is null ? null : AssetRules.DetectImageContentType(bytes);
             if (response.Succeeded && (contentType is null || bytes!.Length > AssetRules.MaxArtworkBytes))
