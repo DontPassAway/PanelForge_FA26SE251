@@ -279,6 +279,21 @@ public class StudioPlanTests
     }
 
     [Fact]
+    public async Task ClaimFreePlan_AfterAdminRevokedStudioRight_IsAlreadyOwned_AndAddsNothing()
+    {
+        var free = await CreatePlan(Plan("Miễn phí", 0, Gb, 200_000));
+        (await Purchase(_reader.Id, free, 0)).IsSuccess.Should().BeTrue();
+        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).RevokeStudioCreation();
+        await _db.SaveChangesAsync();
+
+        var again = await Purchase(_reader.Id, free, 0);
+
+        again.ErrorCode.Should().Be(ResultErrorCodes.AlreadyOwned);
+        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).CanCreateStudio.Should().BeFalse();
+        (await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id)).Tokens.Should().Be(200_000);
+    }
+
+    [Fact]
     public async Task ClaimFreePlan_AfterAdminMadeItPaid_IsPriceChanged()
     {
         var id = await CreatePlan(Plan("Miễn phí", 0));

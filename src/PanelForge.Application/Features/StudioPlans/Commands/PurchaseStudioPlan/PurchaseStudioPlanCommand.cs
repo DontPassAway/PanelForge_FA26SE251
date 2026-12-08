@@ -127,6 +127,14 @@ public sealed class PurchaseStudioPlanCommandHandler
             return Failure("Gói Miễn phí chỉ dùng để mở Studio đầu tiên. Tài khoản của bạn đã có quyền tạo Studio.",
                 ResultErrorCodes.AlreadyOwned);
 
+        // Mỗi tài khoản nhận một lần: đã có kho (từng nhận/mua gói) nghĩa là quyền đã bị Admin thu hồi,
+        // nhận lại gói Miễn phí sẽ vừa vượt quyết định thu hồi vừa cộng thêm tài nguyên miễn phí.
+        var claimedBefore = await _db.StudioResourcePools.AnyAsync(p => p.OwnerId == user.Id, ct)
+            || await _db.AuditLogs.AnyAsync(a => a.UserId == user.Id && a.Action == StudioPlanAudit.FreePlanClaimed, ct);
+        if (claimedBefore)
+            return Failure("Gói Miễn phí chỉ nhận một lần cho mỗi tài khoản. Liên hệ Admin nếu cần mở lại quyền tạo Studio.",
+                ResultErrorCodes.AlreadyOwned);
+
         user.GrantStudioCreation();
         var pool = await StudioResourceLedger.EnsurePoolAsync(_db, user.Id, ct);
         pool.Add(plan.StorageBytes, plan.AiTokens);
