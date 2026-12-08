@@ -214,8 +214,11 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
             await TaskGridRules.WithSummaryAsync(_db, tasks.Select(t => StageTaskDto.From(t, cmd.UserId, isStartable: false)), ct));
     }
 
-    /// <summary>Bản nộp lại trùng bản đang chờ: cùng các phiên bản artwork và cùng version lớp chữ của các trang.</summary>
+    /// <summary>Bản nộp lại trùng bản đang chờ: cùng các phiên bản artwork và cùng version lớp chữ của các trang.
+    /// So JSON theo nội dung: cột canvas_versions_json là jsonb nên PostgreSQL trả lại chuỗi đã chuẩn hoá (khoảng trắng, thứ tự key).</summary>
     private static bool IsSameWork(StageTaskSubmission pending, StageTaskSubmission next) =>
         pending.ArtworkReferenceIds.ToHashSet().SetEquals(next.ArtworkReferenceIds) &&
-        pending.CanvasVersionsJson == next.CanvasVersionsJson;
+        System.Text.Json.Nodes.JsonNode.DeepEquals(
+            System.Text.Json.Nodes.JsonNode.Parse(pending.CanvasVersionsJson),
+            System.Text.Json.Nodes.JsonNode.Parse(next.CanvasVersionsJson));
 }

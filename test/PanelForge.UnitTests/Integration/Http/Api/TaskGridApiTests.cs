@@ -895,7 +895,7 @@ public sealed class TaskGridApiTests(ApiTestSuiteFixture fx)
         toneStatus.Should().Be(StageTaskStatus.Approved);
     }
 
-    [Fact(Skip = "DEFECT: SubmitStageTasksCommand.IsSameWork (line 220) so chuỗi thô pending.CanvasVersionsJson == next.CanvasVersionsJson; cột canvas_versions_json trên PostgreSQL kiểu jsonb tự thêm khoảng trắng sau ':' ('{\"guid\": 1}' != '{\"guid\":1}'), nên bước 1 nộp lại khi chưa tải bản mới trả 200 OK và supersede bản cũ thay vì 409 Conflict.")]
+    [Fact]
     public async Task TC_TR19_ResubmitWhileSubmitted_SupersedesAttempt1_AndOnlyNewestCanBeApproved()
     {
         var ctx = await SeedBwGridAsync(pageCount: 1, dualMartenPages: true);
