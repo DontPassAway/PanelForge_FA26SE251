@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Auth.Common;
 
@@ -17,7 +18,8 @@ public sealed record SessionPolicy(TimeSpan? Lifetime, TimeSpan? IdleTimeout, in
     public static async Task<SessionPolicy> ForUserAsync(IPanelForgeDbContext db, Guid userId, CancellationToken ct)
     {
         var limits = await db.WorkspaceMembers.AsNoTracking()
-            .Where(m => m.UserId == userId)
+            // Lời mời chưa nhận (Pending) không áp policy: ai cũng mời được một email bất kỳ mà người đó chưa đồng ý
+            .Where(m => m.UserId == userId && m.Status == WorkspaceMemberStatus.Active)
             .Select(m => new
             {
                 m.Workspace.SessionLifetimeMinutes,

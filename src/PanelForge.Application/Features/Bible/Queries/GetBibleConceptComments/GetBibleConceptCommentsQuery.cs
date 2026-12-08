@@ -32,7 +32,9 @@ public sealed class GetBibleConceptCommentsQueryHandler
             .FirstOrDefaultAsync(ct);
 
         var entryExists = bibleId is not null && await _db.BibleEntries
-            .AnyAsync(e => e.Id == query.BibleEntryId && e.SeriesBibleId == bibleId.Value, ct);
+            .AnyAsync(e => e.Id == query.BibleEntryId && e.SeriesBibleId == bibleId.Value
+                           // Bình luận chỉ gắn RevisionId: revision phải thuộc entry đã kiểm, nếu không là trỏ sang series khác
+                           && e.Revisions.Any(r => r.Id == query.RevisionId), ct);
 
         if (!entryExists)
             return Result<IReadOnlyList<BibleConceptCommentDto>>.Failure("Mục Bible không tồn tại.", ResultErrorCodes.NotFound);
