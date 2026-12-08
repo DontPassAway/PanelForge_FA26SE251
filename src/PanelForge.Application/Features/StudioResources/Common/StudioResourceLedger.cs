@@ -60,7 +60,8 @@ public static class StudioResourceLedger
             policy.StorageQuotaBytes,
             policy.MonthlyTokenQuota,
             price?.PricePerGbVnd,
-            price?.PricePerMillionTokensVnd);
+            price?.PricePerMillionTokensVnd,
+            pool.MaxStudios);
     }
 
     public static Task<StudioResourcePrice?> CurrentPriceAsync(IPanelForgeDbContext db, CancellationToken ct) =>

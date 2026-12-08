@@ -6,6 +6,7 @@ using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.StudioPlans.Queries.GetAdminStudioPlans;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Payments;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.StudioPlans.Commands.SaveStudioPlan;
 
@@ -32,7 +33,7 @@ public sealed class SaveStudioPlanCommandHandler : IRequestHandler<SaveStudioPla
         {
             if (command.PlanId is null)
             {
-                plan = StudioPlan.Create(r.Name, r.Description, r.PriceVnd, r.StorageBytes, r.AiTokens,
+                plan = StudioPlan.Create(r.Kind, r.Name, r.Description, r.PriceVnd, r.StorageBytes, r.AiTokens, r.MaxStudios,
                     r.IsHighlighted, r.SortOrder, r.IsActive, command.AdminUserId);
                 _db.StudioPlans.Add(plan);
                 details = $"Tạo gói Studio \"{plan.Name}\": {Describe(plan)}";
@@ -44,7 +45,7 @@ public sealed class SaveStudioPlanCommandHandler : IRequestHandler<SaveStudioPla
                     return Result<AdminStudioPlansDto>.Failure("Không tìm thấy gói Studio.", ResultErrorCodes.NotFound);
 
                 var before = Describe(existing);
-                existing.Update(r.Name, r.Description, r.PriceVnd, r.StorageBytes, r.AiTokens,
+                existing.Update(r.Name, r.Description, r.PriceVnd, r.StorageBytes, r.AiTokens, r.MaxStudios,
                     r.IsHighlighted, r.SortOrder, r.IsActive, command.AdminUserId);
                 plan = existing;
                 details = $"Sửa gói Studio \"{plan.Name}\": {before} → {Describe(plan)}";
@@ -67,6 +68,7 @@ public sealed class SaveStudioPlanCommandHandler : IRequestHandler<SaveStudioPla
     }
 
     private static string Describe(StudioPlan p) =>
-        $"{p.PriceVnd:N0}đ, {p.StorageBytes / (1024d * 1024 * 1024):0.##} GB, {p.AiTokens:N0} token, " +
+        $"{(p.Kind == StudioPlanKind.TopUp ? "gói mua thêm" : "gói mở Studio")}, {(p.IsFree ? "Miễn phí" : $"{p.PriceVnd:N0}đ")}, {p.StorageBytes / (1024d * 1024 * 1024):0.##} GB, {p.AiTokens:N0} token, " +
+        (p.MaxStudios is { } max ? $"{max} Studio, " : "") +
         $"{(p.IsActive ? "đang bán" : "đã ẩn")}{(p.IsHighlighted ? ", nổi bật" : "")}";
 }
