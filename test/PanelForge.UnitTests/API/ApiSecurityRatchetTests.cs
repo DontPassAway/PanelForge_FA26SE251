@@ -189,7 +189,7 @@ public class ApiSecurityRatchetTests
         "PreviewLinksController.Revoke",                      // lọc l.Id == linkId && l.ChapterId == chapterId
         "PreviewLinksController.Triage",                      // lọc f.Id == feedbackId && f.ChapterId == chapterId
         "PublisherMonetizationController.GetPageImage",       // [RequireStudioPublisher] kiểm studio của chapterId (Q44); page lọc theo chapterId
-        "ScriptLinesController.Create",                       // CÒN MỞ (TASK-63): nhánh replay clientLineId không kiểm Scene thuộc chapterId
+        "ScriptLinesController.Create",                       // tạo mới và nhánh replay clientLineId đều kiểm Scene thuộc chapterId (TASK-63)
         "ScriptLinesController.Delete",                       // line lọc qua Scene có ChapterId == chapterId
         "ScriptLinesController.GetRevision",                  // lọc r.SceneId == sceneId && scene.ChapterId == chapterId
         "ScriptLinesController.Reorder",                      // kiểm Scene.ChapterId == chapterId; line lấy theo SceneId đó
@@ -253,10 +253,6 @@ public class ApiSecurityRatchetTests
         // Thống kê/chặn của Admin: đếm cả lời mời là cố ý (thận trọng hơn)
         "PanelForge.Application/Features/Admin/Common/AdminUserMapper.cs",                  // chặn nâng Admin khi còn hàng thành viên (BR-07)
         "PanelForge.Application/Features/Admin/Queries/GetSystemStats/GetSystemStatsQuery.cs", // đếm tổng số hàng
-        "PanelForge.Application/Features/Auth/Queries/GetLandingContext/GetLandingContextQuery.cs", // dữ liệu của chính người gọi; CÒN MỞ (thấp): lời mời Pending được tính như studio đã tham gia khi định tuyến
-        // CÒN MỞ (TASK-63): gồm cả người chỉ mới được mời
-        "PanelForge.Application/Features/Workspaces/Queries/GetWorkspaceUsage/GetWorkspaceUsageQuery.cs", // CÒN MỞ (thấp): đếm phiên của người chỉ mới được mời
-        "PanelForge.Application/Features/Chapters/Common/ChapterReviewRules.cs", // CÒN MỞ (thấp): MemberIdsAsync gửi thông báo chương cho người chưa tham gia
     ];
 
     private sealed record Endpoint(string Name, string Route, bool Anonymous, bool HasAuthorize, bool HasWorkspaceRole, string[] Roles);
