@@ -42,6 +42,17 @@ public static class AiRoutes
 {
     public const string NotConfiguredMessage = "Administrator chưa đặt API cho loại việc AI này. Liên hệ Administrator.";
 
+    public static string DisabledMessage(AiCapability capability) => capability switch
+    {
+        AiCapability.Image => "Administrator đã tắt sinh ảnh AI.",
+        AiCapability.Translation => "Administrator đã tắt dịch AI.",
+        _ => "Administrator đã tắt AI chữ."
+    };
+
+    /// <summary>Admin đã tắt loại việc này. Chưa có tuyến không tính là tắt (đó là AI_NOT_CONFIGURED).</summary>
+    public static Task<bool> IsDisabledAsync(IPanelForgeDbContext db, AiCapability capability, CancellationToken ct) =>
+        db.AiRoutes.AsNoTracking().AnyAsync(r => r.Capability == capability && !r.IsEnabled, ct);
+
     /// <summary>
     /// Tuyến dùng được: API chính còn bật và giải mã được key. API chính hỏng mà dự phòng dùng được thì dự phòng lên làm chính.
     /// Chỉ nhận API Gemini/OpenAI; Ảnh cần API có model ảnh.
@@ -52,6 +63,8 @@ public static class AiRoutes
         var route = await db.AiRoutes.AsNoTracking().FirstOrDefaultAsync(r => r.Capability == capability, ct);
         if (route is null)
             return Result<ResolvedAiRoute>.Failure(NotConfiguredMessage, ResultErrorCodes.AiNotConfigured);
+        if (!route.IsEnabled)
+            return Result<ResolvedAiRoute>.Failure(DisabledMessage(capability), ResultErrorCodes.AiDisabled);
 
         var usable = (await UsableAsync(db, route, capability, ct))
             .Select(c => ToResolved(c, protector, isRouteFallback: c.Id == route.FallbackCredentialId))

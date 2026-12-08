@@ -154,6 +154,27 @@ public sealed class AiImageDraftTests
     }
 
     [Fact]
+    public async Task AdminTurnsImageOff_QueuedDraftFails_NewRequestIsAiDisabled_WithoutCallingAi()
+    {
+        var c = await SetupAsync();
+        (await CreateAsync(c)).IsSuccess.Should().BeTrue();
+        var route = await c.H.Db.AiRoutes.SingleAsync(r => r.Capability == PanelForge.Domain.Enums.AiCapability.Image);
+        route.SetEnabled(false, null, DateTime.UtcNow);
+        await c.H.Db.SaveChangesAsync();
+
+        await ProcessAsync(c);
+        var queued = await c.H.Db.AiImageDrafts.SingleAsync();
+        queued.Status.Should().Be(AiImageDraftStatus.Failed);
+        queued.ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+
+        var again = await CreateAsync(c);
+
+        again.ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+        again.ErrorMessage.Should().Contain("tắt sinh ảnh");
+        c.H.AiClient.Verify(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task Editor_MakesFinishedPanelImage_WithoutArtistCell_AndUseLandsOnLastArtStage()
     {
         var c = await SetupAsync();

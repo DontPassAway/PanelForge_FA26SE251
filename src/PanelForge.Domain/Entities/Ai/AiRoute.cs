@@ -11,6 +11,8 @@ public sealed class AiRoute
     public AiCapability Capability { get; private set; }
     public Guid PrimaryCredentialId { get; private set; }
     public Guid? FallbackCredentialId { get; private set; }
+    /// <summary>Admin tắt loại việc AI này cho mọi Studio mà vẫn giữ API đã chọn. Tắt thì gọi AI loại này trả AI_DISABLED.</summary>
+    public bool IsEnabled { get; private set; } = true;
     public Guid? ChangedByUserId { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }
     /// <summary>xmin: hai Admin đổi tuyến cùng lúc thì người sau nhận 409.</summary>
@@ -35,6 +37,9 @@ public sealed class AiRoute
         (PrimaryCredentialId, FallbackCredentialId, ChangedByUserId, UpdatedAtUtc) =
             (primaryCredentialId, fallbackCredentialId == Guid.Empty ? null : fallbackCredentialId, changedByUserId, utcNow);
     }
+
+    public void SetEnabled(bool enabled, Guid? changedByUserId, DateTime utcNow) =>
+        (IsEnabled, ChangedByUserId, UpdatedAtUtc) = (enabled, changedByUserId, utcNow);
 
     public bool Uses(Guid credentialId) => PrimaryCredentialId == credentialId || FallbackCredentialId == credentialId;
 }

@@ -14,6 +14,7 @@ internal sealed class AiRouteConfiguration : IEntityTypeConfiguration<AiRoute>
                .HasConversion<string>().ValueGeneratedNever();
         builder.Property(r => r.PrimaryCredentialId).HasColumnName("primary_credential_id").IsRequired();
         builder.Property(r => r.FallbackCredentialId).HasColumnName("fallback_credential_id");
+        builder.Property(r => r.IsEnabled).HasColumnName("is_enabled").HasDefaultValue(true).IsRequired();
         builder.Property(r => r.ChangedByUserId).HasColumnName("changed_by_user_id");
         builder.Property(r => r.UpdatedAtUtc).HasColumnName("updated_at_utc").HasColumnType("timestamptz").IsRequired();
         builder.Property(r => r.RowVersion).HasColumnName("xmin").HasColumnType("xid").IsRowVersion();
