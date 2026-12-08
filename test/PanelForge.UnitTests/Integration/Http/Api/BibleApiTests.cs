@@ -234,8 +234,12 @@ public sealed class BibleApiTests(ApiTestSuiteFixture fx)
         after.ReviewStatus.Should().Be(BibleRevisionStatus.ConceptSubmitted);
     }
 
-    [Fact(Skip = "DEFECT: BR-25 chưa được code chặn — ConfirmBibleEntryRevisionCommandHandler coi WriterEndorsement là soft (non-blocking) nên vẫn khóa Canon (200) thay vì trả 409 khi chưa có Writer endorsement.")]
-    public async Task TC_TR06_LockConceptSubmittedWithoutWriterEndorsement_Returns409_PerBR25()
+    /// <summary>
+    /// Master Spec V2.6 Q20 / BR-38 (3): xác nhận của Writer không chặn khoá; Editor khoá được bản ConceptSubmitted chưa có endorsement.
+    /// Commitment Review 2 (BR-25 cũ: chỉ khoá bản WriterEndorsed) đã được sửa theo spec ngày 08/12/2026.
+    /// </summary>
+    [Fact]
+    public async Task TC_TR06_EditorLocksConceptSubmittedWithoutWriterEndorsement_Returns200_EndorsementIsAdvisory()
     {
         var (seriesId, entryId, revisionId, conceptEventId) = await SeedBibleRevisionAsync(
             rev => rev.SubmitConcept(fx.Artist.Id, "https://assets.local/hero-unendorsed.png", "v1"));
@@ -245,11 +249,15 @@ public sealed class BibleApiTests(ApiTestSuiteFixture fx)
             $"/api/series/{seriesId}/bible/entries/{entryId}/revisions/{revisionId}/confirm",
             new ConfirmBibleRevisionRequest(conceptEventId));
 
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var rev = await fx.WithDbAsync(db => db.BibleEntryRevisions.AsNoTracking().SingleAsync(r => r.Id == revisionId));
-        rev.IsLocked.Should().BeFalse();
-        rev.ReviewStatus.Should().Be(BibleRevisionStatus.ConceptSubmitted);
+        var rev = await fx.WithDbAsync(db =>
+            db.BibleEntryRevisions.AsNoTracking().Include(r => r.Events).SingleAsync(r => r.Id == revisionId));
+        rev.IsWriterEndorsedForCurrentConcept.Should().BeFalse();
+        rev.IsLocked.Should().BeTrue();
+        rev.ReviewStatus.Should().Be(BibleRevisionStatus.CanonLocked);
+        rev.LockedById.Should().Be(fx.Editor.Id);
+        rev.Events.Should().ContainSingle(e => e.Type == BibleRevisionEventType.Locked);
     }
 
     [Fact]

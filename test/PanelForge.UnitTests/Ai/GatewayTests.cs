@@ -60,6 +60,11 @@ public class GatewayTests
         LlmGateway.Classify(new InvalidOperationException("secret=abc")).Message.Should().NotContain("secret=abc");
     }
 
+    /// <summary>NFR-03 (TC-NFR03-04): mỗi lần gọi model của workflow hết giờ sau tối đa 30 giây.</summary>
+    [Fact]
+    public void WorkflowCallTimeout_IsAtMost30Seconds() =>
+        new ProviderOptions().CallTimeoutSeconds.Should().BeInRange(1, 30);
+
     private sealed class FakeHttpFactory(HttpStatusCode status) : IHttpClientFactory
     {
         public HttpRequestMessage? Last { get; private set; }

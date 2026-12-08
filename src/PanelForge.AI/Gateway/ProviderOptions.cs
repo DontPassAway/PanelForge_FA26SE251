@@ -10,8 +10,8 @@ public sealed class ProviderOptions
     /// <summary>Gốc API Cloudflare; endpoint chat = {base}/{accountId}/ai/v1/.</summary>
     public string CloudflareBaseUrl { get; set; } = "https://api.cloudflare.com/client/v4/accounts/";
 
-    /// <summary>Timeout cho MỘT lần gọi model.</summary>
-    public int CallTimeoutSeconds { get; set; } = 60;
+    /// <summary>Timeout cho MỘT lần gọi model (NFR-03: ≤ 30 s).</summary>
+    public int CallTimeoutSeconds { get; set; } = 30;
     /// <summary>Số lần thử lại (không tính lần đầu) khi lỗi tạm thời (timeout, 408/429/5xx).</summary>
     public int MaxRetries { get; set; } = 3;
     public int RetryBaseDelaySeconds { get; set; } = 4;
