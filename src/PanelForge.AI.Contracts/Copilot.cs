@@ -35,11 +35,12 @@ public sealed record CopilotRequest(
     ImpactRippleContext? Ripple = null,
     string? AccountId = null,
     NextLineContext? NextLine = null,
-    TranslationContext? Translation = null)
+    TranslationContext? Translation = null,
+    AiEndpoint? Fallback = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"Task = {Task}, Provider = {Provider}, Model = {Model}, ApiKey = ***");
+        builder.Append($"Task = {Task}, Provider = {Provider}, Model = {Model}, ApiKey = ***, Fallback = {Fallback}");
         return true;
     }
 }
@@ -85,7 +86,11 @@ public sealed record CopilotResponse(
     ReleaseMetadata? Metadata = null,
     BibleStubDraft? Stub = null,
     string? ImpactDecision = null,
-    string? Speaker = null);
+    string? Speaker = null,
+    string? Provider = null,
+    string? Model = null,
+    bool IsFallbackUsed = false,
+    bool PrimaryAuthFailed = false);
 
 public sealed record ImpactLineChange(string Type, string? Label, string? Before, string? After);
 public sealed record ImpactRippleContext(string StageName, string Role, int PageNumber, IReadOnlyList<ImpactLineChange> Changes);

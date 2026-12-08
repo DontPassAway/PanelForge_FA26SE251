@@ -25,19 +25,12 @@ public class AiProviderCredential : BaseEntity
     /// <summary>Model ảnh dự phòng cùng nhà cung cấp, đã thử ở Đợt 0; chạy khi model chính lỗi (TASK-425.34). Null = không có.</summary>
     public string? ImageFallbackModel { get; private set; }
     public bool IsEnabled { get; private set; } = true;
-    /// <summary>TASK-355: API chữ dùng cho Studio chưa tự chọn API. Tối đa một credential (unique index lọc).</summary>
-    public bool IsDefaultText { get; private set; }
-    /// <summary>TASK-355: API ảnh dùng cho Studio chưa tự chọn API ảnh. Tối đa một credential.</summary>
-    public bool IsDefaultImage { get; private set; }
     /// <summary>Loại gói Admin khai báo: nhà cung cấp có dùng dữ liệu để huấn luyện không (TASK-425.33).</summary>
     public AiKeyDataUse DataUse { get; private set; }
     /// <summary>Số ngày nhà cung cấp lưu log yêu cầu (Admin khai báo theo điều khoản gói); null = chưa rõ.</summary>
     public int? LogRetentionDays { get; private set; }
 
     private AiProviderCredential() { }
-
-    public void SetDefaultText(bool value) { IsDefaultText = value; UpdatedAt = DateTime.UtcNow; }
-    public void SetDefaultImage(bool value) { IsDefaultImage = value; UpdatedAt = DateTime.UtcNow; }
 
     public static bool IsKnownProvider(string? p) => p is Gemini or Cloudflare or OpenAi;
 

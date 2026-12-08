@@ -136,7 +136,7 @@ public sealed class RunNextLineCommandHandler(
         }
 
         var request = new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, instruction?.Trim(),
-            AccountId: p.AccountId, NextLine: context);
+            AccountId: p.AccountId, Fallback: p.Fallback, NextLine: context);
         CopilotResponse response;
         try
         {
@@ -188,7 +188,7 @@ public sealed class RunNextLineCommandHandler(
         AiRunHelpers.NotifyRequesterOfFinish(db, run);
         await db.SaveChangesAsync(ct);
 
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 
     /// <summary>Một dòng ngữ cảnh: "TÊN: thoại", "[SFX] ...", "(hành động) ...".</summary>

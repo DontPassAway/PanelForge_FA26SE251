@@ -96,5 +96,7 @@ public enum NotificationType
     /// <summary>Gửi Producer của Studio khi Editor tự khoá Canon cho Model Sheet do AI sinh.</summary>
     BibleCanonSelfLocked = 46,
     /// <summary>Gửi Producer khi Editor rút chương ảnh AI đã nộp về để chỉnh sửa.</summary>
-    AiChapterReopened = 47
+    AiChapterReopened = 47,
+    /// <summary>Gửi mọi Admin khi API chính của một tuyến AI bị nhà cung cấp từ chối key (401/403), tối đa một lần mỗi giờ mỗi API (plan 24).</summary>
+    AiPrimaryKeyRejected = 48
 }

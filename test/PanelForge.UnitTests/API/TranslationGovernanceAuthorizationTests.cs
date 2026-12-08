@@ -39,7 +39,7 @@ public sealed class TranslationGovernanceAuthorizationTests
 
     [Theory]
     [InlineData(typeof(AdminController), nameof(AdminController.UpdateWorkspaceResources))]
-    [InlineData(typeof(AdminTranslationProvidersController), nameof(AdminTranslationProvidersController.SetEnabled))]
+    [InlineData(typeof(AdminController), nameof(AdminController.UpdateAiRoute))]
     public async Task ProducerCannotChangeQuotaOrProvider(Type controller, string method)
     {
         await using var services = new ServiceCollection().AddLogging().AddAuthorizationCore().BuildServiceProvider();

@@ -83,12 +83,12 @@ public sealed class CreateWorkspaceCommandHandler : IRequestHandler<CreateWorksp
 
         _dbContext.StudioWorkspaces.Add(workspace);
         _dbContext.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, owner.Id, WorkspaceRole.Producer));
-        // TASK-355: Studio mới có sẵn cấu hình AI mặc định → dùng ngay API mặc định Admin đã đặt
+        // Studio mới có sẵn cấu hình AI; API do tuyến hệ thống Admin đặt quyết định
         var aiConfig = WorkspaceAiConfig.Create(workspace.Id, monthlyTokenQuota: policy.MonthlyTokenQuota);
         aiConfig.SetMonthlyImageQuota(policy.MonthlyImageQuota);
         aiConfig.SetRequestLimits(policy.MonthlyRequestQuota, policy.RequestsPerMinute);
         if (!policy.AiEnabledByDefault)
-            aiConfig.UpdateSettings(aiConfig.Provider, null, false, policy.MonthlyTokenQuota, string.Empty);
+            aiConfig.UpdateSettings(false, policy.MonthlyTokenQuota);
         if (pool is not null)
             aiConfig.UsePrepaidTokenBudget(tokenQuota);
         _dbContext.WorkspaceAiConfigs.Add(aiConfig);

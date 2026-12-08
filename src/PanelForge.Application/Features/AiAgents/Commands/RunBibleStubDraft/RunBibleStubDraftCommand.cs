@@ -128,7 +128,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         try
         {
             response = await _aiClient.RunCopilotAsync(
-                new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, [], null, cmd.Instruction?.Trim(), Stub: context, AccountId: p.AccountId), ct);
+                new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, [], null, cmd.Instruction?.Trim(), Stub: context, AccountId: p.AccountId, Fallback: p.Fallback), ct);
         }
         catch (OperationCanceledException)
         {
@@ -165,7 +165,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         run.MarkCompleted();
         AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 }
 

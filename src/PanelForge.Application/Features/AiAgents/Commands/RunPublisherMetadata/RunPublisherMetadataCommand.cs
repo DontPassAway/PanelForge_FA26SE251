@@ -102,7 +102,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
         try
         {
             response = await _aiClient.RunCopilotAsync(
-                new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, cmd.Instruction?.Trim(), Series: context, AccountId: p.AccountId), ct);
+                new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, cmd.Instruction?.Trim(), Series: context, AccountId: p.AccountId, Fallback: p.Fallback), ct);
         }
         catch (OperationCanceledException)
         {
@@ -142,7 +142,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
         AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
 
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
