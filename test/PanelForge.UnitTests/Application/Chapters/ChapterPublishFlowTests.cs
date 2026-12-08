@@ -550,19 +550,8 @@ public class ChapterPublishFlowTests
         var scheduleAttr = scheduleMethod!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
         scheduleAttr.Should().NotBeNull();
 
-        // 4. WorkspacePaymentsController role rules (Q13, Q44: writes are Admin-only)
-        var payCtrlAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
-        payCtrlAttr.Should().NotBeNull();
-
-        var approveMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.ApprovePayment));
-        var approveAttr = approveMethod!.GetCustomAttribute<AuthorizeAttribute>();
-        approveAttr.Should().NotBeNull();
-        approveAttr!.Roles.Should().Be("Admin");
-
-        var rejectMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.RejectPayment));
-        var rejectAttr = rejectMethod!.GetCustomAttribute<AuthorizeAttribute>();
-        rejectAttr.Should().NotBeNull();
-        rejectAttr!.Roles.Should().Be("Admin");
+        // 4. WorkspacePaymentsController: quyền theo Studio kiểm trong handler (Q52), xem PlatformBankAccountTests / StudioBankAccountTests
+        typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>().Should().NotBeNull();
     }
 
     [Fact]

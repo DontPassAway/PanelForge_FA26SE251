@@ -178,6 +178,39 @@ public class StudioBankAccountTests
     }
 
     [Fact]
+    public async Task Summary_SplitsStudioAccountRevenue_AndRevenueByLanguage()
+    {
+        (await Update(_producer.Id)).IsSuccess.Should().BeTrue();
+        (await UnlockOrder()).IsSuccess.Should().BeTrue();
+        var studioTx = await _db.PaymentTransactions.SingleAsync();
+        (await new ApprovePaymentCommandHandler(_db)
+            .Handle(new ApprovePaymentCommand(_studio.Id, studioTx.Id, _producer.Id, CallerIsAdmin: false), default)).IsSuccess.Should().BeTrue();
+        _db.PaymentTransactions.Add(ApprovedUnlock(20000, "en"));
+        _db.PaymentTransactions.Add(ApprovedUnlock(5000, null));
+        await _db.SaveChangesAsync();
+
+        var summary = (await new GetWorkspacePaymentsQueryHandler(_db)
+            .Handle(new GetWorkspacePaymentsQuery(_studio.Id, ViewerUserId: _producer.Id), default)).Value!.Summary;
+
+        summary.TotalUnlockRevenueVnd.Should().Be(40000);
+        summary.StudioAccountRevenueVnd.Should().Be(15000);
+        summary.ByLanguage.Should().BeEquivalentTo(new[]
+        {
+            new PaymentLanguageRevenueDto("vi", 20000, 2),
+            new PaymentLanguageRevenueDto("en", 20000, 1),
+        }, "đơn cũ không ghi ngôn ngữ tính là bản gốc");
+    }
+
+    private PaymentTransaction ApprovedUnlock(decimal amount, string? language)
+    {
+        var tx = PaymentTransaction.Create(_readerId, $"PF{Random.Shared.NextInt64(1_000_000_000, 9_999_999_999)}",
+            PaymentTransactionType.ChapterUnlock, amount, "", "970436", "1", "X", workspaceId: _studio.Id,
+            chapterId: _paidChapter.Id, language: language);
+        tx.Approve(Guid.NewGuid());
+        return tx;
+    }
+
+    [Fact]
     public async Task ChangingStudioAccount_DoesNotReuseOrderPrintedWithOldAccount()
     {
         (await Update(_producer.Id)).IsSuccess.Should().BeTrue();

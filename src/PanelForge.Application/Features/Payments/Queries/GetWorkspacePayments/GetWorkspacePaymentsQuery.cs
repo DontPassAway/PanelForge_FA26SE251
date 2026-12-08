@@ -53,6 +53,22 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
 
         var pendingCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending, ct);
 
+        var studioAccountRevenue = await scoped
+            .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock && t.PaidToStudio)
+            .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
+
+        var pendingStudioCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending && t.PaidToStudio, ct);
+
+        var byLanguage = (await scoped
+                .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock)
+                .GroupBy(t => t.Language)
+                .Select(g => new { Language = g.Key, Amount = g.Sum(t => t.AmountVnd), Count = g.Count() })
+                .ToListAsync(ct))
+            .GroupBy(r => ContentLanguages.Normalize(r.Language) ?? ContentLanguages.Original)
+            .Select(g => new PaymentLanguageRevenueDto(g.Key, g.Sum(r => r.Amount), g.Sum(r => r.Count)))
+            .OrderByDescending(r => r.RevenueVnd)
+            .ToList();
+
         var totalUnlocked = await _db.ChapterEntitlements
             .CountAsync(e => !e.IsDeleted && (q.WorkspaceId == null || e.WorkspaceId == q.WorkspaceId), ct);
 
@@ -64,7 +80,10 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
             TotalUnlockedChapters: totalUnlocked,
             PaidTransactionsCount: paidTxCount,
             TotalTopupsVnd: totalTopups,
-            TotalUnlockRevenueVnd: totalUnlockRevenue
+            TotalUnlockRevenueVnd: totalUnlockRevenue,
+            StudioAccountRevenueVnd: studioAccountRevenue,
+            PendingStudioCount: pendingStudioCount,
+            ByLanguage: byLanguage
         );
 
         // 2. Query danh sách giao dịch
