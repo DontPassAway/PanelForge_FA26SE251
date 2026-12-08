@@ -67,6 +67,7 @@ using PanelForge.Application.Features.AiConfig.Commands.UpdateAiProviderCredenti
 using PanelForge.Application.Features.AiConfig.Commands.DeleteAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.TestAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.UpdateAiRoute;
+using PanelForge.Application.Features.AiConfig.Commands.SetAiRouteEnabled;
 using PanelForge.Application.Features.AiConfig.Queries.GetAiRoutes;
 using PanelForge.Application.Features.AiConfig.Queries.GetAiProviderCredentials;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateWorkspaceSessionPolicy;
@@ -552,6 +553,20 @@ public class AdminController : ControllerBase
     {
         if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
         var result = await _mediator.Send(new UpdateAiRouteCommand(capability, request, adminId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// PUT /api/admin/ai-routes/{capability}/enabled — bật/tắt loại việc AI cho mọi Studio, giữ API đã chọn. Tắt thì gọi AI
+    /// loại này trả 403 AI_DISABLED. 400 khi tuyến chưa có API chính; 409 khi version cũ.
+    /// </summary>
+    [HttpPut("ai-routes/{capability}/enabled")]
+    [ProducesResponseType(typeof(AiRouteDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetAiRouteEnabled(AiCapability capability, [FromBody] SetAiRouteEnabledRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+        var result = await _mediator.Send(new SetAiRouteEnabledCommand(capability, request, adminId), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

@@ -619,6 +619,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("fallback_credential_id");
 
+                    b.Property<bool>("IsEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_enabled");
+
                     b.Property<Guid>("PrimaryCredentialId")
                         .HasColumnType("uuid")
                         .HasColumnName("primary_credential_id");

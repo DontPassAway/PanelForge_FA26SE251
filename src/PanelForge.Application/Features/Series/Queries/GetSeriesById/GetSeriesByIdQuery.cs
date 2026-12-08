@@ -86,6 +86,7 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             DefaultSplitMode: series.DefaultSplitMode,
             AiImageKeyDataUse: imageKey.DataUse,
             AiImageKeyLogRetentionDays: imageKey.LogRetentionDays,
+            AiImageDisabledByAdmin: await AiRoutes.IsDisabledAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken),
             AiImageProvider: series.AiImageProvider,
             AiImageModel: series.AiImageModel,
             AiImageFallbackModel: series.AiImageFallbackModel,

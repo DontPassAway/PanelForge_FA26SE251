@@ -74,6 +74,8 @@ public sealed record SeriesDetailDto(
     /// <summary>TASK-425.33: loại gói và số ngày lưu log của khoá sinh ảnh Studio đang dùng, hiện cạnh công tắc AI của Series.</summary>
     AiKeyDataUse AiImageKeyDataUse = AiKeyDataUse.Unknown,
     int? AiImageKeyLogRetentionDays = null,
+    /// <summary>Plan 24: Administrator đã tắt sinh ảnh AI cho mọi Studio. Giao diện khoá công tắc AI ảnh của Series.</summary>
+    bool AiImageDisabledByAdmin = false,
     /// <summary>TASK-425.34: model ảnh đã ghim cho Series (ghim ở ảnh AI đầu tiên); null = chưa ghim.</summary>
     string? AiImageProvider = null,
     string? AiImageModel = null,

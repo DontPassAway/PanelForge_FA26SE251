@@ -7,6 +7,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiConfig.Commands.CreateAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.DeleteAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.UpdateAiProviderCredential;
+using PanelForge.Application.Features.AiConfig.Commands.SetAiRouteEnabled;
 using PanelForge.Application.Features.AiConfig.Commands.UpdateAiRoute;
 using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.AiConfig.Models;
@@ -124,6 +125,50 @@ public class AiProviderCredentialTests
         image.Primary.CredentialId.Should().Be(oa.Id);
         (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Translation, default)).ErrorCode
             .Should().Be(ResultErrorCodes.AiNotConfigured);
+    }
+
+    [Fact]
+    public async Task AdminDisablesImage_ResolveIsAiDisabled_KeepsApis_AndEnablingRestores()
+    {
+        var oa = OpenAi();
+        Credentials(oa);
+        Route(AiCapability.Image, oa);
+        Route(AiCapability.Text, oa);
+        var handler = new SetAiRouteEnabledCommandHandler(_db.Object);
+        Task<Result<AiRouteDto>> Send(bool enabled) =>
+            handler.Handle(new(AiCapability.Image, new SetAiRouteEnabledRequest(enabled, null), Guid.NewGuid()), default);
+
+        var off = await Send(false);
+
+        off.Value!.IsEnabled.Should().BeFalse();
+        off.Value.Primary!.Id.Should().Be(oa.Id, "tắt không bỏ API đã chọn");
+        var image = await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Image, default);
+        image.ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+        image.ErrorMessage.Should().Contain("tắt sinh ảnh");
+        (await AiRoutes.IsDisabledAsync(_db.Object, AiCapability.Image, default)).Should().BeTrue();
+        (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default)).IsSuccess
+            .Should().BeTrue("chỉ tắt tuyến Ảnh");
+        _audit.Should().ContainSingle(a => a.Action == "AI_ROUTE_DISABLED");
+
+        (await Send(true)).Value!.IsEnabled.Should().BeTrue();
+        (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Image, default)).IsSuccess.Should().BeTrue();
+        _audit.Should().Contain(a => a.Action == "AI_ROUTE_ENABLED");
+    }
+
+    [Fact]
+    public async Task SetEnabled_WithoutRoute_IsValidation_StaleVersion_IsConflict()
+    {
+        var handler = new SetAiRouteEnabledCommandHandler(_db.Object);
+        (await handler.Handle(new(AiCapability.Image, new SetAiRouteEnabledRequest(false, null), Guid.NewGuid()), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await AiRoutes.IsDisabledAsync(_db.Object, AiCapability.Image, default)).Should().BeFalse("chưa có tuyến là chưa đặt, không phải tắt");
+
+        var oa = OpenAi();
+        Credentials(oa);
+        Route(AiCapability.Image, oa);
+        (await handler.Handle(new(AiCapability.Image, new SetAiRouteEnabledRequest(false, Version: 42), Guid.NewGuid()), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _routes.Single().IsEnabled.Should().BeTrue();
     }
 
     [Fact]

@@ -46,7 +46,7 @@ public sealed class GetAiRoutesQueryHandler(IPanelForgeDbContext db)
             return new AiRouteDto(capability,
                 route is null ? null : Api(creds.GetValueOrDefault(route.PrimaryCredentialId), capability),
                 route?.FallbackCredentialId is { } f ? Api(creds.GetValueOrDefault(f), capability) : null,
-                last, recent, route?.RowVersion, route?.UpdatedAtUtc);
+                last, recent, route?.RowVersion, route?.UpdatedAtUtc, route?.IsEnabled ?? true);
         }).ToList();
     }
 

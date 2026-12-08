@@ -18,6 +18,9 @@ public sealed record AiRouteDto(
     DateTime? LastFallbackAt,
     int FallbackCount24h,
     uint? Version,
-    DateTime? UpdatedAtUtc);
+    DateTime? UpdatedAtUtc,
+    bool IsEnabled = true);
 
 public sealed record UpdateAiRouteRequest(Guid PrimaryCredentialId, Guid? FallbackCredentialId, uint? Version);
+
+public sealed record SetAiRouteEnabledRequest(bool IsEnabled, uint? Version);
