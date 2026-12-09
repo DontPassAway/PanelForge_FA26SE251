@@ -6,28 +6,18 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Assignments.Models;
 
-public sealed record ProductionPageAssignmentRequest(Guid ArtistId, int PageFrom, int PageTo);
-
-/// <summary>ASG-09: một dải trang liền nhau của một công đoạn cấp trang giao cho một người, kèm hạn của lô.</summary>
+/// <summary>
+/// ASG-10: một dải trang của một công đoạn trong kế hoạch chia việc cũ (<c>chapters.split_plan</c>).
+/// Gate 1 không ghi kế hoạch nữa; R1 và gợi ý tự giao vẫn đọc kế hoạch của các chương đã bắt đầu trước đó.
+/// </summary>
 public sealed record ProductionStageAssignmentRequest(
     Guid PipelineStageId, Guid AssigneeId, int PageFrom, int PageTo, DateTime? DueDate = null);
 
 /// <param name="ExpectedSubmittedVersionId">
 /// Q26: ID bản kịch bản đã nộp mà Producer đang xem. Thiếu ID trả về 400. Khác bản nộp hiện tại
-/// trả về 409 <c>SCRIPT_VERSION_OUTDATED</c> trước khi đóng băng kịch bản hoặc giao việc.
+/// trả về 409 <c>SCRIPT_VERSION_OUTDATED</c> trước khi đóng băng kịch bản.
 /// </param>
-/// <param name="StageAssignments">
-/// ASG-09: giao theo từng công đoạn (mode Theo trang / Theo công đoạn / Kết hợp đều quy về danh sách này).
-/// Có phần tử thì bỏ qua <paramref name="PageAssignments"/> và <paramref name="LettererAssignments"/>.
-/// </param>
-public sealed record StartChapterProductionRequest(
-    IReadOnlyList<ProductionPageAssignmentRequest>? PageAssignments = null,
-    IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null,
-    bool FirstStageOnly = false,
-    Guid? ExpectedSubmittedVersionId = null,
-    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null,
-    ProductionSplitMode? SplitMode = null,
-    bool SaveSplitModeAsSeriesDefault = false);
+public sealed record StartChapterProductionRequest(Guid? ExpectedSubmittedVersionId = null);
 
 /// <summary>Chi tiết đính kèm 409 <c>SCRIPT_VERSION_OUTDATED</c> để FE mở bản mới cho Producer xem lại.</summary>
 /// <param name="CurrentSubmittedVersionId">Bản nộp hiện tại của chương (null nếu chưa nộp bản nào).</param>
@@ -38,11 +28,9 @@ public sealed record ScriptVersionOutdatedDto(
     int? CurrentVersionNumber);
 
 /// <param name="Assignments">Luôn rỗng từ Gate 1 trên Lưới V3; giữ field để client cũ không vỡ.</param>
-/// <param name="Lots">Các lô lưới Gate 1 vừa giao (Pencil + Letterer theo dải trang).</param>
 public sealed record StartChapterProductionResultDto(
     ChapterDetailDto Chapter,
-    IReadOnlyList<AssignmentDto> Assignments,
-    IReadOnlyList<PanelForge.Application.Features.TaskGrid.Models.StageTaskLotDto> Lots);
+    IReadOnlyList<AssignmentDto> Assignments);
 
 public sealed record AssignmentDto(
     Guid Id,

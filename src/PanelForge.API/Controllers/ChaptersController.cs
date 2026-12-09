@@ -464,7 +464,8 @@ public sealed class ChaptersController : ControllerBase
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/start-production — Gate 1 one action:
-    /// kiểm Bible, đóng băng script, giao trang và chuyển chương sang InProduction trong một transaction.
+    /// kiểm Bible, đóng băng script, sinh lưới và chuyển chương sang InProduction trong một transaction.
+    /// Không giao việc: Producer giao trên Lưới V3 sau đó.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/start-production")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
@@ -477,8 +478,7 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new StartChapterProductionCommand(
-            chapterId, GetCurrentUserId(), body.PageAssignments ?? [], body.LettererAssignments, body.FirstStageOnly,
-            body.ExpectedSubmittedVersionId, body.StageAssignments, body.SplitMode, body.SaveSplitModeAsSeriesDefault),
+            chapterId, GetCurrentUserId(), body.ExpectedSubmittedVersionId),
             cancellationToken);
         if (!result.IsSuccess && result.ErrorCode == ResultErrorCodes.Conflict &&
             result.ErrorDetails is IReadOnlyList<ChapterCastBlockerDto> blockers)
