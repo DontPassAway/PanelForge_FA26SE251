@@ -35,6 +35,44 @@ public class AdminUserCommandTests
     }
 
     [Fact]
+    public async Task AssignRole_DemotingAdmin_ShouldRevokeAllSessions()
+    {
+        await using var db = InMemoryDb.Create();
+        var keeper = User.Create("keeper@test.com", "Keeper");
+        keeper.AssignSystemRole(SystemRole.Admin);
+        var demoted = User.Create("old-admin@test.com", "Old Admin");
+        demoted.AssignSystemRole(SystemRole.Admin);
+        db.Users.AddRange(keeper, demoted);
+        var session = RefreshToken.Create(demoted.Id, "hash-1", DateTime.UtcNow.AddDays(1));
+        var otherUserSession = RefreshToken.Create(keeper.Id, "hash-2", DateTime.UtcNow.AddDays(1));
+        db.RefreshTokens.AddRange(session, otherUserSession);
+        await db.SaveChangesAsync();
+
+        var result = await new AssignUserRoleCommandHandler(db)
+            .Handle(new AssignUserRoleCommand(demoted.Id, "User"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        session.RevokedAt.Should().NotBeNull();
+        otherUserSession.RevokedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AssignRole_SameRole_ShouldKeepSessions()
+    {
+        await using var db = InMemoryDb.Create();
+        var user = User.Create("u@test.com", "U");
+        db.Users.Add(user);
+        var session = RefreshToken.Create(user.Id, "hash-1", DateTime.UtcNow.AddDays(1));
+        db.RefreshTokens.Add(session);
+        await db.SaveChangesAsync();
+
+        await new AssignUserRoleCommandHandler(db)
+            .Handle(new AssignUserRoleCommand(user.Id, "User"), CancellationToken.None);
+
+        session.RevokedAt.Should().BeNull();
+    }
+
+    [Fact]
     public async Task AssignRole_AdminForWorkspaceMember_ShouldBeBlocked_BR07()
     {
         await using var db = InMemoryDb.Create();
