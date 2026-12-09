@@ -1,3 +1,5 @@
+using System.Text.Json;
+using PanelForge.Domain.Entities.Audit;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -110,6 +112,16 @@ public sealed class ReopenStageTaskCommandHandler : IRequestHandler<ReopenStageT
                 _db.Notifications.Add(TaskGridNotifications.ReworkLoopWarning(producerId, chapter.Id, chapter.ChapterNumber, stageName, task.ReworkRound, pageNumber));
             }
         }
+
+        // TASK-74.1: mở lại ô đã duyệt (gồm Pencil Editor đã duyệt) luôn để lại vết ai mở, vì sao
+        _db.AuditLogs.Add(AuditLog.Create(
+            action: "STAGE_TASK_REOPENED",
+            entityName: nameof(StageTask),
+            entityId: task.Id.ToString(),
+            workspaceId: await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct),
+            userId: cmd.UserId,
+            changesJson: JsonSerializer.Serialize(new { ChapterId = chapter.Id, task.PageId, Stage = stageName, AssigneeUserId = holder }),
+            details: reason));
 
         await TaskGridRules.RefreshLotsAsync(_db, [task.LotId], [task], ct);
         await _db.SaveChangesAsync(ct);

@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Panels.Commands.AutoAssignScriptLines;
 
@@ -47,6 +48,8 @@ public sealed class AutoAssignScriptLinesCommandHandler
         {
             if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
                 return Result<AutoAssignScriptLinesResult>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+            if (await ScriptLayoutLock.StructureDeniedAsync(_db, page.ChapterId, command.UserId, ct) is { } locked)
+                return Result<AutoAssignScriptLinesResult>.Failure(locked.Message, locked.Code);
             if (await WorkScopeGuard.DenyAsync(_db, command.UserId, page.Id, null, ct, layout: true) is { } outOfScope)
                 return Result<AutoAssignScriptLinesResult>.Failure(outOfScope.Message, outOfScope.Code);
         }

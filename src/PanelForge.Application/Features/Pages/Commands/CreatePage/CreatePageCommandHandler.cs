@@ -11,6 +11,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Pages.Commands.CreatePage;
 
@@ -52,6 +53,8 @@ public sealed class CreatePageCommandHandler
             return Result<PageDto>.Failure($"Chapter {command.ChapterId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, command.ChapterId, cancellationToken) is { } readOnly)
             return Result<PageDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, command.ChapterId, command.UserId, cancellationToken, _auth) is { } locked)
+            return Result<PageDto>.Failure(locked.Message, locked.Code);
         if (command.UserId is { } userId &&
             await ScriptLineRules.WriterStructureBlockedReasonAsync(_dbContext, _auth, userId, command.ChapterId, cancellationToken) is { } writerBlock)
             return Result<PageDto>.Failure(writerBlock.Error, writerBlock.Code);

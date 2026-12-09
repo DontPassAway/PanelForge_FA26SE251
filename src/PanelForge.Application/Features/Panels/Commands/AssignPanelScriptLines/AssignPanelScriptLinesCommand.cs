@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
 
@@ -29,6 +30,8 @@ public sealed class AssignPanelScriptLinesCommandHandler
             return Result<IReadOnlyList<Guid>>.Failure($"Panel {command.PanelId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, panel.Page.ChapterId, ct) is { } readOnly)
             return Result<IReadOnlyList<Guid>>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await ScriptLayoutLock.StructureDeniedAsync(_db, panel.Page.ChapterId, command.UserId, ct) is { } locked)
+            return Result<IReadOnlyList<Guid>>.Failure(locked.Message, locked.Code);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
         if (await WorkScopeGuard.DenyAsync(_db, command.UserId, panel.PageId, panel.Id, ct, layout: true) is { } outOfScope)
             return Result<IReadOnlyList<Guid>>.Failure(outOfScope.Message, outOfScope.Code);
