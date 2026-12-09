@@ -7,6 +7,7 @@ public enum BibleRevisionEventType
     ConceptSubmitted = 2,
     ReworkRequested = 3,
     Locked = 4,
+    /// <summary>Cũ: bản bị thay thế (Q23). Q53 bỏ bản thay thế, không còn ghi; giữ để đọc lịch sử cũ.</summary>
     Superseded = 5,
     /// <summary>Bản nháp v1 (tạo từ stub) được Writer định nghĩa lại nội dung; lưu nội dung mới để lịch sử khớp bản hiện tại.</summary>
     DraftOverwritten = 6,

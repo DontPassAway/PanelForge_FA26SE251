@@ -76,6 +76,10 @@ internal sealed class BibleEntryConfiguration : IEntityTypeConfiguration<BibleEn
                .HasDefaultValue(false)
                .IsRequired();
 
+        builder.Property(e => e.DefaultStageName)
+               .HasColumnName("default_stage_name")
+               .HasColumnType("varchar(100)");
+
         builder.Property(e => e.AssignedArtistUserId)
                .HasColumnName("assigned_artist_user_id")
                .HasColumnType("uuid");

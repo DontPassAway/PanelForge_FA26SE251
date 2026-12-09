@@ -28,8 +28,6 @@ public sealed record AddBibleEntryRevisionCommand(
     string? DetailsJson = null,
     string? ReferenceImageUrl = null,
     int? ExpectedVersionNumber = null,
-    Guid? SupersedesRevisionId = null,
-    string? SupersedeReason = null,
     string? StageName = null,
     Guid? ArtistUserId = null,
     BibleRevisionStatus? ReviewStatus = null,
@@ -147,12 +145,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
 
         // UC-04: phát hiện chỉnh sửa đồng thời (optimistic concurrency theo biến thể đích)
         string? targetStageForCheck = command.EffectiveStageName;
-        if (command.SupersedesRevisionId is { } supIdCheck)
-        {
-            var sup = entry.Revisions.FirstOrDefault(r => r.Id == supIdCheck);
-            if (sup != null) targetStageForCheck = sup.StageName;
-        }
-        else if (string.IsNullOrWhiteSpace(targetStageForCheck))
+        if (string.IsNullOrWhiteSpace(targetStageForCheck))
         {
             targetStageForCheck = (command.TargetRevisionId.HasValue
                 ? entry.Revisions.FirstOrDefault(r => r.Id == command.TargetRevisionId.Value)
@@ -269,48 +262,6 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
             if (string.IsNullOrWhiteSpace(summary))
                 summary = $"Tạo biến thể mới: {stageName}";
         }
-        else if (command.SupersedesRevisionId.HasValue)
-        {
-            var superseded = entry.Revisions.FirstOrDefault(r => r.Id == command.SupersedesRevisionId.Value);
-            if (superseded == null)
-            {
-                return Result<BibleEntryRevisionDto>.Failure(
-                    $"Revision {command.SupersedesRevisionId.Value} không tồn tại trong mục Bible {entry.Id}.",
-                    ResultErrorCodes.NotFound);
-            }
-
-            if (!superseded.IsLocked)
-            {
-                return Result<BibleEntryRevisionDto>.Failure(
-                    $"Chỉ có thể thay thế (supersede) một phiên bản đã khoá Canon. Bản v{superseded.VersionNumber} đang ở trạng thái {superseded.ReviewStatus}.",
-                    ResultErrorCodes.Conflict);
-            }
-
-            if (entry.IsRevisionSuperseded(superseded))
-            {
-                return Result<BibleEntryRevisionDto>.Failure(
-                    $"Bản khoá v{superseded.VersionNumber} đã được thay thế trước đó.",
-                    ResultErrorCodes.Conflict);
-            }
-
-            var reason = command.SupersedeReason?.Trim();
-            if (string.IsNullOrWhiteSpace(reason))
-            {
-                return Result<BibleEntryRevisionDto>.Failure(
-                    "Lý do thay thế bản khoá là bắt buộc.", ResultErrorCodes.Validation);
-            }
-
-            if (!string.IsNullOrWhiteSpace(command.EffectiveStageName) &&
-                !string.Equals(command.EffectiveStageName.Trim(), superseded.StageName ?? string.Empty, StringComparison.OrdinalIgnoreCase))
-            {
-                return Result<BibleEntryRevisionDto>.Failure(
-                    $"Bản thay thế phải thuộc cùng biến thể ('{superseded.StageName ?? "mặc định"}').",
-                    ResultErrorCodes.Conflict);
-            }
-
-            stageName = superseded.StageName;
-            summary = $"Thay thế bản khoá v{superseded.VersionNumber}: {reason}";
-        }
         else
         {
             var baseRevision = (command.TargetRevisionId.HasValue
@@ -324,7 +275,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
             if (baseRevision != null && baseRevision.IsLocked)
             {
                 return Result<BibleEntryRevisionDto>.Failure(
-                    "Phiên bản đã khoá Canon không thể sửa trực tiếp; muốn thay đổi thiết kế phải dùng /supersede.",
+                    "Phiên bản đã khoá Canon không thể sửa trực tiếp; muốn thay đổi thiết kế hãy tạo thời kỳ mới.",
                     ResultErrorCodes.Conflict);
             }
 
@@ -357,13 +308,11 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         var contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshotJson)));
 
         BibleEntryRevision revision;
-        var isNewRevision = command.IsNewVariant || command.SupersedesRevisionId.HasValue;
+        var isNewRevision = command.IsNewVariant;
 
         if (isNewRevision)
         {
-            var reviewStatus = command.SupersedesRevisionId.HasValue
-                ? BibleRevisionStatus.Draft
-                : (command.ReviewStatus is BibleRevisionStatus.ConceptSubmitted or null ? BibleRevisionStatus.Draft : command.ReviewStatus.Value);
+            var reviewStatus = command.ReviewStatus is BibleRevisionStatus.ConceptSubmitted or null ? BibleRevisionStatus.Draft : command.ReviewStatus.Value;
 
             revision = entry.AddRevision(
                 summary: summary,
@@ -374,8 +323,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
                 isInitialVersion: false,
                 stageName: stageName,
                 artistUserId: command.ArtistUserId,
-                reviewStatus: reviewStatus,
-                supersedesRevisionId: command.SupersedesRevisionId
+                reviewStatus: reviewStatus
             );
 
             _dbContext.BibleEntryRevisions.Add(revision);
@@ -423,21 +371,6 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
             chapterChange = change.Value;
         }
 
-        if (command.SupersedesRevisionId is not null && command.ChapterId is { } chapterId)
-        {
-            var binding = await _dbContext.ChapterBibleBindings
-                .FirstOrDefaultAsync(b => b.ChapterId == chapterId && b.BibleEntryId == entry.Id, cancellationToken);
-            if (binding != null)
-            {
-                binding.UpdateBinding(revision.Id, binding.Source, chosenByWriter: true, boundById: command.UserId);
-            }
-            else
-            {
-                _dbContext.ChapterBibleBindings.Add(
-                    ChapterBibleBinding.Create(chapterId, entry.Id, revision.Id, ChapterBibleBindingSource.Highlight, chosenByWriter: true, isCrowdAtBind: entry.IsCrowd, boundById: command.UserId));
-            }
-        }
-
         entry.UpdatedBy = command.UserId.ToString();
         if (command.IsNewVariant)
             await BibleNotifications.NotifyVariantCreatedAsync(
@@ -480,9 +413,6 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
 
         return Result<BibleEntryRevisionDto>.Success(BibleEntryRevisionDto.From(revision));
     }
-
-    // Summary là varchar(500): chừa chỗ cho tiền tố "Thay thế bản khoá vN: "
-    private const int MaxSupersedeReasonLength = 400;
 
     private static bool IsVersionUniqueViolation(DbUpdateException ex)
         => DbErrors.IsUniqueViolation(ex, "ix_bible_entry_revisions_bible_entry_id_stage_version")

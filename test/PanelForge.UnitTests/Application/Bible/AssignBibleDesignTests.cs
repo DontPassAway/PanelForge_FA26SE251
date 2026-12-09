@@ -168,6 +168,7 @@ public class AssignBibleDesignTests
         await Assign(new BibleDesignAssignmentItem(_goku.Id, null, _artistA.Id, null));
         var start = new StartBibleDesignCommandHandler(_db);
         var command = new StartBibleDesignCommand(_series.Id, _goku.Id, _gokuKid.Id, _artistA.Id);
+        (await start.Handle(command with { EntryId = _term.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         (await start.Handle(command with { ArtistId = _editorId }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await start.Handle(command with { ArtistId = _artistB.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await start.Handle(command, default)).IsSuccess.Should().BeTrue();

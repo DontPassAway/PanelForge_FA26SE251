@@ -78,14 +78,6 @@ public class BibleEntryRevision : BaseEntity
     public DateTime? LockedAt { get; private set; }
     public Guid? LockedById { get; private set; }
     public bool IsLocked => ReviewStatus == BibleRevisionStatus.CanonLocked;
-    public bool IsSuperseded => Events.Any(e => e.Type == BibleRevisionEventType.Superseded);
-
-    /// <summary>
-    /// BIB-09 & Q23: Revision mà bản này thay thế (cùng biến thể).
-    /// Bản cũ vẫn giữ trạng thái CanonLocked cho tới khi bản thay thế được Editor khoá Canon (BIB-10).
-    /// </summary>
-    public Guid? SupersedesRevisionId { get; private set; }
-    public BibleEntryRevision? SupersedesRevision { get; private set; }
 
     public BibleEntry BibleEntry { get; internal set; } = default!;
 
@@ -201,7 +193,7 @@ public class BibleEntryRevision : BaseEntity
     /// </summary>
     public void SubmitConcept(Guid artistId, string imageUrl, string? note, string? assetSha256 = null)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá Canon; muốn đổi thiết kế phải dùng /supersede.");
+        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá Canon; muốn đổi thiết kế hãy tạo thời kỳ mới.");
         ArgumentException.ThrowIfNullOrWhiteSpace(imageUrl);
         ArtistUserId = artistId;
         ConceptImageUrl = imageUrl.Trim();
@@ -227,10 +219,6 @@ public class BibleEntryRevision : BaseEntity
         CurrentConceptEventId = ev.Id;
         Events.Add(ev);
     }
-
-    /// <summary>Bản khoá này vừa bị một phiên bản mới thay thế; chỉ ghi sự kiện, nội dung và khoá giữ nguyên.</summary>
-    public void MarkSuperseded(Guid userId, int byVersionNumber, string reason) =>
-        Events.Add(BibleRevisionEvent.Create(Id, BibleRevisionEventType.Superseded, userId, $"Bị thay bởi v{byVersionNumber}: {reason}"));
 
     /// <summary>
     /// Giao (hoặc bỏ giao khi artistUserId = null) người vẽ cho riêng thời kỳ này. Chỉ giao bản đang chờ vẽ
@@ -274,7 +262,7 @@ public class BibleEntryRevision : BaseEntity
 
     public void RequestRework(Guid reviewerId, string feedback)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá, không thể yêu cầu sửa trực tiếp; phải dùng /supersede.");
+        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá, không thể yêu cầu vẽ lại; muốn đổi thiết kế hãy tạo thời kỳ mới.");
         ArgumentException.ThrowIfNullOrWhiteSpace(feedback);
         if (ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
             throw new InvalidOperationException(ReviewStatus == BibleRevisionStatus.ReworkRequired
@@ -300,11 +288,6 @@ public class BibleEntryRevision : BaseEntity
         ArtistUserId = artistId;
     }
 
-    public void SetSupersedesRevisionId(Guid? supersedesRevisionId)
-    {
-        SupersedesRevisionId = supersedesRevisionId;
-    }
-
     /// <summary>
     /// BIB-13 & 4A: Ghi đè revision v1 Draft khi Writer định nghĩa mục nháp (DefineBibleEntryCommand).
     /// Giữ nguyên versionNumber và ID, chỉ cập nhật nội dung văn bản đặc tả đã hoàn chỉnh.
@@ -324,11 +307,11 @@ public class BibleEntryRevision : BaseEntity
 
     /// <summary>
     /// Sửa nội dung nháp Draft: cập nhật nội dung văn bản đặc tả, giữ nguyên VersionNumber và RevisionId.
-    /// Không áp dụng cho bản đã khóa Canon (phải dùng /supersede).
+    /// Không áp dụng cho bản đã khóa Canon (đổi thiết kế thì tạo thời kỳ mới).
     /// </summary>
     public void UpdateDraft(string summary, string snapshotJson, string contentHash, Guid authorId, string? stageName = null)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá; muốn đổi thiết kế phải dùng /supersede.");
+        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá; muốn đổi thiết kế hãy tạo thời kỳ mới.");
         if (HasReviewHistory) throw new InvalidOperationException("Không thể sửa nháp đã có lịch sử kiểm duyệt; hãy tạo revision mới.");
         Summary = summary.Trim();
         SnapshotJson = string.IsNullOrWhiteSpace(snapshotJson) ? "{}" : snapshotJson.Trim();
@@ -350,8 +333,7 @@ public class BibleEntryRevision : BaseEntity
         string? stageName = null,
         Guid? artistUserId = null,
         BibleRevisionStatus reviewStatus = BibleRevisionStatus.Draft,
-        string? reworkFeedback = null,
-        Guid? supersedesRevisionId = null)
+        string? reworkFeedback = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(versionNumber);
         ArgumentException.ThrowIfNullOrWhiteSpace(summary);
@@ -374,7 +356,6 @@ public class BibleEntryRevision : BaseEntity
             ArtistUserId = artistUserId,
             ReviewStatus = reviewStatus,
             ReworkFeedback = reworkFeedback?.Trim(),
-            SupersedesRevisionId = supersedesRevisionId,
             CreatedAt = DateTime.UtcNow
         };
         revision.Events.Add(BibleRevisionEvent.Create(revision.Id, BibleRevisionEventType.Created, authorId, revision.Summary));

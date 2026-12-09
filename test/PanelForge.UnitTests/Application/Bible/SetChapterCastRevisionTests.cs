@@ -54,7 +54,6 @@ public class SetChapterCastRevisionTests
         _v2 = _entry.AddRevision("v2", "{}", "hash-v2", authorId: _userId, stageName: "Trưởng thành", reviewStatus: BibleRevisionStatus.Draft);
 
         _vSuperseded = _entry.AddRevision("v0-old", "{}", "hash-v0", authorId: _userId, stageName: "Lúc nhỏ");
-        _vSuperseded.MarkSuperseded(_userId, 1, "Bản thử nghiệm bị thay");
 
         _db.SeriesBibles.Add(bible);
         _db.BibleEntries.Add(_entry);
@@ -156,19 +155,6 @@ public class SetChapterCastRevisionTests
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         result.ErrorMessage.Should().Contain("không thuộc");
-    }
-
-    [Fact]
-    public async Task SetRevision_WhenRevisionIsSuperseded_ReturnsConflict()
-    {
-        var handler = new SetChapterCastRevisionCommandHandler(_db, _resolver);
-        var cmd = new SetChapterCastRevisionCommand(_ch1.Id, _entry.Id, _vSuperseded.Id, _userId);
-
-        var result = await handler.Handle(cmd, default);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("Superseded");
     }
 
     [Fact]

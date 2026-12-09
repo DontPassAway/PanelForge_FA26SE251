@@ -11,7 +11,7 @@ public sealed record PanelCastRevisionItem(Guid BibleEntryId, Guid RevisionId);
 /// <summary>Khung Trang → Panel của kịch bản: tạo, xoá mềm, hướng panel, phiên bản Bible của panel. Dùng cho lưu kịch bản cả chương.</summary>
 internal static class ScriptStructureRules
 {
-    /// <summary>Revision của cast phải tồn tại, đúng mục Bible, thuộc Series của chương và chưa Superseded (BIB-11, Q23, Q24). Trả lỗi hoặc null.</summary>
+    /// <summary>Revision của cast phải tồn tại, đúng mục Bible, thuộc Series của chương (BIB-11, Q23). Trả lỗi hoặc null.</summary>
     public static async Task<string?> ValidateCastRevisionsAsync(
         IPanelForgeDbContext db, Guid chapterId, IReadOnlyList<PanelCastRevisionItem> castRevisions, CancellationToken ct)
     {
@@ -36,8 +36,6 @@ internal static class ScriptStructureRules
                 return $"Revision '{cr.RevisionId}' không thuộc mục Bible '{cr.BibleEntryId}'.";
             if (rev.BibleEntry.SeriesBibleId != seriesBibleId)
                 return $"Mục Bible '{cr.BibleEntryId}' không thuộc Series này.";
-            if (rev.IsSuperseded)
-                return $"Revision '{cr.RevisionId}' đã bị Superseded.";
         }
         return null;
     }

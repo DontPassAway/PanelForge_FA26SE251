@@ -17,8 +17,7 @@ namespace PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevisi
 /// <summary>
 /// V2.6 (Q20): Editor xác nhận = khoá Canon. Chỉ áp dụng từ ConceptSubmitted,
 /// Editor phải khác Artist đã nộp Concept (BR-06).
-/// BIB-13: Khi bản thay thế được Editor khoá, đánh dấu bản cũ thành Superseded
-/// và tính lại bản kế thừa cho các chương chưa Frozen.
+/// Khoá xong thì tính lại bản kế thừa cho các chương chưa Frozen.
 /// </summary>
 public sealed record ConfirmBibleEntryRevisionCommand(
     Guid SeriesId,
@@ -158,15 +157,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
                 snapshot.DetailsJson,
                 snapshot.ReferenceImageUrl);
 
-            // BIB-13 (Q23, Q24): Nếu đây là bản thay thế, đánh dấu bản cũ là Superseded
-            if (revision.SupersedesRevisionId.HasValue)
-            {
-                var oldRevision = entry.Revisions.FirstOrDefault(r => r.Id == revision.SupersedesRevisionId.Value);
-                oldRevision?.MarkSuperseded(cmd.UserId, revision.VersionNumber, $"Bị thay bởi v{revision.VersionNumber}");
-            }
-
-            // Tính lại kế thừa cho các chương chưa Frozen (binding không do Writer chọn): cả bản thay thế lẫn
-            // revision nội dung mới (Artist nộp lại kèm sửa nội dung) — nếu không, chương vẫn trỏ bản nháp cũ
+            // Tính lại kế thừa cho các chương chưa Frozen (binding không do Writer chọn): bản mặc định vừa khoá
+            // hoặc revision nội dung mới (Artist nộp lại kèm sửa nội dung) — nếu không, chương vẫn trỏ bản nháp cũ
             // và Danh sách thực thể báo "chưa khoá" tới khi Gate 1 tự tính lại.
             await _inheritanceResolver.ResolveInheritedAsync(cmd.SeriesId, 1, ct);
         }

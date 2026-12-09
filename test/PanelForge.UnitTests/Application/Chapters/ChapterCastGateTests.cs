@@ -172,35 +172,6 @@ public class ChapterCastGateTests
         binding2.ChosenByWriter.Should().BeFalse();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StartGate_WhenCanonVersionWasReplaced_OnlyBlocksImplicitBinding(bool chosenByWriter)
-    {
-        var hero = _bible.AddEntry(BibleEntryCategory.Character, "HERO", "Hero", "Anh hùng");
-        var initial = hero.AddRevision("Bản đầu", "{}", "hash-v1", authorId: _writerId, isInitialVersion: true);
-        initial.SubmitConcept(_writerId, "https://r2/v1.png", null);
-        initial.Lock(_editorId);
-        var replacement = hero.AddRevision("Bản thay thế", "{}", "hash-v2", authorId: _writerId);
-        replacement.SetSupersedesRevisionId(initial.Id);
-        replacement.SubmitConcept(_writerId, "https://r2/v2.png", null);
-        replacement.Lock(_editorId);
-
-        var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
-        _db.AddRange(hero, initial, replacement, chapter,
-            ChapterBibleBinding.Create(chapter.Id, hero.Id, initial.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: chosenByWriter));
-        await _db.SaveChangesAsync();
-
-        // Keep the stored binding so the test exercises the gate's check after cast recomputation.
-        var gate = new ChapterCastGate(_db, Mock.Of<IChapterCastService>(), _resolver);
-        var readiness = await gate.EvaluateStartAsync(chapter.Id);
-
-        readiness.CanStart.Should().Be(chosenByWriter);
-        if (!chosenByWriter)
-            readiness.Blockers.Should().ContainSingle(b => b.BibleEntryId == hero.Id &&
-                b.Reason.Contains($"v{replacement.VersionNumber}"));
-    }
-
     [Fact]
     public async Task StartGate_WhenBindingHasNoRevision_UsesDefaultVariantOnly()
     {
@@ -275,7 +246,7 @@ public class ChapterCastGateTests
     }
 
     [Fact]
-    public async Task Gate1_SequentialInheritanceAndSupersedeFlow()
+    public async Task Gate1_SequentialInheritanceAndNewVersionFlow()
     {
         // 1. Ch1 chốt với v1 CanonLocked
         var hero = _bible.AddEntry(BibleEntryCategory.Character, "NARUTO", "Naruto", "Ninja");
