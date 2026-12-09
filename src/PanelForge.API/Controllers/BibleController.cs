@@ -658,7 +658,8 @@ public sealed class BibleController : ControllerBase
                 ReferenceImageUrl: request.ReferenceImageUrl,
                 Age: request.Age,
                 ArtistNotes: request.ArtistNotes,
-                Subtitle: request.Subtitle),
+                Subtitle: request.Subtitle,
+                StageName: request.EffectiveStageName),
             cancellationToken);
 
         if (!result.IsSuccess)
@@ -1066,9 +1067,12 @@ public sealed record DefineBibleEntryRequest(
     string? Code = null,
     BiblePriority Priority = BiblePriority.Standard,
     bool StrictCheck = true,
-    IReadOnlyList<string>? Aliases = null
+    IReadOnlyList<string>? Aliases = null,
+    string? StageName = null,
+    string? VariantLabel = null
 )
 {
+    public string? EffectiveStageName => !string.IsNullOrWhiteSpace(StageName) ? StageName.Trim() : VariantLabel?.Trim();
     public string EffectiveDetailsJson => (!string.IsNullOrWhiteSpace(Age) || !string.IsNullOrWhiteSpace(ArtistNotes))
         ? PanelForge.Application.Features.Bible.Common.BibleDetailsParser.Serialize(Age, ArtistNotes)
         : (string.IsNullOrWhiteSpace(DetailsJson) ? "{}" : PanelForge.Application.Features.Bible.Common.BibleDetailsParser.NormalizeJson(DetailsJson));

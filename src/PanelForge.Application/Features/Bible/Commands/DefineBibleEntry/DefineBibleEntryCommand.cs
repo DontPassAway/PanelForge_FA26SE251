@@ -26,7 +26,8 @@ public sealed record DefineBibleEntryCommand(
     string? Subtitle = null,
     BiblePriority Priority = BiblePriority.Standard,
     bool StrictCheck = true,
-    IReadOnlyList<string>? Aliases = null
+    IReadOnlyList<string>? Aliases = null,
+    string? StageName = null
 ) : IRequest<Result<BibleEntryDto>>;
 
 public sealed class DefineBibleEntryCommandHandler : IRequestHandler<DefineBibleEntryCommand, Result<BibleEntryDto>>
@@ -72,7 +73,8 @@ public sealed class DefineBibleEntryCommandHandler : IRequestHandler<DefineBible
                 cmd.IsCrowd,
                 cmd.Age,
                 cmd.ArtistNotes,
-                cmd.Subtitle),
+                cmd.Subtitle,
+                cmd.StageName),
             ct);
     }
 }
