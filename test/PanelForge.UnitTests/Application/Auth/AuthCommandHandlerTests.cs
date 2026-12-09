@@ -1028,7 +1028,7 @@ public class AuthCommandHandlerTests
         _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
 
         var result = await ExternalLogin(new ExternalIdentityResult(
-                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: " New@Gmail.com ", Name: null))
+                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: " New@Gmail.com ", Name: null, EmailVerified: true))
             .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
 
         result.Value!.Token.Should().Be("jwt");
@@ -1037,5 +1037,66 @@ public class AuthCommandHandlerTests
         created.FullName.Should().Be("new");
         created.FirebaseUid.Should().Be("fb-uid");
         created.IsEmailConfirmed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenEmailNotVerified_ShouldNotCreateOrLinkAccount()
+    {
+        var victim = User.Create("victim@example.com", "Victim", "hash");
+        var users = new List<User> { victim };
+        SetupUsers(users);
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "attacker-uid", Email: "victim@example.com", EmailVerified: false))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        victim.FirebaseUid.Should().BeNull();
+        users.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenEmailBelongsToAccountLinkedToAnotherUid_ShouldReject()
+    {
+        var victim = User.Create("victim@example.com", "Victim", "hash");
+        victim.LinkFirebase("victim-uid");
+        SetupUsers(new List<User> { victim });
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "attacker-uid", Email: "victim@example.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        victim.FirebaseUid.Should().Be("victim-uid");
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenVerifiedEmailMatchesUnlinkedAccount_ShouldLinkAndSignIn()
+    {
+        var user = User.Create("owner@example.com", "Owner", "hash");
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "owner-uid", Email: "Owner@Example.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.Value!.Token.Should().Be("jwt");
+        user.FirebaseUid.Should().Be("owner-uid");
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenUidAlreadyLinked_ShouldSignInEvenIfEmailUnverified()
+    {
+        var user = User.Create("owner@example.com", "Owner", "hash");
+        user.LinkFirebase("owner-uid");
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "owner-uid", Email: "owner@example.com", EmailVerified: false))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.Value!.Token.Should().Be("jwt");
     }
 }

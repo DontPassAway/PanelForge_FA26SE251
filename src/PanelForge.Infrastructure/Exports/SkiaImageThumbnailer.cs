@@ -7,7 +7,9 @@ public sealed class SkiaImageThumbnailer : IImageThumbnailer
 {
     public byte[]? CreateWebp(Stream source, int maxWidth)
     {
-        using var original = SKBitmap.Decode(source);
+        var bytes = ReadAll(source);
+        if (!SkiaDecodeGuard.WithinLimit(bytes)) return null;
+        using var original = SKBitmap.Decode(bytes);
         if (original is null) return null;
 
         var width = Math.Min(maxWidth, original.Width);
@@ -20,7 +22,9 @@ public sealed class SkiaImageThumbnailer : IImageThumbnailer
 
     public double? ColorFraction(Stream source)
     {
-        using var original = SKBitmap.Decode(source);
+        var bytes = ReadAll(source);
+        if (!SkiaDecodeGuard.WithinLimit(bytes)) return null;
+        using var original = SKBitmap.Decode(bytes);
         if (original is null) return null;
         // Thu về ~128px cạnh rộng là đủ để đếm, khỏi duyệt ảnh 1024²
         var width = Math.Min(128, original.Width);
@@ -40,5 +44,13 @@ public sealed class SkiaImageThumbnailer : IImageThumbnailer
                 if (max - min > 60) colored++;
             }
         return total == 0 ? 0 : (double)colored / total;
+    }
+
+    private static byte[] ReadAll(Stream source)
+    {
+        if (source is MemoryStream ms && ms.Position == 0) return ms.ToArray();
+        using var copy = new MemoryStream();
+        source.CopyTo(copy);
+        return copy.ToArray();
     }
 }

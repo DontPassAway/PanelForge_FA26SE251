@@ -11,7 +11,7 @@ namespace PanelForge.Application.Features.Auth.Commands.ExternalLogin;
 
 /// <summary>
 /// POST /api/auth/external-login — đăng nhập bằng ID token của nhà cung cấp ngoài (Firebase).
-/// Chưa có tài khoản → tạo mới; đã có theo email → liên kết.
+/// Khớp theo Firebase uid; chưa có thì cần email đã xác thực để tạo mới hoặc liên kết tài khoản chưa gắn uid.
 /// </summary>
 public sealed record ExternalLoginCommand(string IdToken, string? IpAddress = null, string? UserAgent = null)
     : IRequest<Result<AuthResponse>>;
@@ -49,8 +49,21 @@ public sealed class ExternalLoginCommandHandler : IRequestHandler<ExternalLoginC
         var uid = identity.Uid!;
         var email = AuthSecrets.NormalizeEmail(identity.Email);
 
-        var user = await _dbContext.Users
-            .FirstOrDefaultAsync(u => u.FirebaseUid == uid || u.Email == email, cancellationToken);
+        var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.FirebaseUid == uid, cancellationToken);
+
+        // Ghép theo email chỉ khi Firebase đã xác thực email đó, và chỉ vào tài khoản chưa gắn Firebase uid nào:
+        // nếu không, ai tạo được tài khoản Firebase mang email nạn nhân sẽ nhận phiên của nạn nhân.
+        if (user is null)
+        {
+            if (!identity.EmailVerified)
+                return Result<AuthResponse>.Failure(
+                    "Email của tài khoản này chưa được nhà cung cấp xác thực.", ResultErrorCodes.Unauthorized);
+
+            user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
+            if (user is not null && !string.IsNullOrEmpty(user.FirebaseUid))
+                return Result<AuthResponse>.Failure(
+                    "Email này đã liên kết với một tài khoản đăng nhập khác.", ResultErrorCodes.Unauthorized);
+        }
 
         if (user is null)
         {
@@ -71,7 +84,7 @@ public sealed class ExternalLoginCommandHandler : IRequestHandler<ExternalLoginC
             if (string.IsNullOrEmpty(user.FirebaseUid))
                 user.LinkFirebase(uid);
 
-            if (!user.IsEmailConfirmed)
+            if (!user.IsEmailConfirmed && identity.EmailVerified)
                 user.ConfirmEmail();
         }
 

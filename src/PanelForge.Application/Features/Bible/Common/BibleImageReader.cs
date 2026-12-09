@@ -61,7 +61,10 @@ public static class BibleImageReader
         foreach (var part in url.Split('?', '#')[0].Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             if (!Guid.TryParse(part, out var assetId)) continue;
-            var key = await db.Assets.AsNoTracking().Where(a => a.Id == assetId).Select(a => a.StorageKey).FirstOrDefaultAsync(ct);
+            // Chỉ Asset của cùng studio với series: id Asset lộ ra ở studio khác không được biến thành ảnh tham chiếu ở đây.
+            var key = await db.Assets.AsNoTracking()
+                .Where(a => a.Id == assetId && db.Series.Any(s => s.Id == seriesId && s.WorkspaceId == a.WorkspaceId))
+                .Select(a => a.StorageKey).FirstOrDefaultAsync(ct);
             if (key is not null) return await ReadKeyAsync(storage, key, ct);
         }
         return null;

@@ -95,7 +95,8 @@ public class AuthController : ControllerBase
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] LogoutRequest? request, CancellationToken cancellationToken)
     {
         if (GetCurrentUserId() is { } userId)
-            await _mediator.Send(new LogoutCommand(userId, request?.RefreshToken ?? Request.Cookies[AuthCookies.Refresh]), cancellationToken);
+            await _mediator.Send(new LogoutCommand(
+                userId, request?.RefreshToken ?? Request.Cookies[AuthCookies.Refresh], GetCurrentSessionId()), cancellationToken);
         AuthCookies.Clear(Response);
         return Ok(new { message = "Đăng xuất thành công." });
     }
@@ -254,6 +255,7 @@ public class AuthController : ControllerBase
             : ToError(result);
     }
 
+    [EnableRateLimiting("auth")]
     [HttpPost("external-login")]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> ExternalLogin([FromBody] ExternalLoginRequest request, CancellationToken cancellationToken)

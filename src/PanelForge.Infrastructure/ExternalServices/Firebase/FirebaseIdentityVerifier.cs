@@ -19,11 +19,11 @@ public sealed class FirebaseIdentityVerifier : IExternalIdentityVerifier
         {
             decoded = await auth.VerifyIdTokenAsync(idToken, cancellationToken);
         }
-        catch (FirebaseAuthException ex)
+        catch (FirebaseAuthException)
         {
             return new ExternalIdentityResult(
                 ExternalIdentityStatus.InvalidToken,
-                ErrorMessage: $"Xác thực Firebase ID Token thất bại: {ex.Message}");
+                ErrorMessage: "Phiên đăng nhập Firebase không hợp lệ hoặc đã hết hạn.");
         }
 
         return new ExternalIdentityResult(
@@ -31,7 +31,9 @@ public sealed class FirebaseIdentityVerifier : IExternalIdentityVerifier
             Uid: decoded.Uid,
             Email: ReadClaim(decoded, "email"),
             Name: ReadClaim(decoded, "name"),
-            PictureUrl: ReadClaim(decoded, "picture"));
+            PictureUrl: ReadClaim(decoded, "picture"),
+            EmailVerified: decoded.Claims.TryGetValue("email_verified", out var verified)
+                && string.Equals(verified?.ToString(), "true", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? ReadClaim(FirebaseToken token, string key)

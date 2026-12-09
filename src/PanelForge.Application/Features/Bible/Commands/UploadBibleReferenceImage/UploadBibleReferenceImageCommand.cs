@@ -69,6 +69,8 @@ public sealed class UploadBibleReferenceImageCommandHandler : IRequestHandler<Up
         var contentType = AssetRules.DetectImageContentType(cmd.Content);
         if (contentType is null)
             return Result<BibleReferenceImageDto>.Failure("Chỉ nhận ảnh PNG, JPEG hoặc WebP.", ResultErrorCodes.Validation);
+        if (AssetRules.ExceedsPixelLimit(cmd.Content))
+            return Result<BibleReferenceImageDto>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
         if (await UploadLimits.CheckAsync(_db, UploadKind.ReferenceImage, cmd.Content.Length, ct) is { } tooLarge)
             return Result<BibleReferenceImageDto>.Failure(tooLarge, ResultErrorCodes.FileTooLarge);
 
