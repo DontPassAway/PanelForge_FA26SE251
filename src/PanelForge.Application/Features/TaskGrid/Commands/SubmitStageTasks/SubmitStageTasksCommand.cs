@@ -92,14 +92,10 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
             var reason = role switch
             {
                 WorkspaceRole.Artist => await StageProgressRules.ArtworkBlockReasonAsync(
-                    _db, task.PipelineStageId, chapterPanels.Where(p => p.PageId == task.PageId).ToList(), rejectedAt, ct),
+                    _db, task.PipelineStageId, task.PageId!.Value, chapterPanels.Where(p => p.PageId == task.PageId).ToList(), rejectedAt, ct),
                 WorkspaceRole.Letterer => await StageProgressRules.LetteringPagesBlockReasonAsync(_db, _pages, [task.PageId!.Value], ct),
                 _ => null
             };
-            var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
-            if (reason is null && role == WorkspaceRole.Artist && stage is not null && !TaskGridRules.IsLaterArtStage(stage, stages))
-                reason = await StageProgressRules.ScriptCoverageBlockReasonAsync(
-                    _db, chapter.Id, chapterPanels.Where(p => p.PageId == task.PageId).ToList(), ct);
             if (reason is null && role == WorkspaceRole.Artist)
                 reason = await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, task.PipelineStageId, [task.PageId!.Value], ct);
             if (reason is not null) blocked.Add((pageNumber, reason));

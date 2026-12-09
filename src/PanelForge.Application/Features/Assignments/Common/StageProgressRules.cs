@@ -4,10 +4,11 @@ using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Services;
 
 namespace PanelForge.Application.Features.Assignments.Common;
 
-/// <summary>Điều kiện nộp dùng chung của ô lưới (CF2, BR-05, BR-19, BR-20, ART-03).</summary>
+/// <summary>Điều kiện nộp dùng chung của ô lưới (CF2, BR-05, BR-19, BR-20).</summary>
 internal static class StageProgressRules
 {
     /// <summary>Vai trò sản xuất hình (Artist, Letterer): việc cả chương của họ làm theo từng Panel và tách trang được.</summary>
@@ -22,53 +23,38 @@ internal static class StageProgressRules
                  (s.AllowedRole == WorkspaceRole.Letterer || s.Slug == "letter" || s.Slug == "lettering"), ct);
 
     /// <summary>
-    /// Điều kiện nộp của Artist (CF2): có Panel, thứ tự đọc hợp lệ, và mỗi trang có ảnh cả trang hoặc ảnh cho mọi Panel ở
-    /// <paramref name="stageId"/>. Sau lần bị trả về (<paramref name="rejectedAt"/>) phải có bản tải lên MỚI hơn (BR-01).
+    /// Điều kiện nộp một trang của Artist (CF2, TASK-74.3): chỉ xét khung của chính trang đó. Sau Gate 1 tập khung của trang là tập khung
+    /// của kịch bản, nên trang phải có khung; mỗi khung có thứ tự đọc không trùng, có vị trí trên trang và có ảnh ở
+    /// <paramref name="stageId"/> (ảnh cả trang phủ mọi khung). Sau lần bị trả về (<paramref name="rejectedAt"/>) phải có bản tải lên MỚI hơn (BR-01).
     /// </summary>
     public static async Task<string?> ArtworkBlockReasonAsync(
-        IPanelForgeDbContext db, Guid stageId, IReadOnlyList<Panel> panels, DateTime? rejectedAt, CancellationToken ct)
+        IPanelForgeDbContext db, Guid stageId, Guid pageId, IReadOnlyList<Panel> pagePanels, DateTime? rejectedAt, CancellationToken ct)
     {
-        if (panels.Count == 0) return "Chưa có Panel (layout) nào để nộp.";
+        if (pagePanels.Count == 0) return "Trang chưa có khung nào theo kịch bản.";
 
-        if (panels.Any(p => p.ReadingOrder <= 0))
-            return "Các panel cần có thứ tự đọc (reading order) hợp lệ trước khi nộp.";
-        if (panels.GroupBy(p => p.PageId).Any(page => page.Select(p => p.ReadingOrder).Distinct().Count() != page.Count()))
+        if (pagePanels.Any(p => p.ReadingOrder <= 0))
+            return "Các khung cần có thứ tự đọc hợp lệ trước khi nộp.";
+        if (pagePanels.Select(p => p.ReadingOrder).Distinct().Count() != pagePanels.Count)
             return "Có hai khung trùng thứ tự đọc trên cùng một trang. Đánh lại thứ tự đọc trước khi nộp.";
 
-        var pageIds = panels.Select(p => p.PageId).Distinct().ToList();
+        var unplaced = pagePanels.Where(p => !PanelOverlap.HasArea(p.BoundingBox)).ToList();
+        if (unplaced.Count > 0)
+            return $"Khung {PanelNumbers(unplaced)} chưa có vị trí trên trang.";
+
         var uploads = await db.AssetReferences.AsNoTracking()
-            .Where(r => r.PipelineStageId == stageId && pageIds.Contains(r.PageId) &&
+            .Where(r => r.PipelineStageId == stageId && r.PageId == pageId &&
                         (rejectedAt == null || r.CreatedAt >= rejectedAt))
-            .Select(r => new { r.PageId, r.PanelId }).Distinct().ToListAsync(ct);
+            .Select(r => r.PanelId).Distinct().ToListAsync(ct);
+        if (uploads.Contains(null)) return null;
 
-        // Trang đủ artwork khi có ảnh cả trang, hoặc mọi Panel (việc bao phủ) của trang đều có ảnh riêng
-        var missing = pageIds.Count(pageId =>
-            !uploads.Any(u => u.PageId == pageId && u.PanelId == null) &&
-            panels.Where(p => p.PageId == pageId).Any(p => !uploads.Any(u => u.PanelId == p.Id)));
-        return missing > 0
-            ? $"{missing} trang chưa có artwork ở stage này: cần ảnh cả trang hoặc ảnh cho mọi Panel (sau lần bị trả về cần bản tải lên mới)."
+        var undrawn = pagePanels.Where(p => !uploads.Contains(p.Id)).ToList();
+        return undrawn.Count > 0
+            ? $"Khung {PanelNumbers(undrawn)} chưa có artwork ở công đoạn này: cần ảnh cho từng khung hoặc ảnh cả trang (sau lần bị trả về cần bản tải lên mới)."
             : null;
     }
 
-    /// <summary>
-    /// ART-03: nộp công đoạn vẽ đầu tiên (Pencil) khi mọi dòng thoại của các phân cảnh có mặt trên trang đã gắn vào một Panel.
-    /// Phân cảnh có mặt trên trang = phân cảnh của các Panel trang đó; dòng đã gắn Panel ở trang khác vẫn tính là đã phủ.
-    /// Trang chưa có Panel nào gắn phân cảnh thì xét mọi phân cảnh của chương (không để trang "chưa gắn gì" lọt qua).
-    /// </summary>
-    public static async Task<string?> ScriptCoverageBlockReasonAsync(
-        IPanelForgeDbContext db, Guid chapterId, IReadOnlyList<Panel> pagePanels, CancellationToken ct)
-    {
-        var sceneIds = pagePanels.Where(p => p.SceneId != null).Select(p => p.SceneId!.Value).Distinct().ToList();
-        var lines = db.ScriptLines.AsNoTracking()
-            .Where(l => l.PanelId == null && l.DialogueText != null && l.DialogueText.Trim() != "");
-        lines = sceneIds.Count > 0
-            ? lines.Where(l => sceneIds.Contains(l.SceneId))
-            : lines.Where(l => db.Scenes.Any(sc => sc.Id == l.SceneId && sc.ChapterId == chapterId));
-        var uncovered = await lines.CountAsync(ct);
-        return uncovered > 0
-            ? $"Còn {uncovered} dòng thoại của phân cảnh trên trang chưa gắn vào khung nào (cần phủ 100% kịch bản trước khi nộp Pencil)."
-            : null;
-    }
+    private static string PanelNumbers(IEnumerable<Panel> panels) =>
+        string.Join(", ", panels.Select(p => p.PanelNumber).Order());
 
     /// <summary>Cổng nộp Lettering theo danh sách trang (ô lưới cấp Trang): chữ khớp script, tràn chữ đã xác nhận, mọi dòng thoại có balloon.</summary>
     public static async Task<string?> LetteringPagesBlockReasonAsync(
