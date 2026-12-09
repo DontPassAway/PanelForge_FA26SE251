@@ -550,7 +550,7 @@ public class ChapterPublishFlowTests
         var scheduleAttr = scheduleMethod!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
         scheduleAttr.Should().NotBeNull();
 
-        // 4. WorkspacePaymentsController: quyền theo Studio kiểm trong handler (Q52), xem PlatformBankAccountTests / StudioBankAccountTests
+        // 4. WorkspacePaymentsController: chỉ xem, quyền theo Studio kiểm trong handler, xem PlatformBankAccountTests
         typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>().Should().NotBeNull();
     }
 

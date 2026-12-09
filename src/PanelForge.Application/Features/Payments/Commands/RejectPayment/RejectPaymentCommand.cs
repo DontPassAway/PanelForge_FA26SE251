@@ -11,8 +11,7 @@ public sealed record RejectPaymentCommand(
     Guid? WorkspaceId,
     Guid TransactionId,
     Guid ProducerUserId,
-    string? Reason = null,
-    bool CallerIsAdmin = true
+    string? Reason = null
 ) : IRequest<Result<string>>;
 
 public sealed class RejectPaymentCommandHandler : IRequestHandler<RejectPaymentCommand, Result<string>>
@@ -29,10 +28,9 @@ public sealed class RejectPaymentCommandHandler : IRequestHandler<RejectPaymentC
         if (tx == null)
             return Result<string>.Failure("Không tìm thấy giao dịch thanh toán trong Workspace này.", ResultErrorCodes.NotFound);
 
-        // Check ledger access before revealing transaction status.
-        var denied = await StudioBank.ReviewDeniedReasonAsync(_db, tx, command.ProducerUserId, command.CallerIsAdmin, ct);
-        if (denied is not null)
-            return Result<string>.Failure(denied, ResultErrorCodes.Forbidden);
+        // Q13: đơn VietQR tự xác nhận qua SePay; Admin chỉ đối soát tay gói Studio và gói tài nguyên.
+        if (tx.Type is not (PaymentTransactionType.StudioPackage or PaymentTransactionType.StudioResources))
+            return Result<string>.Failure("Admin chỉ đối soát gói Studio và gói tài nguyên.", ResultErrorCodes.Forbidden);
 
         if (tx.Status != PaymentTransactionStatus.Pending)
             return Result<string>.Failure($"Giao dịch đã ở trạng thái {tx.Status}, không thể từ chối.", ResultErrorCodes.Validation);

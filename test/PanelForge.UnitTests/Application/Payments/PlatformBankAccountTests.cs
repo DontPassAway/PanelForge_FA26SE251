@@ -26,22 +26,21 @@ public class PlatformBankAccountTests
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
 
     [Fact]
-    public void WorkspacePaymentsController_LeavesStudioScopeToHandlers_Q52()
+    public void WorkspacePaymentsController_IsReadOnlyAndLeavesStudioScopeToHandlers()
     {
-        // Q52: một người có thể là Publisher ở Studio này và Producer ở Studio khác, nên quyền theo Studio
-        // (Producer/Owner cấu hình và đối soát, Publisher chỉ xem) kiểm tra trong handler, không theo vai toàn cục.
+        // Một người có thể là Publisher ở Studio này và Producer ở Studio khác, nên quyền xem theo Studio
+        // kiểm tra trong handler. Studio không cấu hình tài khoản nhận tiền và không đối soát (Q13).
         var type = typeof(WorkspacePaymentsController);
         type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
         type.GetCustomAttribute<PanelForge.API.Common.Attributes.RequireStudioPublisherAttribute>().Should().BeNull();
         foreach (var method in new[]
         {
             nameof(WorkspacePaymentsController.GetWorkspacePayments),
-            nameof(WorkspacePaymentsController.ApprovePayment),
-            nameof(WorkspacePaymentsController.RejectPayment),
-            nameof(WorkspacePaymentsController.GetBankAccount),
-            nameof(WorkspacePaymentsController.UpdateBankAccount),
         })
             type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>().Should().BeNull($"{method} không gắn vai toàn cục");
+        type.GetMethods().Where(m => m.DeclaringType == type)
+            .SelectMany(m => m.GetCustomAttributes<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>())
+            .SelectMany(a => a.HttpMethods).Should().OnlyContain(v => v == "GET", "Studio chỉ xem sổ giao dịch");
     }
 
     [Fact]
