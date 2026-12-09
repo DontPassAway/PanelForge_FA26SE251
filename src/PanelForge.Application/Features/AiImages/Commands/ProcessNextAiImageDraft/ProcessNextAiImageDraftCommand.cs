@@ -71,8 +71,8 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
 
         // ── Cổng: AI bật, availability (reset tháng + token), quota ảnh, dung lượng, provider, credential, model ──
         var config = await _db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == draft.WorkspaceId, ct);
-        if (config is null || !config.IsEnabled)
-            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "Tính năng AI chưa được bật cho Workspace này.", ct);
+        if (config is null)
+            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "Studio chưa có cấu hình AI.", ct);
         var availability = await _usage.CheckAvailabilityAsync(draft.WorkspaceId, ct);
         if (!availability.IsAvailable)
         {
@@ -225,8 +225,8 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "AI sinh ảnh đã bị tắt cho Series này.", ct);
 
         var config = await _db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == draft.WorkspaceId, ct);
-        if (config is null || !config.IsEnabled)
-            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "Tính năng AI chưa được bật cho Workspace này.", ct);
+        if (config is null)
+            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "Studio chưa có cấu hình AI.", ct);
         if (!config.HasImageQuotaFor(1))
             return await FailAsync(draft, null, ResultErrorCodes.AiQuotaExceeded,
                 $"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}).", ct);

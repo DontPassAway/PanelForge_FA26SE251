@@ -77,7 +77,7 @@ internal sealed record AiWorkflowFacts(
         Chapter chapter, CancellationToken ct)
     {
         var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct); // spec D10: vai trò theo Series
-        var aiEnabled = await db.WorkspaceAiConfigs.AsNoTracking().AnyAsync(c => c.WorkspaceId == workspaceId && c.IsEnabled, ct);
+        var aiEnabled = await db.WorkspaceAiConfigs.AsNoTracking().AnyAsync(c => c.WorkspaceId == workspaceId, ct);
         var hasBible = await db.SeriesBibles.AsNoTracking().AnyAsync(b => b.SeriesId == chapter.SeriesId, ct);
 
         var lines = await db.ScriptLines.AsNoTracking().CountAsync(l => l.ChapterId == chapter.Id, ct);
@@ -166,7 +166,7 @@ internal sealed record AiWorkflowFacts(
         else if (Assignment.BlockedReason is not null)
             Add("ASSIGNMENT_REQUIRED", "Permission", Assignment.BlockedReason);
 
-        if (!AiEnabled) Add("AI_DISABLED", "Config", "Tính năng AI chưa được bật cho Workspace này.");
+        if (!AiEnabled) Add("AI_DISABLED", "Config", "Studio chưa có cấu hình AI.");
 
         if (AiWorkflowPolicy.ProducesApplicableSuggestions(type) && ChapterStatus is not (ChapterStatus.PreProduction or ChapterStatus.InProduction))
             Add("CHAPTER_LOCKED", "State", $"Chapter đang ở trạng thái {ChapterStatus} (chỉ đọc), không thể tạo đề xuất áp dụng được.");

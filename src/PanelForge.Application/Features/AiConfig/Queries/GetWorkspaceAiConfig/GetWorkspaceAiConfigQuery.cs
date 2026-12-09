@@ -33,7 +33,7 @@ public sealed class GetWorkspaceAiConfigQueryHandler(IPanelForgeDbContext db)
     {
         var now = DateTime.UtcNow;
         return new WorkspaceAiConfigDto(
-            config.Id, config.WorkspaceId, config.IsEnabled, config.MonthlyTokenQuota, config.UsedTokensCurrentMonth,
+            config.Id, config.WorkspaceId, config.MonthlyTokenQuota, config.UsedTokensCurrentMonth,
             config.LastResetAt, config.CreatedAt, config.UpdatedAt, config.MonthlyImageQuota, config.UsedImagesCurrentMonth,
             config.DailyImageQuota, config.ImagesUsedOn(now), config.IsImageQuotaNearLimit(now), config.ImageBlockedTerms,
             await GetAiRoutesQueryHandler.LoadAsync(db, withStats: false, ct));

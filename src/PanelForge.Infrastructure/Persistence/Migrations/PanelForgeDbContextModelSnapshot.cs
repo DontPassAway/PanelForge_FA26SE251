@@ -8276,6 +8276,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("updated_by");
 
+                    b.Property<long>("UsedTokens")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("used_tokens");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerId")
@@ -8287,6 +8293,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_studio_resource_pools_storage_non_negative", "storage_bytes >= 0");
 
                             t.HasCheckConstraint("ck_studio_resource_pools_tokens_non_negative", "tokens >= 0");
+
+                            t.HasCheckConstraint("ck_studio_resource_pools_used_tokens_non_negative", "used_tokens >= 0");
                         });
                 });
 

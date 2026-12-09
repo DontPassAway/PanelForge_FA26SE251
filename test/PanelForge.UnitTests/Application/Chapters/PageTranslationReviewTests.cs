@@ -289,7 +289,7 @@ public class PageTranslationReviewTests
         TranslationRouteFixture.Seed(_db);
 
         var allocation = await new UpdateWorkspaceResourcesCommandHandler(_db, new WorkspaceDefaultsSettings()).Handle(
-            new(_series.WorkspaceId, adminId, null, null, null, null, "Translation QA",
+            new(_series.WorkspaceId, adminId, null, null, null, "Translation QA",
                 MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 5_000), default);
         allocation.IsSuccess.Should().BeTrue(allocation.ErrorMessage);
 

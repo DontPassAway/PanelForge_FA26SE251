@@ -130,9 +130,9 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
 
         // Quyền + trạng thái AI của Workspace.
         var config = await _db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, ct);
-        if (config is null || !config.IsEnabled)
+        if (config is null)
             return AiRunHelpers.Fail<RunWorkflowResponse>(
-                "Tính năng AI chưa được bật cho Workspace này.", ResultErrorCodes.AiDisabled);
+                "Studio chưa có cấu hình AI.", ResultErrorCodes.AiDisabled);
         var availability = await _usage.CheckAvailabilityAsync(workspaceId.Value, ct);
         if (!availability.IsAvailable)
         {
