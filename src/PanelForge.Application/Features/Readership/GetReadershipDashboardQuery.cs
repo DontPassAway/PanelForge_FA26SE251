@@ -32,7 +32,8 @@ public sealed record ReadershipStatsDto(
 public sealed record ReadershipLanguageDto(string Language, ReadershipStatsDto Stats);
 
 public sealed record ReadershipChapterDto(
-    Guid ChapterId, decimal ChapterNumber, string? Title, bool IsPublished, ReadershipStatsDto Stats);
+    Guid ChapterId, decimal ChapterNumber, string? Title, bool IsPublished, ReadershipStatsDto Stats,
+    IReadOnlyDictionary<string, decimal>? RevenueByLanguage = null);
 
 public sealed record ReadershipSeriesDto(
     Guid SeriesId, string Title, ReadershipStatsDto Stats, IReadOnlyList<ReadershipChapterDto> Chapters);
@@ -169,11 +170,13 @@ public sealed class GetReadershipDashboardQueryHandler
                 viewCount == 0 ? 0 : Math.Round(revenue / viewCount * 1000m, 0));
         }
 
+        var revenueByChapter = unlocks.ToLookup(x => x.ChapterId);
         var seriesDtos = series.Select(s =>
         {
             var chapterDtos = chapters.Where(c => c.SeriesId == s.Id)
                 .Select(c => new ReadershipChapterDto(c.Id, c.ChapterNumber, c.Title, c.IsPublished,
-                    Stats((cid, _) => cid == c.Id, chapterRatings.Where(r => r.Id == c.Id))))
+                    Stats((cid, _) => cid == c.Id, chapterRatings.Where(r => r.Id == c.Id)),
+                    revenueByChapter[c.Id].ToDictionary(x => x.Language, x => x.Amount)))
                 .ToList();
             return new ReadershipSeriesDto(s.Id, s.Title,
                 Stats((cid, _) => seriesOfChapter[cid] == s.Id, seriesRatings.Where(r => r.Id == s.Id)),

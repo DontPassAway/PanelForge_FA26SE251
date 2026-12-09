@@ -32,7 +32,7 @@ public sealed record GetReaderTimeseriesQuery(
     DateTime To,
     TimeseriesGranularity Granularity,
     bool IncludeRevenue,
-    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null) : IRequest<Result<ReaderTimeseriesDto>>;
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null, string? Language = null) : IRequest<Result<ReaderTimeseriesDto>>;
 
 public sealed class GetReaderTimeseriesQueryHandler
     : IRequestHandler<GetReaderTimeseriesQuery, Result<ReaderTimeseriesDto>>
@@ -46,6 +46,14 @@ public sealed class GetReaderTimeseriesQueryHandler
 
     public async Task<Result<ReaderTimeseriesDto>> Handle(GetReaderTimeseriesQuery q, CancellationToken ct)
     {
+        string? language = null;
+        if (!string.IsNullOrWhiteSpace(q.Language) && !q.Language.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            language = ContentLanguages.Normalize(q.Language);
+            if (language is null)
+                return Result<ReaderTimeseriesDto>.Failure("Ngôn ngữ không được hỗ trợ.", ResultErrorCodes.Validation);
+        }
+
         var from = ToUtc(q.From);
         var to = ToUtc(q.To);
         if (from >= to)
@@ -75,7 +83,8 @@ public sealed class GetReaderTimeseriesQueryHandler
         var seriesIds = await seriesQuery.Select(s => s.Id).ToListAsync(ct);
 
         var views = await _db.ChapterViews.AsNoTracking()
-            .Where(v => seriesIds.Contains(v.SeriesId) && v.ViewedAt >= from && v.ViewedAt < to)
+            .Where(v => seriesIds.Contains(v.SeriesId) && v.ViewedAt >= from && v.ViewedAt < to
+                && (language == null || v.Language == language))
             .Select(v => new { v.ViewedAt, v.ViewerKey })
             .ToListAsync(ct);
 
@@ -84,6 +93,7 @@ public sealed class GetReaderTimeseriesQueryHandler
             ? await _db.PaymentTransactions.AsNoTracking()
                 .Where(t => !t.IsDeleted
                     && t.SeriesId != null && seriesIds.Contains(t.SeriesId.Value)
+                    && (language == null || (t.Language ?? ContentLanguages.Original) == language)
                     && t.Type == PaymentTransactionType.ChapterUnlock
                     && t.Status == PaymentTransactionStatus.Approved
                     && (t.ConfirmedAt ?? t.CreatedAt) >= from

@@ -28,6 +28,11 @@ public sealed record ChapterReviewStatsDto(
 /// <summary>Trạng thái thiết kế Series Bible theo revision mới nhất của mỗi mục (bỏ mục stub).</summary>
 public sealed record BibleReviewSummaryDto(int Entries, int Draft, int ConceptSubmitted, int ReworkRequired, int CanonLocked);
 
+public sealed record WeeklyPagesDto(DateOnly Start, int Count);
+public sealed record ReasonCountDto(string Reason, int Count);
+public sealed record StageLoadDto(string Stage, int Active, int Waiting, int Rework, int Overdue);
+public sealed record EditionProgressDto(Guid ChapterId, string Language, string Status, int Approved, int Total, int Waiting, int Rework);
+
 public sealed record ReviewDecisionPointDto(DateOnly Date, int Approved, int Rejected);
 
 /// <param name="Decisions">Số quyết định duyệt / trả mỗi ngày (UTC) trong <see cref="GetSeriesReviewStatsQueryHandler.WindowDays"/> ngày gần nhất.</param>
@@ -35,7 +40,12 @@ public sealed record ReviewDecisionPointDto(DateOnly Date, int Approved, int Rej
 public sealed record SeriesReviewStatsDto(
     Guid SeriesId, DateTime GeneratedAt, IReadOnlyList<ChapterReviewStatsDto> Chapters,
     IReadOnlyList<ReviewDecisionPointDto> Decisions, double? AvgReviewHours,
-    BibleReviewSummaryDto? Bible = null);
+    BibleReviewSummaryDto? Bible = null,
+    IReadOnlyList<WeeklyPagesDto>? WeeklyPages = null,
+    IReadOnlyList<ReasonCountDto>? Reasons = null,
+    int DisputedCount = 0,
+    IReadOnlyList<StageLoadDto>? StageLoads = null,
+    IReadOnlyList<EditionProgressDto>? EditionProgress = null);
 
 /// <summary>
 /// Tổng quan Series cho Editor (CF3): kịch bản, việc sản xuất, hàng chờ duyệt, yêu cầu sửa, phát hiện nhất quán
@@ -103,14 +113,16 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
         // Mọi ô lưới đã giao (qua lô) để tính tiến độ sản xuất của chương
         var gridTasks = await (from t in _db.StageTasks.AsNoTracking()
                                join l in _db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
+                               join stage in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals stage.Id into stages
+                               from stage in stages.DefaultIfEmpty()
                                where t.SeriesId == q.SeriesId && t.Status != StageTaskStatus.Unassigned && t.Status != StageTaskStatus.Cancelled
-                               select new { t.ChapterId, Status = t.Status.ToString(), l.DueDate })
+                               select new { t.ChapterId, Status = t.Status.ToString(), l.DueDate, Stage = stage == null ? "—" : stage.Name })
                               .ToListAsync(ct);
         var work = gridTasks;
 
         var changeRequests = await _db.ChangeRequests.AsNoTracking()
             .Where(cr => chapterIds.Contains(cr.ChapterId))
-            .Select(cr => new { cr.ChapterId, cr.Status, cr.DueDate })
+            .Select(cr => new { cr.ChapterId, cr.Status, cr.DueDate, cr.Reason, cr.CreatedAt, cr.ObjectedAt })
             .ToListAsync(ct);
 
         var findings = await _db.ConsistencyFindings.AsNoTracking().Where(PanelForge.Domain.Entities.Content.ConsistencyFinding.OpenFilter)
@@ -119,9 +131,8 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .ToListAsync(ct);
 
         var editions = await _db.ChapterEditions.AsNoTracking()
-            .Where(e => chapterIds.Contains(e.ChapterId)
-                        && (e.Status == EditionStatus.InReview || e.Status == EditionStatus.EditorApproved))
-            .Select(e => new { e.ChapterId, e.Status })
+            .Where(e => chapterIds.Contains(e.ChapterId))
+            .Select(e => new { e.Id, e.ChapterId, e.Status, e.LanguageCode })
             .ToListAsync(ct);
 
         // Lần nộp tự duyệt (công đoạn không có cổng) có DecidedBy = người nộp: không phải quyết định của Editor
@@ -189,6 +200,43 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             bibleStatuses.Count(s => s == BibleRevisionStatus.ReworkRequired),
             bibleStatuses.Count(s => s == BibleRevisionStatus.CanonLocked));
 
-        return Result<SeriesReviewStatsDto>.Success(new SeriesReviewStatsDto(q.SeriesId, now, chapterDtos, points, avgHours, bible));
+        var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var reasons = changeRequests.Where(r => r.CreatedAt >= monthStart)
+            .GroupBy(r => r.Reason).Select(g => new ReasonCountDto(g.Key.ToString(), g.Count()))
+            .OrderByDescending(r => r.Count).ToList();
+        var disputed = changeRequests.Count(r => r.Status == ChangeRequestStatus.Open && r.ObjectedAt != null);
+        var loads = work.Where(w => w.Status != nameof(StageTaskStatus.Approved))
+            .GroupBy(w => w.Stage)
+            .Select(g => new StageLoadDto(g.Key, g.Count(),
+                g.Count(w => w.Status is "Submitted" or "UnderReview"),
+                g.Count(w => w.Status == "ReworkRequired"), g.Count(w => w.DueDate < now)))
+            .OrderByDescending(s => s.Waiting + s.Rework).ToList();
+
+        var firstWeek = now.Date.AddDays(-((int)now.DayOfWeek + 6) % 7 - 49);
+        var pages = await _db.Pages.AsNoTracking().Where(p => chapterIds.Contains(p.ChapterId))
+            .Select(p => new { p.ChapterId, p.IsContentReady, p.ContentReadyAt }).ToListAsync(ct);
+        var totals = pages.GroupBy(p => p.ChapterId).ToDictionary(g => g.Key, g => g.Count());
+        var ready = pages.Where(p => p.IsContentReady && p.ContentReadyAt >= firstWeek && p.ContentReadyAt <= now)
+            .GroupBy(p => (p.ContentReadyAt!.Value - firstWeek).Days / 7)
+            .ToDictionary(g => g.Key, g => g.Count());
+        var weeks = Enumerable.Range(0, 8).Select(i =>
+            new WeeklyPagesDto(DateOnly.FromDateTime(firstWeek.AddDays(7 * i)), ready.GetValueOrDefault(i))).ToList();
+
+        var reviews = await _db.PageTranslationReviews.AsNoTracking()
+            .Where(r => chapterIds.Contains(r.ChapterId))
+            .GroupBy(r => r.EditionId)
+            .Select(g => new { Id = g.Key, Approved = g.Count(r => r.Status == PageTranslationStatus.Approved),
+                Waiting = g.Count(r => r.Status == PageTranslationStatus.Submitted),
+                Rework = g.Count(r => r.Status == PageTranslationStatus.ReworkRequired) })
+            .ToDictionaryAsync(r => r.Id, ct);
+        var progress = editions.Select(e =>
+        {
+            var review = reviews.GetValueOrDefault(e.Id);
+            return new EditionProgressDto(e.ChapterId, e.LanguageCode, e.Status.ToString(),
+                review?.Approved ?? 0, totals.GetValueOrDefault(e.ChapterId), review?.Waiting ?? 0, review?.Rework ?? 0);
+        }).ToList();
+
+        return Result<SeriesReviewStatsDto>.Success(new SeriesReviewStatsDto(q.SeriesId, now, chapterDtos,
+            points, avgHours, bible, weeks, reasons, disputed, loads, progress));
     }
 }

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using PanelForge.Application.Features.Readership;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Workspaces.Queries.GetReaderTimeseries;
 using PanelForge.Domain.Entities.Content;
@@ -50,6 +51,36 @@ public class GetReaderTimeseriesQueryTests
         DateTime from, DateTime to, TimeseriesGranularity granularity,
         bool includeRevenue = true, Guid? workspaceId = null, Guid? seriesId = null) =>
         _handler.Handle(new GetReaderTimeseriesQuery(workspaceId ?? _studio.Id, seriesId, from, to, granularity, includeRevenue), default);
+
+    [Fact]
+    public async Task StudioSales_GroupsApprovedUnlocksAndIsolatesWorkspaces()
+    {
+        Unlock(2000m).Approve(Guid.NewGuid(), Utc(2026, 9, 15));
+        Unlock(3000m).Approve(Guid.NewGuid(), Utc(2026, 9, 30));
+        Unlock(1000m);
+        await _db.SaveChangesAsync();
+        var handler = new GetStudioSalesQueryHandler(_db);
+        var rows = await handler.Handle(new GetStudioSalesQuery(_studio.Id), default);
+        rows.Single().Amount.Should().Be(5000m);
+        rows.Single().Month.Should().Be(9);
+        (await handler.Handle(new GetStudioSalesQuery(Guid.NewGuid()), default)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Language_FiltersBeforeCountingReadersAndRejectsInvalidCodes()
+    {
+        var start = Utc(2026, 11, 2);
+        View("u:a", start);
+        _db.ChapterViews.Add(ChapterView.Create(_chapter.Id, _series.Id, "u:b", start, "en"));
+        await _db.SaveChangesAsync();
+        var query = new GetReaderTimeseriesQuery(_studio.Id, null, start, start.AddDays(1),
+            TimeseriesGranularity.Day, false, Language: "en");
+
+        var result = await _handler.Handle(query, default);
+        result.Value!.Points.Single().Views.Should().Be(1);
+        result.Value.Points.Single().UniqueReaders.Should().Be(1);
+        (await _handler.Handle(query with { Language = "invalid" }, default)).IsSuccess.Should().BeFalse();
+    }
 
     [Fact]
     public async Task Day_GroupsViewsPerDay_AndFillsEmptyDaysWithZero()
