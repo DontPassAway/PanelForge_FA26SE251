@@ -47,7 +47,7 @@ public sealed class AutoAssignScriptLinesCommandHandler
         {
             if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
                 return Result<AutoAssignScriptLinesResult>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
-            if (await WorkScopeGuard.DenyAsync(_db, command.UserId, page.Id, null, ct) is { } outOfScope)
+            if (await WorkScopeGuard.DenyAsync(_db, command.UserId, page.Id, null, ct, layout: true) is { } outOfScope)
                 return Result<AutoAssignScriptLinesResult>.Failure(outOfScope.Message, outOfScope.Code);
         }
 

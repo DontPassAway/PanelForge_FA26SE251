@@ -37,6 +37,11 @@ public sealed class DeletePanelCommandHandler : IRequestHandler<DeletePanelComma
 
         panel.DeletedBy = command.UserId.ToString();
 
+        // Xoá mềm không kích hoạt FK SetNull: tự nhả dòng kịch bản để cổng nộp Pencil (ART-03) còn thấy dòng chưa gắn khung.
+        var anchoredLines = await _dbContext.ScriptLines.Where(l => l.PanelId == panel.Id).ToListAsync(cancellationToken);
+        foreach (var line in anchoredLines)
+            line.AssignToPanel(null);
+
         // Xóa thông thường -> DbContext tự động đổi thành Soft-delete
         _dbContext.Panels.Remove(panel);
         await _dbContext.SaveChangesAsync(cancellationToken);

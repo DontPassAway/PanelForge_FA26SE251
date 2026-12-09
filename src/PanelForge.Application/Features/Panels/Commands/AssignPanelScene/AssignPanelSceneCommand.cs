@@ -25,7 +25,7 @@ public sealed class AssignPanelSceneCommandHandler : IRequestHandler<AssignPanel
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, panel.Page.ChapterId, ct) is { } readOnly)
             return Result<PanelDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyAsync(_db, command.UserId, panel.PageId, panel.Id, ct) is { } outOfScope)
+        if (await WorkScopeGuard.DenyAsync(_db, command.UserId, panel.PageId, panel.Id, ct, layout: true) is { } outOfScope)
             return Result<PanelDto>.Failure(outOfScope.Message, outOfScope.Code);
 
         if (command.SceneId is { } sceneId)
