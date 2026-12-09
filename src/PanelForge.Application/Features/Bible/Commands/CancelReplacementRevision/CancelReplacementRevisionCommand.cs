@@ -86,6 +86,15 @@ public sealed class CancelReplacementRevisionCommandHandler : IRequestHandler<Ca
             );
         }
 
+        // Bản theo Panel trỏ bản thay thế cũng quay về bản bị thay (cùng thời kỳ); để nguyên thì khoá ngoại Restrict làm xoá lỗi 500.
+        var affectedPanelVariants = await _dbContext.PanelBibleVariants
+            .Where(v => v.RevisionId == revision.Id)
+            .ToListAsync(cancellationToken);
+        foreach (var variant in affectedPanelVariants)
+        {
+            variant.UpdateRevision(revision.SupersedesRevisionId.Value, command.UserId);
+        }
+
         entry.RemoveRevision(revision);
         _dbContext.BibleEntryRevisions.Remove(revision);
 

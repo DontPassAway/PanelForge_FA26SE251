@@ -154,6 +154,28 @@ public class GetBibleWorkCellsTests
     }
 
     [Fact]
+    public async Task EditorWhoUsedAiModelSheet_OwnsEditorLock_LikeConfirmCanonAllows()
+    {
+        var staffRev = _staff.Revisions.Single();
+        staffRev.SubmitConcept(_editorWhoDrewId, "https://r2/staff-ai.png", null, "sha-ai");
+        var draft = PanelForge.Domain.Entities.Ai.AiImageDraft.CreateForBibleEntry(
+            _studio.Id, _series.Id, _staff.Id, _editorWhoDrewId, null, "prompt", "tpl", "[]", "[]", null, "p", "m");
+        draft.Start(null);
+        draft.MarkReady(Guid.NewGuid(), "sha-ai", "p", "m");
+        draft.MarkUsedForBible(staffRev.Id, _editorWhoDrewId);
+        _db.AiImageDrafts.Add(draft);
+        await _db.SaveChangesAsync();
+
+        (await Cells(_editorWhoDrewId, mine: true)).Should().BeEmpty("Series tắt AI thì vẫn theo BR-06");
+
+        _series.SetAiImageLevel(AiImageLevel.DraftPerStep);
+        await _db.SaveChangesAsync();
+
+        (await Cells(_editorWhoDrewId, mine: true)).Should().ContainSingle()
+            .Which.Kind.Should().Be(BibleWorkCellKind.EditorLock);
+    }
+
+    [Fact]
     public async Task DesignQueue_StaysArtistDesignPlusConceptSubmitted()
     {
         var queue = (await new GetBibleDesignQueueQueryHandler(_db)

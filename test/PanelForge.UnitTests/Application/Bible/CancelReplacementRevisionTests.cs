@@ -187,4 +187,31 @@ public class CancelReplacementRevisionTests
         cancelResult.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         cancelResult.ErrorMessage.Should().Contain("sự kiện kiểm duyệt");
     }
+    [Fact]
+    public async Task CancelReplacementRevision_UsedAsPanelVariant_MovesPanelBackToReplacedRevision()
+    {
+        var addHandler = new AddBibleEntryRevisionCommandHandler(_db, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
+        var addResult = await addHandler.Handle(new AddBibleEntryRevisionCommand(
+            SeriesId: _seriesId,
+            BibleEntryId: _entry.Id,
+            UserId: _userId,
+            Summary: "Sửa áo",
+            Name: _entry.Name,
+            Description: _entry.Description,
+            SupersedesRevisionId: _v1.Id,
+            SupersedeReason: "Thử mẫu mới",
+            StageName: "Trưởng thành"), default);
+        addResult.IsSuccess.Should().BeTrue();
+        var v2Id = addResult.Value!.Id;
+        var panelVariant = PanelBibleVariant.Create(Guid.NewGuid(), _entry.Id, v2Id, _userId);
+        _db.PanelBibleVariants.Add(panelVariant);
+        await _db.SaveChangesAsync();
+
+        var cancelResult = await new CancelReplacementRevisionCommandHandler(_db).Handle(
+            new CancelReplacementRevisionCommand(_seriesId, _entry.Id, v2Id, _userId), default);
+
+        cancelResult.IsSuccess.Should().BeTrue();
+        (await _db.BibleEntryRevisions.AnyAsync(r => r.Id == v2Id)).Should().BeFalse();
+        (await _db.PanelBibleVariants.SingleAsync(v => v.Id == panelVariant.Id)).RevisionId.Should().Be(_v1.Id);
+    }
 }

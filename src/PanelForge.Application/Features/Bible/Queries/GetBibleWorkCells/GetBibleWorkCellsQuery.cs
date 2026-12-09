@@ -94,7 +94,7 @@ internal static class BibleWorkCellBuilder
 
         var seriesInfo = await db.Series.AsNoTracking()
             .Where(s => seriesIds.Contains(s.Id))
-            .Select(s => new { s.Id, s.Title, s.WorkspaceId, s.AllowSoloCreatorReview })
+            .Select(s => new { s.Id, s.Title, s.WorkspaceId, s.AllowSoloCreatorReview, s.AiImageLevel })
             .ToDictionaryAsync(s => s.Id, ct);
 
         // Spec D10: quyền chuyên môn theo vai trò trong Series
@@ -106,6 +106,8 @@ internal static class BibleWorkCellBuilder
             .ToHashSet();
 
         var items = await BibleDesignItems.LoadAsync(db, seriesIds, includeStubs: true, ct);
+        var aiSelfLockable = await AiModelSheetSelfLockableAsync(db, items, seriesInfo
+            .Where(p => p.Value.AiImageLevel != AiImageLevel.Off).Select(p => p.Key).ToHashSet(), userId, ct);
         var cells = new List<BibleWorkCellDto>();
 
         foreach (var item in items)
@@ -137,7 +139,9 @@ internal static class BibleWorkCellBuilder
                     // Q20 / BR-06: người đã vẽ bản này không tự khoá, trừ khi Series cho phép tự duyệt.
                     kind = BibleWorkCellKind.EditorLock;
                     var drewIt = rev.ArtistUserId == userId;
-                    isMine = roles.Contains((s.Id, WorkspaceRole.Editor)) && (!drewIt || s.AllowSoloCreatorReview);
+                    // Plan 19: Model Sheet AI Editor đã dùng thì Editor đó tự khoá được (khớp ConfirmBibleEntryRevision).
+                    isMine = roles.Contains((s.Id, WorkspaceRole.Editor))
+                        && (!drewIt || s.AllowSoloCreatorReview || aiSelfLockable.Contains(rev.Id));
                 }
                 else
                 {
@@ -195,5 +199,40 @@ internal static class BibleWorkCellBuilder
             .ThenBy(c => c.WaitingChapterNumbers.Count > 0 ? c.WaitingChapterNumbers[0] : 0)
             .ThenByDescending(c => c.UpdatedAt)
             .ToList();
+    }
+    /// <summary>
+    /// Bản đang chờ khoá mà concept hiện hành là Model Sheet AI do chính userId "Dùng" (Series bật AI): cùng điều kiện
+    /// tự khoá với ConfirmBibleEntryRevisionCommand.
+    /// </summary>
+    private static async Task<HashSet<Guid>> AiModelSheetSelfLockableAsync(
+        IPanelForgeDbContext db, IReadOnlyList<BibleDesignEntry> items, HashSet<Guid> aiSeriesIds, Guid userId, CancellationToken ct)
+    {
+        var candidates = items
+            .Where(i => aiSeriesIds.Contains(i.SeriesId))
+            .SelectMany(i => i.Stages)
+            .Select(st => st.Revision)
+            .Where(r => r is { ReviewStatus: BibleRevisionStatus.ConceptSubmitted, IsLocked: false, CurrentConceptEventId: not null }
+                && r.ArtistUserId == userId)
+            .ToDictionary(r => r!.CurrentConceptEventId!.Value, r => r!.Id);
+        if (candidates.Count == 0 || db.AiImageDrafts is null) return [];
+
+        var eventIds = candidates.Keys.ToList();
+        var conceptShas = await db.BibleRevisionEvents.AsNoTracking()
+            .Where(e => eventIds.Contains(e.Id) && e.AssetSha256 != null)
+            .Select(e => new { e.Id, e.AssetSha256 })
+            .ToListAsync(ct);
+        var shaByRevision = conceptShas.ToDictionary(e => candidates[e.Id], e => e.AssetSha256!);
+        if (shaByRevision.Count == 0) return [];
+
+        var revisionIds = shaByRevision.Keys.ToList();
+        var usedDrafts = await db.AiImageDrafts.AsNoTracking()
+            .Where(d => d.Status == AiImageDraftStatus.Used && d.UsedBibleRevisionId != null
+                && revisionIds.Contains(d.UsedBibleRevisionId.Value))
+            .Select(d => new { RevisionId = d.UsedBibleRevisionId!.Value, d.Sha256 })
+            .ToListAsync(ct);
+        return usedDrafts
+            .Where(d => shaByRevision.TryGetValue(d.RevisionId, out var sha) && sha == d.Sha256)
+            .Select(d => d.RevisionId)
+            .ToHashSet();
     }
 }
