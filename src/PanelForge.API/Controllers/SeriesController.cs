@@ -102,7 +102,8 @@ public sealed class SeriesController : ControllerBase
             Genre: body.Genre,
             StoryArc: body.StoryArc,
             PipelineTemplateId: body.PipelineTemplateId,
-            AiImageLevel: body.AiImageLevel,
+            // AI sinh ảnh tách sang nhánh feature/ai-image (2026-12-09): Series mới luôn tắt
+            AiImageLevel: AiImageLevel.Off,
             ColorMode: body.ColorMode,
             ColorFirstPageCount: body.ColorFirstPageCount
         );
@@ -188,9 +189,9 @@ public sealed class SeriesController : ControllerBase
             StoryArc: body.StoryArc,
             IsCompleted: body.IsCompleted,
             AllowSoloCreatorReview: body.AllowSoloCreatorReview,
-            AiImageLevel: body.AiImageLevel,
-            AiReviewMode: body.AiReviewMode,
-            ResetAiImageModelPin: body.ResetAiImageModelPin,
+            AiImageLevel: null,
+            AiReviewMode: null,
+            ResetAiImageModelPin: false,
             ColorMode: body.ColorMode,
             ColorFirstPageCount: body.ColorFirstPageCount
         );
