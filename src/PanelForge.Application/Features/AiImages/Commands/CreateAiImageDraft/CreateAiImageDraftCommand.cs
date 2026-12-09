@@ -166,8 +166,8 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
 
         // ── Cổng rẻ trước khi vào hàng đợi; worker kiểm lại đầy đủ (quota token, credential) lúc chạy ──
         var config = await _db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, ct);
-        if (config is null || !config.IsEnabled)
-            return Fail("Tính năng AI chưa được bật cho Workspace này.", ResultErrorCodes.AiDisabled);
+        if (config is null)
+            return Fail("Studio chưa có cấu hình AI.", ResultErrorCodes.AiDisabled);
         var pendingInWorkspace = await _db.AiImageDrafts.AsNoTracking().CountAsync(d => d.WorkspaceId == series.WorkspaceId
             && (d.Status == AiImageDraftStatus.Queued || d.Status == AiImageDraftStatus.Running), ct);
         if (!config.HasImageQuotaFor(pendingInWorkspace + 1))

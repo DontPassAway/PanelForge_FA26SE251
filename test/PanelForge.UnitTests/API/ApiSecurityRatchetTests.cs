@@ -89,7 +89,6 @@ public class ApiSecurityRatchetTests
         "WorkspacesController.GetMembers",         // handler: IsMemberAsync (Owner hoặc thành viên Active); ẩn liên hệ người chưa tham gia
         "WorkspacesController.GetWorkspaceById",   // handler: IsMemberAsync (Owner hoặc thành viên Active)
         "WorkspacesController.RemoveMember",       // handler: tự rời hoặc IsOwnerOrProducerAsync(id); lọc m.WorkspaceId == id
-        "WorkspacesController.UpdateAiConfig",     // luôn trả 403 (chỉ Admin cấu hình AI)
     ];
 
     // Endpoint có từ 2 ID trên route: [RequireWorkspaceRole] chỉ kiểm 1 ID, ID còn lại handler phải tự kiểm thuộc cùng phạm vi.

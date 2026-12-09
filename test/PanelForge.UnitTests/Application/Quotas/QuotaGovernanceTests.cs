@@ -289,7 +289,7 @@ public class QuotaGovernanceTests
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 0, null, 250, null, "Studio đối tác"), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 0, null, 250, "Studio đối tác"), CancellationToken.None);
 
         result.Value!.Storage.IsUnlimited.Should().BeTrue();
         result.Value.AiTokens!.Quota.Should().Be(1_000_000);
@@ -303,7 +303,7 @@ public class QuotaGovernanceTests
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, null, null, null, null, "Giới hạn lượt gọi",
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, null, null, null, "Giới hạn lượt gọi",
                 MonthlyRequestQuota: 300, RequestsPerMinute: 5), CancellationToken.None);
 
         result.Value!.AiRequests!.Quota.Should().Be(300);
@@ -331,22 +331,22 @@ public class QuotaGovernanceTests
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 10 * Gb, null, null, null, "  "), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 10 * Gb, null, null, "  "), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         (await db.StudioWorkspaces.SingleAsync()).StorageQuotaBytes.Should().Be(5 * Gb);
     }
 
     [Fact]
-    public async Task UpdateWorkspaceResources_AuditsOldNewAndReason_AndTogglesAi_OPS23()
+    public async Task UpdateWorkspaceResources_AuditsOldNewAndReason_OPS23()
     {
         var (db, admin, _, ws, _) = await SeedAsync();
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 2 * Gb, null, null, false, "Hạ quota vì hết hợp đồng"), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 2 * Gb, null, null, "Hạ quota vì hết hợp đồng"), CancellationToken.None);
 
-        result.Value!.AiEnabled.Should().BeFalse();
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         var log = await db.AuditLogs.SingleAsync(a => a.Action == "RESOURCE_ALLOCATION_UPDATED");
         log.Details.Should().Be("Hạ quota vì hết hợp đồng");
         log.ChangesJson.Should().Contain((5 * Gb).ToString()).And.Contain((2 * Gb).ToString());
@@ -364,20 +364,20 @@ public class QuotaGovernanceTests
         await db.SaveChangesAsync();
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, Guid.NewGuid(), null, 2_000, null, null, "Cấp AI"), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, Guid.NewGuid(), null, 2_000, null, "Cấp AI"), CancellationToken.None);
 
         result.Value!.AiTokens.Should().NotBeNull();
         result.Value.AiTokens!.Quota.Should().Be(2_000);
     }
 
     [Fact]
-    public async Task UpdateQuotaPolicy_AiDisabledByDefault_NewStudioStartsWithAiOff_OPS20()
+    public async Task UpdateQuotaPolicy_AppliesToNewStudio_OPS20()
     {
         var (db, admin, producer, _, _) = await SeedAsync();
         await using var _db = db;
         var settings = new WorkspaceDefaultsSettings();
         await new UpdateQuotaPolicyCommandHandler(db, settings).Handle(
-            new UpdateQuotaPolicyCommand(admin.Id, 8 * Gb, 2_000_000, 50, AiEnabledByDefault: false, WarningThresholdPercent: 90),
+            new UpdateQuotaPolicyCommand(admin.Id, 8 * Gb, 2_000_000, 50, WarningThresholdPercent: 90),
             CancellationToken.None);
         producer.GrantStudioCreation();
         await db.SaveChangesAsync();
@@ -386,9 +386,8 @@ public class QuotaGovernanceTests
             new CreateWorkspaceCommand(producer.Id, "Studio B"), CancellationToken.None);
 
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
-        (await db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == created.Value!.Id)).IsEnabled.Should().BeFalse();
+        (await db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == created.Value!.Id)).MonthlyTokenQuota.Should().Be(2_000_000);
         var policy = (await new GetQuotaPolicyQueryHandler(db, settings).Handle(new GetQuotaPolicyQuery(), CancellationToken.None)).Value!;
-        policy.AiEnabledByDefault.Should().BeFalse();
         policy.WarningThresholdPercent.Should().Be(90);
     }
 

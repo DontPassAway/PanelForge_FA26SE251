@@ -59,7 +59,6 @@ using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.Upda
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.DeactivatePipelineTemplate;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Queries.GetPipelineTemplates;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Queries.GetPipelineTemplateById;
-using PanelForge.Application.Features.AiConfig.Commands.UpdateWorkspaceAiConfig;
 using PanelForge.Application.Features.AiConfig.Queries.GetWorkspaceAiConfig;
 using PanelForge.Application.Features.AiConfig.Models;
 using PanelForge.Application.Features.AiConfig.Commands.CreateAiProviderCredential;
@@ -453,32 +452,6 @@ public class AdminController : ControllerBase
     public async Task<IActionResult> GetWorkspaceAiConfig(Guid workspaceId, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new GetWorkspaceAiConfigQuery(workspaceId), cancellationToken);
-        if (!result.IsSuccess)
-            return BadRequest(new { message = result.ErrorMessage });
-
-        return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// PUT /api/admin/workspaces/{workspaceId}/ai-config
-    /// Bật/tắt AI và quota theo Workspace (UC-02). API theo tuyến nền tảng ở /api/admin/ai-routes (plan 24).
-    /// </summary>
-    [HttpPut("workspaces/{workspaceId:guid}/ai-config")]
-    [ProducesResponseType(typeof(WorkspaceAiConfigDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateWorkspaceAiConfig(
-        Guid workspaceId,
-        [FromBody] UpdateWorkspaceAiConfigRequest request,
-        CancellationToken cancellationToken)
-    {
-        var command = new UpdateWorkspaceAiConfigCommand(
-            WorkspaceId: workspaceId,
-            IsEnabled: request.IsEnabled,
-            MonthlyTokenQuota: request.MonthlyTokenQuota,
-            MonthlyImageQuota: request.MonthlyImageQuota,
-            DailyImageQuota: request.DailyImageQuota
-        );
-
-        var result = await _mediator.Send(command, cancellationToken);
         if (!result.IsSuccess)
             return BadRequest(new { message = result.ErrorMessage });
 
@@ -1070,7 +1043,7 @@ public class AdminController : ControllerBase
         if (CurrentUserId() is not { } adminId) return Unauthorized();
         var result = await _mediator.Send(new UpdateQuotaPolicyCommand(
             adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
-            request.AiEnabledByDefault, request.WarningThresholdPercent,
+            request.WarningThresholdPercent,
             request.MonthlyRequestQuota, request.RequestsPerMinute), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
@@ -1146,7 +1119,7 @@ public class AdminController : ControllerBase
         if (CurrentUserId() is not { } adminId) return Unauthorized();
         var result = await _mediator.Send(new UpdateWorkspaceResourcesCommand(
             id, adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
-            request.AiEnabled, request.Reason ?? string.Empty,
+            request.Reason ?? string.Empty,
             request.MonthlyRequestQuota, request.RequestsPerMinute,
             request.MonthlyTranslationCharacterQuota, request.MonthlyTranslationTokenQuota), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);

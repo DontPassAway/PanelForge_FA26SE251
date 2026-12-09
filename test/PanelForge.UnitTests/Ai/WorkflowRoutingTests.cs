@@ -183,10 +183,10 @@ public class WorkflowRoutingTests
     }
 
     [Fact]
-    public async Task Run_AiDisabled_StillReportsAiDisabled()
+    public async Task Run_WithoutAiConfig_StillReportsAiDisabled()
     {
         var h = await AiHarness.CreateAsync();
-        (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings(false, 1_000_000);
+        h.Db.WorkspaceAiConfigs.Remove(await h.Db.WorkspaceAiConfigs.SingleAsync());
         await h.Db.SaveChangesAsync();
 
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Script), default)).ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
@@ -248,7 +248,7 @@ public class WorkflowRoutingTests
         (await Availability(h, AiHarness.Producer)).Value!.Workflows.Single(w => w.WorkflowType == AiWorkflowType.Script)
             .Missing.Should().Contain(m => m.Code == "CHAPTER_LOCKED");
 
-        (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings(false, 1_000_000);
+        h.Db.WorkspaceAiConfigs.Remove(await h.Db.WorkspaceAiConfigs.SingleAsync());
         await h.Db.SaveChangesAsync();
         (await Availability(h, AiHarness.Producer)).Value!.Workflows.Should().OnlyContain(w => !w.CanRun && w.Missing.Any(m => m.Code == "AI_DISABLED"));
     }

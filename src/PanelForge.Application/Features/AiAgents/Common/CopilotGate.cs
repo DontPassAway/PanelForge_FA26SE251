@@ -40,8 +40,8 @@ internal static class CopilotGate
         Guid workspaceId, Guid seriesId, Guid userId, string feature, CancellationToken ct)
     {
         var config = await db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, ct);
-        if (config is null || !config.IsEnabled)
-            return Result<CopilotProvider>.Failure("Tính năng AI chưa được bật cho Workspace này.", ResultErrorCodes.AiDisabled);
+        if (config is null)
+            return Result<CopilotProvider>.Failure("Studio chưa có cấu hình AI.", ResultErrorCodes.AiDisabled);
 
         var availability = await usage.CheckAvailabilityAsync(workspaceId, ct);
         if (!availability.IsAvailable)

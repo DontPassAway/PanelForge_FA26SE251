@@ -21,7 +21,7 @@ namespace PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResourc
 /// </summary>
 public sealed record UpdateWorkspaceResourcesCommand(
     Guid WorkspaceId, Guid AdminId, long? StorageQuotaBytes, long? MonthlyTokenQuota, long? MonthlyImageQuota,
-    bool? AiEnabled, string Reason, long? MonthlyRequestQuota = null, int? RequestsPerMinute = null,
+    string Reason, long? MonthlyRequestQuota = null, int? RequestsPerMinute = null,
     long? MonthlyTranslationCharacterQuota = null, long? MonthlyTranslationTokenQuota = null)
     : IRequest<Result<AdminWorkspaceResourceDto>>, ITransactionalCommand;
 
@@ -70,20 +70,11 @@ public sealed class UpdateWorkspaceResourcesCommandHandler(IPanelForgeDbContext 
             }
             ai.SetRequestLimits(command.MonthlyRequestQuota, command.RequestsPerMinute);
         }
-        if (command.AiEnabled is { } enabled)
-        {
-            if (ai is null)
-            {
-                ai = WorkspaceAiConfig.Create(workspace.Id);
-                db.WorkspaceAiConfigs.Add(ai);
-            }
-            ai.UpdateSettings(enabled, ai.MonthlyTokenQuota);
-        }
 
         if (command.StorageQuotaBytes is not null || command.MonthlyTokenQuota is not null)
         {
             var poolError = await StudioResourceLedger.CheckAdminQuotaWithinPoolAsync(
-                db, workspace, workspace.StorageQuotaBytes, ai?.MonthlyTokenQuota ?? 0, ct);
+                db, workspace, workspace.StorageQuotaBytes, changesTokens: command.MonthlyTokenQuota is not null, ct);
             if (poolError is not null)
                 return Fail(poolError, ResultErrorCodes.InsufficientStudioResources);
         }
@@ -115,8 +106,7 @@ public sealed class UpdateWorkspaceResourcesCommandHandler(IPanelForgeDbContext 
         MonthlyRequestQuota = ai?.MonthlyRequestQuota,
         RequestsPerMinute = ai?.RequestsPerMinuteLimit,
         ai?.MonthlyTranslationCharacterQuota,
-        ai?.MonthlyTranslationTokenQuota,
-        AiEnabled = ai?.IsEnabled
+        ai?.MonthlyTranslationTokenQuota
     };
 
     private static Result<AdminWorkspaceResourceDto> Fail(string message, string code)

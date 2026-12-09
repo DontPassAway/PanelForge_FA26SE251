@@ -65,7 +65,7 @@ public class WorkspacesController : ControllerBase
             return UnknownUser();
 
         var result = await _mediator.Send(
-            new CreateWorkspaceCommand(userId, request.Name, request.StorageQuotaBytes, request.TokenQuota), cancellationToken);
+            new CreateWorkspaceCommand(userId, request.Name, request.StorageQuotaBytes), cancellationToken);
         return result.IsSuccess
             ? CreatedAtAction(nameof(GetWorkspaceById), new { id = result.Value!.Id }, result.Value)
             : ToError(result);
@@ -86,7 +86,7 @@ public class WorkspacesController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>PUT /api/workspaces/{id}/resources — chủ Studio chia lại dung lượng / token từ kho cho Studio này (D12).</summary>
+    /// <summary>PUT /api/workspaces/{id}/resources — chủ Studio chia lại dung lượng từ kho cho Studio này (D12). Token dùng chung kho.</summary>
     [HttpPut("{id:guid}/resources")]
     [ProducesResponseType(typeof(StudioResourcesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -98,7 +98,7 @@ public class WorkspacesController : ControllerBase
             return UnknownUser();
 
         var result = await _mediator.Send(
-            new AllocateStudioResourcesCommand(userId, id, request.StorageQuotaBytes, request.TokenQuota), cancellationToken);
+            new AllocateStudioResourcesCommand(userId, id, request.StorageQuotaBytes), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -342,20 +342,6 @@ public class WorkspacesController : ControllerBase
             return BadRequest(new { message = result.ErrorMessage });
 
         return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// PUT /api/workspaces/{id}/ai-config
-    /// UC-02: Chỉ Administrator mới có quyền cấu hình AI Provider và Token Quota cho Workspace.
-    /// Endpoint này từ chối quyền thao tác của Producer/Member và yêu cầu thực hiện qua /api/admin/workspaces/{id}/ai-config.
-    /// </summary>
-    [HttpPut("{id:guid}/ai-config")]
-    public IActionResult UpdateAiConfig(Guid id)
-    {
-        return StatusCode(StatusCodes.Status403Forbidden, new
-        {
-            message = "Theo quy định nghiệp vụ (UC-02), chỉ Administrator mới có quyền cấu hình AI Provider và hạn mức Token cho Workspace. Producer chỉ có quyền xem (Read-Only)."
-        });
     }
 
     /// <summary>

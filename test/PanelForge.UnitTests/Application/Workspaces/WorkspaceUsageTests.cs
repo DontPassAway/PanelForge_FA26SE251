@@ -13,7 +13,7 @@ namespace PanelForge.UnitTests.Application.Workspaces;
 public class WorkspaceUsageTests
 {
     private static GetWorkspaceUsageQueryHandler Handler(
-        StudioWorkspace? workspace, WorkspaceAiConfig? ai, Guid workspaceId)
+        StudioWorkspace? workspace, WorkspaceAiConfig? ai, Guid workspaceId, StudioResourcePool? pool = null)
     {
         if (workspace is not null) typeof(StudioWorkspace).GetProperty("Id")!.SetValue(workspace, workspaceId);
         var db = new Mock<IPanelForgeDbContext>();
@@ -23,8 +23,27 @@ public class WorkspaceUsageTests
         db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(
             ai is null ? new List<WorkspaceAiConfig>() : new List<WorkspaceAiConfig> { ai }));
         db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
+        db.Setup(d => d.StudioResourcePools).Returns(DbSetMockHelper.CreateDbSetMock(
+            pool is null ? new List<StudioResourcePool>() : new List<StudioResourcePool> { pool }));
         db.Setup(d => d.RefreshTokens).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Identity.RefreshToken>()));
         return new GetWorkspaceUsageQueryHandler(db.Object);
+    }
+
+    [Fact]
+    public async Task Usage_StudioWithOwnerPool_ShowsSharedPoolTokens()
+    {
+        var id = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Studio", ownerId, 1000);
+        var ai = WorkspaceAiConfig.Create(id, monthlyTokenQuota: 2000);
+        ai.UseSharedTokenPool();
+        var pool = StudioResourcePool.Create(ownerId, 1000, tokens: 10_000);
+        pool.TryReserveTokens(2_500).Should().BeTrue();
+
+        var result = await Handler(workspace, ai, id, pool).Handle(new GetWorkspaceUsageQuery(id), CancellationToken.None);
+
+        result.Value!.AiTokens.Should().Be(new UsageMeterDto(2_500, 10_000, false, 25.0));
+        result.Value.SharedTokenPool.Should().BeTrue();
     }
 
     [Fact]
@@ -41,7 +60,6 @@ public class WorkspaceUsageTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.Storage.Should().Be(new UsageMeterDto(250, 1000, false, 25.0));
         result.Value.AiTokens.Should().Be(new UsageMeterDto(500, 2000, false, 25.0));
-        result.Value.AiEnabled.Should().BeTrue();
     }
 
     [Fact]
@@ -74,6 +92,7 @@ public class WorkspaceUsageTests
         db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
         db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
         db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember> { member, invitee }));
+        db.Setup(d => d.StudioResourcePools).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioResourcePool>()));
         db.Setup(d => d.RefreshTokens).Returns(DbSetMockHelper.CreateDbSetMock(
             new List<PanelForge.Domain.Entities.Identity.RefreshToken> { token1, token2, idleToken, inviteeToken }));
 
@@ -99,7 +118,6 @@ public class WorkspaceUsageTests
 
         result.Value!.Storage.Should().Be(new UsageMeterDto(999, 0, true, null));
         result.Value.AiTokens.Should().BeNull();
-        result.Value.AiEnabled.Should().BeNull();
     }
 
     [Fact]
