@@ -26,12 +26,12 @@ public static class LetteringWarningRules
     public const double SfxEdgeGapPx = 6;
 
     /// <param name="active">Element chưa bị xóa của Page.</param>
-    /// <param name="lineOrder">ScriptLineId → (số Scene, thứ tự dòng); thiếu = dòng đã xóa, bỏ qua kiểm thứ tự.</param>
+    /// <param name="lineOrder">ScriptLineId → thứ tự dòng trong kịch bản chương; thiếu = dòng đã xóa, bỏ qua kiểm thứ tự.</param>
     /// <param name="lang">Ngôn ngữ kiểm tra tràn chữ (BR-34, null = ngôn ngữ gốc).</param>
     public static List<ElementWarningDto> Evaluate(
         IReadOnlyCollection<ElementState> active,
         ReadingDirection direction,
-        IReadOnlyDictionary<Guid, (int Scene, int Line)> lineOrder,
+        IReadOnlyDictionary<Guid, int> lineOrder,
         string? lang = null,
         IReadOnlyDictionary<Guid, (double X, double Y, double W, double H)>? panelRects = null)
     {

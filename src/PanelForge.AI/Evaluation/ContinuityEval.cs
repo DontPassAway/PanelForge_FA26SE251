@@ -102,7 +102,7 @@ public static class ContinuityEval
         var stage = (dm.Success ? s.Sample[..dm.Index] : s.Sample).Trim();
 
         var line = new BaselineScriptLine(Guid.NewGuid(), 1, speakerId, dialogue, stage);
-        var ctx = new AgentContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), chapter, Guid.NewGuid(), s.Id, null,
+        var ctx = new AgentContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), chapter, s.Id,
             "Kiểm tra liên tục một dòng script/visual prompt", "LTR", 1, AiProtocol.ProviderGemini, model, 0,
             bible, bible.Select(b => b.RevisionId).ToList(), [line]);
         return (ctx, PromptText.BaselineDraft(ctx));

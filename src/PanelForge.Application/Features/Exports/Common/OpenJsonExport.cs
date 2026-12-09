@@ -55,7 +55,7 @@ internal static class OpenJsonExport
             throw new InvalidOperationException("Manifest của bản duyệt không khớp hash đã lưu, không xuất được.");
 
         // Quyền xem report (Producer/Editor) kiểm lại theo người yêu cầu tại lúc chạy job (BR-07)
-        var report = await sender.Send(new GetProvenanceReportQuery(info.SeriesId, job.ChapterId, null, job.RequestedByUserId), ct);
+        var report = await sender.Send(new GetProvenanceReportQuery(info.SeriesId, job.ChapterId, job.RequestedByUserId), ct);
         if (!report.IsSuccess)
             throw new InvalidOperationException($"Không dựng được Provenance Report: {report.ErrorMessage}");
 

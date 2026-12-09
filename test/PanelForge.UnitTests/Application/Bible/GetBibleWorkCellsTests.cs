@@ -81,11 +81,9 @@ public class GetBibleWorkCellsTests
         _ch2Frozen.StartProduction(_writerId, "hash-frozen");
         _db.Chapters.AddRange(_ch1, _ch2Frozen);
 
-        var scene = Scene.Create(_ch1.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
         _db.ScriptLines.AddRange(
-            ScriptLine.Create(scene.Id, 1, text: "Kamehameha!", kind: ScriptLineKind.Dialogue, speakerLabel: "Goku"),
-            ScriptLine.Create(scene.Id, 2, text: "Ngọc rồng đây.", kind: ScriptLineKind.Dialogue, speakerLabel: "Bulma"));
+            ScriptLine.Create(_ch1.Id, 1, text: "Kamehameha!", kind: ScriptLineKind.Dialogue, speakerLabel: "Goku"),
+            ScriptLine.Create(_ch1.Id, 2, text: "Ngọc rồng đây.", kind: ScriptLineKind.Dialogue, speakerLabel: "Bulma"));
         _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(_ch1.Id, _goku.Id, null, ChapterBibleBindingSource.Speaker));
         _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(_ch1.Id, _bulma.Id, null, ChapterBibleBindingSource.Speaker));
         _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(_ch2Frozen.Id, _goku.Id, null, ChapterBibleBindingSource.Speaker));

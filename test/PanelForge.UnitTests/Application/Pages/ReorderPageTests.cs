@@ -82,36 +82,14 @@ public class ReorderPageTests
     }
 
     [Fact]
-    public async Task MovingLaterSceneBeforeEarlierScene_IsRejected()
+    public async Task MovingEmptyPageBetweenPanelPages_IsAllowed()
     {
         var pages = await SeedPagesAsync(3);
-        var scene1 = Scene.Create(_chapterId, 1);
-        var scene2 = Scene.Create(_chapterId, 2);
-        _db.Scenes.AddRange(scene1, scene2);
-        _db.Panels.Add(Panel.Create(pages[0].Id, 1, 1, sceneId: scene1.Id));
-        _db.Panels.Add(Panel.Create(pages[2].Id, 1, 1, sceneId: scene2.Id));
+        _db.Panels.Add(Panel.Create(pages[0].Id, 1, 1));
+        _db.Panels.Add(Panel.Create(pages[1].Id, 1, 1));
         await _db.SaveChangesAsync();
 
-        var result = await Handler().Handle(new ReorderPageCommand(pages[2].Id, 1, Guid.NewGuid()), default);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("Cảnh 2");
-        (await NumberOf(pages[2])).Should().Be(3);
-        _repo.Verify(r => r.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task MovingEmptyPageBetweenScenes_IsAllowed()
-    {
-        var pages = await SeedPagesAsync(3);
-        var scene1 = Scene.Create(_chapterId, 1);
-        var scene2 = Scene.Create(_chapterId, 2);
-        _db.Scenes.AddRange(scene1, scene2);
-        _db.Panels.Add(Panel.Create(pages[0].Id, 1, 1, sceneId: scene1.Id));
-        _db.Panels.Add(Panel.Create(pages[1].Id, 1, 1, sceneId: scene2.Id));
-        await _db.SaveChangesAsync();
-
-        // Trang 3 trống chuyển lên giữa trang cảnh 1 và trang cảnh 2
+        // Trang 3 trống chuyển lên giữa hai trang đã có panel
         var result = await Handler().Handle(new ReorderPageCommand(pages[2].Id, 2, Guid.NewGuid()), default);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);

@@ -22,8 +22,7 @@ public class ConsistencyFinding : BaseEntity
     public string Message { get; private set; } = default!;
     /// <summary>Trích nguyên văn phần vi phạm (dòng script / mục Bible) làm bằng chứng.</summary>
     public string? Evidence { get; private set; }
-    public Guid? SceneId { get; private set; }
-    /// <summary>Panel của finding ảnh (IMAGE_INCONSISTENCY). Trước đây Panel bị lưu nhầm vào <see cref="SceneId"/>.</summary>
+    /// <summary>Panel của finding ảnh (IMAGE_INCONSISTENCY).</summary>
     public Guid? PanelId { get; private set; }
     public Guid? ScriptLineId { get; private set; }
     public Guid? BibleEntryId { get; private set; }
@@ -45,7 +44,7 @@ public class ConsistencyFinding : BaseEntity
 
     public static ConsistencyFinding Create(
         Guid chapterId, string ruleCode, ConsistencyFindingSeverity severity, string message, string fingerprint,
-        string? evidence = null, Guid? sceneId = null, Guid? scriptLineId = null, Guid? bibleEntryId = null,
+        string? evidence = null, Guid? scriptLineId = null, Guid? bibleEntryId = null,
         Guid? consistencyRuleId = null, Guid? panelId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ruleCode);
@@ -61,7 +60,6 @@ public class ConsistencyFinding : BaseEntity
             Severity = severity,
             Message = message,
             Evidence = evidence,
-            SceneId = sceneId,
             PanelId = panelId,
             ScriptLineId = scriptLineId,
             BibleEntryId = bibleEntryId,

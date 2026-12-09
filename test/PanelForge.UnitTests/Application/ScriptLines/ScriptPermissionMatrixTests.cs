@@ -34,7 +34,6 @@ public class ScriptPermissionMatrixTests
     private readonly StudioWorkspace _studio;
     private readonly DomainSeries _series;
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
 
     private readonly Guid _producerId = Guid.NewGuid();
     private readonly Guid _writerId = Guid.NewGuid();
@@ -55,10 +54,8 @@ public class ScriptPermissionMatrixTests
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(_chapter);
 
-        _scene = Scene.Create(_chapter.Id, 1, "Cảnh mở đầu");
-        _db.Scenes.Add(_scene);
 
-        var line = ScriptLine.Create(_scene.Id, 1, stageDirection: "Mặt trời mọc.");
+        var line = ScriptLine.Create(_chapter.Id, 1, stageDirection: "Mặt trời mọc.");
         _db.ScriptLines.Add(line);
 
         _db.SaveChanges();

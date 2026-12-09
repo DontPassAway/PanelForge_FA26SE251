@@ -70,7 +70,7 @@ internal static class ChapterScriptSaver
         var pages = await db.Pages.Where(p => p.ChapterId == chapterId).ToListAsync(ct);
         var pageIds = pages.Select(p => p.Id).ToList();
         var panels = await db.Panels.Where(p => pageIds.Contains(p.PageId)).ToListAsync(ct);
-        var existingLines = await db.ScriptLines.Where(l => l.Scene.ChapterId == chapterId).ToListAsync(ct);
+        var existingLines = await db.ScriptLines.Where(l => l.ChapterId == chapterId).ToListAsync(ct);
         var existingMap = existingLines.ToDictionary(l => l.Id);
 
         var unknownIds = payloadPages.SelectMany(p => p.Panels ?? []).SelectMany(p => p.Lines ?? [])
@@ -78,7 +78,6 @@ internal static class ChapterScriptSaver
         if (unknownIds.Count > 0 && await db.ScriptLines.IgnoreQueryFilters().AnyAsync(l => unknownIds.Contains(l.Id), ct))
             throw new ScriptSaveAbortException("Id dòng đã được dùng ở nơi khác.", ResultErrorCodes.Conflict);
 
-        var scene = await ScriptLineRules.EnsureDefaultSceneAsync(db, chapterId, ct);
         var bible = await ScriptBibleRefs.GetOrAddBibleAsync(db, chapter.SeriesId, ct);
 
         var warnings = new List<string>();
@@ -132,7 +131,7 @@ internal static class ChapterScriptSaver
                     order++;
                     lineIndex++;
                     var label = $"Trang {wantedPage.Number}, panel {wantedPanel.Number}, dòng {lineIndex}";
-                    var line = UpsertLine(db, existingMap, scene, panel.Id, order, wantedLine, label, modifiedLines);
+                    var line = UpsertLine(db, existingMap, chapterId, panel.Id, order, wantedLine, label, modifiedLines);
                     liveLineIds.Add(line.Id);
 
                     if (await ScriptBibleRefs.ApplyAsync(db, bible, line, label, wantedLine.Refs, warnings, linksByLine, ct) is { } refError)
@@ -249,7 +248,7 @@ internal static class ChapterScriptSaver
     }
 
     private static ScriptLine UpsertLine(
-        IPanelForgeDbContext db, Dictionary<Guid, ScriptLine> existingMap, Scene scene, Guid panelId, int order,
+        IPanelForgeDbContext db, Dictionary<Guid, ScriptLine> existingMap, Guid chapterId, Guid panelId, int order,
         ScriptTreeLine wanted, string label, List<ScriptLine> modifiedLines)
     {
         var text = wanted.Text!.Trim();
@@ -265,14 +264,13 @@ internal static class ChapterScriptSaver
                 }
                 ApplySfxHint(line, wanted.Sfx);
                 line.Reorder(order);
-                if (line.SceneId != scene.Id) line.MoveToScene(scene.Id);
                 line.AssignToPanel(panelId);
                 if (ScriptLineRules.LetteringText(line) != textBefore) modifiedLines.Add(line);
                 return line;
             }
 
             var created = ScriptLine.Create(
-                scene.Id, order, null, null, wanted.Id, scene.DefaultNarrationMode, wanted.Kind, speakerLabel, text);
+                chapterId, order, null, null, wanted.Id, NarrationMode.Present, wanted.Kind, speakerLabel, text);
             ApplySfxHint(created, wanted.Sfx);
             created.AssignToPanel(panelId);
             db.ScriptLines.Add(created);

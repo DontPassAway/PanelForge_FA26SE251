@@ -61,7 +61,6 @@ public sealed class StartChapterProductionCommandHandler
                 await _db.LockChapterAsync(cmd.ChapterId, tct);
 
                 var chapter = await _db.Chapters
-                    .Include(c => c.Scenes)
                     .Include(c => c.Pages)
                     .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, tct);
                 if (chapter is null)

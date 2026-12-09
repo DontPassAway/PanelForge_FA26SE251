@@ -27,7 +27,7 @@ public class WriterRefDropTests
     public async Task Ref_not_in_line_text_is_dropped_instead_of_failing_draft()
     {
         var kha = new BibleEntryContext(Guid.NewGuid(), "KHA_VU", "Character", "Kha Vũ", "Bạn của Lâm Dư.", Guid.NewGuid(), 1, 1, null);
-        var ctx = new AgentContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 3, Guid.NewGuid(), "H", null, "b", "LeftToRight",
+        var ctx = new AgentContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 3, "H", "b", "LeftToRight",
             0, "Gemini", "gemini-2.5-flash", 2, [kha], [kha.RevisionId], []);
         const string output = """
             {"lines":[{"kind":"Action","text":"Cậu nhìn Kha Vũ, lòng trống rỗng.",
@@ -48,7 +48,7 @@ public class WriterRefDropTests
     {
         // Lỗi thật trên llama-3.3-70b (Cloudflare): model tự đặt code LOC_GATE / PROP_SWORD không có trong Bible
         var akira = new BibleEntryContext(Guid.NewGuid(), "CHR_AKIRA", "Character", "AKIRA", "Kiếm sĩ.", Guid.NewGuid(), 1, 1, null);
-        var ctx = new AgentContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 3, Guid.NewGuid(), "H", null, "b", "LeftToRight",
+        var ctx = new AgentContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 3, "H", "b", "LeftToRight",
             0, "Cloudflare", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", 2, [akira], [akira.RevisionId], []);
         const string output = """
             {"lines":[{"kind":"Action","text":"AKIRA rút thanh kiếm phát sáng trước cổng làng.",

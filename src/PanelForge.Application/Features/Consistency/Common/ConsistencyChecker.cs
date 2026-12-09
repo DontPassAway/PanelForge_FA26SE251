@@ -7,7 +7,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Consistency.Common;
 
 public sealed record CheckLine(
-    Guid Id, Guid SceneId, int SceneNumber, int LineOrder, string? Dialogue, string? StageDirection,
+    Guid Id, int LineOrder, string? Dialogue, string? StageDirection,
     Guid? SpeakerId, IReadOnlyList<Guid> LinkedEntryIds,
     Guid? PanelId = null, int? PanelReadingOrder = null, int? PageNumber = null,
     NarrationMode NarrationMode = NarrationMode.Present,
@@ -137,7 +137,7 @@ public sealed record CheckRule(Guid Id, string Name, string RuleType, string? Pa
 
 public sealed record DetectedFinding(
     string RuleCode, ConsistencyFindingSeverity Severity, string Message, string? Evidence,
-    Guid? SceneId, Guid? ScriptLineId, Guid? BibleEntryId, Guid? ConsistencyRuleId)
+    Guid? ScriptLineId, Guid? BibleEntryId, Guid? ConsistencyRuleId)
 {
     /// <summary>
     /// Định danh "cùng một lỗi" qua các lần chạy = luật + dòng + mục Bible. KHÔNG băm câu chữ: sửa chữ trong dòng mà lỗi
@@ -186,9 +186,9 @@ public static class ConsistencyChecker
         var notLockedReported = new HashSet<Guid>();
         CheckLine? prevPanelLine = null;
 
-        foreach (var line in lines.OrderBy(l => l.SceneNumber).ThenBy(l => l.LineOrder))
+        foreach (var line in lines.OrderBy(l => l.LineOrder))
         {
-            var where = $"Cảnh {line.SceneNumber}, dòng {line.LineOrder}";
+            var where = $"Dòng {line.LineOrder}";
             var text = Quote(line);
 
             if (!string.IsNullOrWhiteSpace(line.Dialogue) && line.SpeakerId is null)
@@ -198,21 +198,21 @@ public static class ConsistencyChecker
                 if (!string.IsNullOrWhiteSpace(line.SpeakerLabel))
                     found.Add(new(SpeakerUnknown, ConsistencyFindingSeverity.Blocking,
                         $"{where}: người nói \"{line.SpeakerLabel.Trim()}\" không có trong Series Bible.",
-                        text, line.SceneId, line.Id, null, null));
+                        text, line.Id, null, null));
                 else
                     found.Add(new(SpeakerMissing, ConsistencyFindingSeverity.Warning,
-                        $"{where}: lời thoại chưa có nhân vật nói.", text, line.SceneId, line.Id, null, null));
+                        $"{where}: lời thoại chưa có nhân vật nói.", text, line.Id, null, null));
             }
 
             if (line.SpeakerId is { } speakerId)
             {
                 if (!entries.TryGetValue(speakerId, out var speaker))
                     found.Add(new(SpeakerUnknown, ConsistencyFindingSeverity.Blocking,
-                        $"{where}: nhân vật nói không có trong Series Bible.", text, line.SceneId, line.Id, speakerId, null));
+                        $"{where}: nhân vật nói không có trong Series Bible.", text, line.Id, speakerId, null));
                 else if (speaker.Category != BibleEntryCategory.Character)
                     found.Add(new(SpeakerNotCharacter, ConsistencyFindingSeverity.Blocking,
                         $"{where}: \"{speaker.Name}\" là {speaker.Category}, không phải nhân vật nên không thể nói.",
-                        text, line.SceneId, line.Id, speakerId, null));
+                        text, line.Id, speakerId, null));
                 else
                 {
                     // CHARACTER_AFTER_DEATH: nhân vật đã chết từ chương X vẫn xuất hiện hay nói
@@ -228,7 +228,7 @@ public static class ConsistencyChecker
 
                             found.Add(new(CharacterAfterDeath, sev,
                                 $"{where}: nhân vật \"{speaker.Name}\" đã chết từ chương {diesAt}, không thể xuất hiện hay nói ở chương {chapterNumber}.",
-                                text, line.SceneId, line.Id, speakerId, null));
+                                text, line.Id, speakerId, null));
                         }
                     }
                 }
@@ -242,7 +242,7 @@ public static class ConsistencyChecker
                 if (entry.FirstEffectiveChapter is { } first && first > chapterNumber)
                     found.Add(new(EntryNotYetEffective, ConsistencyFindingSeverity.Blocking,
                         $"{where}: \"{entry.Name}\" chỉ có hiệu lực từ chương {first}, chưa xuất hiện ở chương {chapterNumber}.",
-                        text, line.SceneId, line.Id, entryId, null));
+                        text, line.Id, entryId, null));
                 // Mục có thiết kế hình đã có hiệu lực nhưng chưa có bản khoá: AI không dùng làm tham chiếu. Báo một lần mỗi mục/chương (quần chúng được miễn).
                 if (entry.Category is BibleEntryCategory.Character or BibleEntryCategory.Location or BibleEntryCategory.Prop
                     && entry.FirstEffectiveChapter <= chapterNumber
@@ -250,7 +250,7 @@ public static class ConsistencyChecker
                     && !(entry.FirstLockedChapter <= chapterNumber) && notLockedReported.Add(entryId))
                     found.Add(new(CharacterNotLocked, ConsistencyFindingSeverity.Warning,
                         $"\"{entry.Name}\" chưa có bản thiết kế được Editor khoá canon ở chương {chapterNumber}: AI sẽ không dùng mục này làm tham chiếu.",
-                        entry.Name, null, null, entryId, null));
+                        entry.Name, null, entryId, null));
             }
 
             // PROP_NOT_BEFORE & KNOWLEDGE_BEFORE_REVEAL trên các liên kết kịch bản (LinkedEntryIds)
@@ -270,7 +270,7 @@ public static class ConsistencyChecker
 
                         found.Add(new(PropNotBefore, sev,
                             $"{where}: đạo cụ/sự kiện \"{entry.Name}\" không được xuất hiện trước chương {notBefore} (chương hiện tại: {chapterNumber}).",
-                            text, line.SceneId, line.Id, entryId, null));
+                            text, line.Id, entryId, null));
                     }
                 }
 
@@ -297,20 +297,20 @@ public static class ConsistencyChecker
                             {
                                 found.Add(new(KnowledgeBeforeReveal, sev,
                                     $"{where}: nhân vật \"{speaker.Name}\" chưa từng được biết về \"{entry.Name}\" theo Series Bible.",
-                                    text, line.SceneId, line.Id, entryId, null));
+                                    text, line.Id, entryId, null));
                             }
                             else if (chapterNumber < ruleForSpeaker.FromChapter)
                             {
                                 found.Add(new(KnowledgeBeforeReveal, sev,
                                     $"{where}: nhân vật \"{speaker.Name}\" chỉ được biết về \"{entry.Name}\" từ chương {ruleForSpeaker.FromChapter}, chưa biết ở chương {chapterNumber}.",
-                                    text, line.SceneId, line.Id, entryId, null));
+                                    text, line.Id, entryId, null));
                             }
                         }
                         else if (entry.RevealedFromChapter is { } revFrom && chapterNumber < revFrom)
                         {
                             found.Add(new(KnowledgeBeforeReveal, sev,
                                 $"{where}: nhân vật \"{speaker.Name}\" nhắc tới \"{entry.Name}\" trước khi được tiết lộ (từ chương {revFrom}).",
-                                text, line.SceneId, line.Id, entryId, null));
+                                text, line.Id, entryId, null));
                         }
                     }
                 }
@@ -330,7 +330,7 @@ public static class ConsistencyChecker
                     {
                         found.Add(new(ReadingOrderWrong, ConsistencyFindingSeverity.Warning,
                             $"{where}: thứ tự đọc của panel (Trang {currPage}, thứ tự {currOrder}) đứng trước panel của dòng kịch bản trước (Trang {prevPage}, thứ tự {prevOrder}).",
-                            text, line.SceneId, line.Id, null, null));
+                            text, line.Id, null, null));
                     }
                 }
                 prevPanelLine = line;
@@ -372,14 +372,14 @@ public static class ConsistencyChecker
             }
             if (match.Success)
                 return new(RulePattern, severity, $"{where}: vi phạm luật \"{rule.Name}\" (\"{match.Value}\").",
-                    text, line.SceneId, line.Id, null, rule.Id);
+                    text, line.Id, null, rule.Id);
         }
 
         if (string.Equals(rule.RuleType, "DialogueOverflow", StringComparison.OrdinalIgnoreCase)
             && MaxChars(rule.ConfigurationJson) is { } max && (line.Dialogue?.Length ?? 0) > max)
             return new(DialogueTooLong, severity,
                 $"{where}: thoại dài {line.Dialogue!.Length} ký tự, vượt {max} của luật \"{rule.Name}\".",
-                text, line.SceneId, line.Id, null, rule.Id);
+                text, line.Id, null, rule.Id);
 
         if (string.Equals(rule.RuleType, CharacterAfterDeath, StringComparison.OrdinalIgnoreCase)
             || string.Equals(rule.RuleType, "CharacterDeath", StringComparison.OrdinalIgnoreCase))
@@ -393,7 +393,7 @@ public static class ConsistencyChecker
                     ? ce.Name : "Nhân vật";
                 return new(CharacterAfterDeath, severity,
                     $"{where}: vi phạm luật \"{rule.Name}\" - \"{name}\" đã chết từ chương {death.DiesAtChapter}.",
-                    text, line.SceneId, line.Id, line.SpeakerId, rule.Id);
+                    text, line.Id, line.SpeakerId, rule.Id);
             }
         }
 
@@ -407,7 +407,7 @@ public static class ConsistencyChecker
                 var name = entries != null && entries.TryGetValue(prop.EntryId, out var ce) ? ce.Name : "Đạo cụ";
                 return new(PropNotBefore, severity,
                     $"{where}: vi phạm luật \"{rule.Name}\" - \"{name}\" không được xuất hiện trước chương {prop.NotBeforeChapter}.",
-                    text, line.SceneId, line.Id, prop.EntryId, rule.Id);
+                    text, line.Id, prop.EntryId, rule.Id);
             }
         }
 

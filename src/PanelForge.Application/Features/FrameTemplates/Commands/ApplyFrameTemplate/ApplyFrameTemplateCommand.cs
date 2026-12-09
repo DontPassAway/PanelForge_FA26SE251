@@ -90,7 +90,7 @@ public sealed class ApplyFrameTemplateCommandHandler
         var replacement = await _replacer.ReplaceAsync(pageAggregate, panels, cmd.UserId, ct);
         var panelDtos = replacement.Panels.Select(p => new PanelDto(
             p.Id, p.PageId, p.PanelNumber, p.BoundingBox, p.ReadingOrder, p.CurrentStageId,
-            p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.SceneId, p.Version, p.Direction)).ToList();
+            p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.Version, p.Direction)).ToList();
         return Result<PageLayoutDto>.Success(new PageLayoutDto(panelDtos, replacement.UnassignedArtworkCount));
     }
 

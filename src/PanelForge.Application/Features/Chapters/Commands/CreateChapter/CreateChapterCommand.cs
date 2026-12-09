@@ -68,11 +68,6 @@ public sealed class CreateChapterCommandHandler : IRequestHandler<CreateChapterC
 
         _dbContext.Chapters.Add(chapter);
 
-        // SCR-05: Scene mặc định ẩn mỗi chương
-        var defaultScene = PanelForge.Domain.Entities.Content.Scene.CreateDefault(chapter.Id);
-        defaultScene.CreatedBy = command.UserId.ToString();
-        _dbContext.Scenes.Add(defaultScene);
-
         // BR-34: Khởi tạo các ấn bản ngôn ngữ (ChapterEdition) theo cấu hình ReleaseLanguages của Series
         var series = await _dbContext.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == command.SeriesId, cancellationToken);
         var releaseLangs = series?.ReleaseLanguages ?? [ContentLanguages.Vietnamese, ContentLanguages.English];
@@ -95,7 +90,6 @@ public sealed class CreateChapterCommandHandler : IRequestHandler<CreateChapterC
             CreatedAt: chapter.CreatedAt,
             UpdatedAt: chapter.UpdatedAt,
             CreatedBy: chapter.CreatedBy,
-            ScenesCount: 1,
             PagesCount: 0,
             Status: chapter.Status,
             PublishedAt: chapter.PublishedAt,

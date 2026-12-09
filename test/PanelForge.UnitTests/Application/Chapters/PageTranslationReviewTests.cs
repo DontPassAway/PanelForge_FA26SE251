@@ -396,13 +396,12 @@ public class PageTranslationReviewTests
     [InlineData(false)]
     public async Task SubmitEmptyPage_OnlyBlocksWhenScriptHasDialogue(bool hasDialogue)
     {
-        var scene = Scene.Create(_chapter.Id, 1);
-        var panel = Panel.Create(_page1.Id, 1, 1, sceneId: scene.Id);
+        var panel = Panel.Create(_page1.Id, 1, 1);
         var line = hasDialogue
-            ? ScriptLine.Create(scene.Id, 1, dialogueText: "Ai đó?")
-            : ScriptLine.Create(scene.Id, 1, stageDirection: "Cửa mở.");
+            ? ScriptLine.Create(_chapter.Id, 1, dialogueText: "Ai đó?")
+            : ScriptLine.Create(_chapter.Id, 1, stageDirection: "Cửa mở.");
         line.AssignToPanel(panel.Id);
-        _db.AddRange(scene, panel, line);
+        _db.AddRange(panel, line);
         await _db.SaveChangesAsync();
 
         _page1.RemoveElement(_page1.Elements.Values.Single().ElementId, "test", _lettererId);

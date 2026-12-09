@@ -27,7 +27,7 @@ public class WorkflowRoutingTests
     private static readonly string[] AllUsers = ["Producer", "Writer", "Artist", "Letterer", "Editor", "Reader"];
     private static readonly string[] Members = ["Producer", "Writer", "Artist", "Letterer", "Editor"];
 
-    /// <summary>(workflow, người dùng, kết quả mong đợi trên Scene mới seed: Forbidden | Conflict(thiếu context) | Ok).</summary>
+    /// <summary>(workflow, người dùng, kết quả mong đợi trên chương mới seed: Forbidden | Conflict(thiếu context) | Ok).</summary>
     public static IEnumerable<object[]> Matrix()
     {
         string[] RolesOf(AiWorkflowType t) => t switch
@@ -60,7 +60,7 @@ public class WorkflowRoutingTests
         {
             case "Ok": result.IsSuccess.Should().BeTrue(result.ErrorMessage); break;
             case "Forbidden": result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden); break;
-            default: result.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "đúng vai trò nhưng Scene chưa có script/layout/thoại"); break;
+            default: result.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "đúng vai trò nhưng chương chưa có script/layout/thoại"); break;
         }
         h.Db.AiWorkflowRuns.Count().Should().Be(result.IsSuccess ? 1 : 0, "bị chặn thì không tạo run và không gọi AI service");
         if (!result.IsSuccess) h.AiClient.Verify(c => c.StartRunAsync(It.IsAny<PanelForge.AI.Contracts.AiRunJob>(), default), Times.Never);
@@ -90,16 +90,6 @@ public class WorkflowRoutingTests
         (await h.RunHandler().Handle(cmd with { SeriesId = Guid.NewGuid() }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         (await h.RunHandler().Handle(cmd with { ChapterId = Guid.NewGuid() }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
 
-        // Scene của Chapter khác trong cùng Series không dùng được với Chapter trên request (BR-03)
-        var otherChapter = Chapter.Create(AiDemoSeeder.SeriesId, 4, "Chương khác");
-        h.Db.Chapters.Add(otherChapter);
-        var otherScene = Scene.Create(otherChapter.Id, 1, "Cảnh chương khác", "x");
-        h.Db.Scenes.Add(otherScene);
-        await h.Db.SaveChangesAsync();
-        (await h.RunHandler().Handle(cmd with { SceneId = otherScene.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
-
-        // Không có sceneId → 400
-        (await h.RunHandler().Handle(cmd with { SceneId = null }, default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await h.RunHandler().Handle(cmd with { WorkflowType = (AiWorkflowType)99 }, default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
@@ -160,7 +150,7 @@ public class WorkflowRoutingTests
 
         await h.AcceptScriptAndLayoutAsync();
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Editor), default)).IsSuccess.Should().BeTrue();
-        // Scene đã có Page do layout đã Accept → Storyboard không còn áp dụng được
+        // Chương đã có Page do layout đã Accept → Storyboard không còn áp dụng được
         var storyboard = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Storyboard), default);
         storyboard.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         storyboard.ErrorMessage.Should().Contain("Page");
@@ -193,10 +183,9 @@ public class WorkflowRoutingTests
     }
 
     // ── API availability: cùng bộ luật với RunWorkflow ───────────────────────
-    private static Task<Result<AiWorkflowAvailabilityResponse>> Availability(AiHarness h, Guid user, Guid? scene = null, bool withScene = true) =>
+    private static Task<Result<AiWorkflowAvailabilityResponse>> Availability(AiHarness h, Guid user) =>
         new GetWorkflowAvailabilityQueryHandler(h.Db, h.Auth, h.Settings).Handle(
-            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, user, AiDemoSeeder.ChapterId,
-                withScene ? scene ?? AiDemoSeeder.SceneId : null), default);
+            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, user, AiDemoSeeder.ChapterId), default);
 
     [Fact]
     public async Task Availability_ListsAllSevenWorkflows_WithAgentsRolesAndMissingConditions()
@@ -229,11 +218,9 @@ public class WorkflowRoutingTests
 
         (await Availability(h, AiHarness.Reader)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await new GetWorkflowAvailabilityQueryHandler(h.Db, h.Auth, h.Settings).Handle(
-            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, AiHarness.Writer, Guid.NewGuid(), null), default))
+            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, AiHarness.Writer, Guid.NewGuid()), default))
             .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
 
-        var noScene = (await Availability(h, AiHarness.Writer, withScene: false)).Value!;
-        noScene.Workflows.Single(w => w.WorkflowType == AiWorkflowType.Script).Missing.Should().Contain(m => m.Code == "SCENE_REQUIRED");
     }
 
     [Fact]

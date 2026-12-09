@@ -252,7 +252,7 @@ public sealed class ChapterChangeTests
     }
 
     private static AiWorkflowRun NewRun() => AiWorkflowRun.Create(
-        Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+        Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
         "test-provider", "test-model", "test brief", ReadingDirection.RightToLeft, 2, 0, null, "{}", "[]");
 
     private static Page NewPage() => Page.CreateNew(Guid.NewGuid(), 1, LayoutFormat.StandardPage, 1200, 1800, 300);

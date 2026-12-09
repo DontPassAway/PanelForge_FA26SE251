@@ -166,9 +166,9 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
                .HasForeignKey<ChapterScript>(s => s.ChapterId)
                .OnDelete(DeleteBehavior.Cascade);
 
-        builder.HasMany(c => c.Scenes)
-               .WithOne(s => s.Chapter)
-               .HasForeignKey(s => s.ChapterId)
+        builder.HasMany(c => c.ScriptLines)
+               .WithOne(l => l.Chapter)
+               .HasForeignKey(l => l.ChapterId)
                .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasMany(c => c.Pages)

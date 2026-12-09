@@ -64,7 +64,7 @@ public sealed class RestoreScriptVersionCommandHandler
         var livePanels = await _db.Panels.AsNoTracking().Where(p => pageIds.Contains(p.PageId))
             .Select(p => new { p.Id, p.PageId }).ToListAsync(ct);
         var liveLineIds = (await _db.ScriptLines.AsNoTracking()
-            .Where(l => l.Scene.ChapterId == cmd.ChapterId).Select(l => l.Id).ToListAsync(ct)).ToHashSet();
+            .Where(l => l.ChapterId == cmd.ChapterId).Select(l => l.Id).ToListAsync(ct)).ToHashSet();
 
         var pageIdByNumber = pages.ToDictionary(p => p.PageNumber, p => p.Id);
         var panelPage = livePanels.ToDictionary(p => p.Id, p => p.PageId);

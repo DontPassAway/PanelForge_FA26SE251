@@ -706,10 +706,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("run_id");
 
-                    b.Property<Guid>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<Guid>("SeriesId")
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");
@@ -1019,10 +1015,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("int")
                         .HasColumnName("revision_rounds");
 
-                    b.Property<Guid?>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<Guid>("SeriesId")
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");
@@ -1054,8 +1046,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ChapterId");
-
-                    b.HasIndex("SceneId");
 
                     b.HasIndex("WorkspaceId");
 
@@ -3017,10 +3007,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(60)")
                         .HasColumnName("rule_code");
 
-                    b.Property<Guid?>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<Guid?>("ScriptLineId")
                         .HasColumnType("uuid")
                         .HasColumnName("script_line_id");
@@ -3234,10 +3220,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("previous_revision_id");
 
-                    b.Property<Guid>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<Guid?>("SourceSuggestionId")
                         .HasColumnType("uuid")
                         .HasColumnName("source_suggestion_id");
@@ -3264,9 +3246,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasIndex("ChapterId")
                         .HasDatabaseName("ix_content_revisions_chapter_id");
 
-                    b.HasIndex("SceneId", "Kind", "VersionNumber")
+                    b.HasIndex("ChapterId", "Kind", "VersionNumber")
                         .IsUnique()
-                        .HasDatabaseName("ux_content_revisions_scene_kind_version");
+                        .HasDatabaseName("ux_content_revisions_chapter_kind_version");
 
                     b.ToTable("content_revisions", (string)null);
                 });
@@ -3755,10 +3737,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("int")
                         .HasColumnName("reading_order");
 
-                    b.Property<Guid?>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("updated_at");
@@ -3777,9 +3755,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CurrentStageId");
-
-                    b.HasIndex("SceneId")
-                        .HasDatabaseName("ix_panels_scene");
 
                     b.HasIndex("PageId", "PanelNumber")
                         .IsUnique()
@@ -3983,80 +3958,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("reader_reading_progress", (string)null);
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.Scene", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<Guid>("ChapterId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("chapter_id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<string>("DefaultNarrationMode")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("varchar(30)")
-                        .HasDefaultValue("Present")
-                        .HasColumnName("default_narration_mode");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<string>("Heading")
-                        .HasColumnType("varchar(500)")
-                        .HasColumnName("heading");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<int>("SceneNumber")
-                        .HasColumnType("int")
-                        .HasColumnName("scene_number");
-
-                    b.Property<string>("Summary")
-                        .HasColumnType("text")
-                        .HasColumnName("summary");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.Property<int>("Version")
-                        .IsConcurrencyToken()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasDefaultValue(0)
-                        .HasColumnName("version");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ChapterId", "SceneNumber")
-                        .IsUnique()
-                        .HasDatabaseName("ix_scenes_chapter_number")
-                        .HasFilter("is_deleted = false");
-
-                    b.ToTable("scenes", (string)null);
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ScriptComment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4116,10 +4017,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("resolved_by_id");
 
-                    b.Property<Guid?>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<Guid?>("ScriptLineId")
                         .HasColumnType("uuid")
                         .HasColumnName("script_line_id");
@@ -4149,6 +4046,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamptz")
@@ -4196,10 +4097,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("panel_id");
 
-                    b.Property<Guid>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<string>("SfxFontFamily")
                         .HasColumnType("varchar(80)")
                         .HasColumnName("sfx_font_family");
@@ -4233,8 +4130,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasIndex("PanelId")
                         .HasDatabaseName("ix_script_lines_panel");
 
-                    b.HasIndex("SceneId", "LineOrder")
-                        .HasDatabaseName("ix_script_lines_scene_order");
+                    b.HasIndex("ChapterId", "LineOrder")
+                        .HasDatabaseName("ix_script_lines_chapter_order");
 
                     b.ToTable("script_lines", (string)null);
                 });
@@ -7168,10 +7065,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("reviewer_comment");
 
-                    b.Property<Guid?>("SceneId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scene_id");
-
                     b.Property<Guid?>("ScriptLineId")
                         .HasColumnType("uuid")
                         .HasColumnName("script_line_id");
@@ -9018,11 +8911,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("PanelForge.Domain.Entities.Content.Scene", null)
-                        .WithMany()
-                        .HasForeignKey("SceneId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
                         .WithMany()
                         .HasForeignKey("SeriesId")
@@ -9349,12 +9237,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ChapterId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
-
-                    b.HasOne("PanelForge.Domain.Entities.Content.Scene", null)
-                        .WithMany()
-                        .HasForeignKey("SceneId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.EditionBalloonChangeRequest", b =>
@@ -9463,16 +9345,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("PanelForge.Domain.Entities.Content.Scene", "Scene")
-                        .WithMany("Panels")
-                        .HasForeignKey("SceneId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
                     b.Navigation("CurrentStage");
 
                     b.Navigation("Page");
-
-                    b.Navigation("Scene");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.PanelBibleVariant", b =>
@@ -9545,17 +9420,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.Scene", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", "Chapter")
-                        .WithMany("Scenes")
-                        .HasForeignKey("ChapterId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Chapter");
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ScriptComment", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
@@ -9567,20 +9431,20 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ScriptLine", b =>
                 {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", "Chapter")
+                        .WithMany("ScriptLines")
+                        .HasForeignKey("ChapterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
                     b.HasOne("PanelForge.Domain.Entities.Content.Panel", "Panel")
                         .WithMany("ScriptLines")
                         .HasForeignKey("PanelId")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("PanelForge.Domain.Entities.Content.Scene", "Scene")
-                        .WithMany("ScriptLines")
-                        .HasForeignKey("SceneId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                    b.Navigation("Chapter");
 
                     b.Navigation("Panel");
-
-                    b.Navigation("Scene");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ScriptLineBibleLink", b =>
@@ -10286,9 +10150,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.Navigation("Pages");
 
-                    b.Navigation("Scenes");
-
                     b.Navigation("Script");
+
+                    b.Navigation("ScriptLines");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterEdition", b =>
@@ -10308,13 +10172,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.Panel", b =>
                 {
-                    b.Navigation("ScriptLines");
-                });
-
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.Scene", b =>
-                {
-                    b.Navigation("Panels");
-
                     b.Navigation("ScriptLines");
                 });
 

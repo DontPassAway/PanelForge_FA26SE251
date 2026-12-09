@@ -67,7 +67,7 @@ public sealed class ReplacePageLayoutCommandHandler : IRequestHandler<ReplacePag
         return Result<PageLayoutDto>.Success(new PageLayoutDto(
             replacement.Panels.OrderBy(p => p.ReadingOrder).Select(p => new PanelDto(
                 p.Id, p.PageId, p.PanelNumber, p.BoundingBox, p.ReadingOrder, p.CurrentStageId,
-                p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.SceneId, p.Version, p.Direction)).ToList(),
+                p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.Version, p.Direction)).ToList(),
             replacement.UnassignedArtworkCount));
     }
 }

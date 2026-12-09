@@ -10,7 +10,7 @@ namespace PanelForge.UnitTests.Application.CanvasElements;
 /// <summary>BR-20: cảnh báo bằng code — tràn chữ, sai thứ tự đọc, đè Key Artwork Region.</summary>
 public class LetteringWarningRulesTests
 {
-    private static readonly IReadOnlyDictionary<Guid, (int, int)> NoLines = new Dictionary<Guid, (int, int)>();
+    private static readonly IReadOnlyDictionary<Guid, int> NoLines = new Dictionary<Guid, int>();
 
     private static ElementState Text(double x, double y, double w = 200, double h = 100, string? text = "Hi", Guid? line = null) => new()
     {
@@ -69,7 +69,7 @@ public class LetteringWarningRulesTests
         var l2 = Guid.NewGuid();
         var first = Text(50, 100, line: l1);
         var second = Text(500, 105, line: l2);
-        var order = new Dictionary<Guid, (int, int)> { [l1] = (1, 1), [l2] = (1, 2) };
+        var order = new Dictionary<Guid, int> { [l1] = 1, [l2] = 2 };
 
         var w = LetteringWarningRules.Evaluate([first, second], dir, order);
 
@@ -83,7 +83,7 @@ public class LetteringWarningRulesTests
         var l2 = Guid.NewGuid();
         var top = Text(50, 50, line: l1);
         var bottom = Text(50, 800, line: l2);
-        var order = new Dictionary<Guid, (int, int)> { [l1] = (1, 2), [l2] = (1, 1) }; // dòng dưới lại là dòng đầu script
+        var order = new Dictionary<Guid, int> { [l1] = 2, [l2] = 1 }; // dòng dưới lại là dòng đầu script
 
         var w = LetteringWarningRules.Evaluate([top, bottom], ReadingDirection.RightToLeft, order);
 

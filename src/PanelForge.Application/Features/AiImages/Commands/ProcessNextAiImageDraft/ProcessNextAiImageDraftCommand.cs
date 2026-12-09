@@ -102,7 +102,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         var attempts = choice.Attempts;
 
         // ── Nhận job: xmin chặn hai worker (hoặc người bấm Bỏ) cùng lúc ──
-        var run = AiWorkflowRun.Create(draft.WorkspaceId, draft.SeriesId, chapter.Id, panel.SceneId, draft.RequestedByUserId,
+        var run = AiWorkflowRun.Create(draft.WorkspaceId, draft.SeriesId, chapter.Id, draft.RequestedByUserId,
             provider, model, $"image-draft:{draft.Tool}", series.ReadingDirection, 0, chapter.VersionVector, null,
             AiJson.Serialize(new { draftId = draft.Id, panelId = draft.PanelId, pageId = draft.PageId, stageId = draft.PipelineStageId,
                 draft.Tool, draft.Purpose, draft.PromptTemplate, draft.InputAssetReferenceId, draft.Prompt }),

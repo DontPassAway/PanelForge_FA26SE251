@@ -113,8 +113,6 @@ public class SeriesBibleScenarioTests
 
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh mở đầu");
-        _db.Scenes.Add(scene);
         await _db.SaveChangesAsync();
 
         var saveHandler = new SaveChapterScriptCommandHandler(_db, _auth.Object, _pageRepo.Object, _castService, new PassThroughUnitOfWork());
@@ -220,12 +218,10 @@ public class SeriesBibleScenarioTests
     {
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh phố");
-        _db.Scenes.Add(scene);
 
         // Add script lines with speakers - RecomputeAsync will auto-create stub entries for them
-        var line1 = ScriptLine.Create(scene.Id, 1, text: "Tránh đường!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sasuke");
-        var line2 = ScriptLine.Create(scene.Id, 2, text: "Cháy rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Dân làng");
+        var line1 = ScriptLine.Create(chapter.Id, 1, text: "Tránh đường!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sasuke");
+        var line2 = ScriptLine.Create(chapter.Id, 2, text: "Cháy rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Dân làng");
         _db.ScriptLines.AddRange(line1, line2);
         await _db.SaveChangesAsync();
 
@@ -449,8 +445,6 @@ public class SeriesBibleScenarioTests
         _db.ChapterBibleBindings.Add(bindCh3);
 
         // Setup Ch2 scenes, pages and panels
-        var ch2Scene = Scene.Create(ch2.Id, 1, "Cảnh Ch2");
-        _db.Scenes.Add(ch2Scene);
         var ch2Page = Page.CreateNew(ch2.Id, 1, default, 1200, 1800, 300);
         _db.Pages.Add(ch2Page);
         var ch2Panel1 = Panel.Create(ch2Page.Id, 1, 1);
@@ -458,7 +452,7 @@ public class SeriesBibleScenarioTests
         _db.Panels.AddRange(ch2Panel1, ch2Panel2);
 
         // Script line in Ch2 referencing Naruto
-        var lineCh2 = ScriptLine.Create(ch2Scene.Id, 1, text: "Tôi đã lớn rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Naruto");
+        var lineCh2 = ScriptLine.Create(ch2.Id, 1, text: "Tôi đã lớn rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Naruto");
         lineCh2.AssignToPanel(ch2Panel1.Id);
         _db.ScriptLines.Add(lineCh2);
 
@@ -561,11 +555,9 @@ public class SeriesBibleScenarioTests
     {
         var chapter = Chapter.Create(_series.Id, 101, "Chương Thoại");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
 
-        var line1 = ScriptLine.Create(scene.Id, 1, text: "Tôi là Sakura!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sakura");
-        var line2 = ScriptLine.Create(scene.Id, 2, text: "Mình phải cố lên...", kind: ScriptLineKind.Thought, speakerLabel: "Sakura (nghĩ)");
+        var line1 = ScriptLine.Create(chapter.Id, 1, text: "Tôi là Sakura!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sakura");
+        var line2 = ScriptLine.Create(chapter.Id, 2, text: "Mình phải cố lên...", kind: ScriptLineKind.Thought, speakerLabel: "Sakura (nghĩ)");
         _db.ScriptLines.AddRange(line1, line2);
         await _db.SaveChangesAsync();
 
@@ -604,9 +596,7 @@ public class SeriesBibleScenarioTests
         // Ch2 has a line with speaker "Kakashi"
         var ch2 = Chapter.Create(_series.Id, 202, "Chương 202");
         _db.Chapters.Add(ch2);
-        var scene2 = Scene.Create(ch2.Id, 1, "Cảnh Ch2");
-        _db.Scenes.Add(scene2);
-        var lineCh2 = ScriptLine.Create(scene2.Id, 1, text: "Nhìn vào mắt ta!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi");
+        var lineCh2 = ScriptLine.Create(ch2.Id, 1, text: "Nhìn vào mắt ta!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi");
         _db.ScriptLines.Add(lineCh2);
         await _db.SaveChangesAsync();
 

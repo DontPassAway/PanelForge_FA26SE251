@@ -112,15 +112,13 @@ public class BibleWorkflowPostgresIntegrationTests
 
             // Create Chapter with speaker referencing the newly CanonLocked entry and run Gate 1
             var chapter = Chapter.Create(series.Id, 1m, "Chapter 1");
-            var scene = Scene.CreateDefault(chapter.Id);
             var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1600, 2400, 300);
             var panel = Panel.Create(page.Id, 1, 1);
-            var line = ScriptLine.Create(scene.Id, 1, dialogueText: "Ready!", speakerLabel: "Kenji Sato");
+            var line = ScriptLine.Create(chapter.Id, 1, dialogueText: "Ready!", speakerLabel: "Kenji Sato");
             line.AssignToPanel(panel.Id);
             chapter.SubmitScript(writer.Id);
 
             db.Chapters.Add(chapter);
-            db.Scenes.Add(scene);
             db.Pages.Add(page);
             db.Panels.Add(panel);
             db.ScriptLines.Add(line);

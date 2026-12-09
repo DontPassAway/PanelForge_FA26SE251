@@ -86,7 +86,6 @@ public interface IPanelForgeDbContext
     DbSet<Chapter> Chapters { get; }
     DbSet<ChapterScript> ChapterScripts { get; }
     DbSet<ChapterReview> ChapterReviews { get; }
-    DbSet<Scene> Scenes { get; }
     DbSet<ScriptLine> ScriptLines { get; }
     DbSet<ScriptComment> ScriptComments { get; }
     DbSet<ScriptVersion> ScriptVersions { get; }

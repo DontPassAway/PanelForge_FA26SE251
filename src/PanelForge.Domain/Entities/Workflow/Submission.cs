@@ -33,7 +33,7 @@ public class Submission : BaseEntity
     /// </summary>
     public string CanvasVersionsJson { get; private set; } = "{}";
     /// <summary>
-    /// ContentRevision (Script, append-only) mới nhất của từng Scene trong chương lúc nộp: bản script mà kết quả này viết ra
+    /// ContentRevision (Script, append-only) mới nhất của chương lúc nộp: bản script mà kết quả này viết ra
     /// (Writer) hoặc dựa vào (Artist, Letterer). Không đổi theo script "latest" về sau. Rỗng với lần nộp cũ.
     /// </summary>
     public List<Guid> ScriptRevisionIds { get; private set; } = [];

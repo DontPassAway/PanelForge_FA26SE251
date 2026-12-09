@@ -51,7 +51,7 @@ public sealed class ChapterCastService : IChapterCastService
 
         // 1. Lấy toàn bộ dòng kịch bản thuộc chương (sắp xếp theo thứ tự để giữ tên hiển thị đầu tiên)
         var lines = await _db.ScriptLines
-            .Where(l => (l.PanelId != null && l.Panel!.Page.ChapterId == chapterId) || l.Scene.ChapterId == chapterId)
+            .Where(l => l.ChapterId == chapterId)
             .OrderBy(l => l.LineOrder)
             .ToListAsync(ct);
 
@@ -211,7 +211,7 @@ public sealed class ChapterCastService : IChapterCastService
                 .ToListAsync(ct);
 
             var otherChapterLinkIds = await _db.ScriptLineBibleLinks
-                .Where(l => l.ScriptLine.Scene.ChapterId != chapterId && stubIds.Contains(l.BibleEntryId))
+                .Where(l => l.ScriptLine.ChapterId != chapterId && stubIds.Contains(l.BibleEntryId))
                 .Select(l => l.BibleEntryId)
                 .Distinct()
                 .ToListAsync(ct);

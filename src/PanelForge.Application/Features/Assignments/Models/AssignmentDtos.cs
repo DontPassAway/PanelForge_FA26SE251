@@ -158,11 +158,11 @@ public sealed record BulkAssignmentResultDto(
 
 /// <summary>Một yêu cầu sửa cụ thể. RegionJson tuỳ chọn: <c>{ "x", "y", "w", "h" }</c> chuẩn hóa 0–1.</summary>
 /// <summary>AssetReferenceId: phiên bản artwork (của Chapter) mà RegionJson khoanh trên đó; PanelId: Panel của vùng (thuộc Chapter). Đều tuỳ chọn.</summary>
-/// <summary>SceneId/ScriptLineId/QuotedText: neo của nhận xét kịch bản (cổng Script); dòng phải thuộc phân cảnh, phân cảnh thuộc Chapter.</summary>
+/// <summary>ScriptLineId/QuotedText: neo của nhận xét kịch bản (cổng Script); dòng phải thuộc Chapter.</summary>
 public sealed record ChangeRequestItemRequest(
     string Description, string? RegionJson = null, DateTime? DueDate = null, Guid? AssetReferenceId = null,
     Guid? PanelId = null, Guid? GroupId = null, ChangeRequestLayer Layer = ChangeRequestLayer.Artwork,
-    Guid? SceneId = null, Guid? ScriptLineId = null, string? QuotedText = null);
+    Guid? ScriptLineId = null, string? QuotedText = null);
 
 /// <summary>
 /// Trả về bắt buộc có comment (BR-06). Changes bỏ trống = tạo một ChangeRequest từ chính comment.
@@ -194,7 +194,7 @@ public sealed record SubmissionDto(
     long ChapterVersion = 0,                          // version chương lúc nộp (revision script)
     IReadOnlyList<SubmissionPanelDto>? PanelLayout = null, // bố cục Panel lúc nộp; rỗng = không có (lần nộp cũ / việc không có Panel)
     IReadOnlyDictionary<Guid, long>? CanvasVersions = null, // pageId → version canvas lúc nộp; rỗng = lần nộp cũ
-    IReadOnlyList<Guid>? ScriptRevisionIds = null)           // revision script (mỗi Scene) lúc nộp; rỗng = lần nộp cũ
+    IReadOnlyList<Guid>? ScriptRevisionIds = null)           // revision script lúc nộp; rỗng = lần nộp cũ
 {
     public static SubmissionDto From(Submission s) => new(
         s.Id, s.AssignmentId, s.ChapterId, s.SubmittedByUserId, s.AttemptNumber, s.Status, s.SubmittedAt,
@@ -247,7 +247,6 @@ public sealed record ChangeRequestDto(
     DateTime? UpdatedAt,
     Guid? AssetReferenceId = null,  // phiên bản artwork mà vùng khoanh thuộc về
     Guid? PanelId = null,           // Panel của vùng khoanh
-    Guid? SceneId = null,           // phân cảnh kịch bản bị nhận xét
     Guid? ScriptLineId = null,      // dòng kịch bản bị nhận xét
     string? QuotedText = null,      // nguyên văn tại lần nộp
     Guid? PageId = null,            // Trang của yêu cầu (suy ra từ khung / việc bị trả về); chỉ có ở danh sách theo chương
@@ -267,7 +266,7 @@ public sealed record ChangeRequestDto(
     public static ChangeRequestDto From(ChangeRequest c) => new(
         c.Id, c.WorkItemId, c.ChapterId, c.SubmissionId, c.ResponsibleUserId, c.CreatedByUserId, c.Description,
         c.RegionJson, c.DueDate, c.Status, c.ResolutionNote, c.ResolvedAt, c.ReviewerComment, c.ClosedByUserId,
-        c.ClosedAt, c.CreatedAt, c.UpdatedAt, c.AssetReferenceId, c.PanelId, c.SceneId, c.ScriptLineId, c.QuotedText)
+        c.ClosedAt, c.CreatedAt, c.UpdatedAt, c.AssetReferenceId, c.PanelId, c.ScriptLineId, c.QuotedText)
         {
             GroupId = c.GroupId,
             Layer = c.Layer,

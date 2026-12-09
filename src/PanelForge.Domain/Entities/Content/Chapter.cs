@@ -55,7 +55,7 @@ public class Chapter : BaseEntity
 
     public Series Series { get; private set; } = default!;
     public ChapterScript? Script { get; private set; }
-    public ICollection<Scene> Scenes { get; private set; } = [];
+    public ICollection<ScriptLine> ScriptLines { get; private set; } = [];
     public ICollection<Page> Pages { get; private set; } = [];
     public ICollection<ChapterEdition> Editions { get; private set; } = [];
 

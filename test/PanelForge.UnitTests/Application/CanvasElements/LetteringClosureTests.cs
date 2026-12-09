@@ -31,9 +31,7 @@ public class LetteringClosureTests
 
     private async Task<ScriptLine> SeedLineAsync(int order = 1, string text = "Đợi tôi với!")
     {
-        var scene = Scene.Create(_chapterId, order);
-        var line = ScriptLine.Create(scene.Id, 1, text);
-        _db.Scenes.Add(scene);
+        var line = ScriptLine.Create(_chapterId, 1, text);
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
         return line;

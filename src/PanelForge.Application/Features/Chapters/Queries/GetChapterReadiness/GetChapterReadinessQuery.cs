@@ -56,7 +56,6 @@ public sealed record ChapterScriptSummaryDto(
     string ScriptStatus,
     bool IsScriptFrozen,
     bool HasUnpushedDraftChanges,
-    int SceneCount,
     int PageCount,
     int PanelCount,
     int LineCount,
@@ -159,7 +158,6 @@ public sealed class GetChapterReadinessQueryHandler
     public async Task<Result<ChapterReadinessDto>> Handle(GetChapterReadinessQuery q, CancellationToken ct)
     {
         var chapter = await _db.Chapters.AsNoTracking()
-            .Include(c => c.Scenes)
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
@@ -537,7 +535,6 @@ public sealed class GetChapterReadinessQueryHandler
                 ScriptStatus: chapter.ScriptStatus.ToString(),
                 IsScriptFrozen: chapter.IsScriptFrozen,
                 HasUnpushedDraftChanges: hasUnpushedDraftChanges,
-                SceneCount: chapter.Scenes.Count,
                 PageCount: chapter.Pages.Count,
                 PanelCount: panelCount,
                 LineCount: currentSnapshot.LineCount,

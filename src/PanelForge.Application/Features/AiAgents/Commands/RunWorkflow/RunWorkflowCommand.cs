@@ -14,14 +14,13 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Commands.RunWorkflow;
 
 /// <summary>
-/// BR-07 (quyền theo vai trò + assignment), BR-03 (scope Series→Chapter→Scene), BR-11 (version nguồn), BR-12 (chương khoá),
+/// BR-07 (quyền theo vai trò + assignment), BR-03 (scope Series→Chapter), BR-11 (version nguồn), BR-12 (chương khoá),
 /// BR-15 (Bible tại chương), BR-02/10 (provenance). Loại workflow quyết định agent/chuỗi hợp lệ; quyền KHÔNG lấy từ client.
 /// </summary>
 public sealed record RunWorkflowCommand(
     Guid SeriesId,
     Guid UserId,
     Guid ChapterId,
-    Guid? SceneId,
     string Brief,
     ReadingDirection ReadingDirection,
     long ChapterVersion,
@@ -72,8 +71,6 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         if (!Enum.IsDefined(cmd.ReadingDirection))
             return AiRunHelpers.Fail<RunWorkflowResponse>("readingDirection không hợp lệ.", ResultErrorCodes.Validation);
         var type = cmd.WorkflowType;
-        if (AiWorkflowPolicy.NeedsScene(type) && cmd.SceneId is null)
-            return AiRunHelpers.Fail<RunWorkflowResponse>("sceneId là bắt buộc với workflow này.", ResultErrorCodes.Validation);
 
         var workspaceId = await AiRunHelpers.WorkspaceOfSeriesAsync(_db, cmd.SeriesId, ct);
         if (workspaceId is null)
@@ -92,31 +89,23 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
                 $"Chỉ {string.Join("/", allowedRoles)} của Workspace mới được chạy nhiệm vụ {AiWorkflowPolicy.Title(type)}.",
                 ResultErrorCodes.Forbidden);
 
-        // BR-03: Chapter thuộc Series trên route, Scene thuộc Chapter
+        // BR-03: Chapter thuộc Series trên route
         var chapter = await _db.Chapters.AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId && c.SeriesId == cmd.SeriesId, ct);
         if (chapter is null)
             return AiRunHelpers.Fail<RunWorkflowResponse>($"Chapter {cmd.ChapterId} không thuộc Series.", ResultErrorCodes.NotFound);
-        Domain.Entities.Content.Scene? scene = null;
-        if (AiWorkflowPolicy.NeedsScene(type))
-        {
-            scene = await _db.Scenes.AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == cmd.SceneId && s.ChapterId == cmd.ChapterId, ct);
-            if (scene is null)
-                return AiRunHelpers.Fail<RunWorkflowResponse>($"Scene {cmd.SceneId} không thuộc Chapter.", ResultErrorCodes.NotFound);
-        }
 
         var brief = cmd.Brief;
         if (cmd.RevisionOfSuggestionId is { } revisionOf)
         {
-            var feedback = scene is null ? null : await AiRunHelpers.RevisionFeedbackAsync(_db, cmd.SeriesId, revisionOf, scene.Id, ct);
+            var feedback = await AiRunHelpers.RevisionFeedbackAsync(_db, cmd.SeriesId, revisionOf, chapter.Id, ct);
             if (feedback is null)
-                return AiRunHelpers.Fail<RunWorkflowResponse>("Đề xuất cần làm lại không ở trạng thái Yêu cầu sửa trong Scene này.", ResultErrorCodes.Conflict);
+                return AiRunHelpers.Fail<RunWorkflowResponse>("Đề xuất cần làm lại không ở trạng thái Yêu cầu sửa trong chương này.", ResultErrorCodes.Conflict);
             brief = AiRunHelpers.AppendFeedback(brief, feedback, MaxBriefLength);
         }
 
         // Assignment, stage/khoá chương, và context cần có — cùng bộ luật với API availability
-        var facts = await AiWorkflowFacts.LoadAsync(_db, _auth, cmd.UserId, workspaceId.Value, chapter, scene, ct);
+        var facts = await AiWorkflowFacts.LoadAsync(_db, _auth, cmd.UserId, workspaceId.Value, chapter, ct);
         // AI tắt xử lý ở nhánh provider bên dưới (Mock/Gemini có thông điệp + ghi usage riêng)
         var missing = facts.Evaluate(type, cmd.AppendScript).Where(m => m.Code != "AI_DISABLED").ToList();
         if (missing.Count > 0)
@@ -126,10 +115,10 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
 
         // BR-11: version nguồn phải khớp trạng thái hiện tại (báo cáo cấp Chapter không dựa trên một revision nội dung)
         Guid? latestScriptRevisionId = null;
-        if (scene is not null)
+        if (AiWorkflowPolicy.NeedsScript(type))
         {
             latestScriptRevisionId = await _db.ContentRevisions.AsNoTracking()
-                .Where(r => r.SceneId == scene.Id && r.Kind == ContentRevisionKind.Script)
+                .Where(r => r.ChapterId == chapter.Id && r.Kind == ContentRevisionKind.Script)
                 .OrderByDescending(r => r.VersionNumber)
                 .Select(r => (Guid?)r.Id)
                 .FirstOrDefaultAsync(ct);
@@ -160,13 +149,13 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         var cred = route.Value!.Primary;
         var (provider, model) = (cred.Provider, cred.TextModel);
 
-        var snapshot = await AiSnapshotBuilder.BuildAsync(_db, _pages, chapter, scene, type, DateTime.UtcNow, ct, panelFilter);
+        var snapshot = await AiSnapshotBuilder.BuildAsync(_db, _pages, chapter, type, DateTime.UtcNow, ct, panelFilter);
         if (snapshot is not null && cmd.AppendScript) snapshot = snapshot with { AppendScript = true };
         if (snapshot is null)
             return AiRunHelpers.Fail<RunWorkflowResponse>("Series chưa có Series Bible.", ResultErrorCodes.NotFound);
         if (panelFilter is not null && snapshot.Artist?.Panels.Count != panelFilter.Count)
             return AiRunHelpers.Fail<RunWorkflowResponse>(
-                "Có khung được chọn không thuộc layout đã duyệt của phân cảnh này.", ResultErrorCodes.Validation);
+                "Có khung được chọn không thuộc layout đã duyệt của chương này.", ResultErrorCodes.Validation);
         if (!WorkflowRules.HasRequiredInput(type.ToString(), snapshot.Inputs))
             return AiRunHelpers.Fail<RunWorkflowResponse>(MissingInputMessage(type), ResultErrorCodes.Conflict);
 
@@ -182,7 +171,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         }
 
         var run = AiWorkflowRun.Create(
-            workspaceId.Value, cmd.SeriesId, cmd.ChapterId, scene?.Id, cmd.UserId, provider, model, brief,
+            workspaceId.Value, cmd.SeriesId, cmd.ChapterId, cmd.UserId, provider, model, brief,
             cmd.ReadingDirection, _settings.MaxRevisionRounds, chapter.VersionVector, latestScriptRevisionId,
             AiJson.Serialize(snapshot), AiJson.Serialize(snapshot.Bible.Select(b => b.RevisionId)), type);
         run.HoldReservation(reserved);
@@ -202,7 +191,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
     private static string MissingInputMessage(AiWorkflowType type) => type switch
     {
         AiWorkflowType.Artist => "Layout đã Accept không có panel nào còn tồn tại.",
-        _ => "Scene chưa có script để chạy nhiệm vụ này."
+        _ => "Chương chưa có script để chạy nhiệm vụ này."
     };
 
     private async Task<Result<RunWorkflowResponse>> FailRunAsync(

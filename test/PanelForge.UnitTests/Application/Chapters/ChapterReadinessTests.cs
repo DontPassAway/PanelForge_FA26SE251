@@ -78,13 +78,11 @@ public class ChapterReadinessTests
     public async Task GetChapterReadiness_WhenScriptDraft_BlocksStartProduction()
     {
         var chapter = Chapter.Create(_series.Id, 1, "Khởi đầu");
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
         var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         var panel = Panel.Create(page.Id, 1, 1);
-        var line = ScriptLine.Create(scene.Id, 1, "Xin chào!", speakerLabel: "Goku");
+        var line = ScriptLine.Create(chapter.Id, 1, "Xin chào!", speakerLabel: "Goku");
         line.AssignToPanel(panel.Id);
         _db.Chapters.Add(chapter);
-        _db.Scenes.Add(scene);
         _db.Pages.Add(page);
         _db.Panels.Add(panel);
         _db.ScriptLines.Add(line);
@@ -107,7 +105,6 @@ public class ChapterReadinessTests
     public async Task GetChapterReadiness_NonVisualAndCrowdEntries_DoNotBlockGate1()
     {
         var chapter = Chapter.Create(_series.Id, 1, "Sẵn sàng");
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
         var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         var panel = Panel.Create(page.Id, 1, 1);
 
@@ -121,14 +118,13 @@ public class ChapterReadinessTests
         var term = _bible.AddEntry(BibleEntryCategory.StyleRule, "RULE1", "Quy tắc Ki", "Ki không vượt giới hạn");
         term.AddRevision("Mặc định", "Mô tả quy tắc", "hash-rule-1");
 
-        var line1 = ScriptLine.Create(scene.Id, 1, "Tới đây!", speakerLabel: "Goku");
+        var line1 = ScriptLine.Create(chapter.Id, 1, "Tới đây!", speakerLabel: "Goku");
         line1.AssignToPanel(panel.Id);
-        var line2 = ScriptLine.Create(scene.Id, 2, "Ối!", speakerLabel: "Người qua đường");
+        var line2 = ScriptLine.Create(chapter.Id, 2, "Ối!", speakerLabel: "Người qua đường");
         line2.AssignToPanel(panel.Id);
         var linkRule = ScriptLineBibleLink.Create(line1.Id, term.Id, "Quy tắc Ki");
 
         _db.Chapters.Add(chapter);
-        _db.Scenes.Add(scene);
         _db.Pages.Add(page);
         _db.Panels.Add(panel);
         _db.ScriptLines.AddRange(line1, line2);
@@ -141,7 +137,7 @@ public class ChapterReadinessTests
         submitResult.IsSuccess.Should().BeTrue();
 
         // Add an unresolved comment — should be WARNING, not BLOCKING
-        _db.ScriptComments.Add(ScriptComment.Create(chapter.Id, scene.Id, line1.Id, null, "Kiểm tra lại câu thoại", _producerId));
+        _db.ScriptComments.Add(ScriptComment.Create(chapter.Id, line1.Id, null, "Kiểm tra lại câu thoại", _producerId));
         await _db.SaveChangesAsync();
 
         var handler = new GetChapterReadinessQueryHandler(_db, _auth.Object, _castGate);

@@ -115,7 +115,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<Chapter> Chapters => Set<Chapter>();
     public DbSet<ChapterScript> ChapterScripts => Set<ChapterScript>();
     public DbSet<ChapterReview> ChapterReviews => Set<ChapterReview>();
-    public DbSet<Scene> Scenes => Set<Scene>();
     public DbSet<ScriptLine> ScriptLines => Set<ScriptLine>();
     public DbSet<ScriptComment> ScriptComments => Set<ScriptComment>();
     public DbSet<ScriptVersion> ScriptVersions => Set<ScriptVersion>();

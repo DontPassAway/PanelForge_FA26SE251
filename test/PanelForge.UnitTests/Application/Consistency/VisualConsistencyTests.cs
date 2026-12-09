@@ -25,7 +25,6 @@ public class VisualConsistencyTests
         public readonly PanelForgeDbContext Db = InMemoryDb.Create();
         public readonly Guid UserId = Guid.NewGuid();
         public readonly Chapter Chapter;
-        public readonly Scene Scene;
         public readonly Page Page;
         public readonly Panel Panel;
         public readonly BibleEntry Akira;
@@ -40,9 +39,8 @@ public class VisualConsistencyTests
             Db.Users.Add(EditorUser);
 
             Chapter = Chapter.Create(seriesId, 1, "Chương 1: Mở màn");
-            Scene = Scene.Create(Chapter.Id, 1);
             Page = Page.CreateNew(Chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
-            Panel = Panel.Create(Page.Id, 1, 1, sceneId: Scene.Id);
+            Panel = Panel.Create(Page.Id, 1, 1);
 
             var bible = SeriesBible.Create(seriesId, wsId, "Bible Series");
             Akira = bible.AddEntry(BibleEntryCategory.Character, "AKIRA", "Akira", "Nhân vật chính");
@@ -50,12 +48,11 @@ public class VisualConsistencyTests
                  .Lock(UserId);
 
             Db.Chapters.Add(Chapter);
-            Db.Scenes.Add(Scene);
             Db.Pages.Add(Page);
             Db.Panels.Add(Panel);
             Db.SeriesBibles.Add(bible);
 
-            var line = ScriptLine.Create(Scene.Id, 1, "Chào mọi người", null);
+            var line = ScriptLine.Create(Chapter.Id, 1, "Chào mọi người", null);
             line.AssignToPanel(Panel.Id);
             Db.ScriptLines.Add(line);
             Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, Akira.Id));
@@ -128,7 +125,7 @@ public class VisualConsistencyTests
     {
         // TASK-400: panel không xác định được mục Bible trước đây lặng lẽ biến mất khỏi báo cáo, chương trông như "đạt hết"
         var f = new VisualFixture();
-        var bare = Panel.Create(f.Page.Id, 2, 2, "{}", f.Scene.Id);
+        var bare = Panel.Create(f.Page.Id, 2, 2, "{}");
         f.Db.Panels.Add(bare);
         f.Db.SaveChanges();
         f.Vision.Setup(v => v.CheckPanelConsistencyAsync(It.IsAny<Guid>(), null, It.IsAny<decimal?>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))

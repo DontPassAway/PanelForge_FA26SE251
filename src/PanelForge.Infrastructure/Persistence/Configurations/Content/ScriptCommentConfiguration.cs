@@ -18,7 +18,6 @@ internal sealed class ScriptCommentConfiguration : IEntityTypeConfiguration<Scri
         builder.HasIndex(c => c.ChapterId).HasDatabaseName("ix_script_comments_chapter_id");
         builder.HasOne<Chapter>().WithMany().HasForeignKey(c => c.ChapterId).OnDelete(DeleteBehavior.Cascade);
 
-        builder.Property(c => c.SceneId).HasColumnName("scene_id").HasColumnType("uuid");
         builder.Property(c => c.ScriptLineId).HasColumnName("script_line_id").HasColumnType("uuid");
         builder.Property(c => c.QuotedText).HasColumnName("quoted_text").HasColumnType("text");
         builder.Property(c => c.Body)
