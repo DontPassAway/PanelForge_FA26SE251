@@ -139,6 +139,23 @@ public class CreateEraFromScriptTests
     }
 
     [Fact]
+    public async Task NewVariant_EntryAssignedToArtist_NotifiesOnlyAssignee()
+    {
+        var assigneeId = Guid.NewGuid();
+        var workspaceId = await _db.Series.Where(s => s.Id == _seriesId).Select(s => s.WorkspaceId).SingleAsync();
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspaceId, assigneeId, WorkspaceRole.Member));
+        _db.SeriesMembers.Add(SeriesMember.Create(_seriesId, assigneeId, WorkspaceRole.Artist));
+        _entry.SetDesignAssignee(assigneeId, null, Guid.NewGuid());
+        await _db.SaveChangesAsync();
+
+        await Handler().Handle(Command("Child", _chapter1.Id, "panel"), default);
+
+        var notifications = await _db.Notifications.ToListAsync();
+        notifications.Should().ContainSingle(x => x.UserId == assigneeId);
+        notifications.Should().NotContain(x => x.UserId == _artistId);
+    }
+
+    [Fact]
     public async Task DesignQueue_IncludesPanelUsagesAndMergesWaitingChapters()
     {
         var created = await Handler().Handle(Command("Child", _chapter1.Id, "panel"), default);
