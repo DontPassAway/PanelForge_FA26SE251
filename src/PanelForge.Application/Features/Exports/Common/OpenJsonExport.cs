@@ -46,7 +46,7 @@ internal static class OpenJsonExport
         IPanelForgeDbContext db, ISender sender, ExportJob job, CancellationToken ct)
     {
         var info = await db.Chapters.AsNoTracking().Where(c => c.Id == job.ChapterId)
-            .Select(c => new { c.SeriesId, c.ChapterNumber, c.Title, SeriesTitle = c.Series.Title, c.Series.ReadingDirection })
+            .Select(c => new { c.SeriesId, c.ChapterNumber, c.Title, SeriesTitle = c.Series.Title, c.Series.ReadingDirection, c.Series.ReaderLayout })
             .FirstAsync(ct);
 
         var snapshot = await SnapshotOfAsync(db, job.ChapterId, job.ChapterVersion, ct)
@@ -66,7 +66,7 @@ internal static class OpenJsonExport
             schemaVersion = SchemaVersion,
             exportJobId = job.Id,
             exportedAtUtc = DateTime.UtcNow,
-            series = new { id = info.SeriesId, title = info.SeriesTitle, readingDirection = info.ReadingDirection },
+            series = new { id = info.SeriesId, title = info.SeriesTitle, readingDirection = info.ReadingDirection, readerLayout = info.ReaderLayout },
             chapter = new { id = job.ChapterId, chapterNumber = info.ChapterNumber, title = info.Title, chapterVersion = job.ChapterVersion },
             snapshot = new
             {
