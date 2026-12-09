@@ -48,6 +48,8 @@ public sealed class SetSeriesCoverCommandHandler : IRequestHandler<SetSeriesCove
             var contentType = AssetRules.DetectImageContentType(cmd.Content);
             if (contentType is null)
                 return Result<string?>.Failure("Chỉ nhận ảnh PNG, JPEG hoặc WebP.", ResultErrorCodes.Validation);
+            if (AssetRules.ExceedsPixelLimit(cmd.Content))
+                return Result<string?>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
 
             sha = AssetRules.ComputeSha256(cmd.Content);
             if (!await StorageQuota.TryReserveAsync(_db, _storage, series.WorkspaceId, StorageKey(series.Id, sha), cmd.Content.Length, ct))

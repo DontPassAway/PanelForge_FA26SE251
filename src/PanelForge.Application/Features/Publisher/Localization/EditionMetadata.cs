@@ -293,6 +293,8 @@ public sealed class SetSeriesEditionCoverCommandHandler
             var contentType = PanelForge.Application.Features.Assets.Common.AssetRules.DetectImageContentType(cmd.Content);
             if (contentType is null)
                 return Invalid("Chỉ nhận ảnh PNG, JPEG hoặc WebP.");
+            if (PanelForge.Application.Features.Assets.Common.AssetRules.ExceedsPixelLimit(cmd.Content))
+                return Invalid(PanelForge.Application.Features.Assets.Common.AssetRules.ImageTooLargeMessage);
 
             sha = PanelForge.Application.Features.Assets.Common.AssetRules.ComputeSha256(cmd.Content);
             var key = PanelForge.Application.Features.Series.Commands.SetSeriesCover.SetSeriesCoverCommandHandler.StorageKey(series.Id, sha);

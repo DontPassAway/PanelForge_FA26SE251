@@ -38,6 +38,8 @@ public sealed class SetMyAvatarCommandHandler(IPanelForgeDbContext db, IAssetSto
             return Result<string>.Failure("Ảnh đại diện tối đa 5 MB.", ResultErrorCodes.FileTooLarge);
         if (AssetRules.DetectImageContentType(cmd.Content) is null)
             return Result<string>.Failure("Chỉ nhận ảnh PNG, JPEG hoặc WebP.", ResultErrorCodes.Validation);
+        if (AssetRules.ExceedsPixelLimit(cmd.Content))
+            return Result<string>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
         using var source = new MemoryStream(cmd.Content);
         if (thumbnailer.CreateWebp(source, Width) is not { } webp)
             return Result<string>.Failure("Không đọc được ảnh này. Hãy chọn ảnh khác.", ResultErrorCodes.Validation);

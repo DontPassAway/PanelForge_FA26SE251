@@ -238,7 +238,7 @@ public sealed class SkiaChapterExportRenderer : IChapterExportRenderer
     }
 
     private static SKImage Decode(ExportPageImage page) =>
-        SKImage.FromEncodedData(page.Content)
+        (SkiaDecodeGuard.WithinLimit(page.Content) ? SKImage.FromEncodedData(page.Content) : null)
         ?? throw new InvalidOperationException($"Ảnh trang {page.PageNumber} hỏng hoặc không đọc được.");
 
     private static JsonElement? ReadConfig(string json)
