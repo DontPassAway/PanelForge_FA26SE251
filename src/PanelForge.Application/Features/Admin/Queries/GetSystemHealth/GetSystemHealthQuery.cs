@@ -21,7 +21,7 @@ public sealed class GetSystemHealthQueryHandler(IPanelForgeDbContext db, ISystem
 {
     internal static readonly TimeSpan AiRunStuckAfter = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan ExportStuckAfter = TimeSpan.FromMinutes(30);
-    internal static readonly TimeSpan TopUpWaitWarning = TimeSpan.FromHours(24);
+    internal static readonly TimeSpan PackageWaitWarning = TimeSpan.FromHours(24);
     internal static readonly TimeSpan QuotaRequestWaitWarning = TimeSpan.FromDays(3);
 
     private static readonly DateTime ServerStartedAt = Process.GetCurrentProcess().StartTime.ToUniversalTime();
@@ -65,10 +65,10 @@ public sealed class GetSystemHealthQueryHandler(IPanelForgeDbContext db, ISystem
                 .Where(j => j.Status == ExportJobStatus.Failed && (j.CompletedAt ?? j.CreatedAt) >= dayAgo);
             signals.Add(await CountAsync("exportsFailed24h", failedExports.Select(j => j.CreatedAt), _ => true, ct));
 
-            var pendingTopUps = db.PaymentTransactions.AsNoTracking()
-                .Where(t => t.Type == PaymentTransactionType.Topup && t.Status == PaymentTransactionStatus.Pending);
-            signals.Add(await CountAsync("pendingTopUps", pendingTopUps.Select(t => t.CreatedAt),
-                oldest => now - oldest > TopUpWaitWarning, ct));
+            var pendingPackages = db.PaymentTransactions.AsNoTracking()
+                .Where(t => (t.Type == PaymentTransactionType.StudioPackage || t.Type == PaymentTransactionType.StudioResources) && t.Status == PaymentTransactionStatus.Pending);
+            signals.Add(await CountAsync("pendingPackages", pendingPackages.Select(t => t.CreatedAt),
+                oldest => now - oldest > PackageWaitWarning, ct));
 
             var pendingRequests = db.QuotaIncreaseRequests.AsNoTracking()
                 .Where(r => r.Status == QuotaIncreaseRequestStatus.Pending);

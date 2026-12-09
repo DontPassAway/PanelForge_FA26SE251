@@ -140,7 +140,7 @@ public class StudioBankAccountTests
     }
 
     [Fact]
-    public async Task UnlockOrder_WithoutStudioAccount_PaysPlatform_AndOnlyAdminReviews()
+    public async Task UnlockOrder_WithoutStudioAccount_PaysPlatform_AndRequiresAutomaticConfirmation()
     {
         (await UnlockOrder()).IsSuccess.Should().BeTrue();
         var tx = await _db.PaymentTransactions.SingleAsync();
@@ -152,7 +152,7 @@ public class StudioBankAccountTests
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "tiền vào tài khoản nền tảng, Producer không thấy sao kê");
         (await new ApprovePaymentCommandHandler(_db)
             .Handle(new ApprovePaymentCommand(_studio.Id, tx.Id, Guid.NewGuid(), CallerIsAdmin: true), default))
-            .IsSuccess.Should().BeTrue();
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
     [Fact]

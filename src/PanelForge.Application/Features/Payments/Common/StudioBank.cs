@@ -29,17 +29,16 @@ public static class StudioBank
         || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
             && m.Role == WorkspaceRole.Publisher && m.Status == WorkspaceMemberStatus.Active, ct);
 
-    /// <summary>
-    /// Ai được duyệt / từ chối tay một giao dịch VietQR: tiền vào tài khoản Studio thì chỉ Producer/Owner của Studio đó
-    /// (chỉ họ thấy sao kê); tiền vào tài khoản nền tảng thì chỉ Admin. Trả null khi được phép, ngược lại là lý do.
-    /// </summary>
     public static async Task<string?> ReviewDeniedReasonAsync(
         IPanelForgeDbContext db, PaymentTransaction tx, Guid userId, bool callerIsAdmin, CancellationToken ct)
     {
-        if (tx.PaidToStudio)
-            return tx.WorkspaceId is { } workspaceId && await CanManageAsync(db, workspaceId, userId, ct)
-                ? null
-                : "Tiền của giao dịch này vào tài khoản ngân hàng của Studio: chỉ Producer của Studio đối soát được.";
-        return callerIsAdmin ? null : "Tiền của giao dịch này vào tài khoản nền tảng: chỉ Admin đối soát được.";
+        if (callerIsAdmin)
+            return tx.Type is PaymentTransactionType.StudioPackage or PaymentTransactionType.StudioResources
+                ? null : "Admin chỉ đối soát gói Studio và gói tài nguyên.";
+
+        if (tx.Type == PaymentTransactionType.ChapterUnlock && tx.PaidToStudio && tx.WorkspaceId is { } workspaceId
+            && await CanManageAsync(db, workspaceId, userId, ct))
+            return null;
+        return "Chỉ Producer hoặc chủ Studio được đối soát đơn mở khóa chuyển vào tài khoản Studio.";
     }
 }

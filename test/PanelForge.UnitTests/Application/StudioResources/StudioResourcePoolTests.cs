@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -327,7 +328,7 @@ public class StudioResourcePoolTests
     }
 
     [Fact]
-    public async Task PublisherRevenue_IncludesStudioPackageAndResourceSales()
+    public async Task OnlyPlatformLedger_IncludesStudioPackageAndResourceSales()
     {
         await BuyPackage();
         await new SetStudioResourcePriceCommandHandler(_db).Handle(new SetStudioResourcePriceCommand(_admin.Id, 20_000, 50_000), default);
@@ -336,8 +337,12 @@ public class StudioResourcePoolTests
 
         var summary = (await new GetPublisherRevenueQueryHandler(_db).Handle(new GetPublisherRevenueQuery(), default)).Value!.Summary;
 
-        summary.StudioPackageRevenueVnd.Should().Be(100_000m);
-        summary.StudioResourcesRevenueVnd.Should().Be(70_000m);
-        summary.TotalRevenueVnd.Should().Be(170_000m);
+        summary.StudioPackageRevenueVnd.Should().Be(0m);
+        summary.StudioResourcesRevenueVnd.Should().Be(0m);
+        summary.TotalRevenueVnd.Should().Be(0m);
+        var platform = (await new GetWorkspacePaymentsQueryHandler(_db).Handle(new(null), default)).Value!;
+        platform.Summary.TotalRevenueVnd.Should().Be(170_000m);
+        platform.Summary.TotalUnlockRevenueVnd.Should().Be(0m);
+        platform.Summary.PaidTransactionsCount.Should().Be(2);
     }
 }

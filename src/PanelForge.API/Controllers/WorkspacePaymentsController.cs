@@ -15,9 +15,7 @@ namespace PanelForge.API.Controllers;
 
 /// <summary>
 /// API giao dịch VietQR của một Studio và tài khoản ngân hàng Studio nhận tiền mở khoá chương (Q52).
-/// Producer/Owner cấu hình tài khoản và đối soát tiền vào tài khoản Studio; Publisher của Studio chỉ xem; tiền vào
-/// tài khoản nền tảng (nạp Ví, Studio chưa khai tài khoản) do Admin đối soát (Q13, Q44). Quyền theo Studio kiểm tra trong handler
-/// vì một người có thể là Publisher ở Studio này và Producer ở Studio khác.
+/// Producer/Owner đối soát đơn chuyển vào Studio. Publisher chỉ xem. Đơn qua nền tảng chờ xác nhận tự động.
 /// </summary>
 [ApiController]
 [Route("api/workspaces/{workspaceId:guid}/payments")]
@@ -41,7 +39,7 @@ public class WorkspacePaymentsController : ControllerBase
 
     /// <summary>
     /// GET /api/workspaces/{workspaceId}/payments
-    /// Giao dịch VietQR và KPI của Studio: Admin, Producer/Owner hoặc Publisher của Studio (BR-32, Q44, Q52).
+    /// Giao dịch VietQR và KPI của Studio: Producer/Owner hoặc Publisher của Studio (BR-32, Q44, Q52).
     /// </summary>
     [HttpGet]
     [ProducesResponseType(typeof(WorkspacePaymentsResponseDto), StatusCodes.Status200OK)]
@@ -53,14 +51,14 @@ public class WorkspacePaymentsController : ControllerBase
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default)
-        => ToActionResult(await _mediator.Send(
+        => IsAdmin ? Forbid() : ToActionResult(await _mediator.Send(
             new GetWorkspacePaymentsQuery(workspaceId, status, seriesId, search, pageIndex, pageSize,
-                IsAdmin ? null : GetCurrentUserId()),
+                GetCurrentUserId()),
             cancellationToken));
 
     /// <summary>
     /// POST /api/workspaces/{workspaceId}/payments/{transactionId}/approve
-    /// Đối soát tay giao dịch VietQR: tiền vào tài khoản Studio do Producer/Owner duyệt, vào tài khoản nền tảng do Admin (Q52).
+    /// Đối soát tay giao dịch VietQR: tiền vào tài khoản Studio do Producer/Owner duyệt.
     /// </summary>
     [HttpPost("{transactionId:guid}/approve")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -69,8 +67,9 @@ public class WorkspacePaymentsController : ControllerBase
         [FromRoute] Guid transactionId,
         CancellationToken cancellationToken)
     {
+        if (IsAdmin) return Forbid();
         var result = await _mediator.Send(
-            new ApprovePaymentCommand(workspaceId, transactionId, GetCurrentUserId(), IsAdmin),
+            new ApprovePaymentCommand(workspaceId, transactionId, GetCurrentUserId(), CallerIsAdmin: false),
             cancellationToken);
         return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
     }
@@ -87,8 +86,9 @@ public class WorkspacePaymentsController : ControllerBase
         [FromBody] RejectPaymentRequest request,
         CancellationToken cancellationToken)
     {
+        if (IsAdmin) return Forbid();
         var result = await _mediator.Send(
-            new RejectPaymentCommand(workspaceId, transactionId, GetCurrentUserId(), request.Reason, IsAdmin),
+            new RejectPaymentCommand(workspaceId, transactionId, GetCurrentUserId(), request.Reason, CallerIsAdmin: false),
             cancellationToken);
         return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
     }

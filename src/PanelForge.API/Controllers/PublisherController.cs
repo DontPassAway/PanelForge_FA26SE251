@@ -31,14 +31,14 @@ public sealed class PublisherController : ControllerBase
     }
 
     /// <summary>
-    /// Spec Q44: Publisher chỉ thấy các Studio mình là thành viên vai Publisher; Admin không bị giới hạn (null).
+    /// Spec Q44: Publisher chỉ thấy các Studio mình là thành viên vai Publisher.
     /// Lọc theo một <paramref name="workspaceId"/> ngoài phạm vi đó trả 403.
     /// </summary>
     private async Task<(IReadOnlyCollection<Guid>? Scope, IActionResult? Denied)> ResolvePublisherScopeAsync(
         Guid? workspaceId, CancellationToken ct)
     {
         if (!User.IsInRole("Publisher"))
-            return (null, null);
+            return (null, Forbid());
 
         if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var userId))
             return (null, Unauthorized(new { message = "Chưa xác thực danh tính người dùng." }));
@@ -139,11 +139,11 @@ public sealed class PublisherController : ControllerBase
 
     /// <summary>
     /// GET /api/publisher/revenue?workspaceId&amp;search&amp;language
-    /// Dashboard BR-32: Doanh thu &amp; lượt đọc theo bộ truyện (Publisher &amp; Admin chỉ đọc).
+    /// Dashboard BR-32: Doanh thu &amp; lượt đọc theo bộ truyện (Publisher của Studio).
     /// GAP-06: <c>language</c> lọc theo ấn bản ngôn ngữ; luôn trả <c>byLanguage</c>.
     /// </summary>
     [HttpGet("revenue")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(PublisherRevenueDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetRevenue(
         [FromQuery] Guid? workspaceId,
@@ -162,10 +162,10 @@ public sealed class PublisherController : ControllerBase
 
     /// <summary>
     /// GET /api/publisher/revenue/timeseries?from&amp;to&amp;granularity&amp;workspaceId&amp;seriesId
-    /// Dashboard BR-32: lượt đọc và doanh thu mở khóa chương theo ngày/tuần/tháng (Publisher &amp; Admin chỉ đọc).
+    /// Dashboard BR-32: lượt đọc và doanh thu mở khóa chương theo ngày/tuần/tháng (Publisher của Studio).
     /// </summary>
     [HttpGet("revenue/timeseries")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(ReaderTimeseriesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -194,10 +194,10 @@ public sealed class PublisherController : ControllerBase
 
     /// <summary>
     /// GET /api/publisher/workspaces
-    /// Danh sách Studio Workspaces cho bộ lọc Dashboard BR-32 (Publisher &amp; Admin chỉ đọc).
+    /// Danh sách Studio Workspaces cho bộ lọc Dashboard BR-32 (Publisher của Studio).
     /// </summary>
     [HttpGet("workspaces")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(IReadOnlyList<PublisherWorkspaceDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetWorkspaces(CancellationToken ct = default)
     {

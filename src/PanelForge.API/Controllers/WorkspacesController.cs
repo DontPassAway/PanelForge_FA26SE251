@@ -390,7 +390,6 @@ public class WorkspacesController : ControllerBase
     /// Producer xem lượt đọc / số người đọc theo bộ truyện và chương (không kèm doanh thu — thuộc Publisher).
     /// </summary>
     [HttpGet("{id:guid}/reader-stats")]
-    [AllowAdminOversight]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(WorkspaceReaderStatsDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetReaderStats(Guid id, CancellationToken cancellationToken)
@@ -402,10 +401,9 @@ public class WorkspacesController : ControllerBase
     /// <summary>
     /// GET /api/workspaces/{id}/readership-dashboard?seriesId&amp;chapterId&amp;language&amp;from&amp;to
     /// RDR-06 Owner 360° Dashboard (BR-32): lượt xem, độc giả thực, tỷ lệ đọc hết, thời gian đọc TB, Web/Mobile,
-    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Producer của Studio; Publisher và Admin chỉ xem.
+    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Producer của Studio; Publisher của Studio chỉ xem.
     /// </summary>
     [HttpGet("{id:guid}/readership-dashboard")]
-    [AllowAdminOversight]
     [AllowPublisherRead]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(ReadershipDashboardDto), StatusCodes.Status200OK)]
@@ -434,7 +432,6 @@ public class WorkspacesController : ControllerBase
     /// BR-32: Lượt đọc theo kỳ và ngôn ngữ trong Studio.
     /// </summary>
     [HttpGet("{id:guid}/reader-stats/timeseries")]
-    [AllowAdminOversight]
     [AllowPublisherRead]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(ReaderTimeseriesDto), StatusCodes.Status200OK)]

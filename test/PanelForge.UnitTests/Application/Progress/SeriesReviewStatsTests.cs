@@ -70,7 +70,9 @@ public class SeriesReviewStatsTests
         var rejected = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: false);
         rejected.Reject(_editor, "Sai bố cục");
         var selfApproved = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: true);
-        _db.StageTaskSubmissions.AddRange(firstPass, rejected, selfApproved);
+        var pending = StageTaskSubmission.Create(waiting.Id, _chapter.Id, _artist, 1, null, autoApproved: false);
+        _db.StageTaskSubmissions.AddRange(firstPass, rejected, selfApproved, pending);
+        _chapter.UpdateDetails("Launch", DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-2)));
         await _db.SaveChangesAsync();
 
         var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
@@ -81,6 +83,8 @@ public class SeriesReviewStatsTests
         (c.OpenChangeRequests, c.ResolvedChangeRequests, c.OverdueChangeRequests).Should().Be((1, 1, 1));
         (c.OpenFindings, c.BlockingFindings).Should().Be((2, 1));
         (c.Approved, c.Rejected, c.FirstPassApproved).Should().Be((1, 1, 1), "lần tự duyệt không tính");
+        result.Value.Quality.Should().Be(new ReviewQualityDto(1, 2, 1, 0, 0, 0, 1));
+        result.Value.Schedule!.Overdue.Should().Be(1);
         result.Value.WeeklyPages!.Should().HaveCount(8);
         result.Value.WeeklyPages!.Last().Count.Should().Be(1);
         result.Value.Reasons!.Single().Count.Should().Be(2);

@@ -32,11 +32,11 @@ public class QuotaEndpointAuthorizationTests
     }
 
     [Fact]
-    public void OnlyReaderReports_AllowAdminOversight()
+    public void WorkspaceReports_DoNotAllowAdminOversight()
     {
         typeof(WorkspacesController).GetMethods()
             .Where(m => m.GetCustomAttribute<AllowAdminOversightAttribute>() is not null)
             .Select(m => m.Name)
-            .Should().BeEquivalentTo([nameof(WorkspacesController.GetReaderStats), nameof(WorkspacesController.GetReadershipDashboard)]);
+            .Should().BeEmpty();
     }
 }

@@ -28,6 +28,11 @@ public sealed record ChapterReviewStatsDto(
 /// <summary>Trạng thái thiết kế Series Bible theo revision mới nhất của mỗi mục (bỏ mục stub).</summary>
 public sealed record BibleReviewSummaryDto(int Entries, int Draft, int ConceptSubmitted, int ReworkRequired, int CanonLocked);
 
+public sealed record ReviewQualityDto(int FirstPass, int FirstDecisions, int UnderDay, int OneToThree,
+    int ThreeToSeven, int SevenPlus, int UnknownAge);
+public sealed record EraProgressDto(string Era, int Locked, int Total);
+public sealed record ReleaseScheduleDto(int OnTime, int Late, int Overdue, int Upcoming);
+
 public sealed record WeeklyPagesDto(DateOnly Start, int Count);
 public sealed record ReasonCountDto(string Reason, int Count);
 public sealed record StageLoadDto(string Stage, int Active, int Waiting, int Rework, int Overdue);
@@ -45,7 +50,10 @@ public sealed record SeriesReviewStatsDto(
     IReadOnlyList<ReasonCountDto>? Reasons = null,
     int DisputedCount = 0,
     IReadOnlyList<StageLoadDto>? StageLoads = null,
-    IReadOnlyList<EditionProgressDto>? EditionProgress = null);
+    IReadOnlyList<EditionProgressDto>? EditionProgress = null,
+    ReviewQualityDto? Quality = null,
+    IReadOnlyList<EraProgressDto>? Eras = null,
+    ReleaseScheduleDto? Schedule = null);
 
 /// <summary>
 /// Tổng quan Series cho Editor (CF3): kịch bản, việc sản xuất, hàng chờ duyệt, yêu cầu sửa, phát hiện nhất quán
@@ -72,7 +80,7 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
         var now = DateTime.UtcNow;
         var chapters = await _db.Chapters.AsNoTracking().Where(c => c.SeriesId == q.SeriesId)
             .OrderBy(c => c.ChapterNumber)
-            .Select(c => new { c.Id, c.ChapterNumber, c.Title, c.Status, c.ScriptStatus })
+            .Select(c => new { c.Id, c.ChapterNumber, c.Title, c.Status, c.ScriptStatus, c.TargetReleaseDate, c.PublishedAt })
             .ToListAsync(ct);
         var chapterIds = chapters.Select(c => c.Id).ToList();
 
@@ -83,7 +91,7 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                 join st in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals st.Id
                 where t.SeriesId == q.SeriesId && st.IsApprovalGate
                       && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
-                select new { t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
+                select new { t.Id, t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
         // Luật 2 (KE_HOACH_AI_SINH_ANH, TASK-425.25): ô ở bước không cổng bị giữ duyệt vì có ảnh AI vẫn là việc chờ Editor.
         // Cùng điều kiện lúc nộp (SubmitStageTasks): bước đó của trang (hoặc cả chương khi ô không gắn trang) có version mang dòng AI
@@ -92,7 +100,7 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                 join st in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals st.Id
                 where t.SeriesId == q.SeriesId && !st.IsApprovalGate
                       && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
-                select new { t.ChapterId, t.PageId, t.PipelineStageId, InReview = t.Status == StageTaskStatus.UnderReview })
+                select new { t.Id, t.ChapterId, t.PageId, t.PipelineStageId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
         if (heldCandidates.Count > 0)
         {
@@ -104,7 +112,7 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             taskStatuses.AddRange(heldCandidates
                 .Where(t => aiArtwork.Any(r => r.PipelineStageId == t.PipelineStageId
                                                && (t.PageId is { } pageId ? r.PageId == pageId : r.ChapterId == t.ChapterId)))
-                .Select(t => new { t.ChapterId, t.InReview }));
+                .Select(t => new { t.Id, t.ChapterId, t.InReview }));
         }
         // Chế độ PassWithMark (TASK-425.22): bản AI đã cho qua, Editor chưa xác nhận. Đếm riêng vì ô đã Approved, không nằm ở Bàn duyệt
         var aiMarks = await AiImageProvenanceRules.UnreviewedAiMarksAsync(_db, s => chapterIds.Contains(s.ChapterId), ct);
@@ -236,7 +244,39 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
                 review?.Approved ?? 0, totals.GetValueOrDefault(e.ChapterId), review?.Waiting ?? 0, review?.Rework ?? 0);
         }).ToList();
 
+        var queueIds = queue.Select(t => t.Id).ToArray();
+        var pending = await _db.StageTaskSubmissions.AsNoTracking()
+            .Where(s => queueIds.Contains(s.StageTaskId) && s.Status == SubmissionStatus.Pending)
+            .GroupBy(s => s.StageTaskId).Select(g => g.Max(s => s.SubmittedAt))
+            .ToListAsync(ct);
+        var ages = pending.Select(at => (now - at).TotalHours).ToList();
+        var first = recent.Where(d => d.Attempt == 1).ToList();
+        var quality = new ReviewQualityDto(first.Count(d => d.Status == SubmissionStatus.Approved), first.Count,
+            ages.Count(h => h < 24), ages.Count(h => h >= 24 && h < 72),
+            ages.Count(h => h >= 72 && h < 168), ages.Count(h => h >= 168), queue.Count - ages.Count);
+
+        var revisions = await _db.BibleEntryRevisions.AsNoTracking()
+            .Where(r => !r.BibleEntry.IsStub && _db.SeriesBibles.Any(b =>
+                b.Id == r.BibleEntry.SeriesBibleId && b.SeriesId == q.SeriesId))
+            .Select(r => new { r.BibleEntryId, r.StageName, r.VersionNumber, r.ReviewStatus }).ToListAsync(ct);
+        var eras = revisions.GroupBy(r => new { r.BibleEntryId, r.StageName })
+            .Select(g => g.MaxBy(r => r.VersionNumber)!)
+            .GroupBy(r => r.StageName)
+            .Select(g => new EraProgressDto(g.Key, g.Count(r => r.ReviewStatus == BibleRevisionStatus.CanonLocked), g.Count()))
+            .OrderBy(e => e.Era).ToList();
+
+        var scheduled = chapters.Where(c => c.TargetReleaseDate.HasValue).Select(c => new
+        {
+            Target = c.TargetReleaseDate!.Value,
+            Actual = c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt is { } at && at <= now
+                ? DateOnly.FromDateTime(at) : (DateOnly?)null
+        }).ToList();
+        var schedule = new ReleaseScheduleDto(
+            scheduled.Count(c => c.Actual <= c.Target), scheduled.Count(c => c.Actual > c.Target),
+            scheduled.Count(c => c.Actual == null && c.Target < today),
+            scheduled.Count(c => c.Actual == null && c.Target >= today));
+
         return Result<SeriesReviewStatsDto>.Success(new SeriesReviewStatsDto(q.SeriesId, now, chapterDtos,
-            points, avgHours, bible, weeks, reasons, disputed, loads, progress));
+            points, avgHours, bible, weeks, reasons, disputed, loads, progress, quality, eras, schedule));
     }
 }

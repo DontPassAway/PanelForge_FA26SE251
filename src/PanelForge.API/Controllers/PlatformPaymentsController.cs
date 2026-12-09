@@ -13,8 +13,7 @@ using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 namespace PanelForge.API.Controllers;
 
 /// <summary>
-/// Thanh toán ở cấp nền tảng (Q13, BR-32): tài khoản ngân hàng nền tảng nhận mọi tiền VietQR, đối soát và duyệt giao dịch
-/// của mọi Studio (kể cả đơn nạp Ví không thuộc Studio nào). Duyệt / từ chối giao dịch và tài khoản ngân hàng: chỉ Admin (Q43, Q44).
+/// Sổ mua gói Studio, tài nguyên và cấu hình ngân hàng của nền tảng.
 /// </summary>
 [ApiController]
 [Route("api/platform/payments")]
@@ -31,7 +30,7 @@ public class PlatformPaymentsController : ControllerBase
         return Guid.TryParse(claim, out var userId) ? userId : Guid.Empty;
     }
 
-    /// <summary>GET /api/platform/payments — KPI và danh sách giao dịch toàn nền tảng.</summary>
+    /// <summary>GET /api/platform/payments — KPI và danh sách giao dịch mua gói.</summary>
     [HttpGet]
     [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(WorkspacePaymentsResponseDto), StatusCodes.Status200OK)]

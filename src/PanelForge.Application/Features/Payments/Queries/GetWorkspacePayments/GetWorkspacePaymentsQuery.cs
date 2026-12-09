@@ -10,7 +10,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 
 /// <summary>
-/// Giao dịch VietQR/Ví của một Studio; <c>WorkspaceId = null</c> là toàn nền tảng (gồm đơn nạp Ví không thuộc Studio, Q13).
+/// Studio chỉ xem đơn mở khóa. WorkspaceId null dành cho gói Studio và tài nguyên.
 /// <c>ViewerUserId</c> có giá trị khi người xem không phải Admin: phải là Producer/Owner hoặc Publisher của Studio (Q52).
 /// </summary>
 public sealed record GetWorkspacePaymentsQuery(
@@ -39,18 +39,13 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
         var pageIndex = Math.Max(1, q.PageIndex);
         var pageSize = Math.Clamp(q.PageSize, 1, 100);
 
-        // 1. KPI Summary (Q13 / BR-32 / AUD-BE-07): tách tiền nạp ví (Topup) khỏi doanh thu mở khóa (ChapterUnlock).
-        var scoped = _db.PaymentTransactions
-            .Where(t => !t.IsDeleted && (q.WorkspaceId == null || t.WorkspaceId == q.WorkspaceId));
+        var scoped = _db.PaymentTransactions.Where(t => !t.IsDeleted);
+        scoped = q.WorkspaceId is { } studioId
+            ? scoped.Where(t => t.WorkspaceId == studioId && t.Type == PaymentTransactionType.ChapterUnlock)
+            : scoped.Where(t => t.Type == PaymentTransactionType.StudioPackage || t.Type == PaymentTransactionType.StudioResources);
 
-        var totalUnlockRevenue = await scoped
-            .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock)
+        var revenue = await scoped.Where(t => t.Status == PaymentTransactionStatus.Approved)
             .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
-
-        var totalTopups = await scoped
-            .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.Topup)
-            .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
-
         var pendingCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending, ct);
 
         var studioAccountRevenue = await scoped
@@ -69,18 +64,18 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
             .OrderByDescending(r => r.RevenueVnd)
             .ToList();
 
-        var totalUnlocked = await _db.ChapterEntitlements
-            .CountAsync(e => !e.IsDeleted && (q.WorkspaceId == null || e.WorkspaceId == q.WorkspaceId), ct);
+        var totalUnlocked = q.WorkspaceId == null ? 0 : await _db.ChapterEntitlements
+            .CountAsync(e => !e.IsDeleted && e.WorkspaceId == q.WorkspaceId, ct);
 
         var paidTxCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Approved, ct);
 
         var summary = new WorkspacePaymentsSummaryDto(
-            TotalRevenueVnd: totalUnlockRevenue,
+            TotalRevenueVnd: revenue,
             PendingCount: pendingCount,
             TotalUnlockedChapters: totalUnlocked,
             PaidTransactionsCount: paidTxCount,
-            TotalTopupsVnd: totalTopups,
-            TotalUnlockRevenueVnd: totalUnlockRevenue,
+            TotalTopupsVnd: 0m,
+            TotalUnlockRevenueVnd: q.WorkspaceId == null ? 0m : revenue,
             StudioAccountRevenueVnd: studioAccountRevenue,
             PendingStudioCount: pendingStudioCount,
             ByLanguage: byLanguage

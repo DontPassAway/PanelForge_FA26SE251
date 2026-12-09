@@ -62,14 +62,14 @@ public class PlatformBankAccountTests
     }
 
     [Fact]
-    public void PublisherControllers_EnforcePublisherOnlyMonetization_AndAdminBr32DashboardReads()
+    public void PublisherControllers_EnforcePublisherOnlyMonetization_AndDashboardReads()
     {
-        // PublisherMonetizationController: class-level [Authorize], insights allows Publisher,Admin (BR-32),
+        // PublisherMonetizationController: class-level [Authorize], insights allows Publisher (BR-32),
         // SetEditionMonetization / GetManage / GetPageImage are Publisher-only (BR-33)
         typeof(PublisherMonetizationController).GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
         typeof(PublisherMonetizationController)
             .GetMethod(nameof(PublisherMonetizationController.GetInsights))!
-            .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+            .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         foreach (var methodName in new[]
         {
             nameof(PublisherMonetizationController.SetEditionMonetization),
@@ -81,7 +81,7 @@ public class PlatformBankAccountTests
                 .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         }
 
-        // PublisherController: revenue & workspaces allow Publisher,Admin (BR-32); chapters/series are Publisher-only
+        // PublisherController: revenue & workspaces allow Publisher (BR-32); chapters/series are Publisher-only
         typeof(PublisherController).GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
         foreach (var readMethod in new[]
         {
@@ -90,7 +90,7 @@ public class PlatformBankAccountTests
         })
         {
             typeof(PublisherController).GetMethod(readMethod)!
-                .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+                .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         }
         foreach (var pubOnlyMethod in new[]
         {

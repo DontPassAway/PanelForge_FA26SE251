@@ -41,10 +41,18 @@ public sealed record AdminUserStatusDto(
     string Email,
     bool IsActive);
 
+public sealed record OperationsWeekDto(DateOnly Start, int Users, int Studios, long RetainedBytes,
+    int AiCalls, int AiUnsuccessful, int TranslationFailures, long Characters, long Tokens, int EmailsSent, int EmailsFailed);
+public sealed record StudioForecastDto(Guid WorkspaceId, string Name, int DaysLeft);
+public sealed record PlanSalesDto(string Name, int Purchases);
+
 public sealed record SystemStatsDto(
     int TotalUsers,
     int Admins,
     int RegisteredUsers,
     int TotalWorkspaces,
     int TotalWorkspaceMembers,
-    DateTime ServerTimeUtc);
+    DateTime ServerTimeUtc,
+    IReadOnlyList<OperationsWeekDto>? Weeks = null,
+    IReadOnlyList<StudioForecastDto>? Forecasts = null,
+    IReadOnlyList<PlanSalesDto>? PlanSales = null);

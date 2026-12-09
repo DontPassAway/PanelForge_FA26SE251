@@ -28,13 +28,13 @@ public sealed class ApprovePaymentCommandHandler : IRequestHandler<ApprovePaymen
         if (tx == null)
             return Result<string>.Failure("Không tìm thấy giao dịch thanh toán trong Workspace này.", ResultErrorCodes.NotFound);
 
-        if (tx.Status != PaymentTransactionStatus.Pending)
-            return Result<string>.Failure($"Giao dịch đã ở trạng thái {tx.Status}, không thể duyệt.", ResultErrorCodes.Validation);
-
-        // Q52: người đối soát là người thấy sao kê của tài khoản nhận tiền.
+        // Check ledger access before revealing transaction status.
         var denied = await StudioBank.ReviewDeniedReasonAsync(_db, tx, command.ProducerUserId, command.CallerIsAdmin, ct);
         if (denied is not null)
             return Result<string>.Failure(denied, ResultErrorCodes.Forbidden);
+
+        if (tx.Status != PaymentTransactionStatus.Pending)
+            return Result<string>.Failure($"Giao dịch đã ở trạng thái {tx.Status}, không thể duyệt.", ResultErrorCodes.Validation);
 
         tx.Approve(command.ProducerUserId, DateTime.UtcNow);
         await PaymentFulfillment.GrantAsync(_db, tx, tx.WorkspaceId ?? Guid.Empty, ct);

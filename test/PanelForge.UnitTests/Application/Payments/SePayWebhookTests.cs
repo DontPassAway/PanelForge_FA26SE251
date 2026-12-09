@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -83,11 +84,21 @@ public class SePayWebhookTests
     }
 
     [Fact]
-    public async Task ChapterUnlock_GrantsEntitlement()
+    public async Task ChapterUnlock_CreditsStudioAndGrantsEntitlementOnce()
     {
         var order = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
 
         (await Webhook(order, 15000)).Should().Be(SePayWebhookOutcome.Approved);
+        (await Webhook(order, 15000)).Should().Be(SePayWebhookOutcome.IgnoredAlreadyProcessed);
+        var ledger = new GetWorkspacePaymentsQueryHandler(_db);
+        var studio = (await ledger.Handle(new(_studio.Id), default)).Value!.Summary;
+        studio.TotalRevenueVnd.Should().Be(15000m);
+        studio.PaidTransactionsCount.Should().Be(1);
+        studio.TotalUnlockedChapters.Should().Be(1);
+        var sales = await new PanelForge.Application.Features.Readership.GetStudioSalesQueryHandler(_db)
+            .Handle(new(_studio.Id), default);
+        sales.Should().ContainSingle().Which.Amount.Should().Be(15000m);
+        (await ledger.Handle(new(null), default)).Value!.Summary.TotalRevenueVnd.Should().Be(0m);
 
         (await _db.ChapterEntitlements.AnyAsync(e => e.UserId == _readerId && e.ChapterId == _paidChapter.Id))
             .Should().BeTrue();
