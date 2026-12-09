@@ -8,6 +8,7 @@ using PanelForge.Application.Features.Panels.Models;
 using PanelForge.Application.Features.Panels.Services;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.FrameTemplates.Commands.ApplyFrameTemplate;
 
@@ -41,7 +42,7 @@ public sealed class ApplyFrameTemplateCommandHandler
             join c in _db.Chapters on p.ChapterId equals c.Id
             join s in _db.Series on c.SeriesId equals s.Id
             where p.Id == cmd.PageId
-            select new { p.WidthPx, p.HeightPx, p.LayoutFormat, c.Status, s.WorkspaceId, s.ReadingDirection })
+            select new { p.WidthPx, p.HeightPx, p.LayoutFormat, p.ChapterId, c.Status, s.WorkspaceId, s.ReadingDirection })
             .FirstOrDefaultAsync(ct);
         if (page is null) return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
 
@@ -51,10 +52,12 @@ public sealed class ApplyFrameTemplateCommandHandler
                 .FirstOrDefaultAsync(t => t.Id == cmd.TemplateId && t.WorkspaceId == page.WorkspaceId, ct);
         if (template is null) return Fail("Frame template không tồn tại.", ResultErrorCodes.NotFound);
 
+        if (await ScriptLayoutLock.PreProductionDeniedAsync(_db, page.ChapterId, cmd.UserId, ct) is { } preProduction)
+            return Fail(preProduction.Message, preProduction.Code);
         if (page.Status != ChapterStatus.InProduction)
             return Fail("Chương không còn ở trạng thái sản xuất, không dựng lại bố cục được (BR-12).", ResultErrorCodes.Conflict);
-        if (await WorkScopeGuard.DenyReasonAsync(_db, cmd.UserId, cmd.PageId, null, ct, layout: true) is { } outOfScope)
-            return Fail(outOfScope, ResultErrorCodes.Forbidden);
+        if (await WorkScopeGuard.DenyAsync(_db, cmd.UserId, cmd.PageId, null, ct, layout: true) is { } outOfScope)
+            return Fail(outOfScope.Message, outOfScope.Code);
         if (template.LayoutFormat == LayoutFormat.SpreadDouble && page.LayoutFormat != LayoutFormat.SpreadDouble)
             return Fail($"Template dành cho trang đôi (SpreadDouble), không thể áp dụng cho trang đơn ({page.LayoutFormat}).", ResultErrorCodes.Validation);
 
@@ -79,6 +82,9 @@ public sealed class ApplyFrameTemplateCommandHandler
             panel.CreatedBy = cmd.UserId.ToString();
             panels.Add(panel);
         }
+
+        if (await ScriptLayoutLock.PanelSetMismatchAsync(_db, cmd.PageId, panels.Select(p => p.PanelNumber), ct) is { } mismatch)
+            return Fail(mismatch.Message, mismatch.Code);
 
         var replacement = await _replacer.ReplaceAsync(pageAggregate, panels, cmd.UserId, ct);
         var panelDtos = replacement.Panels.Select(p => new PanelDto(

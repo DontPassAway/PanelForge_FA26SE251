@@ -22,6 +22,17 @@ public class BibleEntry : BaseEntity
     public bool IsStub { get; private set; } = false;
     /// <summary>BIB-11 & 7A: Cờ Quần chúng; mục quần chúng không bắt buộc khoá Canon ở Gate 1.</summary>
     public bool IsCrowd { get; private set; } = false;
+    /// <summary>Q53: thời kỳ Mặc định Writer chọn; null = thời kỳ tạo đầu tiên.</summary>
+    public string? DefaultStageName { get; private set; }
+
+    /// <summary>
+    /// Người vẽ Editor giao cho cả mục: áp dụng cho mọi thời kỳ chưa có người riêng (BibleEntryRevision.AssignedArtistUserId).
+    /// Chỉ là giao việc vẽ concept, không phải phân công lưới V3; Gate 1 không đổi.
+    /// </summary>
+    public Guid? AssignedArtistUserId { get; private set; }
+    public Guid? AssignedById { get; private set; }
+    public DateTime? AssignedAt { get; private set; }
+    public DateOnly? AssignmentDueDate { get; private set; }
 
     public bool HasLockedRevision => Revisions.Any(r => r.IsLocked);
 
@@ -99,6 +110,29 @@ public class BibleEntry : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>Giao (hoặc bỏ giao khi artistUserId = null) người vẽ cho cả mục.</summary>
+    public void SetDesignAssignee(Guid? artistUserId, DateOnly? dueDate, Guid byUserId)
+    {
+        if (artistUserId is not null && (IsStub || IsCrowd || !IsVisualDesign))
+            throw new InvalidOperationException(
+                "Chỉ giao người vẽ cho mục có hình (Nhân vật, Bối cảnh, Đạo cụ) đã được Writer định nghĩa, không phải mục quần chúng.");
+
+        if (AssignedArtistUserId != artistUserId)
+            AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
+        AssignedArtistUserId = artistUserId;
+        AssignmentDueDate = artistUserId is null ? null : dueDate;
+        AssignedById = artistUserId is null ? null : byUserId;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Người vẽ được giao cho bản này: người riêng của thời kỳ, nếu không có thì người của cả mục.</summary>
+    public Guid? AssignedArtistFor(BibleEntryRevision? revision)
+        => revision?.AssignedArtistUserId ?? AssignedArtistUserId;
+
+    /// <summary>Hạn đi cùng người được giao ở <see cref="AssignedArtistFor"/>.</summary>
+    public DateOnly? AssignmentDueDateFor(BibleEntryRevision? revision)
+        => revision?.AssignedArtistUserId is not null ? revision.AssignmentDueDate : AssignmentDueDate;
+
     public void UpdateDetails(
         string description,
         string? detailsJson,
@@ -154,7 +188,7 @@ public class BibleEntry : BaseEntity
     }
 
     /// <summary>
-    /// Danh mục có thiết kế hình (Nhân vật, Địa điểm, Đạo cụ): Artist nộp Concept → Editor duyệt → Producer khoá Canon,
+    /// Danh mục có thiết kế hình (Nhân vật, Địa điểm, Đạo cụ): Artist nộp Concept → Writer đồng ý (không bắt buộc) → Editor xác nhận = khoá Canon,
     /// và AI chỉ dùng bản đã khoá. Thuật ngữ/Quy tắc/Sự kiện chỉ là văn bản, có hiệu lực ngay không cần khoá.
     /// </summary>
     public bool IsVisualDesign
@@ -177,8 +211,7 @@ public class BibleEntry : BaseEntity
         string? stageName = null,
         Guid? artistUserId = null,
         BibleRevisionStatus reviewStatus = BibleRevisionStatus.Draft,
-        string? reworkFeedback = null,
-        Guid? supersedesRevisionId = null)
+        string? reworkFeedback = null)
     {
         var effectiveStage = string.IsNullOrWhiteSpace(stageName) ? "Mặc định" : stageName.Trim();
         var normalizedStage = BibleNameNormalizer.Normalize(effectiveStage);
@@ -188,6 +221,9 @@ public class BibleEntry : BaseEntity
             .Select(r => r.VersionNumber)
             .ToList();
         var nextVersion = existingVersions.Count > 0 ? existingVersions.Max() + 1 : 1;
+        var previousOfStage = Revisions
+            .Where(r => string.Equals(BibleNameNormalizer.Normalize(r.StageName), normalizedStage, StringComparison.OrdinalIgnoreCase))
+            .MaxBy(r => r.VersionNumber);
 
         var revision = BibleEntryRevision.Create(
             Id,
@@ -201,34 +237,48 @@ public class BibleEntry : BaseEntity
             effectiveStage,
             artistUserId,
             reviewStatus,
-            reworkFeedback,
-            supersedesRevisionId);
+            reworkFeedback);
+
+        // Bản mới của cùng thời kỳ giữ người vẽ đã giao cho thời kỳ đó.
+        if (previousOfStage is not null)
+            revision.CarryDesignAssigneeFrom(previousOfStage);
 
         Revisions.Add(revision);
         UpdatedAt = DateTime.UtcNow;
         return revision;
     }
 
+    /// <summary>
+    /// Q53: xoá một bản (kể cả đã khoá Canon). Handler kiểm trước là chưa chương/Panel nào dùng; mục phải còn ít nhất một bản.
+    /// </summary>
     public void RemoveRevision(BibleEntryRevision revision)
     {
         ArgumentNullException.ThrowIfNull(revision);
 
-        if (revision.IsLocked)
-            throw new InvalidOperationException("Không thể xóa revision đã được khóa Canon.");
-
-        if (revision.IsInitialVersion)
-            throw new InvalidOperationException("Không thể xóa phiên bản gốc ban đầu (Initial Version).");
-
-        if (revision.HasReviewHistory)
-            throw new InvalidOperationException("Không thể xóa phiên bản đã có lịch sử nộp Concept/kiểm duyệt (append-only).");
+        if (Revisions.Count <= 1)
+            throw new InvalidOperationException("Không xoá được bản cuối cùng của mục Bible.");
 
         Revisions.Remove(revision);
+        if (DefaultStageName is not null && !Revisions.Any(r => SameStage(r.StageName, DefaultStageName)))
+            DefaultStageName = null;
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>Q53: Writer chọn thời kỳ Mặc định của mục (thời kỳ phải đang có).</summary>
+    public void SetDefaultStage(string stageName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stageName);
+        var existing = Revisions.FirstOrDefault(r => SameStage(r.StageName, stageName))
+            ?? throw new InvalidOperationException($"Mục không có thời kỳ '{stageName.Trim()}'.");
+        DefaultStageName = existing.StageName;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    private static bool SameStage(string? a, string? b) =>
+        string.Equals(BibleNameNormalizer.Normalize(a ?? ""), BibleNameNormalizer.Normalize(b ?? ""), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// Revision dùng để hiển thị ở cấp mục Bible: ưu tiên CanonLocked mới nhất chưa bị
-    /// Superseded của biến thể "Mặc định"; nếu chưa có thì tìm CanonLocked mới nhất của biến thể bất kỳ;
+    /// Revision dùng để hiển thị ở cấp mục Bible: ưu tiên CanonLocked mới nhất của thời kỳ Mặc định; nếu chưa có thì tìm CanonLocked mới nhất của biến thể bất kỳ;
     /// nếu chưa có Canon nào thì dùng version mới nhất. Tuyệt đối không để bản nháp Draft ghi đè khi đã có bản Canon.
     /// </summary>
     public BibleEntryRevision? GetDisplayRevision()
@@ -238,10 +288,10 @@ public class BibleEntry : BaseEntity
         var defaultStageName = GetDefaultVariantStageName() ?? "Mặc định";
         var normDefault = BibleNameNormalizer.Normalize(defaultStageName);
 
-        // 1. Ưu tiên bản CanonLocked mới nhất chưa bị Superseded của biến thể mặc định
+        // 1. Ưu tiên bản CanonLocked mới nhất của thời kỳ Mặc định
         var defaultCanon = Revisions
             .Where(r => string.Equals(BibleNameNormalizer.Normalize(r.StageName), normDefault, StringComparison.OrdinalIgnoreCase))
-            .Where(r => r.ReviewStatus == BibleRevisionStatus.CanonLocked && !IsRevisionSuperseded(r))
+            .Where(r => r.ReviewStatus == BibleRevisionStatus.CanonLocked)
             .OrderByDescending(r => r.VersionNumber)
             .FirstOrDefault();
 
@@ -249,7 +299,7 @@ public class BibleEntry : BaseEntity
 
         // 2. Nếu biến thể mặc định chưa có Canon, tìm bản CanonLocked mới nhất của biến thể khác
         var anyCanon = Revisions
-            .Where(r => r.ReviewStatus == BibleRevisionStatus.CanonLocked && !IsRevisionSuperseded(r))
+            .Where(r => r.ReviewStatus == BibleRevisionStatus.CanonLocked)
             .OrderByDescending(r => r.VersionNumber)
             .FirstOrDefault();
 
@@ -271,15 +321,17 @@ public class BibleEntry : BaseEntity
         => Revisions.OrderByDescending(r => r.VersionNumber).FirstOrDefault();
 
     /// <summary>
-    /// Tên biến thể mặc định của mục: ưu tiên "Mặc định" hoặc stageName của bản tạo sớm nhất.
+    /// Q53: thời kỳ Mặc định = thời kỳ Writer chọn (DefaultStageName), không có thì thời kỳ tạo đầu tiên.
     /// </summary>
     public string? GetDefaultVariantStageName()
     {
-        var defaultNamed = Revisions.FirstOrDefault(r =>
-            string.Equals(BibleNameNormalizer.Normalize(r.StageName), "mac dinh", StringComparison.OrdinalIgnoreCase));
-        if (defaultNamed != null) return defaultNamed.StageName;
+        if (DefaultStageName is not null)
+        {
+            var chosen = Revisions.FirstOrDefault(r => SameStage(r.StageName, DefaultStageName));
+            if (chosen != null) return chosen.StageName;
+        }
 
-        return Revisions.OrderBy(r => r.CreatedAt).FirstOrDefault()?.StageName ?? "Mặc định";
+        return Revisions.OrderBy(r => r.CreatedAt).ThenBy(r => r.VersionNumber).FirstOrDefault()?.StageName ?? "Mặc định";
     }
 
     /// <summary>
@@ -302,14 +354,14 @@ public class BibleEntry : BaseEntity
         {
             var firstRev = Revisions.OrderBy(r => r.CreatedAt).FirstOrDefault();
             if (canonOnly && IsVisualDesign)
-                return (firstRev != null && firstRev.IsLocked && !IsRevisionSuperseded(firstRev)) ? firstRev : null;
+                return (firstRev != null && firstRev.IsLocked) ? firstRev : null;
             return firstRev;
         }
 
         if (canonOnly && IsVisualDesign)
         {
             return defaultVariantRevisions
-                .Where(r => r.IsLocked && !IsRevisionSuperseded(r))
+                .Where(r => r.IsLocked)
                 .OrderByDescending(r => r.VersionNumber)
                 .FirstOrDefault();
         }
@@ -317,44 +369,6 @@ public class BibleEntry : BaseEntity
         return defaultVariantRevisions
             .OrderByDescending(r => r.VersionNumber)
             .FirstOrDefault();
-    }
-
-    /// <summary>
-    /// Đi theo chuỗi supersedes_revision_id tới bản đã khoá Canon mới nhất (Q23, Q24).
-    /// Dừng lại nếu bản thay thế mới nhất vẫn đang ở Draft/ConceptSubmitted/ReworkRequired.
-    /// </summary>
-    public BibleEntryRevision ResolveLatestLockedReplacement(Guid initialRevisionId)
-    {
-        var current = Revisions.FirstOrDefault(r => r.Id == initialRevisionId);
-        if (current == null)
-            return GetDefaultVariantRevision(canonOnly: true) ?? GetDefaultVariantRevision(canonOnly: false)
-                ?? throw new InvalidOperationException($"Revision {initialRevisionId} không tồn tại trong mục Bible {Id}.");
-
-        var currentId = current.Id;
-        var visited = new HashSet<Guid> { currentId };
-
-        while (true)
-        {
-            var nextLocked = Revisions
-                .Where(r => r.SupersedesRevisionId == currentId && r.IsLocked && !visited.Contains(r.Id))
-                .OrderByDescending(r => r.VersionNumber)
-                .FirstOrDefault();
-
-            if (nextLocked == null) break;
-            visited.Add(nextLocked.Id);
-            currentId = nextLocked.Id;
-        }
-
-        return Revisions.First(r => r.Id == currentId);
-    }
-
-    /// <summary>
-    /// Kiểm tra revision đã bị supersede hay chưa (có sự kiện Superseded hoặc có bản thay thế đã khoá).
-    /// </summary>
-    public bool IsRevisionSuperseded(BibleEntryRevision rev)
-    {
-        return rev.Events.Any(e => e.Type == BibleRevisionEventType.Superseded)
-            || Revisions.Any(other => other.SupersedesRevisionId == rev.Id && other.IsLocked);
     }
 
     /// <summary>
@@ -367,13 +381,13 @@ public class BibleEntry : BaseEntity
         if (string.IsNullOrEmpty(normalized)) return false;
 
         return Revisions
-            .Any(r => !r.IsDeleted && !IsRevisionSuperseded(r) &&
+            .Any(r => !r.IsDeleted &&
                       string.Equals(BibleNameNormalizer.Normalize(r.StageName), normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
     /// Kiểm tra xem mục đã có biến thể mang nhãn này (so sánh sau khi chuẩn hoá BibleNameNormalizer)
-    /// và đang hoạt động (có ít nhất một revision chưa bị supersede) hay không.
+    /// hay không.
     /// </summary>
     public bool HasActiveVariant(string variantLabel)
     {
@@ -384,7 +398,6 @@ public class BibleEntry : BaseEntity
         return Revisions
             .GroupBy(r => BibleNameNormalizer.Normalize(r.StageName))
             .Where(g => !string.IsNullOrEmpty(g.Key))
-            .Where(g => g.Any(r => !IsRevisionSuperseded(r)))
             .Any(g => g.Key == normalized);
     }
 }

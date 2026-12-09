@@ -31,21 +31,34 @@ public sealed class ChatClientFactory
         _httpFactory = httpFactory;
     }
 
-    public IChatClient Create(AiRunJob job)
+    /// <summary>API chính của job, kèm API dự phòng nếu Backend gửi và khoá hợp lệ (plan 24).</summary>
+    public FallbackChatClient Create(AiRunJob job)
     {
+        var primary = new AiEndpoint(job.Provider, job.Model, job.ApiKey, job.AccountId);
         if (!AiProtocol.CredentialsOk(job.Provider, job.ApiKey, job.AccountId))
             throw new InvalidOperationException("Provider không hỗ trợ hoặc thiếu API key/AccountId.");
 
-        var client = new OpenAIClient(
-            new ApiKeyCredential(job.ApiKey!),
-            new OpenAIClientOptions { Endpoint = EndpointFor(job) });
-        return new LlmGateway(client.GetChatClient(job.Model).AsIChatClient(), ResilienceFor(job.ApiKey!));
+        var fallback = job.Fallback is { } f && AiProtocol.CredentialsOk(f.Provider, f.ApiKey, f.AccountId) ? f : null;
+        // Có dự phòng thì API chính không thử lại: lỗi tạm thời chuyển sang dự phòng ngay.
+        return new FallbackChatClient(primary, Gateway(primary, retry: fallback is null), fallback,
+            fallback is null ? null : Gateway(fallback, retry: true));
     }
 
-    /// <summary>Cả Gemini và Cloudflare Workers AI đều có endpoint OpenAI-compatible: chỉ khác địa chỉ gốc.</summary>
-    public Uri EndpointFor(AiRunJob job) => job.Provider == AiProtocol.ProviderCloudflare
-        ? new Uri($"{_options.CloudflareBaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(job.AccountId!.Trim())}/ai/v1/")
-        : new Uri(_options.GeminiOpenAiEndpoint);
+    private LlmGateway Gateway(AiEndpoint endpoint, bool retry)
+    {
+        var client = new OpenAIClient(
+            new ApiKeyCredential(endpoint.ApiKey!),
+            new OpenAIClientOptions { Endpoint = EndpointFor(endpoint.Provider, endpoint.AccountId) });
+        return new LlmGateway(client.GetChatClient(endpoint.Model).AsIChatClient(), ResilienceFor(endpoint.ApiKey!), retry);
+    }
+
+    public Uri EndpointFor(AiRunJob job) => EndpointFor(job.Provider, job.AccountId);
+
+    public Uri EndpointFor(string provider, string? accountId) => provider switch
+    {
+        AiProtocol.ProviderOpenAi => new Uri("https://api.openai.com/v1/"),
+        _ => new Uri(_options.GeminiOpenAiEndpoint)
+    };
 
     /// <summary>Giới hạn tần suất và circuit breaker tính theo từng key: đổi key mới không bị key cũ chặn.</summary>
     public LlmResilience ResilienceFor(string apiKey) =>
@@ -69,13 +82,13 @@ public sealed class ChatClientFactory
                 HttpStatusCode.OK => null,
                 HttpStatusCode.NotFound => ("MODEL_UNAVAILABLE", $"Model '{job.Model}' không tồn tại/không còn khả dụng (HTTP 404). Đổi AiService:GeminiModel."),
                 HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
-                    ("PROVIDER_AUTH_FAILED", $"Gemini từ chối API key (HTTP {(int)response.StatusCode})."),
-                _ => ("PROVIDER_UNAVAILABLE", $"Gemini trả HTTP {(int)response.StatusCode} khi kiểm tra model.")
+                    ("PROVIDER_AUTH_FAILED", $"Nhà cung cấp AI từ chối API key (HTTP {(int)response.StatusCode})."),
+                _ => ("PROVIDER_UNAVAILABLE", $"Nhà cung cấp AI trả HTTP {(int)response.StatusCode} khi kiểm tra model.")
             };
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            return ("PROVIDER_UNAVAILABLE", "Không kết nối được Gemini để kiểm tra model.");
+            return ("PROVIDER_UNAVAILABLE", "Không kết nối được nhà cung cấp AI để kiểm tra model.");
         }
     }
 }

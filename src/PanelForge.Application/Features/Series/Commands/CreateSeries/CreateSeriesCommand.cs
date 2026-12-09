@@ -24,7 +24,10 @@ public sealed record CreateSeriesCommand(
     string? Synopsis = null,
     string? Genre = null,
     string? StoryArc = null,
-    Guid? PipelineTemplateId = null
+    Guid? PipelineTemplateId = null,
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null
 ) : IRequest<Result<SeriesDto>>;
 
 /// <summary>
@@ -37,10 +40,13 @@ public sealed record CreateSeriesCommand(
 public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCommand, Result<SeriesDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
+    private readonly PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? _aiSettings;
 
-    public CreateSeriesCommandHandler(IPanelForgeDbContext dbContext)
+    public CreateSeriesCommandHandler(IPanelForgeDbContext dbContext,
+        PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? aiSettings = null)
     {
         _dbContext = dbContext;
+        _aiSettings = aiSettings;
     }
 
     public async Task<Result<SeriesDto>> Handle(CreateSeriesCommand command, CancellationToken cancellationToken)
@@ -67,6 +73,11 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             ? ReadingDirection.RightToLeft
             : ReadingDirection.Vertical);
 
+        // Q45: Producer bật AI sinh ảnh ở cấp Series ngay khi tạo, chỉ khi Studio đã bật AI
+        if (command.AiImageLevel != AiImageLevel.Off
+            && !await _dbContext.WorkspaceAiConfigs.AnyAsync(c => c.WorkspaceId == command.WorkspaceId && c.IsEnabled, cancellationToken))
+            return Result<SeriesDto>.Failure("Studio chưa bật AI nên chưa bật được AI sinh ảnh cho Series.", ResultErrorCodes.AiDisabled);
+
         // 4. Tạo Series entity
         DomainSeries series;
         try
@@ -86,6 +97,11 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 series.SetStoryArc(command.StoryArc.Trim());
             }
 
+            series.SetAiImageLevel(command.AiImageLevel);
+            // TASK-53: không gửi kiểu màu thì giữ hành vi cũ theo định dạng (Manga đen trắng, còn lại có màu)
+            series.SetColorMode(
+                command.ColorMode ?? (formatUpper.Contains("MANGA") ? SeriesColorMode.Monochrome : SeriesColorMode.FullColor),
+                command.ColorFirstPageCount);
             series.CreatedBy = command.UserId.ToString();
         }
         catch (ArgumentException ex)
@@ -109,7 +125,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 .FirstOrDefaultAsync(t => t.IsDefault && t.IsActive, cancellationToken);
         }
 
-        var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template);
+        var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template,
+            _aiSettings?.DisabledImageTools, colorEnabled: series.ColorMode != SeriesColorMode.Monochrome);
 
         series.SetPipelineDefinition(pipeline.Id);
         _dbContext.PipelineDefinitions.Add(pipeline);
@@ -143,7 +160,10 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             BannerUrl: SetSeriesImageCommandHandler.ImageUrl(series.Id, SeriesImageKind.Banner, series.BannerImageSha256),
             IsCompleted: series.IsCompleted,
             OriginalLanguage: series.OriginalLanguage,
-            ReleaseLanguages: series.ReleaseLanguages
+            ReleaseLanguages: series.ReleaseLanguages,
+            AiImageLevel: series.AiImageLevel,
+            ColorMode: series.ColorMode,
+            ColorFirstPageCount: series.ColorFirstPageCount
         ));
     }
 }

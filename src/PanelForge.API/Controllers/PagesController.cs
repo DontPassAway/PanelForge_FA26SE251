@@ -237,7 +237,7 @@ public sealed class PagesController : ControllerBase
     private const long MaxSplitImageBytes = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ArtworkCeilingBytes;
 
     /// <summary>
-    /// POST /api/pages/{pageId}/split-artwork (multipart/form-data): file, rightToLeft?.
+    /// POST /api/pages/{pageId}/split-artwork (multipart/form-data): file, rightToLeft?, readingDirection?.
     /// Gợi ý tách panel + bong bóng thoại từ ảnh vẽ cả trang. Chỉ trả toạ độ, KHÔNG lưu gì:
     /// FE cho người dùng chỉnh/xác nhận rồi mới áp vào layout.
     /// </summary>
@@ -259,9 +259,25 @@ public sealed class PagesController : ControllerBase
         if (form.File.ContentType is not ("image/png" or "image/jpeg" or "image/webp"))
             return BadRequest(new { error = "Chỉ hỗ trợ PNG, JPEG, WEBP." });
 
+        ReadingDirection? readingDirection = null;
+        if (!string.IsNullOrWhiteSpace(form.ReadingDirection))
+        {
+            if (!Enum.TryParse<ReadingDirection>(form.ReadingDirection.Trim(), ignoreCase: true, out var parsed)
+                || !Enum.IsDefined(parsed))
+            {
+                return BadRequest(new
+                {
+                    error = "ReadingDirection không hợp lệ. Chỉ hỗ trợ LeftToRight, RightToLeft, Vertical.",
+                    code = ResultErrorCodes.Validation
+                });
+            }
+            readingDirection = parsed;
+        }
+
         await using var stream = form.File.OpenReadStream();
         var result = await _mediator.Send(
-            new SplitArtworkQuery(pageId, stream, form.File.FileName, form.RightToLeft, form.File.Length), cancellationToken);
+            new SplitArtworkQuery(pageId, stream, form.File.FileName, form.RightToLeft, form.File.Length, readingDirection),
+            cancellationToken);
 
         if (result.IsSuccess) return Ok(result.Value);
         return result.ErrorCode switch
@@ -349,7 +365,8 @@ public sealed class PagesController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.AiUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable,
+            ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
+                StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new { error = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
         };
@@ -426,11 +443,12 @@ public sealed class PagesController : ControllerBase
 /// <summary>Body khôi phục Page: version stream client đang thấy (BR-11).</summary>
 public sealed record RestorePageVersionRequest(long? ExpectedPageVersion);
 
-/// <summary>Form tách panel. RightToLeft = true cho manga đọc phải→trái.</summary>
+/// <summary>Form tách panel. RightToLeft = true cho manga đọc phải→trái; ReadingDirection (nếu truyền) được ưu tiên.</summary>
 public sealed class SplitArtworkForm
 {
     public IFormFile? File { get; set; }
     public bool RightToLeft { get; set; }
+    public string? ReadingDirection { get; set; }
 }
 
 // ── Request bodies ───────────────────────────────────────────────────────────

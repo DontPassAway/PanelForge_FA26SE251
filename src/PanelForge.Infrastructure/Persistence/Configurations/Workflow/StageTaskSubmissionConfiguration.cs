@@ -33,6 +33,9 @@ internal sealed class StageTaskSubmissionConfiguration : IEntityTypeConfiguratio
         builder.Property(s => s.DecidedByUserId).HasColumnName("decided_by_user_id").HasColumnType("uuid");
         builder.Property(s => s.DecidedAt).HasColumnName("decided_at").HasColumnType("timestamptz");
         builder.Property(s => s.DecisionComment).HasColumnName("decision_comment").HasColumnType("text");
+        builder.Property(s => s.AiMarked).HasColumnName("ai_marked").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
+        builder.Property(s => s.AiReviewedByUserId).HasColumnName("ai_reviewed_by_user_id").HasColumnType("uuid");
+        builder.Property(s => s.AiReviewedAt).HasColumnName("ai_reviewed_at").HasColumnType("timestamptz");
         builder.Property(s => s.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
         builder.Property(s => s.UpdatedAt).HasColumnName("updated_at").HasColumnType("timestamptz");
 

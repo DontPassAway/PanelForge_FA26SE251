@@ -85,13 +85,13 @@ public class ChapterPublishFlowTests
     public async Task Approve_ShouldMoveToApproved_RecordHistory_AndNotifyCrew_NotPublisher()
     {
         var artistId = Guid.NewGuid();
-        var assignment = Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(),
-            artistId, WorkspaceRole.Artist, "Vẽ trang 1");
-        assignment.StartWork();
-        assignment.SubmitForReview();
-        assignment.MarkApproved();
-        _db.Assignments.Add(assignment);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, artistId, WorkspaceRole.Artist, _producerId, "Vẽ trang 1", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, _page.Id);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        cell.Submit(null, isApprovalGate: false);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         var result = await Approve();
@@ -115,6 +115,32 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
+    public async Task Approve_Twice_SecondReturnsConflict()
+    {
+        var first = await Approve();
+        var second = await Approve();
+
+        first.IsSuccess.Should().BeTrue(first.ErrorMessage);
+        second.IsSuccess.Should().BeFalse();
+        second.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _chapter.VersionVector.Should().Be(1);
+        new ApproveChapterCommand(_chapter.Id, _producerId).Should().BeAssignableTo<ITransactionalCommand>();
+    }
+
+    [Fact]
+    public async Task Approve_WhenSnapshotStreamLookupFails_DoesNotSwallowError()
+    {
+        _pages.Setup(p => p.GetStreamVersionsAsync(
+                It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("snapshot stream failed"));
+
+        var act = Approve;
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("snapshot stream failed");
+    }
+
+    [Fact]
     public async Task Approve_WhenChapterHasNoPage_ShouldConflict()
     {
         var empty = Chapter.Create(_series.Id, 2).InProduction();
@@ -128,11 +154,13 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
-    public async Task Approve_WhenAssignmentNotApproved_ShouldConflict()
+    public async Task Approve_WhenTaskGridCellNotApproved_ShouldConflict()
     {
-        _db.Assignments.Add(Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Chapter, _chapter.Id, Guid.NewGuid(),
-            Guid.NewGuid(), WorkspaceRole.Writer, "Viết kịch bản"));
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, Guid.NewGuid(), WorkspaceRole.Artist, Guid.NewGuid(), "Vẽ trang 1", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, _page.Id);
+        cell.AssignTo(lot.Id);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         var result = await Approve();
@@ -145,15 +173,16 @@ public class ChapterPublishFlowTests
     [Fact]
     public async Task Approve_WhenApprovedWorkHasUnresolvedImpactFlag_ShouldConflict()
     {
-        var work = Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(),
-            Guid.NewGuid(), WorkspaceRole.Artist, "Vẽ trang 1");
-        work.StartWork();
-        work.SubmitForReview();
-        work.OpenReview();
-        work.MarkApproved();
-        work.FlagImpactReview("Kịch bản trang 1 đã đổi");
-        _db.Assignments.Add(work);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, Guid.NewGuid(), WorkspaceRole.Artist, Guid.NewGuid(), "Vẽ trang 1", null);
+        var work = StageTask.Create(_series.Id, _chapter.Id, stageId, _page.Id);
+        work.AssignTo(lot.Id, prerequisitesApproved: true);
+        work.Start(prerequisitesApproved: true);
+        work.Submit(null, isApprovalGate: true);
+        work.OpenReview(Guid.NewGuid());
+        work.Approve();
+        work.MarkInputOutdated("Kịch bản trang 1 đã đổi");
+        _db.AddRange(lot, work);
         await _db.SaveChangesAsync();
 
         var gate = await new PanelForge.Application.Features.Chapters.Queries.GetChapterLockGate.GetChapterLockGateQueryHandler(_db)
@@ -254,14 +283,14 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
-    public async Task HandOff_AddsWorkspacePublishersToSeries_SoTheyCanPublish()
+    public async Task HandOff_NotifiesStudioPublishers_WithoutAddingThemToSeries()
     {
         await Approve();
         await HandOff();
-        await HandOff(); // bàn giao lại không thêm trùng (đã bàn giao → 409, không ghi gì)
 
-        _db.SeriesMembers.Where(m => m.SeriesId == _chapter.SeriesId && m.UserId == _publisherId)
-            .Should().ContainSingle().Which.Role.Should().Be(WorkspaceRole.Publisher);
+        // Spec Q44: Publisher là vai cấp Studio, quyền phủ mọi Series nên không cần dòng series_members
+        _db.SeriesMembers.Where(m => m.SeriesId == _chapter.SeriesId && m.UserId == _publisherId).Should().BeEmpty();
+        _db.Notifications.Should().Contain(n => n.UserId == _publisherId && n.Type == NotificationType.ChapterHandedOff);
     }
 
     [Fact]
@@ -521,19 +550,8 @@ public class ChapterPublishFlowTests
         var scheduleAttr = scheduleMethod!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
         scheduleAttr.Should().NotBeNull();
 
-        // 4. WorkspacePaymentsController role rules (BR-33 / Q13: writes are Publisher-only)
-        var payCtrlAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
-        payCtrlAttr.Should().NotBeNull();
-
-        var approveMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.ApprovePayment));
-        var approveAttr = approveMethod!.GetCustomAttribute<AuthorizeAttribute>();
-        approveAttr.Should().NotBeNull();
-        approveAttr!.Roles.Should().Be("Publisher");
-
-        var rejectMethod = typeof(WorkspacePaymentsController).GetMethod(nameof(WorkspacePaymentsController.RejectPayment));
-        var rejectAttr = rejectMethod!.GetCustomAttribute<AuthorizeAttribute>();
-        rejectAttr.Should().NotBeNull();
-        rejectAttr!.Roles.Should().Be("Publisher");
+        // 4. WorkspacePaymentsController: quyền theo Studio kiểm trong handler (Q52), xem PlatformBankAccountTests / StudioBankAccountTests
+        typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>().Should().NotBeNull();
     }
 
     [Fact]
@@ -601,7 +619,28 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
-    public async Task PublishEditionById_TranslatedEdition_ShouldPublishNow_AndRejectScheduleWithConflict()
+    public async Task PublishEditionById_TranslationRequiresItsOwnHandover()
+    {
+        await Approve();
+        await HandOff();
+
+        var snapshot = _db.ChapterSnapshots.Single();
+        var translatedEdition = ChapterEdition.Create(_chapter.Id, "en");
+        translatedEdition.Approve(snapshot.Id, _producerId);
+        translatedEdition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _publisherId);
+        _db.ChapterEditions.Add(translatedEdition);
+        await _db.SaveChangesAsync();
+
+        var result = await new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db)
+            .Handle(new(translatedEdition.Id, _publisherId, PublishAt: null), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("bàn giao ấn bản 'en'");
+        translatedEdition.Status.Should().Be(EditionStatus.Approved);
+    }
+
+    [Fact]
+    public async Task PublishEditionById_TranslatedEdition_SchedulesIndependently_ThenGoesLiveOnlyAtTime_GAP01()
     {
         await Approve();
         await HandOff();
@@ -611,21 +650,28 @@ public class ChapterPublishFlowTests
         var enEdition = ChapterEdition.Create(_chapter.Id, "en");
         enEdition.Approve(snapshot.Id, _producerId);
         enEdition.SetMonetization(isPaid: false, priceVnd: 0m, freePreviewPages: 0, configuredById: _publisherId);
+        enEdition.HandOver(_producerId);
         _db.ChapterEditions.Add(enEdition);
         await _db.SaveChangesAsync();
 
         var handler = new PanelForge.Application.Features.Chapters.Commands.Editions.PublishEditionByIdCommandHandler(_db);
 
-        var scheduleResult = await handler.Handle(
-            new(enEdition.Id, _publisherId, PublishAt: DateTime.UtcNow.AddDays(1), IsSchedule: true), default);
-        scheduleResult.IsSuccess.Should().BeFalse();
-        scheduleResult.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var missingTime = await handler.Handle(
+            new(enEdition.Id, _publisherId, PublishAt: null, IsSchedule: true), default);
+        missingTime.ErrorCode.Should().Be(ResultErrorCodes.Validation);
         enEdition.Status.Should().Be(EditionStatus.Approved);
 
-        var publishResult = await handler.Handle(
-            new(enEdition.Id, _publisherId, PublishAt: null, IsSchedule: false), default);
-        publishResult.IsSuccess.Should().BeTrue();
+        var scheduleResult = await handler.Handle(
+            new(enEdition.Id, _publisherId, PublishAt: DateTime.UtcNow.AddDays(1), IsSchedule: true), default);
+        scheduleResult.IsSuccess.Should().BeTrue();
         enEdition.Status.Should().Be(EditionStatus.Published);
+
+        // Chưa tới giờ hẹn: Reader chỉ thấy bản gốc
+        (await PanelForge.Application.Features.Catalog.ChapterReadAccess.AvailableLanguagesAsync(_db, _chapter.Id, default))
+            .Should().NotContain("en");
+        (await PanelForge.Application.Features.Catalog.ChapterReadAccess.AvailableLanguagesAsync(
+                _db, _chapter.Id, default, DateTime.UtcNow.AddDays(2)))
+            .Should().Contain("en");
     }
 
     [Fact]

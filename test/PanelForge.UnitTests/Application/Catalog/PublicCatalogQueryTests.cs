@@ -72,6 +72,48 @@ public class PublicCatalogQueryTests
         (await handler.Handle(new GetPublicCatalogQuery(Genre: "Romance"), default)).Value!.TotalCount.Should().Be(0);
     }
 
+    private void AddEdition(string language, DateTime? publishAt)
+    {
+        var edition = ChapterEdition.Create(_publishedChapter.Id, language, EditionStatus.Approved);
+        edition.Publish(publishAt);
+        _db.ChapterEditions.Add(edition);
+        _db.SaveChanges();
+    }
+
+    [Fact]
+    public async Task List_ExposesAvailableAndOriginalLanguages_GAP05()
+    {
+        AddEdition("en", null);
+
+        var item = (await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(), default)).Value!.Items.Single();
+
+        item.OriginalLanguage.Should().Be(_published.OriginalLanguage);
+        item.AvailableLanguages.Should().Equal(_published.OriginalLanguage, "en");
+    }
+
+    [Fact]
+    public async Task List_FiltersByLanguage_AndHidesScheduledEditions_GAP05()
+    {
+        var handler = new GetPublicCatalogQueryHandler(_db);
+        AddEdition("en", DateTime.UtcNow.AddDays(1)); // hẹn giờ, chưa lên Catalog
+
+        (await handler.Handle(new GetPublicCatalogQuery(Language: "en"), default)).Value!.TotalCount.Should().Be(0);
+        (await handler.Handle(new GetPublicCatalogQuery(Language: _published.OriginalLanguage), default)).Value!.TotalCount.Should().Be(1);
+        (await handler.Handle(new GetPublicCatalogQuery(), default)).Value!.Items.Single()
+            .AvailableLanguages.Should().Equal(_published.OriginalLanguage);
+        (await handler.Handle(new GetPublicCatalogQuery(Language: "xx"), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task List_FilterByTranslatedLanguage_IncludesLiveEdition_GAP05()
+    {
+        AddEdition("en", null);
+
+        var result = await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(Language: "EN"), default);
+
+        result.Value!.Items.Should().ContainSingle().Which.Id.Should().Be(_published.Id);
+    }
+
     [Fact]
     public async Task Detail_ShouldListOnlyPublishedChapters()
     {

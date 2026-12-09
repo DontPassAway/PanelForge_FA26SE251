@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MediatR;
+using PanelForge.Application.Features.Readership;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -7,6 +8,7 @@ using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.AiConfig.Queries.GetWorkspaceAiConfig;
+using PanelForge.Application.Features.AiConfig.Commands.SetAiImageBlockedTerms;
 using PanelForge.Application.Features.Audit.Queries.GetAuditLogs;
 using PanelForge.Application.Features.Workspaces.Commands.AddMember;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
@@ -208,6 +210,7 @@ public class WorkspacesController : ControllerBase
     /// </summary>
     [HttpGet("{id:guid}/cover")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCover([FromRoute] Guid id, CancellationToken cancellationToken)
@@ -247,11 +250,12 @@ public class WorkspacesController : ControllerBase
             : ToError(result, notFoundStatus: StatusCodes.Status400BadRequest);
     }
 
-    /// <summary>Gửi lại OTP kích hoạt cho thành viên được mời nhưng chưa kích hoạt tài khoản.</summary>
+    /// <summary>Gửi lại email mời cho thành viên chưa chấp nhận lời mời / chưa kích hoạt tài khoản (503 khi không gửi được mail).</summary>
     [HttpPost("{id:guid}/members/{userId:guid}/resend-invitation")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(WorkspaceMemberDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> ResendInvitation(Guid id, Guid userId, CancellationToken cancellationToken)
     {
         if (GetCurrentUserId() is not { } actorId)
@@ -356,6 +360,19 @@ public class WorkspacesController : ControllerBase
     }
 
     /// <summary>
+    /// PUT /api/workspaces/{id}/ai-image-blocked-terms — Producer đặt lại danh sách từ cấm cho prompt sinh ảnh (tên hoạ sĩ...),
+    /// TASK-425.32. Đọc lại qua GET ai-config (imageBlockedTerms). Mẫu "theo phong cách hoạ sĩ X" cài sẵn luôn áp dụng.
+    /// </summary>
+    [HttpPut("{id:guid}/ai-image-blocked-terms")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<string>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetAiImageBlockedTerms(Guid id, [FromBody] SetAiImageBlockedTermsRequest body, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new SetAiImageBlockedTermsCommand(id, body.Terms), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
     /// GET /api/workspaces/{id}/usage
     /// Mức dùng storage và token AI so với giới hạn của Workspace (NFR Workspace Resource Governance).
     /// </summary>
@@ -373,7 +390,6 @@ public class WorkspacesController : ControllerBase
     /// Producer xem lượt đọc / số người đọc theo bộ truyện và chương (không kèm doanh thu — thuộc Publisher).
     /// </summary>
     [HttpGet("{id:guid}/reader-stats")]
-    [AllowAdminOversight]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(WorkspaceReaderStatsDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetReaderStats(Guid id, CancellationToken cancellationToken)
@@ -383,10 +399,40 @@ public class WorkspacesController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/workspaces/{id}/reader-stats/timeseries?from&amp;to&amp;granularity&amp;seriesId
-    /// BR-32: lượt đọc theo ngày/tuần/tháng cho Producer (không kèm doanh thu — thuộc Publisher).
+    /// GET /api/workspaces/{id}/readership-dashboard?seriesId&amp;chapterId&amp;language&amp;from&amp;to
+    /// RDR-06 Owner 360° Dashboard (BR-32): lượt xem, độc giả thực, tỷ lệ đọc hết, thời gian đọc TB, Web/Mobile,
+    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Producer của Studio; Publisher của Studio chỉ xem.
+    /// </summary>
+    [HttpGet("{id:guid}/readership-dashboard")]
+    [AllowPublisherRead]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(ReadershipDashboardDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReadershipDashboard(
+        Guid id,
+        [FromQuery] Guid? seriesId = null,
+        [FromQuery] Guid? chapterId = null,
+        [FromQuery] string? language = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(
+            new GetReadershipDashboardQuery(id, seriesId, chapterId, language, from, to), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpGet("{id:guid}/studio-sales")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> GetStudioSales(Guid id, CancellationToken ct)
+        => Ok(await _mediator.Send(new GetStudioSalesQuery(id), ct));
+
+    /// <summary>
+    /// BR-32: Lượt đọc theo kỳ và ngôn ngữ trong Studio.
     /// </summary>
     [HttpGet("{id:guid}/reader-stats/timeseries")]
+    [AllowPublisherRead]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(ReaderTimeseriesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -397,10 +443,11 @@ public class WorkspacesController : ControllerBase
         [FromQuery] DateTime to,
         [FromQuery] TimeseriesGranularity granularity = TimeseriesGranularity.Day,
         [FromQuery] Guid? seriesId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] string? language = null)
     {
         var result = await _mediator.Send(
-            new GetReaderTimeseriesQuery(id, seriesId, from, to, granularity, IncludeRevenue: false),
+            new GetReaderTimeseriesQuery(id, seriesId, from, to, granularity, IncludeRevenue: false, Language: language),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
@@ -558,7 +605,9 @@ public class WorkspacesController : ControllerBase
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.NotFound => StatusCode(notFoundStatus, body),
             ResultErrorCodes.FileTooLarge => StatusCode(StatusCodes.Status413PayloadTooLarge, new { message = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.InsufficientStudioResources => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.InsufficientStudioResources or ResultErrorCodes.StudioLimitReached
+                => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.EmailDeliveryFailed => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(body)
         };
     }

@@ -70,7 +70,7 @@ public sealed class FrameTemplatesController : ControllerBase
     private IActionResult Failure(string? message, string? code) => code switch
     {
         ResultErrorCodes.NotFound => NotFound(new { error = message }),
-        ResultErrorCodes.Conflict => Conflict(new { error = message, code = ResultErrorCodes.Conflict }),
+        ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(new { error = message, code }),
         ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = message, code = ResultErrorCodes.Forbidden }),
         _ => BadRequest(new { error = message })
     };

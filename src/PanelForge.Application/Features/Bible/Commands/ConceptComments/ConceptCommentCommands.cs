@@ -74,7 +74,7 @@ public sealed class CreateBibleConceptCommentCommandHandler
         }
 
         _db.BibleConceptComments.Add(comment);
-        ConceptCommentNotifications.NotifyArtist(_db, revision.ArtistUserId, cmd.UserId, comment.Body);
+        ConceptCommentNotifications.NotifyArtist(_db, cmd.SeriesId, cmd.BibleEntryId, revision.ArtistUserId, cmd.UserId, comment.Body);
         await _db.SaveChangesAsync(ct);
 
         return Result<BibleConceptCommentDto>.Success(BibleConceptCommentDto.From(comment));
@@ -111,7 +111,9 @@ public sealed class ReplyBibleConceptCommentCommandHandler
             .FirstOrDefaultAsync(ct);
 
         var entryExists = bibleId is not null && await _db.BibleEntries
-            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value, ct);
+            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value
+                           // Bình luận chỉ gắn RevisionId: revision phải thuộc entry đã kiểm, nếu không là trỏ sang series khác
+                           && e.Revisions.Any(r => r.Id == cmd.RevisionId), ct);
         if (!entryExists)
             return Result<BibleConceptCommentDto>.Failure("Mục Bible không tồn tại.", ResultErrorCodes.NotFound);
 
@@ -144,7 +146,7 @@ public sealed class ReplyBibleConceptCommentCommandHandler
 
         _db.BibleConceptComments.Add(reply);
         var artistId = await ConceptCommentNotifications.ArtistOfRevisionAsync(_db, parent.RevisionId, ct);
-        await ConceptCommentNotifications.NotifyThreadAsync(_db, artistId, targetParentId, cmd.UserId, reply.Body, ct);
+        await ConceptCommentNotifications.NotifyThreadAsync(_db, cmd.SeriesId, cmd.BibleEntryId, artistId, targetParentId, cmd.UserId, reply.Body, ct);
         await _db.SaveChangesAsync(ct);
 
         return Result<BibleConceptCommentDto>.Success(BibleConceptCommentDto.From(reply));
@@ -178,7 +180,9 @@ public sealed class ResolveBibleConceptCommentCommandHandler
             .FirstOrDefaultAsync(ct);
 
         var entryExists = bibleId is not null && await _db.BibleEntries
-            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value, ct);
+            .AnyAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value
+                           // Bình luận chỉ gắn RevisionId: revision phải thuộc entry đã kiểm, nếu không là trỏ sang series khác
+                           && e.Revisions.Any(r => r.Id == cmd.RevisionId), ct);
         if (!entryExists)
             return Result<BibleConceptCommentDto>.Failure("Mục Bible không tồn tại.", ResultErrorCodes.NotFound);
 

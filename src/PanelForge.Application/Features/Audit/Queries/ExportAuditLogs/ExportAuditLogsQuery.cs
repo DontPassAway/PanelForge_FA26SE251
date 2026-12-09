@@ -29,7 +29,7 @@ public sealed class ExportAuditLogsQueryHandler : IRequestHandler<ExportAuditLog
             .ApplyFilter(f)
             .OrderByDescending(a => a.TimestampUtc)
             .Take(ExportAuditLogsQuery.MaxRows + 1)
-            .Select(AuditLogFiltering.ToDto)
+            .Select(AuditLogFiltering.ToAdminDto)
             .ToListAsync(cancellationToken);
 
         var truncated = rows.Count > ExportAuditLogsQuery.MaxRows;

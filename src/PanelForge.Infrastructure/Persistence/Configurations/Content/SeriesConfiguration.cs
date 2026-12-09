@@ -49,6 +49,10 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
 
         builder.Property(s => s.IsCompleted).HasColumnName("is_completed").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
 
+        builder.Property(s => s.DefaultSplitMode)
+               .HasColumnName("default_split_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion<string>();
         builder.Property(s => s.AllowSoloCreatorReview).HasColumnName("allow_solo_creator_review").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
 
         builder.Property(s => s.OriginalLanguage)
@@ -73,6 +77,39 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
         builder.Property(s => s.StoryArc)
                .HasColumnName("story_arc")
                .HasColumnType("text");
+
+        builder.Property(s => s.AiImageLevel)
+               .HasColumnName("ai_image_level")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<AiImageLevel>(v))
+               .IsRequired();
+
+        builder.Property(s => s.ColorMode)
+               .HasColumnName("color_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<SeriesColorMode>(v))
+               .HasDefaultValue(SeriesColorMode.Monochrome)
+               .IsRequired();
+
+        builder.Property(s => s.ColorFirstPageCount)
+               .HasColumnName("color_first_page_count")
+               .HasColumnType("integer");
+
+        builder.Property(s => s.AiReviewMode)
+               .HasColumnName("ai_review_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<AiReviewMode>(v))
+               .IsRequired();
+
+        builder.Property(s => s.AiImageProvider).HasColumnName("ai_image_provider").HasColumnType("varchar(20)");
+        builder.Property(s => s.AiImageModel).HasColumnName("ai_image_model").HasColumnType("varchar(200)");
+        builder.Property(s => s.AiImageFallbackModel).HasColumnName("ai_image_fallback_model").HasColumnType("varchar(200)");
 
         builder.Property(s => s.ReadingDirection)
                .HasColumnName("reading_direction")

@@ -8,15 +8,26 @@ namespace PanelForge.Application.Features.Assignments.Models;
 
 public sealed record ProductionPageAssignmentRequest(Guid ArtistId, int PageFrom, int PageTo);
 
+/// <summary>ASG-09: một dải trang liền nhau của một công đoạn cấp trang giao cho một người, kèm hạn của lô.</summary>
+public sealed record ProductionStageAssignmentRequest(
+    Guid PipelineStageId, Guid AssigneeId, int PageFrom, int PageTo, DateTime? DueDate = null);
+
 /// <param name="ExpectedSubmittedVersionId">
-/// Q26 (tùy chọn): id bản kịch bản đã nộp mà Producer đang xem. Khác bản nộp hiện tại của chương → 409
-/// <c>SCRIPT_VERSION_OUTDATED</c>, không đóng băng/giao việc gì. Bỏ trống (client cũ) thì giữ hành vi cũ.
+/// Q26: ID bản kịch bản đã nộp mà Producer đang xem. Thiếu ID trả về 400. Khác bản nộp hiện tại
+/// trả về 409 <c>SCRIPT_VERSION_OUTDATED</c> trước khi đóng băng kịch bản hoặc giao việc.
+/// </param>
+/// <param name="StageAssignments">
+/// ASG-09: giao theo từng công đoạn (mode Theo trang / Theo công đoạn / Kết hợp đều quy về danh sách này).
+/// Có phần tử thì bỏ qua <paramref name="PageAssignments"/> và <paramref name="LettererAssignments"/>.
 /// </param>
 public sealed record StartChapterProductionRequest(
-    IReadOnlyList<ProductionPageAssignmentRequest> PageAssignments,
+    IReadOnlyList<ProductionPageAssignmentRequest>? PageAssignments = null,
     IReadOnlyList<ProductionPageAssignmentRequest>? LettererAssignments = null,
     bool FirstStageOnly = false,
-    Guid? ExpectedSubmittedVersionId = null);
+    Guid? ExpectedSubmittedVersionId = null,
+    IReadOnlyList<ProductionStageAssignmentRequest>? StageAssignments = null,
+    ProductionSplitMode? SplitMode = null,
+    bool SaveSplitModeAsSeriesDefault = false);
 
 /// <summary>Chi tiết đính kèm 409 <c>SCRIPT_VERSION_OUTDATED</c> để FE mở bản mới cho Producer xem lại.</summary>
 /// <param name="CurrentSubmittedVersionId">Bản nộp hiện tại của chương (null nếu chưa nộp bản nào).</param>
@@ -256,16 +267,30 @@ public sealed record ChangeRequestDto(
 {
     public Guid? GroupId { get; init; }
     public ChangeRequestLayer Layer { get; init; }
+    public ChangeRequestReason Reason { get; init; }
     /// <summary>Ô lưới V3 nhận yêu cầu; khác null thì <c>AssignmentId</c> mang cùng id này để client cũ vẫn gom theo việc.</summary>
     public Guid? StageTaskId { get; init; }
     public string? ObjectionReason { get; init; }
     public DateTime? ObjectedAt { get; init; }
+    public int DisputeRound { get; init; }
+    public DateTime? KeptAt { get; init; }
+    public string? KeepReason { get; init; }
 
     public static ChangeRequestDto From(ChangeRequest c) => new(
         c.Id, c.WorkItemId, c.ChapterId, c.SubmissionId, c.ResponsibleUserId, c.CreatedByUserId, c.Description,
         c.RegionJson, c.DueDate, c.Status, c.ResolutionNote, c.ResolvedAt, c.ReviewerComment, c.ClosedByUserId,
         c.ClosedAt, c.CreatedAt, c.UpdatedAt, c.AssetReferenceId, c.PanelId, c.SceneId, c.ScriptLineId, c.QuotedText)
-        { GroupId = c.GroupId, Layer = c.Layer, StageTaskId = c.StageTaskId, ObjectionReason = c.ObjectionReason, ObjectedAt = c.ObjectedAt };
+        {
+            GroupId = c.GroupId,
+            Layer = c.Layer,
+            Reason = c.Reason,
+            StageTaskId = c.StageTaskId,
+            ObjectionReason = c.ObjectionReason,
+            ObjectedAt = c.ObjectedAt,
+            DisputeRound = c.DisputeRound,
+            KeptAt = c.KeptAt,
+            KeepReason = c.KeepReason
+        };
 }
 
 /// <summary>PUT thay toàn bộ: DependsOnAssignmentId null = bỏ dependency; ReferenceNotes/DueDate null = xoá.</summary>

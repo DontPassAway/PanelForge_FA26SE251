@@ -33,7 +33,7 @@ public class RecordAgentStepTests
         if (provider == "Gemini")
         {
             h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("k");
-            (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings("Google Gemini", "cipher", true, 1_000_000, AiHarness.ModelOnlyJson);
+            (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings(true, 1_000_000);
             await h.Db.SaveChangesAsync();
         }
         var runId = await h.StartRunAsync();
@@ -212,5 +212,31 @@ public class RecordAgentStepTests
 
         h.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Feature == "AiAgents.Supervisor"
             && e.PromptTokens == 300 && e.CompletionTokens == 40), default), Times.Once);
+    }
+
+    [Fact]
+    public async Task DuplicateCallback_WhenFirstUsageMissing_SelfHealsUsageAndReservation()
+    {
+        var (h, runId, _, draft) = await ArrangeAsync("Gemini");
+        var model = h.Settings.GeminiModel;
+        (await Send(h, runId, Sup(runId, 1, "Writer", provider: "Gemini", model: model))).IsSuccess.Should().BeTrue();
+        var step2 = Report(2, "Writer", 0, null, draft, "Gemini", model, inTokens: 150, outTokens: 60);
+
+        // Mô phỏng lần callback đầu đã lưu step nhưng chưa kịp lưu UsageRecordId (timeout giữa chừng)
+        var savedStep = PanelForge.Domain.Entities.Ai.AiAgentStep.Create(
+            runId, step2.StepIndex, AiAgentType.Writer, step2.Round, null, AiStepStatus.Succeeded,
+            step2.Provider, step2.Model, step2.PromptVersion, step2.PromptRef, step2.ParametersJson, step2.InputJson,
+            step2.OutputJson, step2.StartedAtUtc, step2.CompletedAtUtc, step2.PromptTokens, step2.CompletionTokens,
+            step2.RepairAttempts, null, null);
+        h.Db.AiAgentSteps.Add(savedStep);
+        await h.Db.SaveChangesAsync();
+
+        var retry = await Send(h, runId, step2);
+
+        retry.IsSuccess.Should().BeTrue();
+        retry.Value!.Duplicate.Should().BeTrue();
+        h.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.PromptTokens == 150 && e.CompletionTokens == 60
+            && e.Feature == "AiAgents.Writer"), default), Times.Once);
+        (await h.StepsAsync(runId)).Last().UsageRecordId.Should().NotBeNull();
     }
 }

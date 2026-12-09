@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Domain.Entities.Identity;
 
 namespace PanelForge.Application.Features.Workspaces.Common;
@@ -13,7 +14,7 @@ internal static class WorkspaceInvitation
     public static string IssueOtp(User user)
     {
         var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
-        user.SetPasswordResetToken(otp, DateTime.UtcNow.Add(OtpLifetime));
+        user.SetPasswordResetToken(AuthSecrets.HashOtp(otp), DateTime.UtcNow.Add(OtpLifetime));
         return otp;
     }
 }

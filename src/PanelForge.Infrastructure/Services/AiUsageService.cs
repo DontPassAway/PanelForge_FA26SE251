@@ -10,7 +10,6 @@ namespace PanelForge.Infrastructure.Services;
 public sealed class AiUsageService : IAiUsageService
 {
     private const string UnconfiguredProvider = "Unconfigured";
-
     private readonly IPanelForgeDbContext _dbContext;
     private readonly ICurrentUserService _currentUser;
 
@@ -25,12 +24,8 @@ public sealed class AiUsageService : IAiUsageService
         var config = await _dbContext.WorkspaceAiConfigs
             .FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, cancellationToken);
 
-        // TASK-355: Studio chưa tự chọn API vẫn dùng được nếu Admin đã đặt API mặc định (đang bật)
-        if (config is null || (config.ProviderCredentialId is null && config.ImageProviderCredentialId is null
-            && !await _dbContext.AiProviderCredentials.AnyAsync(c => c.IsEnabled && (c.IsDefaultText || c.IsDefaultImage), cancellationToken)))
-            return AiAvailability.Blocked(AiUsageStatus.Disabled, "Studio chưa chọn API AI. Administrator cần chọn API trong Cấu hình AI.");
-
-        if (!config.IsEnabled)
+        // API nằm ở tuyến nền tảng (plan 24); ở đây chỉ xét công tắc và hạn mức của Studio
+        if (config is null || !config.IsEnabled)
             return AiAvailability.Blocked(AiUsageStatus.Disabled, "Tính năng AI đang bị tắt cho Workspace này.");
 
         if (ResetIfNewMonth(config))
@@ -109,7 +104,7 @@ public sealed class AiUsageService : IAiUsageService
         var record = AiUsageRecord.Create(
             workspaceId: entry.WorkspaceId,
             feature: entry.Feature,
-            provider: !string.IsNullOrWhiteSpace(entry.Provider) ? entry.Provider.Trim() : (config?.Provider ?? UnconfiguredProvider),
+            provider: !string.IsNullOrWhiteSpace(entry.Provider) ? entry.Provider.Trim() : UnconfiguredProvider,
             status: entry.Status,
             userId: entry.UserId ?? _currentUser.UserId,
             model: entry.Model,
@@ -117,7 +112,10 @@ public sealed class AiUsageService : IAiUsageService
             completionTokens: entry.CompletionTokens,
             costUsd: entry.CostUsd,
             errorMessage: entry.ErrorMessage,
-            durationMs: entry.DurationMs);
+            durationMs: entry.DurationMs,
+            credentialId: entry.CredentialId,
+            capability: entry.Capability,
+            isFallback: entry.IsFallback);
 
         _dbContext.AiUsageRecords.Add(record);
 

@@ -3,8 +3,8 @@ using PanelForge.Domain.Common;
 namespace PanelForge.Domain.Entities.Payments;
 
 /// <summary>
-/// Tài khoản ngân hàng của nền tảng nhận mọi tiền nạp Ví và mở khóa qua VietQR (Q13, BR-32).
-/// Append-only: mỗi lần Publisher đổi tài khoản thêm một bản ghi mới, bản ghi mới nhất là tài khoản đang dùng.
+/// Tài khoản ngân hàng của nền tảng nhận tiền nạp Ví và tiền mở khóa của Studio chưa khai tài khoản riêng (Q13, Q52, BR-32).
+/// Append-only: mỗi lần Admin đổi tài khoản thêm một bản ghi mới, bản ghi mới nhất là tài khoản đang dùng.
 /// Chưa có bản ghi nào thì dùng cấu hình <c>SePay:DefaultBank</c>.
 /// </summary>
 public class PlatformBankAccount : BaseEntity
@@ -19,6 +19,21 @@ public class PlatformBankAccount : BaseEntity
 
     public static PlatformBankAccount Create(string bankBin, string bankName, string accountNo, string accountName, Guid changedByUserId)
     {
+        var (bin, name, no, holder) = Normalize(bankBin, bankName, accountNo, accountName);
+        return new PlatformBankAccount
+        {
+            BankBin = bin,
+            BankName = name,
+            AccountNo = no,
+            AccountName = holder,
+            ChangedByUserId = changedByUserId
+        };
+    }
+
+    /// <summary>Kiểm tra và chuẩn hoá thông tin tài khoản nhận VietQR; dùng chung cho tài khoản Studio.</summary>
+    internal static (string Bin, string BankName, string AccountNo, string AccountName) Normalize(
+        string bankBin, string bankName, string accountNo, string accountName)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(bankBin);
         ArgumentException.ThrowIfNullOrWhiteSpace(bankName);
         ArgumentException.ThrowIfNullOrWhiteSpace(accountNo);
@@ -31,13 +46,6 @@ public class PlatformBankAccount : BaseEntity
         if (no.Length is < 6 or > 19 || !no.All(char.IsAsciiDigit))
             throw new ArgumentException("Số tài khoản phải gồm 6 đến 19 chữ số.", nameof(accountNo));
 
-        return new PlatformBankAccount
-        {
-            BankBin = bin,
-            BankName = bankName.Trim(),
-            AccountNo = no,
-            AccountName = accountName.Trim().ToUpperInvariant(),
-            ChangedByUserId = changedByUserId
-        };
+        return (bin, bankName.Trim(), no, accountName.Trim().ToUpperInvariant());
     }
 }

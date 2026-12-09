@@ -74,5 +74,29 @@ public enum NotificationType
     /// <summary>Gửi Producer đã xin khi Admin duyệt tăng hạn mức (OPS-21).</summary>
     QuotaIncreaseApproved = 35,
     /// <summary>Gửi Producer đã xin khi Admin từ chối tăng hạn mức, kèm lý do (OPS-21).</summary>
-    QuotaIncreaseRejected = 36
+    QuotaIncreaseRejected = 36,
+    /// <summary>Gửi Producer và Editor của Series khi Letterer sửa bản dịch trên trang đã duyệt khiến trang bị hạ duyệt.</summary>
+    PageTranslationDemoted = 37,
+    /// <summary>Gửi Producer của Series khi Publisher trả lại một ấn bản đã bàn giao, kèm lý do (IMP-6.2).</summary>
+    EditionSentBack = 38,
+    /// <summary>Gửi Writer + Editor của series khi một mục Bible đổi làm chương đang làm có lỗi kịch bản mới hoặc lỗi ảnh cần kiểm lại.</summary>
+    BibleChangeAffectsChapters = 39,
+    /// <summary>Gửi Artist của Series khi Writer tạo biến thể tạo hình mới.</summary>
+    BibleVariantCreated = 40,
+    /// <summary>Gửi Producer của Studio khi quota ảnh AI (tháng hoặc ngày) vừa dùng tới 80% (KE_HOACH_AI_SINH_ANH mục 13).</summary>
+    AiImageQuotaWarning = 41,
+    /// <summary>Gửi Artist khi Editor giao vẽ thiết kế một mục Bible (cả mục hoặc một thời kỳ).</summary>
+    BibleDesignAssigned = 42,
+    /// <summary>Gửi Producer của Studio khi Editor nộp chương ảnh AI để duyệt (Plan 19 §6).</summary>
+    AiChapterSubmitted = 43,
+    /// <summary>Gửi Editor đã nộp khi Producer trả sửa một trang ảnh AI, kèm lý do.</summary>
+    AiPageReturned = 44,
+    /// <summary>Gửi Editor đã nộp khi Producer duyệt cả chương ảnh AI.</summary>
+    AiChapterApproved = 45,
+    /// <summary>Gửi Producer của Studio khi Editor tự khoá Canon cho Model Sheet do AI sinh.</summary>
+    BibleCanonSelfLocked = 46,
+    /// <summary>Gửi Producer khi Editor rút chương ảnh AI đã nộp về để chỉnh sửa.</summary>
+    AiChapterReopened = 47,
+    /// <summary>Gửi mọi Admin khi API chính của một tuyến AI bị nhà cung cấp từ chối key (401/403), tối đa một lần mỗi giờ mỗi API (plan 24).</summary>
+    AiPrimaryKeyRejected = 48
 }

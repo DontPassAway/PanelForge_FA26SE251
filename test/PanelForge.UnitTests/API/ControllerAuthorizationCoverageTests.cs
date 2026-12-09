@@ -49,4 +49,34 @@ public class ControllerAuthorizationCoverageTests
 
         unprotected.Should().BeEmpty("endpoint không có [Authorize], quyền Workspace hay [AllowAnonymous] rõ ràng sẽ truy cập được không cần đăng nhập");
     }
+
+    [Fact]
+    public void ReadershipDashboard_AllowsPublisherWithoutAdminOversight()
+    {
+        var action = typeof(PanelForge.API.Controllers.WorkspacesController)
+            .GetMethod(nameof(PanelForge.API.Controllers.WorkspacesController.GetReadershipDashboard))!;
+
+        action.GetCustomAttribute<AllowPublisherReadAttribute>().Should().NotBeNull("BR-32: Publisher xem Dashboard 360°");
+        action.GetCustomAttribute<AllowAdminOversightAttribute>().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AdminCannotReadOrApproveWorkspacePayments()
+    {
+        var controller = new PanelForge.API.Controllers.WorkspacePaymentsController(null!)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+                {
+                    User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                        [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Admin")], "test"))
+                }
+            }
+        };
+        var studio = Guid.NewGuid();
+        (await controller.GetWorkspacePayments(studio, null, null, null)).Should().BeOfType<ForbidResult>();
+        (await controller.ApprovePayment(studio, Guid.NewGuid(), default)).Should().BeOfType<ForbidResult>();
+        typeof(PanelForge.API.Controllers.WalletController).GetMethod("AdminRefund").Should().BeNull();
+    }
 }

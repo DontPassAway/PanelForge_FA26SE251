@@ -11,7 +11,8 @@ namespace PanelForge.Application.Features.Auth.Commands.DisableTwoFactor;
 /// POST /api/auth/disable-2fa — tắt 2FA. Phải chứng minh cả hai yếu tố: mã Authenticator hiện tại và
 /// mật khẩu (nếu tài khoản có mật khẩu). Tắt xong thì xoá khoá bí mật và mọi thiết bị tin cậy.
 /// </summary>
-public sealed record DisableTwoFactorCommand(Guid UserId, string Code, string? CurrentPassword) : IRequest<Result<bool>>;
+public sealed record DisableTwoFactorCommand(
+    Guid UserId, string Code, string? CurrentPassword, string? IpAddress = null, string? UserAgent = null) : IRequest<Result<bool>>;
 
 public sealed class DisableTwoFactorCommandHandler : IRequestHandler<DisableTwoFactorCommand, Result<bool>>
 {
@@ -41,12 +42,23 @@ public sealed class DisableTwoFactorCommandHandler : IRequestHandler<DisableTwoF
                 || !_passwordHasher.VerifyPassword(command.CurrentPassword, user.PasswordHash)))
             return Unauthorized("Mật khẩu hiện tại không chính xác.");
 
+        if (await SecurityAudit.IsTwoFactorBlockedAsync(_dbContext, user.Id, cancellationToken))
+            return Unauthorized("Nhập sai mã xác thực quá nhiều lần. Vui lòng thử lại sau 15 phút.");
+
         // Mất điện thoại vẫn tắt được 2FA bằng mật khẩu + một mã khôi phục
         if (SecondFactor.Verify(user, _totpService, command.Code)
             is SecondFactor.Outcome.Invalid or SecondFactor.Outcome.AlreadyUsed)
+        {
+            _dbContext.AuditLogs.Add(SecurityAudit.Event(
+                SecurityAudit.TwoFactorFailed, user, "Tắt 2FA thất bại: sai mã xác thực 2 lớp.", command.IpAddress, command.UserAgent,
+                LoginMethod.TwoFactor, LoginFailureReason.InvalidTwoFactorCode));
+            await _dbContext.SaveChangesAsync(cancellationToken);
             return Unauthorized("Mã xác thực 2FA hoặc mã khôi phục không chính xác, đã hết hạn hoặc đã được dùng.");
+        }
 
         user.DisableTwoFactor();
+        _dbContext.AuditLogs.Add(SecurityAudit.Event(
+            SecurityAudit.TwoFactorDisabled, user, "Tắt bảo mật 2 lớp.", command.IpAddress, command.UserAgent));
 
         var devices = await _dbContext.UserRememberedDevices
             .Where(d => d.UserId == user.Id)

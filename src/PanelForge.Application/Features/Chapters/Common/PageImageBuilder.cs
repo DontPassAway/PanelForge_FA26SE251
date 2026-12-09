@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -80,9 +81,16 @@ internal static class PageImageBuilder
             image = compositor.ComposePanels(page.PageNumber, width, height, layers);
         }
 
-        if (!lettering) return image; // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
-        return await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
-            canvasStreamVersion, pin?.CanvasStreamVersion);
+        var result = !lettering ? image // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
+            : await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
+                canvasStreamVersion, pin?.CanvasStreamVersion);
+        // TASK-425.19 (mục 14, luật 4): trang có điểm ảnh AI trong bản cuối mang nhãn IPTC "ảnh ghép có AI" trong file,
+        // khớp cờ HasAiInFinal Producer thấy khi duyệt phát hành. Dùng chung cho Reader, xuất CBZ/ZIP, xem thử, ảnh ấn bản.
+        // PDF / Webtoon dựng lại ảnh nên không giữ nhãn trong file
+        var flags = await AiImageProvenanceRules.PageFlagsAsync(db, [pageId], ct);
+        return flags.GetValueOrDefault(pageId)?.HasAiInFinal == true
+            ? result with { Content = AiContentLabel.Embed(result.Content, AiContentLabel.CompositeWithTrainedAlgorithmicMedia) }
+            : result;
     }
 
     /// <summary>
@@ -137,8 +145,9 @@ internal static class PageImageBuilder
         // BR-34: ấn bản dịch rẽ nhánh có lớp bóng riêng → vẽ đúng lớp đó thay cho bóng gốc
         if (!string.IsNullOrEmpty(languageCode) && page.TranslationLayers.ContainsKey(languageCode))
             return compositor.Compose(image, page.WidthPx, page.HeightPx, page.ActiveTranslationLayer(languageCode)
+                .Where(e => e.EffectiveDisposition != TranslationDisposition.NotApplicable)
                 .Select(e => new ExportLetteringElement(e.ElementType, e.X, e.Y, e.Width, e.Height, e.Rotation, e.ZIndex,
-                    e.Content ?? "", e.Style))
+                    e.Content ?? "", e.Style, GlossOf(e, page.HeightPx, languageCode)))
                 .ToList());
 
         // Bản gốc, hoặc dữ liệu cũ dịch thẳng trên bóng gốc (ElementState.Texts)
@@ -159,6 +168,13 @@ internal static class PageImageBuilder
             })
             .ToList();
         return compositor.Compose(image, page.WidthPx, page.HeightPx, texts);
+    }
+
+    private static ExportGloss? GlossOf(ElementState e, int pageHeightPx, string languageCode)
+    {
+        if (e.Gloss is null || e.EffectiveDisposition != TranslationDisposition.KeepOriginal) return null;
+        var (x, y) = SfxGloss.Anchor(e);
+        return new ExportGloss(e.Gloss, x, y, SfxGloss.FontSize(pageHeightPx), FontCatalog.DialogueFontFor(languageCode));
     }
 
     private static async Task<byte[]?> ReadAsync(IAssetStorage storage, string key, CancellationToken ct)

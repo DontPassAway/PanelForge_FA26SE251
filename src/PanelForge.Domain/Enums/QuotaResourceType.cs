@@ -10,5 +10,7 @@ public enum QuotaResourceType
     /// <summary>Ảnh AI mỗi tháng, cột <c>workspace_ai_configs.monthly_image_quota</c>.</summary>
     AiImages = 3,
     /// <summary>Lượt gọi AI mỗi tháng, cột <c>workspace_ai_configs.monthly_request_quota</c> (OPS-24).</summary>
-    AiRequests = 4
+    AiRequests = 4,
+    TranslationCharacters = 5,
+    TranslationTokens = 6
 }

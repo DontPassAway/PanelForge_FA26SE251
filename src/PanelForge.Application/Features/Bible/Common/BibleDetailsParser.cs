@@ -250,12 +250,17 @@ public static class BibleDetailsParser
     /// cùng cách GetBibleEntriesAtChapter / AiSnapshotBuilder đọc. Không có revision, snapshot hỏng hoặc không chứa DetailsJson
     /// thì dùng DetailsJson cấp mục (bản Canon mới nhất của biến thể mặc định).
     /// </summary>
-    public static string? DetailsJsonOf(string? entryDetailsJson, PanelForge.Domain.Entities.Bible.BibleEntryRevision? revision)
+    public static string? DetailsJsonOf(string? entryDetailsJson, PanelForge.Domain.Entities.Bible.BibleEntryRevision? revision) =>
+        DetailsJsonOfSnapshot(revision?.SnapshotJson, entryDetailsJson);
+
+    /// <summary>DetailsJson nằm trong một SnapshotJson; snapshot rỗng, hỏng hoặc không có DetailsJson thì trả <paramref name="fallback"/>.</summary>
+    public static string? DetailsJsonOfSnapshot(string? snapshotJson, string? fallback)
     {
-        if (revision is null || string.IsNullOrWhiteSpace(revision.SnapshotJson)) return entryDetailsJson;
+        var entryDetailsJson = fallback;
+        if (string.IsNullOrWhiteSpace(snapshotJson)) return entryDetailsJson;
         try
         {
-            using var doc = JsonDocument.Parse(revision.SnapshotJson);
+            using var doc = JsonDocument.Parse(snapshotJson);
             var root = doc.RootElement;
             return root.ValueKind == JsonValueKind.Object
                 && (root.TryGetProperty("DetailsJson", out var dj) || root.TryGetProperty("detailsJson", out dj))

@@ -152,7 +152,7 @@ public class ScriptPermissionMatrixTests
     [InlineData(WorkspaceRole.Artist)]
     [InlineData(WorkspaceRole.Letterer)]
     [InlineData(WorkspaceRole.Editor)]
-    public async Task NonWriterRoles_WithActiveAssignments_Still403_Forbidden(WorkspaceRole role)
+    public async Task NonWriterRoles_WithGridLots_Still403_Forbidden(WorkspaceRole role)
     {
         SetScriptStatus(ScriptStatus.Draft);
 
@@ -164,22 +164,17 @@ public class ScriptPermissionMatrixTests
             _ => throw new ArgumentOutOfRangeException(nameof(role))
         };
 
-        // Gán assignment cho vai trò này
-        var assignment = Assignment.Create(
-            _series.Id,
-            _chapter.Id,
-            WorkflowEntityType.Chapter,
-            _chapter.Id,
-            _producerId,
-            userId,
-            role,
-            "Nhiệm vụ sản xuất");
-        _db.Assignments.Add(assignment);
+        // Giao ô lưới cho vai trò này
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, userId, role, _producerId, "Nhiệm vụ sản xuất", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, null);
+        cell.AssignTo(lot.Id);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         var result = await ScriptLineRules.AuthorizeAsync(_db, _auth.Object, userId, _chapter.Id, null, default);
 
-        result.IsSuccess.Should().BeFalse("kể cả khi có assignment thì chỉ Writer mới được sửa kịch bản");
+        result.IsSuccess.Should().BeFalse("kể cả khi có ô lưới thì chỉ Writer mới được sửa kịch bản");
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
@@ -221,17 +216,12 @@ public class ScriptPermissionMatrixTests
     {
         SetScriptStatus(ScriptStatus.Draft);
 
-        // Giao việc kịch bản cho _writerId
-        var assignment = Assignment.Create(
-            _series.Id,
-            _chapter.Id,
-            WorkflowEntityType.Chapter,
-            _chapter.Id,
-            _producerId,
-            _writerId,
-            WorkspaceRole.Writer,
-            "Viết kịch bản");
-        _db.Assignments.Add(assignment);
+        // Giao kịch bản cho _writerId qua lưới (lô Writer)
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, _writerId, WorkspaceRole.Writer, _producerId, "Viết kịch bản", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, null);
+        cell.AssignTo(lot.Id);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         // _otherWriterId cố gắng sửa

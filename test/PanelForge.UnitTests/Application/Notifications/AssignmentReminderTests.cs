@@ -11,7 +11,7 @@ using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.UnitTests.Application.Notifications;
 
-/// <summary>UC-14: nhắc người nhận việc sắp đến hạn / quá hạn, một lần cho mỗi hạn, không nhắc việc đã xong hoặc chương đã khoá.</summary>
+/// <summary>UC-14: nhắc người nhận lô lưới / yêu cầu sửa sắp đến hạn / quá hạn, một lần cho mỗi hạn, không nhắc việc đã xong hoặc chương đã khoá.</summary>
 public class AssignmentReminderTests
 {
     private static readonly DateTime Now = new(2026, 10, 7, 9, 0, 0, DateTimeKind.Utc);
@@ -21,6 +21,7 @@ public class AssignmentReminderTests
     private readonly DomainSeries _series;
     private readonly Chapter _chapter;
     private readonly Guid _artist = Guid.NewGuid();
+    private readonly Guid _assigner = Guid.NewGuid();
 
     public AssignmentReminderTests()
     {
@@ -33,14 +34,17 @@ public class AssignmentReminderTests
         _db.SaveChanges();
     }
 
-    private Assignment Job(DateTime? due, Chapter? chapter = null)
+    /// <summary>Lô lưới giao cho Artist, một ô đã giao (chưa nộp) với hạn <paramref name="due"/>.</summary>
+    private (StageTaskLot Lot, StageTask Cell) Job(DateTime? due, Chapter? chapter = null)
     {
         var c = chapter ?? _chapter;
-        var a = Assignment.Create(c.SeriesId, c.Id, WorkflowEntityType.Chapter, c.Id, Guid.NewGuid(),
-            _artist, WorkspaceRole.Artist, "Vẽ trang 1", dueDate: due);
-        _db.Assignments.Add(a);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(c.SeriesId, c.Id, stageId, _artist, WorkspaceRole.Artist, _assigner, "Vẽ trang 1", due);
+        var cell = StageTask.Create(c.SeriesId, c.Id, stageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        _db.AddRange(lot, cell);
         _db.SaveChanges();
-        return a;
+        return (lot, cell);
     }
 
     private Task<int> RunAsync(DateTime? at = null) =>
@@ -49,13 +53,14 @@ public class AssignmentReminderTests
     [Fact]
     public async Task DueWithinLead_NotifiesAssigneeOnce()
     {
-        var a = Job(Now.AddHours(5));
+        var (lot, _) = Job(Now.AddHours(5));
 
         (await RunAsync()).Should().Be(1);
         (await RunAsync()).Should().Be(0, "đã nhắc cho hạn này rồi");
 
         _db.Notifications.Should().ContainSingle(n =>
-            n.UserId == _artist && n.AssignmentId == a.Id && n.Type == NotificationType.AssignmentDueSoon && n.ChapterId == _chapter.Id);
+            n.UserId == _artist && n.Message.Contains(lot.Id.ToString()) && n.Type == NotificationType.AssignmentDueSoon &&
+            n.ChapterId == _chapter.Id);
     }
 
     [Fact]
@@ -67,15 +72,16 @@ public class AssignmentReminderTests
     }
 
     [Fact]
-    public async Task Overdue_NotifiesOnce_AndIgnoresVeryOldOnes()
+    public async Task Overdue_NotifiesAssigneeAndAssignerOnce_AndIgnoresVeryOldOnes()
     {
-        var recent = Job(Now.AddHours(-3));
+        var (recent, _) = Job(Now.AddHours(-3));
         Job(Now.AddDays(-30));
 
-        (await RunAsync()).Should().Be(1);
+        (await RunAsync()).Should().Be(2);
         (await RunAsync()).Should().Be(0);
 
-        _db.Notifications.Should().ContainSingle(n => n.AssignmentId == recent.Id && n.Type == NotificationType.AssignmentOverdue);
+        _db.Notifications.Should().OnlyContain(n => n.Message.Contains(recent.Id.ToString()) && n.Type == NotificationType.AssignmentOverdue);
+        _db.Notifications.Select(n => n.UserId).Should().BeEquivalentTo([_artist, _assigner]);
     }
 
     [Fact]
@@ -84,35 +90,35 @@ public class AssignmentReminderTests
         Job(Now.AddHours(2));
         await RunAsync();
 
-        (await RunAsync(Now.AddHours(3))).Should().Be(1);
+        (await RunAsync(Now.AddHours(3))).Should().Be(2, "quá hạn báo cả người nhận lẫn người giao");
 
-        _db.Notifications.Select(n => n.Type).ToList().Should()
+        _db.Notifications.Where(n => n.UserId == _artist).Select(n => n.Type).ToList().Should()
             .BeEquivalentTo([NotificationType.AssignmentDueSoon, NotificationType.AssignmentOverdue]);
     }
 
     [Fact]
     public async Task ChangedDueDate_RemindsAgain()
     {
-        var a = Job(Now.AddHours(5));
+        var (lot, _) = Job(Now.AddHours(5));
         await RunAsync();
 
-        a.UpdateBriefAndDeadline(a.Brief, a.ReferenceNotes, null, Now.AddHours(8), a.Priority);
+        lot.UpdateDetails(lot.Brief, Now.AddHours(8));
         await _db.SaveChangesAsync();
 
         (await RunAsync()).Should().Be(1);
     }
 
     [Theory]
-    [InlineData(AssignmentStatus.Submitted)]
-    [InlineData(AssignmentStatus.UnderReview)]
-    [InlineData(AssignmentStatus.Approved)]
-    public async Task FinishedOrWaitingForReview_IsNotReminded(AssignmentStatus status)
+    [InlineData(StageTaskStatus.Submitted)]
+    [InlineData(StageTaskStatus.UnderReview)]
+    [InlineData(StageTaskStatus.Approved)]
+    public async Task FinishedOrWaitingForReview_IsNotReminded(StageTaskStatus status)
     {
-        var a = Job(Now.AddHours(2));
-        a.StartWork();
-        a.SubmitForReview();
-        if (status >= AssignmentStatus.UnderReview) a.OpenReview();
-        if (status == AssignmentStatus.Approved) a.MarkApproved();
+        var (_, cell) = Job(Now.AddHours(2));
+        cell.Start(prerequisitesApproved: true);
+        cell.Submit(null, isApprovalGate: true);
+        if (status >= StageTaskStatus.UnderReview) cell.OpenReview(Guid.NewGuid());
+        if (status == StageTaskStatus.Approved) cell.Approve();
         await _db.SaveChangesAsync();
 
         (await RunAsync()).Should().Be(0);

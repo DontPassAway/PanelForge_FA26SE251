@@ -51,18 +51,6 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
                 m.WorkspaceId, m.Workspace.Name, m.Role, m.Status, m.Workspace.OwnerId == user.Id, m.JoinedAt))
             .ToListAsync(ct);
 
-        var wallet = await db.ReaderWallets.AsNoTracking()
-            .Where(w => w.UserId == user.Id)
-            .Select(w => (decimal?)w.BalanceVnd)
-            .FirstOrDefaultAsync(ct);
-        var topUps = db.PaymentTransactions.AsNoTracking()
-            .Where(t => t.UserId == user.Id && t.Type == PaymentTransactionType.Topup);
-        var topUpTotal = await topUps.Where(t => t.Status == PaymentTransactionStatus.Approved).SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
-        var pendingTopUps = await topUps.CountAsync(t => t.Status == PaymentTransactionStatus.Pending, ct);
-        var unlocked = await db.ChapterEntitlements.AsNoTracking().CountAsync(e => e.UserId == user.Id, ct);
-        var walletDto = wallet is null && topUpTotal == 0 && pendingTopUps == 0 && unlocked == 0
-            ? null
-            : new AdminUserWalletDto(wallet ?? 0m, topUpTotal, unlocked, pendingTopUps);
 
         var usage = db.AiUsageRecords.AsNoTracking().Where(r => r.UserId == user.Id && r.OccurredAtUtc >= monthStart);
         var aiUsage = new AdminUserAiUsageDto(
@@ -74,14 +62,14 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             .Where(a => a.UserId == user.Id)
             .OrderByDescending(a => a.TimestampUtc)
             .Take(Math.Clamp(q.ActivityLimit, 1, 100))
-            .Select(AuditLogFiltering.ToDto)
+            .Select(AuditLogFiltering.ToAdminDto)
             .ToListAsync(ct);
 
         return Result<AdminUserDetailDto>.Success(new AdminUserDetailDto(
             user.Id, user.Email, user.FullName, user.PhoneNumber, user.AvatarUrl, user.Role.ToString(),
             user.CanCreateStudio, user.IsActive, user.IsEmailConfirmed, user.IsPendingInvitation, user.TwoFactorEnabled,
             user.CreatedAt, user.UpdatedAt, lastActiveAt,
-            sessions, memberships, walletDto,
+            sessions, memberships, null,
             aiUsage,
             activity));
     }

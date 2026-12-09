@@ -1,3 +1,5 @@
+using PanelForge.Domain.Enums;
+
 namespace PanelForge.Domain.Entities.Content;
 
 /// <summary>
@@ -42,6 +44,17 @@ public sealed class ElementState
     // BR-34: chỉ có ở bóng thuộc lớp bản dịch — bóng gốc nó được chép từ (null = thêm mới) và chữ gốc lúc rẽ nhánh
     public Guid? SourceElementId { get; set; }
     public string? SourceText { get; set; }
+    public TranslationDisposition? Disposition { get; set; }
+    public string? DispositionReason { get; set; }
+    public TranslationProvider? ProviderUsed { get; set; }
+    public bool? IsFallbackUsed { get; set; }
+    public bool? IsHumanEdited { get; set; }
+    // Plan 14 Q1: chú thích nhỏ cạnh SFX giữ gốc (≤ 40 ký tự); toạ độ px trang, null = ngay dưới SFX gốc
+    public string? Gloss { get; set; }
+    public double? GlossX { get; set; }
+    public double? GlossY { get; set; }
+    public TranslationDisposition EffectiveDisposition => Disposition
+        ?? (string.IsNullOrWhiteSpace(Content) ? TranslationDisposition.Pending : TranslationDisposition.Translated);
 
     /// <summary>
     /// TRUE = Element đã bị "xóa" (Soft Delete via ElementRemovedEvent).

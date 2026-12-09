@@ -35,8 +35,15 @@ public sealed class CheckPageVisualContinuityCommandHandler
 
     public async Task<Result<PageVisualContinuityDto>> Handle(CheckPageVisualContinuityCommand cmd, CancellationToken ct)
     {
-        if (!await _db.Pages.AsNoTracking().AnyAsync(p => p.Id == cmd.PageId, ct))
+        var pageChapter = await (from pg in _db.Pages.AsNoTracking()
+                                 join c in _db.Chapters.AsNoTracking() on pg.ChapterId equals c.Id
+                                 where pg.Id == cmd.PageId
+                                 select c).FirstOrDefaultAsync(ct);
+        if (pageChapter is null)
             return Result<PageVisualContinuityDto>.Failure($"Trang {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (!pageChapter.IsContentEditable)
+            return Result<PageVisualContinuityDto>.Failure(
+                $"Chapter đang ở trạng thái {pageChapter.Status} (chỉ đọc), không chạy kiểm tra mới.", ResultErrorCodes.Conflict);
 
         var panels = await _db.Panels.AsNoTracking().Where(p => p.PageId == cmd.PageId)
             .OrderBy(p => p.ReadingOrder).ThenBy(p => p.PanelNumber)
@@ -53,7 +60,7 @@ public sealed class CheckPageVisualContinuityCommandHandler
             }
             try
             {
-                var r = await _vision.CheckPanelConsistencyAsync(panel.Id, cancellationToken: ct);
+                var r = await _vision.CheckPanelConsistencyAsync(panel.Id, userId: cmd.UserId, cancellationToken: ct);
                 results.Add(new(panel.Id, panel.PanelNumber, r.Skipped ? "Skipped" : r.Passed ? "Passed" : "Warning", r, null));
             }
             catch (InvalidOperationException ex)

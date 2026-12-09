@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Users.Models;
 using PanelForge.Domain.Entities.Identity;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Users.Commands.SetMyProfileCover;
 
@@ -30,6 +31,8 @@ public class SetMyProfileCoverCommandHandler : IRequestHandler<SetMyProfileCover
             user = await _dbContext.Users.FirstOrDefaultAsync(u => u.FirebaseUid == uid, cancellationToken);
         }
         if (user is null) return null;
+        if (user.Role == SystemRole.Admin)
+            throw new UnauthorizedAccessException("Tài khoản Admin không chỉnh sửa hồ sơ cá nhân tại đây.");
 
         user.SetProfileCoverPreset(request.PresetId);
         await _dbContext.SaveChangesAsync(cancellationToken);

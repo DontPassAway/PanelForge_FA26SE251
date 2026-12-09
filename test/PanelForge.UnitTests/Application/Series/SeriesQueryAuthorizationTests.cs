@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Series.Queries.GetSeriesById;
 using PanelForge.Application.Features.Series.Queries.GetSeriesList;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -22,6 +23,10 @@ public class SeriesQueryAuthorizationTests
     {
         _dbContextMock = new Mock<IPanelForgeDbContext>();
         _authServiceMock = new Mock<IWorkspaceAuthorizationService>();
+        // GetSeriesById đọc khai báo khoá sinh ảnh của Studio (TASK-425.33)
+        _dbContextMock.Setup(db => db.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
+        _dbContextMock.Setup(db => db.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
+        _dbContextMock.Setup(db => db.AiRoutes).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiRoute>()));
     }
 
     [Fact]
@@ -50,6 +55,7 @@ public class SeriesQueryAuthorizationTests
         // Assert
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().HaveCount(2);
+        result.Value.Should().OnlyContain(series => series.CurrentUserRole == WorkspaceRole.Producer);
     }
 
     [Fact]
@@ -60,10 +66,12 @@ public class SeriesQueryAuthorizationTests
         var writerId = Guid.NewGuid();
 
         var s1 = Series.Create(workspaceId, "Assigned Series", ReadingDirection.RightToLeft);
+        s1.Members.Add(SeriesMember.Create(s1.Id, Guid.NewGuid(), WorkspaceRole.Editor));
         var member = SeriesMember.Create(s1.Id, writerId, WorkspaceRole.Writer);
         s1.Members.Add(member);
 
         var s2 = Series.Create(workspaceId, "Unassigned Series", ReadingDirection.RightToLeft);
+        s2.Members.Add(SeriesMember.Create(s2.Id, Guid.NewGuid(), WorkspaceRole.Artist));
 
         var seriesList = new List<Series> { s1, s2 };
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(seriesList));
@@ -82,6 +90,7 @@ public class SeriesQueryAuthorizationTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().HaveCount(1);
         result.Value![0].Title.Should().Be("Assigned Series");
+        result.Value[0].CurrentUserRole.Should().Be(WorkspaceRole.Writer);
     }
 
     [Fact]

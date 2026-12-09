@@ -171,19 +171,16 @@ public class EmailService : IEmailService
     }
 
     public Task<bool> SendEmailVerificationAsync(string toEmail, string token, string recipientName, TimeSpan validFor, CancellationToken cancellationToken = default)
-        => SendTemplateAsync(toEmail, EmailTemplateCatalog.EmailVerification,
-            new() { ["name"] = recipientName, ["code"] = token, ["validFor"] = ValidityText(validFor) },
-            EmailMailTypes.Verification, cancellationToken);
+        => SendTemplateAsync(toEmail, EmailTemplateCatalog.EmailVerification, EmailMailTypes.Verification,
+            new() { ["name"] = recipientName, ["code"] = token, ["validFor"] = ValidityText(validFor) }, cancellationToken);
 
     public Task<bool> SendPasswordResetEmailAsync(string toEmail, string token, string recipientName, TimeSpan validFor, CancellationToken cancellationToken = default)
-        => SendTemplateAsync(toEmail, EmailTemplateCatalog.PasswordReset,
-            new() { ["name"] = recipientName, ["code"] = token, ["validFor"] = ValidityText(validFor) },
-            EmailMailTypes.PasswordReset, cancellationToken);
+        => SendTemplateAsync(toEmail, EmailTemplateCatalog.PasswordReset, EmailMailTypes.PasswordReset,
+            new() { ["name"] = recipientName, ["code"] = token, ["validFor"] = ValidityText(validFor) }, cancellationToken);
 
     public Task<bool> SendChangePasswordOtpAsync(string toEmail, string otp, string recipientName, TimeSpan validFor, CancellationToken cancellationToken = default)
-        => SendTemplateAsync(toEmail, EmailTemplateCatalog.ChangePasswordOtp,
-            new() { ["name"] = recipientName, ["code"] = otp, ["validFor"] = ValidityText(validFor) },
-            EmailMailTypes.ChangePasswordOtp, cancellationToken);
+        => SendTemplateAsync(toEmail, EmailTemplateCatalog.ChangePasswordOtp, EmailMailTypes.ChangePasswordOtp,
+            new() { ["name"] = recipientName, ["code"] = otp, ["validFor"] = ValidityText(validFor) }, cancellationToken);
 
     private async Task<bool> SendTypedAsync(string toEmail, string subject, string body, string mailType, CancellationToken ct)
         => (await SendAsync(toEmail, subject, body, mailType, ct)).Succeeded;
@@ -193,7 +190,7 @@ public class EmailService : IEmailService
             ? $"{(int)validFor.TotalHours} giờ"
             : $"{(int)validFor.TotalMinutes} phút";
 
-    public Task SendWorkspaceInvitationAsync(
+    public Task<bool> SendWorkspaceInvitationAsync(
         string toEmail,
         string recipientName,
         string workspaceName,
@@ -204,9 +201,9 @@ public class EmailService : IEmailService
     {
         var values = new Dictionary<string, string>
         {
-            ["name"] = recipientName,
-            ["studio"] = workspaceName,
-            ["role"] = role
+            ["name"] = SanitizeInlineText(recipientName),
+            ["studio"] = SanitizeInlineText(workspaceName),
+            ["role"] = SanitizeInlineText(role)
         };
         if (inviteOtp is not null)
         {
@@ -217,14 +214,14 @@ public class EmailService : IEmailService
         return SendTemplateAsync(
             toEmail,
             inviteOtp is not null ? EmailTemplateCatalog.StudioInviteNewAccount : EmailTemplateCatalog.StudioInviteExistingAccount,
-            values,
             inviteOtp is not null ? EmailMailTypes.WorkspaceInvitation : EmailMailTypes.WorkspaceAdded,
+            values,
             cancellationToken);
     }
 
     /// <summary>Nội dung Admin sửa trong app (bản mới nhất của loại email) được ưu tiên; chưa sửa thì dùng nội dung mặc định.</summary>
     private async Task<bool> SendTemplateAsync(
-        string toEmail, string templateKey, Dictionary<string, string> values, string mailType, CancellationToken ct)
+        string toEmail, string templateKey, string mailType, Dictionary<string, string> values, CancellationToken ct)
     {
         var definition = EmailTemplateCatalog.Find(templateKey)
                          ?? throw new InvalidOperationException($"Chưa khai báo mẫu email '{templateKey}'.");
@@ -236,6 +233,14 @@ public class EmailService : IEmailService
             .FirstOrDefaultAsync(ct);
 
         var (subject, body) = EmailTemplateCatalog.Render(definition, saved ?? definition.Default, values);
-        return await SendTypedAsync(toEmail, subject, body, mailType, ct);
+        return await SendTypedAsync(toEmail, SanitizeInlineText(subject), body, mailType, ct);
+    }
+
+    /// <summary>Loại bỏ CR/LF và ký tự điều khiển khỏi tiêu đề/giá trị một dòng để chống header injection.</summary>
+    private static string SanitizeInlineText(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        var chars = value.Where(c => !char.IsControl(c)).ToArray();
+        return new string(chars).Trim();
     }
 }

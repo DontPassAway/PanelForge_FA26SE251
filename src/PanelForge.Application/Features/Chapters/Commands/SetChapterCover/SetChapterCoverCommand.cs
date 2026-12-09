@@ -50,6 +50,8 @@ public sealed class SetChapterCoverCommandHandler : IRequestHandler<SetChapterCo
             var contentType = AssetRules.DetectImageContentType(cmd.Content);
             if (contentType is null)
                 return Result<string?>.Failure("Chỉ nhận ảnh PNG, JPEG hoặc WebP.", ResultErrorCodes.Validation);
+            if (AssetRules.ExceedsPixelLimit(cmd.Content))
+                return Result<string?>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
 
             sha = AssetRules.ComputeSha256(cmd.Content);
             var workspaceId = await _db.Series.AsNoTracking()

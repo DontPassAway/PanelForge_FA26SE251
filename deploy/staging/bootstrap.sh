@@ -48,11 +48,11 @@ for env in $ENVS; do
   [ -d "$APP/src-$env/.git" ] || git clone --branch "$env" "$REPO" "$APP/src-$env"
 done
 git -C "$APP/src-main" fetch --quiet origin "$DEPLOY_REF"
-for f in docker-compose.yml Caddyfile Dockerfile.ai deploy.sh; do
+for f in docker-compose.yml Caddyfile Dockerfile.ai deploy.sh backup-offsite.sh; do
   git -C "$APP/src-main" show "FETCH_HEAD:deploy/staging/$f" > "$APP/$f.new"
   mv "$APP/$f.new" "$APP/$f"
 done
-chmod 755 "$APP/deploy.sh"
+chmod 755 "$APP/deploy.sh" "$APP/backup-offsite.sh"
 
 # 5) Secret sinh ngẫu nhiên ngay trên VM, không rời máy; chỉ thêm biến còn thiếu, giữ nguyên giá trị đã có.
 #    Biến trống: điền sau (xem README) rồi chạy deploy.sh --force.
@@ -71,6 +71,16 @@ add_env MAIN_SEPAY_WEBHOOK_API_KEY ""
 add_env SMTP_SENDER_EMAIL ""
 add_env SMTP_APP_PASSWORD ""
 add_env FIREBASE_PROJECT_ID ""
+# FE dự phòng (Netlify) gọi bản chính thức: origin thứ hai cho CORS. Trống = chỉ origin Cloudflare.
+add_env MAIN_FE_ORIGIN_2 ""
+add_env DEV_FE_ORIGIN_2 ""
+# Backup ra ngoài VM (backup-offsite.sh): token R2 chỉ có quyền trên 2 bucket dưới. Trống = không backup ra ngoài.
+add_env R2_ACCOUNT_ID ""
+add_env R2_ACCESS_KEY_ID ""
+add_env R2_SECRET_ACCESS_KEY ""
+add_env R2_BACKUP_BUCKET "panelforge-backup"
+add_env R2_ASSETS_BUCKET "panelforge-assets-standby"
+add_env OFFSITE_KEEP_DAYS "14"
 
 # 6) Tự deploy: timer kiểm tra nhánh main và DEV_BRANCH mỗi 2 phút.
 cat > /etc/systemd/system/panelforge-deploy.service <<EOF
@@ -95,7 +105,31 @@ OnUnitActiveSec=2min
 [Install]
 WantedBy=timers.target
 EOF
+# 7) Backup ra ngoài VM mỗi đêm 02:00 giờ Việt Nam (19:00 UTC); máy tắt lúc đó thì chạy bù khi bật lại.
+cat > /etc/systemd/system/panelforge-backup.service <<EOF
+[Unit]
+Description=PanelForge backup ban chinh thuc len R2
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$APP/backup-offsite.sh
+TimeoutStartSec=3h
+EOF
+cat > /etc/systemd/system/panelforge-backup.timer <<EOF
+[Unit]
+Description=Backup PanelForge len R2 moi dem
+
+[Timer]
+OnCalendar=*-*-* 19:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
 systemctl daemon-reload
+systemctl enable --now panelforge-backup.timer
 systemctl enable panelforge-deploy.timer
 systemctl start --no-block panelforge-deploy.service
 systemctl start panelforge-deploy.timer

@@ -47,7 +47,7 @@ public sealed record AdminUserMembershipDto(
     DateTime JoinedAt);
 
 /// <param name="TopUpTotalVnd">Tổng tiền nạp đã được duyệt.</param>
-/// <param name="PendingTopUps">Đơn nạp VietQR đang chờ Publisher duyệt.</param>
+/// <param name="PendingTopUps">Đơn nạp VietQR đang chờ Admin duyệt.</param>
 public sealed record AdminUserWalletDto(
     decimal BalanceVnd,
     decimal TopUpTotalVnd,

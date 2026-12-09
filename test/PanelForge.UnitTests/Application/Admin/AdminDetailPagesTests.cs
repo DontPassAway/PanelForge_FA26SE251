@@ -49,7 +49,7 @@ public class AdminDetailPagesTests
         var dto = result.Value!;
         dto.ActiveSessions.Should().ContainSingle().Which.DeviceName.Should().Be("Chrome");
         dto.Memberships.Should().ContainSingle().Which.Should().Match<AdminUserMembershipDto>(m => m.IsOwner && m.WorkspaceName == "Studio A");
-        dto.Wallet!.BalanceVnd.Should().Be(50_000m);
+        dto.Wallet.Should().BeNull();
         dto.AiUsageThisMonth.Should().Be(new AdminUserAiUsageDto(150, 2, 1));
         dto.RecentActivity.Should().Contain(a => a.Action == "LOGIN");
     }

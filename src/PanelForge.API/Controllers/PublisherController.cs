@@ -1,7 +1,10 @@
+using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Models;
 using PanelForge.Application.Features.Publisher.Models;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherRevenue;
@@ -19,10 +22,35 @@ namespace PanelForge.API.Controllers;
 public sealed class PublisherController : ControllerBase
 {
     private readonly IMediator _mediator;
+    private readonly IWorkspaceAuthorizationService _authorization;
 
-    public PublisherController(IMediator mediator)
+    public PublisherController(IMediator mediator, IWorkspaceAuthorizationService authorization)
     {
         _mediator = mediator;
+        _authorization = authorization;
+    }
+
+    /// <summary>
+    /// Spec Q44: Publisher chỉ thấy các Studio mình là thành viên vai Publisher.
+    /// Lọc theo một <paramref name="workspaceId"/> ngoài phạm vi đó trả 403.
+    /// </summary>
+    private async Task<(IReadOnlyCollection<Guid>? Scope, IActionResult? Denied)> ResolvePublisherScopeAsync(
+        Guid? workspaceId, CancellationToken ct)
+    {
+        if (!User.IsInRole("Publisher"))
+            return (null, Forbid());
+
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var userId))
+            return (null, Unauthorized(new { message = "Chưa xác thực danh tính người dùng." }));
+
+        var scope = await _authorization.GetPublisherWorkspaceIdsAsync(userId, ct);
+        if (workspaceId is { } wsId && wsId != Guid.Empty && !scope.Contains(wsId))
+        {
+            return (null, StatusCode(StatusCodes.Status403Forbidden,
+                new { message = "Bạn không phải Publisher của Studio này." }));
+        }
+
+        return (scope, null);
     }
 
     /// <summary>
@@ -41,13 +69,17 @@ public sealed class PublisherController : ControllerBase
         [FromQuery] int pageSize = 50,
         CancellationToken ct = default)
     {
+        var (scope, denied) = await ResolvePublisherScopeAsync(workspaceId, ct);
+        if (denied is not null) return denied;
+
         var result = await _mediator.Send(new GetPublisherChaptersQuery(
             Status: status,
             WorkspaceId: workspaceId,
             SeriesId: seriesId,
             Search: search,
             PageIndex: pageIndex,
-            PageSize: pageSize
+            PageSize: pageSize,
+            ScopeWorkspaceIds: scope
         ), ct);
 
         return Ok(result.Value);
@@ -67,11 +99,15 @@ public sealed class PublisherController : ControllerBase
         [FromQuery] string? sortBy,
         CancellationToken ct = default)
     {
+        var (scope, denied) = await ResolvePublisherScopeAsync(workspaceId, ct);
+        if (denied is not null) return denied;
+
         var result = await _mediator.Send(new GetPublisherSeriesQuery(
             Filter: filter,
             WorkspaceId: workspaceId,
             Search: search,
-            SortBy: sortBy
+            SortBy: sortBy,
+            ScopeWorkspaceIds: scope
         ), ct);
 
         return Ok(result.Value);
@@ -83,6 +119,7 @@ public sealed class PublisherController : ControllerBase
     /// </summary>
     [HttpGet("series/{seriesId:guid}")]
     [Authorize(Roles = "Publisher")]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(PublisherSeriesDetailDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSeriesDetail(
@@ -101,27 +138,34 @@ public sealed class PublisherController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/publisher/revenue
-    /// Dashboard BR-32: Doanh thu &amp; lượt đọc theo bộ truyện (Publisher &amp; Admin chỉ đọc).
+    /// GET /api/publisher/revenue?workspaceId&amp;search&amp;language
+    /// Dashboard BR-32: Doanh thu &amp; lượt đọc theo bộ truyện (Publisher của Studio).
+    /// GAP-06: <c>language</c> lọc theo ấn bản ngôn ngữ; luôn trả <c>byLanguage</c>.
     /// </summary>
     [HttpGet("revenue")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(PublisherRevenueDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetRevenue(
         [FromQuery] Guid? workspaceId,
         [FromQuery] string? search,
+        [FromQuery] string? language = null,
         CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetPublisherRevenueQuery(workspaceId, search), ct);
-        return Ok(result.Value);
+        var (scope, denied) = await ResolvePublisherScopeAsync(workspaceId, ct);
+        if (denied is not null) return denied;
+
+        var result = await _mediator.Send(new GetPublisherRevenueQuery(workspaceId, search, language, scope), ct);
+        return result.IsSuccess
+            ? Ok(result.Value)
+            : BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
     }
 
     /// <summary>
     /// GET /api/publisher/revenue/timeseries?from&amp;to&amp;granularity&amp;workspaceId&amp;seriesId
-    /// Dashboard BR-32: lượt đọc và doanh thu mở khóa chương theo ngày/tuần/tháng (Publisher &amp; Admin chỉ đọc).
+    /// Dashboard BR-32: lượt đọc và doanh thu mở khóa chương theo ngày/tuần/tháng (Publisher của Studio).
     /// </summary>
     [HttpGet("revenue/timeseries")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(ReaderTimeseriesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -133,8 +177,11 @@ public sealed class PublisherController : ControllerBase
         [FromQuery] Guid? seriesId = null,
         CancellationToken ct = default)
     {
+        var (scope, denied) = await ResolvePublisherScopeAsync(workspaceId, ct);
+        if (denied is not null) return denied;
+
         var result = await _mediator.Send(
-            new GetReaderTimeseriesQuery(workspaceId, seriesId, from, to, granularity, IncludeRevenue: true), ct);
+            new GetReaderTimeseriesQuery(workspaceId, seriesId, from, to, granularity, IncludeRevenue: true, scope), ct);
         if (!result.IsSuccess)
         {
             return result.ErrorCode == ResultErrorCodes.NotFound
@@ -147,14 +194,17 @@ public sealed class PublisherController : ControllerBase
 
     /// <summary>
     /// GET /api/publisher/workspaces
-    /// Danh sách Studio Workspaces cho bộ lọc Dashboard BR-32 (Publisher &amp; Admin chỉ đọc).
+    /// Danh sách Studio Workspaces cho bộ lọc Dashboard BR-32 (Publisher của Studio).
     /// </summary>
     [HttpGet("workspaces")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(IReadOnlyList<PublisherWorkspaceDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetWorkspaces(CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetPublisherWorkspacesQuery(), ct);
+        var (scope, denied) = await ResolvePublisherScopeAsync(null, ct);
+        if (denied is not null) return denied;
+
+        var result = await _mediator.Send(new GetPublisherWorkspacesQuery(scope), ct);
         return Ok(result.Value);
     }
 }

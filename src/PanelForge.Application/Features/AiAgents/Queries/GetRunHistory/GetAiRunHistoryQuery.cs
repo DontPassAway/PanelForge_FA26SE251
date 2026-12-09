@@ -99,7 +99,7 @@ public sealed class GetAiRunHistoryQueryHandler
 
         var runs = await query
             .OrderByDescending(r => r.CreatedAt)
-            .Skip((page - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(page, pageSize))
             .Take(pageSize)
             .ToListAsync(ct);
 

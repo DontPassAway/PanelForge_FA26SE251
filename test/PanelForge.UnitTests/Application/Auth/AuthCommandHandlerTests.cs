@@ -86,16 +86,17 @@ public class AuthCommandHandlerTests
     // ══════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Register_WhenEmailAlreadyExists_ShouldFail()
+    public async Task Register_WhenEmailAlreadyExists_ShouldReturnGenericSuccessWithoutCreatingDuplicate()
     {
-        SetupUsers(new List<User> { User.Create("test@example.com", "Existing User", "hashed_pwd") });
+        var users = new List<User> { User.Create("test@example.com", "Existing User", "hashed_pwd") };
+        SetupUsers(users);
 
         var result = await Register().Handle(
             new RegisterCommand("test@example.com", "Password123!", "New User", null), CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().BeNull(); // → 400
-        result.ErrorMessage.Should().Be("Email đã được đăng ký trong hệ thống.");
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.User.Should().BeNull();
+        users.Should().HaveCount(1);
     }
 
     [Fact]
@@ -406,7 +407,8 @@ public class AuthCommandHandlerTests
         var result = await new ResetPasswordCommandHandler(_dbContextMock.Object, _passwordHasherMock.Object)
             .Handle(new ResetPasswordCommand("user@example.com", "999999", "NewSecret123!"), CancellationToken.None);
 
-        result.ErrorMessage.Should().StartWith("Mã xác thực đặt lại mật khẩu không chính xác.");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
     }
 
     [Fact]
@@ -419,7 +421,8 @@ public class AuthCommandHandlerTests
         var result = await new ResetPasswordCommandHandler(_dbContextMock.Object, _passwordHasherMock.Object)
             .Handle(new ResetPasswordCommand("user@example.com", "123456", "NewSecret123!"), CancellationToken.None);
 
-        result.ErrorMessage.Should().Contain("đã hết hạn");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -452,7 +455,8 @@ public class AuthCommandHandlerTests
         var result = await new VerifyEmailCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
             .Handle(new VerifyEmailCommand("user@example.com", "654321"), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -466,8 +470,8 @@ public class AuthCommandHandlerTests
         var result = await new VerifyEmailCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
             .Handle(new VerifyEmailCommand("user@example.com", "bat-ky"), CancellationToken.None);
 
-        result.Value!.Token.Should().BeNull();
-        result.Value.RefreshToken.Should().BeNull();
+        result.IsSuccess.Should().BeFalse();
+        result.Value.Should().BeNull();
     }
 
     [Fact]
@@ -523,13 +527,15 @@ public class AuthCommandHandlerTests
     }
 
     [Fact]
-    public async Task RefreshToken_WhenRevokedTokenReused_ShouldRevokeAllSessions()
+    public async Task RefreshToken_WhenRotatedTokenReused_ShouldRevokeAllSessions()
     {
         var user = User.Create("user@example.com", "User", "hash");
         var stolen = RefreshToken.Create(user.Id, HashToken("stolen"), DateTime.UtcNow.AddDays(1));
         stolen.Revoke();
         var other = RefreshToken.Create(user.Id, HashToken("other-session"), DateTime.UtcNow.AddDays(1));
-        _refreshTokens.AddRange(new[] { stolen, other });
+        var successor = RefreshToken.Create(user.Id, HashToken("successor"), DateTime.UtcNow.AddDays(1), stolen.SessionId);
+        typeof(RefreshToken).GetProperty(nameof(RefreshToken.CreatedAt))!.SetValue(successor, stolen.CreatedAt.AddMinutes(30));
+        _refreshTokens.AddRange(new[] { stolen, successor, other });
         SetupRefreshTokenUser(stolen, user);
 
         var result = await new RefreshTokenCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
@@ -589,7 +595,7 @@ public class AuthCommandHandlerTests
     }
 
     [Fact]
-    public async Task ResendVerification_WhenAlreadyConfirmed_ShouldFail()
+    public async Task ResendVerification_WhenAlreadyConfirmed_ShouldReturnSuccessWithoutLeaking()
     {
         var user = User.Create("user@example.com", "User", "hash");
         user.ConfirmEmail();
@@ -598,7 +604,10 @@ public class AuthCommandHandlerTests
         var result = await new ResendVerificationEmailCommandHandler(_dbContextMock.Object, _emailServiceMock.Object)
             .Handle(new ResendVerificationEmailCommand("user@example.com"), CancellationToken.None);
 
-        result.ErrorMessage.Should().Be("Tài khoản email này đã được xác thực trước đó.");
+        result.IsSuccess.Should().BeTrue();
+        _emailServiceMock.Verify(
+            e => e.SendEmailVerificationAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -1026,7 +1035,7 @@ public class AuthCommandHandlerTests
         _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
 
         var result = await ExternalLogin(new ExternalIdentityResult(
-                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: " New@Gmail.com ", Name: null))
+                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: " New@Gmail.com ", Name: null, EmailVerified: true))
             .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
 
         result.Value!.Token.Should().Be("jwt");
@@ -1035,5 +1044,66 @@ public class AuthCommandHandlerTests
         created.FullName.Should().Be("new");
         created.FirebaseUid.Should().Be("fb-uid");
         created.IsEmailConfirmed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenEmailNotVerified_ShouldNotCreateOrLinkAccount()
+    {
+        var victim = User.Create("victim@example.com", "Victim", "hash");
+        var users = new List<User> { victim };
+        SetupUsers(users);
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "attacker-uid", Email: "victim@example.com", EmailVerified: false))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        victim.FirebaseUid.Should().BeNull();
+        users.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenEmailBelongsToAccountLinkedToAnotherUid_ShouldReject()
+    {
+        var victim = User.Create("victim@example.com", "Victim", "hash");
+        victim.LinkFirebase("victim-uid");
+        SetupUsers(new List<User> { victim });
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "attacker-uid", Email: "victim@example.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        victim.FirebaseUid.Should().Be("victim-uid");
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenVerifiedEmailMatchesUnlinkedAccount_ShouldLinkAndSignIn()
+    {
+        var user = User.Create("owner@example.com", "Owner", "hash");
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "owner-uid", Email: "Owner@Example.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.Value!.Token.Should().Be("jwt");
+        user.FirebaseUid.Should().Be("owner-uid");
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenUidAlreadyLinked_ShouldSignInEvenIfEmailUnverified()
+    {
+        var user = User.Create("owner@example.com", "Owner", "hash");
+        user.LinkFirebase("owner-uid");
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "owner-uid", Email: "owner@example.com", EmailVerified: false))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.Value!.Token.Should().Be("jwt");
     }
 }

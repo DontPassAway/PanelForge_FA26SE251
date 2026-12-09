@@ -69,7 +69,11 @@ public sealed partial class ProcessSePayWebhookCommandHandler
         if (!string.Equals(p.TransferType, "in", StringComparison.OrdinalIgnoreCase))
             return Done(SePayWebhookOutcome.IgnoredNotIncoming, p);
 
-        var orderCode = ExtractOrderCode(p.Code) ?? ExtractOrderCode(p.Content) ?? ExtractOrderCode(p.Description);
+        // Trường "code" do SePay tự nhận theo độ dài cấu hình trên SePay, có thể cắt mã (PF9559425198 → PF955942): lấy mã dài nhất.
+        var orderCode = new[] { p.Code, p.Content, p.Description }
+            .Select(ExtractOrderCode)
+            .Where(c => c is not null)
+            .MaxBy(c => c!.Length);
         if (orderCode is null)
             return Done(SePayWebhookOutcome.IgnoredNoOrderCode, p);
 

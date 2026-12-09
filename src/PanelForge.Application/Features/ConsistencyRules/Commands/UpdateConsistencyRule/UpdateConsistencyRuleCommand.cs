@@ -41,7 +41,13 @@ public sealed class UpdateConsistencyRuleCommandHandler
             .FirstOrDefaultAsync(r => r.Id == cmd.RuleId && r.SeriesId == cmd.SeriesId, ct);
         if (rule is null) return Result<ConsistencyRuleDto>.Failure("ConsistencyRule không tồn tại.");
 
-        try { rule.Update(cmd.Name, cmd.RuleType, cmd.Description, cmd.IsEnabled, cmd.Pattern, cmd.Severity, cmd.ConfigurationJson); }
+        // ConfigurationJson rỗng = giữ cấu hình cũ (ConsistencyRule.Update), nên kiểm trên cấu hình thực sẽ được lưu
+        var effectiveConfig = string.IsNullOrWhiteSpace(cmd.ConfigurationJson) ? rule.ConfigurationJson : cmd.ConfigurationJson;
+        if (await ConsistencyRuleTypes.ValidateAsync(_dbContext, cmd.SeriesId, cmd.RuleType, cmd.Pattern, cmd.Severity,
+                effectiveConfig, ct) is { } invalid)
+            return Result<ConsistencyRuleDto>.Failure(invalid);
+
+        try { rule.Update(cmd.Name, ConsistencyRuleTypes.Normalize(cmd.RuleType)!, cmd.Description, cmd.IsEnabled, cmd.Pattern, cmd.Severity, cmd.ConfigurationJson); }
         catch (ArgumentException ex) { return Result<ConsistencyRuleDto>.Failure(ex.Message); }
 
         await _dbContext.SaveChangesAsync(ct);

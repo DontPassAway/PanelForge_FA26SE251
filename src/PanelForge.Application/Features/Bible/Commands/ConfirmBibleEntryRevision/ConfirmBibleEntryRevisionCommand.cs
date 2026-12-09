@@ -4,8 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
+using PanelForge.Application.Features.Consistency.Common;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Enums;
@@ -15,8 +17,7 @@ namespace PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevisi
 /// <summary>
 /// V2.6 (Q20): Editor xác nhận = khoá Canon. Chỉ áp dụng từ ConceptSubmitted,
 /// Editor phải khác Artist đã nộp Concept (BR-06).
-/// BIB-13: Khi bản thay thế được Editor khoá, đánh dấu bản cũ thành Superseded
-/// và tính lại bản kế thừa cho các chương chưa Frozen.
+/// Khoá xong thì tính lại bản kế thừa cho các chương chưa Frozen.
 /// </summary>
 public sealed record ConfirmBibleEntryRevisionCommand(
     Guid SeriesId,
@@ -24,24 +25,32 @@ public sealed record ConfirmBibleEntryRevisionCommand(
     Guid RevisionId,
     Guid UserId,
     Guid ConceptEventId
-) : IRequest<Result<BibleEntryRevisionDto>>;
+) : IRequest<Result<BibleEntryRevisionDto>>, ITransactionalCommand; // kiểm lại chương sau khoá canon cần khoá chương
 
 public sealed class ConfirmBibleEntryRevisionCommandHandler
     : IRequestHandler<ConfirmBibleEntryRevisionCommand, Result<BibleEntryRevisionDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
     private readonly IChapterCastInheritanceResolver _inheritanceResolver;
+    private readonly IWorkspaceAuthorizationService? _auth;
 
     public ConfirmBibleEntryRevisionCommandHandler(
         IPanelForgeDbContext dbContext,
-        IChapterCastInheritanceResolver inheritanceResolver)
+        IChapterCastInheritanceResolver inheritanceResolver,
+        IWorkspaceAuthorizationService? auth = null)
     {
         _dbContext = dbContext;
         _inheritanceResolver = inheritanceResolver;
+        _auth = auth;
     }
 
     public async Task<Result<BibleEntryRevisionDto>> Handle(ConfirmBibleEntryRevisionCommand cmd, CancellationToken ct)
     {
+        // Q20/Q34: khoá Canon là quyền độc quyền của Editor; Producer không khoá (IMP-0.1)
+        if (_auth is not null && !await _auth.HasSeriesRoleAsync(cmd.UserId, cmd.SeriesId, [WorkspaceRole.Editor], ct))
+            return Result<BibleEntryRevisionDto>.Failure(
+                "Chỉ Editor của Series được xác nhận khoá Canon.", ResultErrorCodes.Forbidden);
+
         var bibleId = await _dbContext.SeriesBibles
             .Where(b => b.SeriesId == cmd.SeriesId)
             .Select(b => (Guid?)b.Id)
@@ -59,6 +68,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
             return Result<BibleEntryRevisionDto>.Failure(
                 $"Revision {cmd.RevisionId} của mục Bible {cmd.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
         }
+
+        var bindingsBefore = await BibleChangeConsistency.SnapshotBindingsAsync(_dbContext, entry.Id, ct);
 
         if (!entry.IsVisualDesign)
         {
@@ -98,12 +109,18 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         var seriesInfo = _dbContext.Series is not null
             ? await _dbContext.Series.AsNoTracking()
                 .Where(s => s.Id == cmd.SeriesId)
-                .Select(s => new { s.AllowSoloCreatorReview, s.WorkspaceId })
+                .Select(s => new { s.AllowSoloCreatorReview, s.WorkspaceId, s.AiImageLevel })
                 .FirstOrDefaultAsync(ct)
             : null;
-        var allowSoloCreatorReview = seriesInfo?.AllowSoloCreatorReview ?? false;
-
         var currentEvent = revision.Events.FirstOrDefault(e => e.Id == targetConceptEventId.Value);
+
+        // Plan 19 §6 (quyết định 1–2, 2026-12-06): Series bật AI, Concept hiện hành là Model Sheet AI Editor đã dùng → Editor tự khoá Canon;
+        // Producer không duyệt lại, chỉ nhận thông báo, có dòng audit.
+        var isAiModelSheet = seriesInfo is { AiImageLevel: not AiImageLevel.Off } && currentEvent?.AssetSha256 is { } conceptSha
+            && _dbContext.AiImageDrafts is not null
+            && await _dbContext.AiImageDrafts.AsNoTracking().AnyAsync(d => d.BibleEntryId == entry.Id
+                && d.Status == AiImageDraftStatus.Used && d.UsedBibleRevisionId == revision.Id && d.Sha256 == conceptSha, ct);
+        var allowSoloCreatorReview = (seriesInfo?.AllowSoloCreatorReview ?? false) || isAiModelSheet;
         var isSelfApproval = (currentEvent?.ActorId.HasValue == true && currentEvent.ActorId.Value == cmd.UserId)
             || (revision.ArtistUserId.HasValue && revision.ArtistUserId.Value == cmd.UserId);
         if (isSelfApproval && !allowSoloCreatorReview)
@@ -129,7 +146,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
                         ["self-approved"] = true,
                         ["bibleEntryId"] = entry.Id,
                         ["revisionId"] = revision.Id,
-                        ["versionNumber"] = revision.VersionNumber
+                        ["versionNumber"] = revision.VersionNumber,
+                        ["aiModelSheet"] = isAiModelSheet
                     })));
             }
 
@@ -139,15 +157,8 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
                 snapshot.DetailsJson,
                 snapshot.ReferenceImageUrl);
 
-            // BIB-13 (Q23, Q24): Nếu đây là bản thay thế, đánh dấu bản cũ là Superseded
-            if (revision.SupersedesRevisionId.HasValue)
-            {
-                var oldRevision = entry.Revisions.FirstOrDefault(r => r.Id == revision.SupersedesRevisionId.Value);
-                oldRevision?.MarkSuperseded(cmd.UserId, revision.VersionNumber, $"Bị thay bởi v{revision.VersionNumber}");
-            }
-
-            // Tính lại kế thừa cho các chương chưa Frozen (binding không do Writer chọn): cả bản thay thế lẫn
-            // revision nội dung mới (Artist nộp lại kèm sửa nội dung) — nếu không, chương vẫn trỏ bản nháp cũ
+            // Tính lại kế thừa cho các chương chưa Frozen (binding không do Writer chọn): bản mặc định vừa khoá
+            // hoặc revision nội dung mới (Artist nộp lại kèm sửa nội dung) — nếu không, chương vẫn trỏ bản nháp cũ
             // và Danh sách thực thể báo "chưa khoá" tới khi Gate 1 tự tính lại.
             await _inheritanceResolver.ResolveInheritedAsync(cmd.SeriesId, 1, ct);
         }
@@ -161,9 +172,18 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         }
 
         await BibleNotifications.NotifyCanonLockedAsync(_dbContext, cmd.SeriesId, entry, revision, cmd.UserId, ct);
+        if (isAiModelSheet && isSelfApproval)
+            await AiChapterSubmissionRules.NotifyProducersAsync(_dbContext, seriesInfo!.WorkspaceId, NotificationType.BibleCanonSelfLocked,
+                $"Editor tự khoá Canon: {entry.Name}",
+                $"Editor khoá Canon v{revision.VersionNumber} của \"{entry.Name}\" từ Model Sheet AI (không cần duyệt lại).",
+                cmd.SeriesId, null, ct, bibleEntryId: entry.Id);
 
         entry.UpdatedBy = cmd.UserId.ToString();
         await _dbContext.SaveChangesAsync(ct);
+
+        // Chương đổi sang bản canon mới: kiểm lại kịch bản, lỗi ảnh cũ thành Stale, báo Writer + Editor
+        await BibleChangeConsistency.ReconcileAsync(_dbContext, cmd.SeriesId, entry.Id, entry.Name,
+            $"khoá canon v{revision.VersionNumber}", bindingsBefore, cmd.UserId, ct);
 
         return Result<BibleEntryRevisionDto>.Success(BibleEntryRevisionDto.From(revision));
     }

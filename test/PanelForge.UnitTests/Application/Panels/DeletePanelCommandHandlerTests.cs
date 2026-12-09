@@ -2,15 +2,13 @@ using FluentAssertions;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Panels.Commands.DeletePanel;
 using PanelForge.Domain.Entities.Content;
-using PanelForge.Domain.Entities.Workflow;
-using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
 using PanelForge.UnitTests.Common;
 using Xunit;
 
 namespace PanelForge.UnitTests.Application.Panels;
 
-/// <summary>Xoá Panel: không để lại Assignment trỏ tới Panel đã mất.</summary>
+/// <summary>Xoá Panel: ô lưới giao việc là cấp Trang nên không chặn xoá Panel.</summary>
 public class DeletePanelCommandHandlerTests
 {
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
@@ -26,24 +24,25 @@ public class DeletePanelCommandHandlerTests
         new DeletePanelCommandHandler(_db).Handle(new DeletePanelCommand(_panel.Id, Guid.NewGuid()), default);
 
     [Fact]
-    public async Task Handle_WhenPanelHasAssignment_ConflictsAndKeepsPanel()
-    {
-        _db.Assignments.Add(Assignment.Create(Guid.NewGuid(), Guid.NewGuid(), WorkflowEntityType.Panel, _panel.Id,
-            Guid.NewGuid(), Guid.NewGuid(), WorkspaceRole.Artist, "Vẽ panel"));
-        await _db.SaveChangesAsync();
-
-        var result = await Delete();
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        _db.Panels.Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task Handle_WhenNoAssignment_SoftDeletesPanel()
+    public async Task Handle_SoftDeletesPanel()
     {
         var result = await Delete();
 
         result.IsSuccess.Should().BeTrue();
         _db.Panels.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Handle_ReleasesScriptLinesAnchoredToDeletedPanel()
+    {
+        var line = ScriptLine.Create(Guid.NewGuid(), 1, "Xin chào");
+        line.AssignToPanel(_panel.Id);
+        _db.ScriptLines.Add(line);
+        await _db.SaveChangesAsync();
+
+        (await Delete()).IsSuccess.Should().BeTrue();
+
+        // Dòng phải về trạng thái chưa gắn khung để cổng nộp Pencil (ART-03) còn đếm được
+        _db.ScriptLines.Should().ContainSingle(l => l.Id == line.Id && l.PanelId == null);
     }
 }

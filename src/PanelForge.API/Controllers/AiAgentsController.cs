@@ -279,21 +279,21 @@ public sealed class AiAgentsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict => Conflict(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),
-            ResultErrorCodes.AiUnavailable => AiUnavailable(result),
+            ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable => AiUnavailable(result),
             ResultErrorCodes.AiInvalidOutput => UnprocessableEntity(body),
             _ => BadRequest(body)
         };
     }
 
-    /// <summary>503 { code: "AI_UNAVAILABLE", retryAfter } — Frontend ẩn nút AI, làm thủ công vẫn bình thường.</summary>
+    /// <summary>503 { code: AI_UNAVAILABLE | AI_NOT_CONFIGURED | AI_PROVIDERS_UNAVAILABLE, retryAfter } — làm thủ công vẫn bình thường.</summary>
     private IActionResult AiUnavailable<T>(Result<T> result)
     {
         Response.Headers.RetryAfter = "30";
         return StatusCode(StatusCodes.Status503ServiceUnavailable,
-            new { code = ResultErrorCodes.AiUnavailable, error = result.ErrorMessage, retryAfter = 30 });
+            new { code = result.ErrorCode, error = result.ErrorMessage, retryAfter = 30 });
     }
 }

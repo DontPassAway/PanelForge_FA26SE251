@@ -45,7 +45,7 @@ public class SeriesPipelineController : ControllerBase
         CancellationToken cancellationToken)
         => ToActionResult(await _mediator.Send(new AddPipelineStageCommand(
             seriesId, body.Name, body.Slug, body.Position, body.ColorCode, body.AllowedRole,
-            body.IsApprovalGate, body.EstimatedDurationDays), cancellationToken));
+            body.IsApprovalGate, body.EstimatedDurationDays, body.AiImageTool, body.AiPixelsInFinal), cancellationToken));
 
     /// <summary>PUT /api/series/{seriesId}/pipeline/stages/{stageId} — đổi tên, màu, vai trò, cổng duyệt, thời lượng.</summary>
     [HttpPut("api/series/{seriesId:guid}/pipeline/stages/{stageId:guid}")]
@@ -60,7 +60,8 @@ public class SeriesPipelineController : ControllerBase
         CancellationToken cancellationToken)
         => ToActionResult(await _mediator.Send(new UpdatePipelineStageCommand(
             seriesId, stageId, body.Name, body.ColorCode, body.AllowedRole,
-            body.IsApprovalGate, body.EstimatedDurationDays, body.IsEnabled, body.Track), cancellationToken));
+            body.IsApprovalGate, body.EstimatedDurationDays, body.IsEnabled, body.Track,
+            body.AiImageTool, body.AiPixelsInFinal), cancellationToken));
 
     /// <summary>PUT /api/series/{seriesId}/pipeline/stages/order — sắp xếp lại toàn bộ stage.</summary>
     [HttpPut("api/series/{seriesId:guid}/pipeline/stages/order")]

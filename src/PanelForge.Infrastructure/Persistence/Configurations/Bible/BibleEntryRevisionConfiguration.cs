@@ -76,6 +76,22 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("artist_user_id")
                .HasColumnType("uuid");
 
+        builder.Property(r => r.AssignedArtistUserId)
+               .HasColumnName("assigned_artist_user_id")
+               .HasColumnType("uuid");
+
+        builder.Property(r => r.AssignedById)
+               .HasColumnName("assigned_by_id")
+               .HasColumnType("uuid");
+
+        builder.Property(r => r.AssignedAt)
+               .HasColumnName("assigned_at")
+               .HasColumnType("timestamptz");
+
+        builder.Property(r => r.AssignmentDueDate)
+               .HasColumnName("assignment_due_date")
+               .HasColumnType("date");
+
         builder.Property(r => r.ReviewStatus)
                .HasColumnName("review_status")
                .HasColumnType("varchar(30)")
@@ -126,20 +142,9 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("locked_by_id")
                .HasColumnType("uuid");
 
-        builder.Property(r => r.SupersedesRevisionId)
-               .HasColumnName("supersedes_revision_id")
-               .HasColumnType("uuid");
-        builder.HasIndex(r => r.SupersedesRevisionId)
-               .HasDatabaseName("ix_bible_entry_revisions_supersedes_revision_id");
-
         builder.Property(r => r.CreatedAt)
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")
                .IsRequired();
-
-        builder.HasOne(r => r.SupersedesRevision)
-               .WithMany()
-               .HasForeignKey(r => r.SupersedesRevisionId)
-               .OnDelete(DeleteBehavior.Restrict);
     }
 }

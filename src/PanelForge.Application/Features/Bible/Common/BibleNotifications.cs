@@ -9,6 +9,58 @@ namespace PanelForge.Application.Features.Bible.Common;
 
 internal static class BibleNotifications
 {
+    public static async Task NotifyVariantCreatedAsync(
+        IPanelForgeDbContext db,
+        Guid seriesId,
+        BibleEntry entry,
+        string stageName,
+        decimal? chapterNumber,
+        Guid actorUserId,
+        CancellationToken ct)
+    {
+        if (db.Notifications is null) return;
+
+        var workspaceId = await db.Series.AsNoTracking()
+            .Where(s => s.Id == seriesId)
+            .Select(s => (Guid?)s.WorkspaceId)
+            .FirstOrDefaultAsync(ct);
+
+        var artistIds = new HashSet<Guid>();
+        // Q-a: mục đã giao người vẽ thì thời kỳ mới (chưa có người riêng) là việc của người đó; Artist khác không nộp được (403).
+        if (entry.AssignedArtistUserId is { } assignee)
+            artistIds.Add(assignee);
+        else if (workspaceId.HasValue && db.SeriesMembers is not null && db.WorkspaceMembers is not null)
+        {
+            foreach (var id in await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Artist, ct))
+                artistIds.Add(id);
+        }
+
+        if (artistIds.Count == 0 && db.SeriesMembers is not null)
+        {
+            var fallbackIds = await db.SeriesMembers.AsNoTracking()
+                .Where(sm => sm.SeriesId == seriesId && sm.Role == WorkspaceRole.Artist && !sm.IsDeleted)
+                .Select(sm => sm.UserId)
+                .ToListAsync(ct);
+            foreach (var id in fallbackIds) artistIds.Add(id);
+        }
+
+        var title = $"Cần vẽ tạo hình: {entry.Name} – {stageName}";
+        var message = chapterNumber.HasValue
+            ? $"Writer thêm thời kỳ mới cho Chương {chapterNumber.Value:0.##}."
+            : "Writer thêm thời kỳ mới.";
+
+        foreach (var artistId in artistIds.Where(id => id != Guid.Empty && id != actorUserId))
+        {
+            db.Notifications.Add(Notification.Create(
+                artistId,
+                NotificationType.BibleVariantCreated,
+                title,
+                message,
+                seriesId: seriesId,
+                bibleEntryId: entry.Id));
+        }
+    }
+
     public static Task NotifyReworkRequestedAsync(
         IPanelForgeDbContext db,
         Guid seriesId,
@@ -34,7 +86,9 @@ internal static class BibleNotifications
                 artistUserId.Value,
                 NotificationType.BibleConceptReworkRequested,
                 title,
-                message));
+                message,
+                seriesId: seriesId,
+                bibleEntryId: entry.Id));
         }
 
         return Task.CompletedTask;
@@ -80,7 +134,9 @@ internal static class BibleNotifications
                     editorId,
                     NotificationType.BibleConceptSubmitted,
                     title,
-                    message));
+                    message,
+                    seriesId: seriesId,
+                    bibleEntryId: entry.Id));
             }
         }
     }
@@ -141,7 +197,9 @@ internal static class BibleNotifications
                     recipientId,
                     NotificationType.BibleCanonLocked,
                     title,
-                    message));
+                    message,
+                    seriesId: seriesId,
+                    bibleEntryId: entry.Id));
             }
         }
     }
@@ -166,7 +224,9 @@ internal static class BibleNotifications
                     producerId,
                     NotificationType.ReworkLoopWarning,
                     title,
-                    message));
+                    message,
+                    seriesId: seriesId,
+                    bibleEntryId: entry.Id));
             }
         }
     }

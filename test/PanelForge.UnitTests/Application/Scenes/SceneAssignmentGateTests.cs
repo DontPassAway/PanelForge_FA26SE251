@@ -92,6 +92,21 @@ public class SceneAssignmentGateTests
     }
 
     [Fact]
+    public async Task Producer_IsBlocked_OnSceneCommands_WhenScriptIsFrozen()
+    {
+        _chapter.SubmitScript(_producer); _chapter.StartProduction(_producer, null);
+        await _db.SaveChangesAsync();
+
+        (await CreateAs(_producer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await new UpdateSceneCommandHandler(_db, _auth.Object).Handle(
+            new UpdateSceneCommand(_scene.Id, _producer, "x", null), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await new ReorderScenesCommandHandler(_db, _auth.Object).Handle(
+            new ReorderScenesCommand(_chapter.Id, _producer, [new ReorderSceneItem(_scene.Id, 1)]), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        _db.Scenes.Should().ContainSingle(s => s.Id == _scene.Id && s.Heading == "Bến cảng");
+    }
+
+    [Fact]
     public async Task AssignedWriter_AndProducer_CanCreate()
     {
         AssignWriter();

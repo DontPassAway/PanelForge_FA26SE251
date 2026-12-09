@@ -25,7 +25,7 @@ public sealed record EditionTerms(bool IsPaid, decimal PriceVnd, int FreePreview
 /// <summary>
 /// Quyền đọc ấn bản ngôn ngữ trên các API catalog công khai. Mua ấn bản mở mọi trang của đúng ngôn ngữ đó;
 /// người chưa mua chỉ xem N trang đầu, N = <c>ChapterEdition.FreePreviewPages</c> (BR-33). Ấn bản Free mở toàn bộ.
-/// Được đọc khi: Publisher/Admin hệ thống, thành viên đang hoạt động của Studio sở hữu truyện,
+/// Được đọc khi: Admin hệ thống, Publisher được Studio cấp quyền phát hành (IMP-0.4), thành viên đang hoạt động của Studio sở hữu truyện,
 /// hoặc đã mua (entitlement) <b>đúng ngôn ngữ</b> đang đọc — mua theo từng bản ngôn ngữ.
 /// Một nguồn duy nhất cho danh sách chương, nội dung chương, ảnh trang và mở khóa để các nơi không lệch nhau.
 /// </summary>
@@ -39,7 +39,7 @@ public static class ChapterReadAccess
 
     public const string LanguageUnavailableMessage = "Bản ngôn ngữ này của chương chưa phát hành.";
 
-    /// <summary>Người xem có quyền đọc mọi chương của Studio mà không cần mua (Publisher/Admin, thành viên Studio).</summary>
+    /// <summary>Người xem có quyền đọc mọi chương của Studio mà không cần mua (Admin, thành viên Studio gồm cả Publisher, Q44).</summary>
     public static async Task<bool> IsStaffAsync(
         IPanelForgeDbContext db, Guid? userId, Guid workspaceId, CancellationToken ct)
     {
@@ -49,7 +49,7 @@ public static class ChapterReadAccess
             .Where(u => u.Id == userId.Value && u.IsActive)
             .Select(u => (SystemRole?)u.Role)
             .FirstOrDefaultAsync(ct);
-        if (systemRole is SystemRole.Publisher or SystemRole.Admin) return true;
+        if (systemRole is SystemRole.Admin) return true;
 
         return await db.WorkspaceMembers.AsNoTracking()
             .AnyAsync(m => m.UserId == userId.Value
@@ -82,7 +82,7 @@ public static class ChapterReadAccess
         }
 
         var publishedLangs = await db.ChapterEditions.AsNoTracking()
-            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && !e.IsDeleted)
+            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now) && !e.IsDeleted)
             .Select(e => e.LanguageCode)
             .ToListAsync(ct);
 

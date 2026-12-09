@@ -9,7 +9,7 @@ using PanelForge.Application.Features.Quotas.Common;
 namespace PanelForge.Application.Features.Bible.Commands.UploadBibleReferenceImage;
 
 /// <summary>
-/// FR-Producer-02, hướng B: Producer, Writer hoặc Artist tải ảnh reference sheet lên kho (ảnh chỉ thành canon khi Producer khoá revision chứa nó). URL trả về được gửi vào <c>ReferenceImageUrl</c>
+/// FR-Producer-02, hướng B: Producer, Writer hoặc Artist tải ảnh reference sheet lên kho (ảnh chỉ thành canon khi Editor khoá canon revision chứa nó). URL trả về được gửi vào <c>ReferenceImageUrl</c>
 /// khi tạo mục hoặc thêm revision, nên ảnh gắn theo từng version (BR-01, BR-15). Khoá theo SHA-256 nội dung:
 /// cùng ảnh thì cùng URL, file đã lưu không bao giờ bị ghi đè.
 /// </summary>
@@ -69,6 +69,8 @@ public sealed class UploadBibleReferenceImageCommandHandler : IRequestHandler<Up
         var contentType = AssetRules.DetectImageContentType(cmd.Content);
         if (contentType is null)
             return Result<BibleReferenceImageDto>.Failure("Chỉ nhận ảnh PNG, JPEG hoặc WebP.", ResultErrorCodes.Validation);
+        if (AssetRules.ExceedsPixelLimit(cmd.Content))
+            return Result<BibleReferenceImageDto>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
         if (await UploadLimits.CheckAsync(_db, UploadKind.ReferenceImage, cmd.Content.Length, ct) is { } tooLarge)
             return Result<BibleReferenceImageDto>.Failure(tooLarge, ResultErrorCodes.FileTooLarge);
 

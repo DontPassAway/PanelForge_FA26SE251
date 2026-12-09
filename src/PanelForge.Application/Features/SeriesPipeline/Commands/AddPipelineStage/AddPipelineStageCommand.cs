@@ -17,13 +17,22 @@ public sealed record AddPipelineStageCommand(
     string? ColorCode,
     WorkspaceRole? AllowedRole,
     bool IsApprovalGate,
-    int? EstimatedDurationDays
+    int? EstimatedDurationDays,
+    AiImageTool? AiImageTool = null,
+    bool? AiPixelsInFinal = null
 ) : IRequest<Result<SeriesPipelineDto>>;
 
 public sealed class AddPipelineStageCommandHandler : IRequestHandler<AddPipelineStageCommand, Result<SeriesPipelineDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
-    public AddPipelineStageCommandHandler(IPanelForgeDbContext dbContext) => _dbContext = dbContext;
+    private readonly PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? _aiSettings;
+
+    public AddPipelineStageCommandHandler(IPanelForgeDbContext dbContext,
+        PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? aiSettings = null)
+    {
+        _dbContext = dbContext;
+        _aiSettings = aiSettings;
+    }
 
     public async Task<Result<SeriesPipelineDto>> Handle(AddPipelineStageCommand cmd, CancellationToken ct)
     {
@@ -36,22 +45,29 @@ public sealed class AddPipelineStageCommandHandler : IRequestHandler<AddPipeline
         if (await SeriesPipelineStore.StructureLockedReasonAsync(_dbContext, cmd.SeriesId, ct) is { } locked)
             return Result<SeriesPipelineDto>.Failure(locked, ResultErrorCodes.Conflict);
 
+        if (AiImageStageRules.DisabledToolError(cmd.AiImageTool, AiImageTool.None, _aiSettings?.DisabledImageTools) is { } toolOff)
+            return Result<SeriesPipelineDto>.Failure(toolOff, ResultErrorCodes.Validation);
+
         PipelineStage stage;
         try
         {
             stage = pipeline.InsertStage(
                 cmd.Name, cmd.Slug, cmd.Position, cmd.ColorCode, cmd.AllowedRole,
-                cmd.IsApprovalGate, cmd.EstimatedDurationDays);
+                cmd.IsApprovalGate || PipelineStage.IsPencilSlug(cmd.Slug), cmd.EstimatedDurationDays);
+            stage.SetAiImage(cmd.AiImageTool ?? AiImageTool.None, cmd.AiPixelsInFinal ?? false);
         }
         catch (ArgumentException ex)
         {
             return Result<SeriesPipelineDto>.Failure(ex.Message);
         }
 
+        if (AiImageStageRules.ChainError(pipeline.Stages) is { } chainError)
+            return Result<SeriesPipelineDto>.Failure(chainError, ResultErrorCodes.Validation);
+
         _dbContext.PipelineStages.Add(stage);
         SeriesPipelineStore.RebuildTransitions(_dbContext, pipeline);
         await _dbContext.SaveChangesAsync(ct);
 
-        return Result<SeriesPipelineDto>.Success(pipeline.ToDto(cmd.SeriesId));
+        return Result<SeriesPipelineDto>.Success(pipeline.ToDto(cmd.SeriesId, _aiSettings));
     }
 }

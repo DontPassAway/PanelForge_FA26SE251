@@ -87,7 +87,8 @@ public class SeriesActiveTasksTests
         taskUnderReviewWithCr.OpenReview(_editor);
         _db.StageTasks.Add(taskUnderReviewWithCr);
 
-        var openCr = ChangeRequest.CreateForStageTask(taskUnderReviewWithCr.Id, _chapterInProd.Id, _artist, _editor, "Nét mực nhạt");
+        var reworkDue = DateTime.UtcNow.AddDays(2);
+        var openCr = ChangeRequest.CreateForStageTask(taskUnderReviewWithCr.Id, _chapterInProd.Id, _artist, _editor, "Nét mực nhạt", dueDate: reworkDue);
         _db.ChangeRequests.Add(openCr);
 
         // 3. Task 3: Assigned nhưng chưa đủ tiền đề (ReadyAt == null) -> KHÔNG được hiện
@@ -123,7 +124,43 @@ public class SeriesActiveTasksTests
         t2.Status.Should().Be(StageTaskStatus.UnderReview);
         t2.IsOverdue.Should().BeFalse("ô đang duyệt không tính trễ hạn vào tay người làm");
         t2.OpenChangeRequests.Should().Be(1, "phải đếm được 1 CR Open của StageTaskId");
+        t2.ReworkDueDate.Should().Be(reworkDue, "ASG-12: thẻ hiện hạn sửa của yêu cầu còn mở");
         t2.ReviewerUserId.Should().Be(_editor);
+    }
+
+    [Fact]
+    public async Task SeriesActiveTasks_IncludeApproved_AddsApprovedTasksOnlyWhenAsked()
+    {
+        var page1 = Page.CreateNew(_chapterInProd.Id, 1, default, 1200, 1800, 300);
+        _db.Pages.Add(page1);
+        var lot = StageTaskLot.Create(
+            _series.Id, _chapterInProd.Id, _stagePencil.Id, _artist, WorkspaceRole.Artist,
+            _editor, "Vẽ chì p1", DateTime.UtcNow.AddDays(3));
+        _db.StageTaskLots.Add(lot);
+
+        var approved = StageTask.Create(_series.Id, _chapterInProd.Id, _stagePencil.Id, page1.Id);
+        approved.AssignTo(lot.Id, prerequisitesApproved: true);
+        approved.Start(prerequisitesApproved: true);
+        approved.Submit(null, isApprovalGate: true);
+        approved.OpenReview(_editor);
+        approved.Approve();
+        _db.StageTasks.Add(approved);
+
+        var approvedPreProd = StageTask.Create(_series.Id, _chapterPreProd.Id, _stagePencil.Id, null);
+        approvedPreProd.AssignTo(lot.Id, prerequisitesApproved: true);
+        approvedPreProd.Start(prerequisitesApproved: true);
+        approvedPreProd.Submit(null, isApprovalGate: false);
+        _db.StageTasks.Add(approvedPreProd);
+        await _db.SaveChangesAsync();
+
+        var handler = new GetSeriesActiveTasksQueryHandler(_db);
+        var withoutApproved = await handler.Handle(new GetSeriesActiveTasksQuery(_series.Id), default);
+        var withApproved = await handler.Handle(new GetSeriesActiveTasksQuery(_series.Id, IncludeApproved: true), default);
+
+        approved.Status.Should().Be(StageTaskStatus.Approved);
+        withoutApproved.Value!.Should().NotContain(t => t.TaskId == approved.Id, "mặc định giữ nguyên hành vi cũ");
+        withApproved.Value!.Should().ContainSingle(t => t.Status == StageTaskStatus.Approved)
+            .Which.TaskId.Should().Be(approved.Id, "chỉ lấy ô đã duyệt của chương InProduction");
     }
 
     [Fact]

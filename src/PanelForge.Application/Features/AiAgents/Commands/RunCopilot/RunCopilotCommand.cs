@@ -59,7 +59,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
 
     public async Task<Result<AiSuggestionDto>> Handle(RunCopilotCommand cmd, CancellationToken ct)
     {
-        if (!CopilotTasks.IsLineTask(cmd.Task))
+        if (cmd.Task is not (CopilotTasks.WriterRewrite or CopilotTasks.LettererShorten))
             return Fail($"task phải là {CopilotTasks.WriterRewrite} hoặc {CopilotTasks.LettererShorten}.", ResultErrorCodes.Validation);
         if (cmd.Instruction is { Length: > CopilotRules.MaxInstructionLength })
             return Fail($"instruction tối đa {CopilotRules.MaxInstructionLength} ký tự.", ResultErrorCodes.Validation);
@@ -123,8 +123,8 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         if (element is not null)
         {
             // Chữ bóng thoại không thuộc kịch bản nên vẫn làm được khi Frozen; phạm vi theo đúng luật sửa chữ bằng tay
-            if (await WorkScopeGuard.DenyReasonAsync(_db, cmd.UserId, page!.Id, element.PanelId, ct) is { } outOfScope)
-                return Fail(outOfScope, ResultErrorCodes.Forbidden);
+            if (await WorkScopeGuard.DenyAsync(_db, cmd.UserId, page!.Id, element.PanelId, ct) is { } outOfScope)
+                return Fail(outOfScope.Message, outOfScope.Code);
         }
         else
         {
@@ -170,12 +170,15 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
             string.IsNullOrWhiteSpace(instruction) ? cmd.Task : $"{cmd.Task}: {instruction}",
             ReadingDirection.LeftToRight, 0, chapter.VersionVector, latestScriptRevisionId,
             AiJson.Serialize(snapshot), AiJson.Serialize(bible.Select(b => b.RevisionId)), AiWorkflowType.Copilot);
+        run.HoldReservation(p.ReservedTokens);
         _db.AiWorkflowRuns.Add(run);
         await _db.SaveChangesAsync(ct);
 
         var apiKey = CopilotGate.ApiKey(_keyProtector, p);
         if (apiKey is "")
         {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
             AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
@@ -183,8 +186,20 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         }
 
         var request = new CopilotRequest(cmd.Task, p.Provider, p.Model, apiKey,
-            new CopilotLine(line?.Id ?? element!.ElementId, speakerId, original, line?.StageDirection, neighbors, line?.SpeakerLabel), bible, maxChars, instruction?.Trim(), AccountId: p.AccountId);
-        var response = await _aiClient.RunCopilotAsync(request, ct);
+            new CopilotLine(line?.Id ?? element!.ElementId, speakerId, original, line?.StageDirection, neighbors, line?.SpeakerLabel), bible, maxChars, instruction?.Trim(), AccountId: p.AccountId, Fallback: p.Fallback);
+        CopilotResponse response;
+        try
+        {
+            response = await _aiClient.RunCopilotAsync(request, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+            run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
+            await _db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
 
         // Backend kiểm lại output bằng cùng luật tất định (không tin AI service tuyệt đối)
         if (response.Succeeded && CopilotRules.Validate(cmd.Task, original, response.Text, maxChars) is { Count: > 0 } errors)
@@ -223,7 +238,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
 
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 
     /// <summary>Người nói: mục Nhân vật gắn với dòng, không có thì khớp tên người nói với Bible của Series.</summary>

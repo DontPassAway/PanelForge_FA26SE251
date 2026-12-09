@@ -3,7 +3,6 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using PanelForge.Application.Features.Payments.Commands.AdminRefundWallet;
 using PanelForge.Application.Features.Payments.Commands.CreateTopup;
 using PanelForge.Application.Features.StudioPlans.Commands.PurchaseStudioPlan;
 using PanelForge.Application.Features.StudioPlans.Models;
@@ -101,6 +100,7 @@ public class WalletController : ControllerBase
     /// <summary>
     /// POST /api/wallet/studio-plans/{id}/purchase
     /// Mua gói Studio bằng số dư Ví (D13): lần đầu cấp quyền tạo Studio, mọi lần cộng tài nguyên của gói vào kho.
+    /// OPS-43: gói mở Studio 0đ nhận một lần khi chưa có quyền (409 ALREADY_OWNED nếu đã có); gói mua thêm cần quyền trước (403).
     /// </summary>
     [HttpPost("studio-plans/{id:guid}/purchase")]
     [ProducesResponseType(typeof(PurchaseStudioPlanResponse), StatusCodes.Status200OK)]
@@ -122,7 +122,7 @@ public class WalletController : ControllerBase
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.PriceChanged => Conflict(body),
+            ResultErrorCodes.PriceChanged or ResultErrorCodes.AlreadyOwned => Conflict(body),
             _ => BadRequest(body),
         };
     }
@@ -170,8 +170,7 @@ public class WalletController : ControllerBase
         var userId = GetCurrentUserId();
         if (userId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
 
-        var isPrivileged = User.IsInRole("Publisher") || User.IsInRole("Admin");
-        var result = await _mediator.Send(new GetTransactionStatusQuery(orderCode, userId, isPrivileged), cancellationToken);
+        var result = await _mediator.Send(new GetTransactionStatusQuery(orderCode, userId), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : NotFound(new { message = result.ErrorMessage });
     }
 
@@ -221,24 +220,4 @@ public class WalletController : ControllerBase
         return result.IsSuccess ? Ok(new { message = result.Value }) : BadRequest(new { message = result.ErrorMessage });
     }
 
-    /// <summary>
-    /// POST /api/wallet/admin/refund
-    /// Chỉ Quản trị viên (Admin) được hoàn tiền vào Ví độc giả khi xảy ra sự cố kỹ thuật.
-    /// </summary>
-    [Authorize(Roles = "Admin")]
-    [HttpPost("admin/refund")]
-    [ProducesResponseType(typeof(AdminRefundWalletResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> AdminRefund(
-        [FromBody] AdminRefundWalletRequest request,
-        CancellationToken cancellationToken)
-    {
-        var adminUserId = GetCurrentUserId();
-        if (adminUserId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
-
-        var result = await _mediator.Send(
-            new AdminRefundWalletCommand(adminUserId, request.TargetUserId, request.AmountVnd, request.Reason, request.ReferenceOrderCode),
-            cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
-    }
 }
-

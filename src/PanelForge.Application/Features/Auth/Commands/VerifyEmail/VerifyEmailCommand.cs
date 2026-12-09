@@ -25,30 +25,28 @@ public sealed class VerifyEmailCommandHandler : IRequestHandler<VerifyEmailComma
 
     public async Task<Result<AuthResponse>> Handle(VerifyEmailCommand command, CancellationToken cancellationToken)
     {
+        const string invalidOtpMessage = "Email hoặc mã xác thực không hợp lệ.";
         var email = AuthSecrets.NormalizeEmail(command.Email);
         var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
-        if (user is null || !user.IsActive)
-            return Result<AuthResponse>.Failure("Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.");
-
-        if (user.IsEmailConfirmed)
-            return Result<AuthResponse>.Success(AuthResponseFactory.WithoutToken(
-                user, "Tài khoản đã được xác thực từ trước. Vui lòng đăng nhập."));
+        if (user is null || !user.IsActive || user.IsEmailConfirmed)
+            return Result<AuthResponse>.Failure(invalidOtpMessage);
 
         if (!AuthSecrets.OtpMatches(user.EmailVerificationToken, command.Token))
         {
             user.RegisterFailedOtp();
             await _dbContext.SaveChangesAsync(cancellationToken);
-            return Result<AuthResponse>.Failure("Mã xác thực email không chính xác. Nhập sai nhiều lần sẽ phải yêu cầu gửi lại mã mới.");
+            return Result<AuthResponse>.Failure(invalidOtpMessage);
         }
 
         if (AuthSecrets.IsExpired(user.EmailVerificationTokenExpiresAt))
-            return Result<AuthResponse>.Failure("Mã xác thực email đã hết hạn. Vui lòng yêu cầu gửi lại mã mới.");
+            return Result<AuthResponse>.Failure(invalidOtpMessage);
 
         user.ConfirmEmail();
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return Result<AuthResponse>.Success(await AuthResponseFactory.SignedInAsync(_dbContext, cancellationToken, 
             user, _jwtTokenGenerator, "Xác thực tài khoản thành công!",
-            deviceName: DeviceDetector.DetectDevice(command.UserAgent), ipAddress: command.IpAddress, userAgent: command.UserAgent));
+            deviceName: DeviceDetector.DetectDevice(command.UserAgent), ipAddress: command.IpAddress, userAgent: command.UserAgent,
+            method: LoginMethod.EmailVerification));
     }
 }

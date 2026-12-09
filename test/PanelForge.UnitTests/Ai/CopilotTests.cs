@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using Moq;
 using PanelForge.AI.Agents;
@@ -78,12 +79,15 @@ public sealed class CopilotTests
 
         (await Handler(h).Handle(Shorten(lineId, AiHarness.Writer), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
-        var a = Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, Guid.NewGuid(),
-            Guid.NewGuid(), AiHarness.Editor, WorkspaceRole.Letterer, "Việc Letterer giao người khác");
-        h.Db.Assignments.Add(a);
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, AiHarness.Editor, WorkspaceRole.Letterer,
+            AiHarness.Producer, "Việc Letterer giao người khác", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id);
+        h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
         (await Handler(h).Handle(Shorten(lineId), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        h.Db.Assignments.Remove(a);
+        h.Db.RemoveRange(lot, cell);
 
         var chapter = await h.Db.Chapters.SingleAsync();
         typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(chapter, ChapterStatus.ChapterApproved);
@@ -207,5 +211,76 @@ public sealed class CopilotTests
         CopilotRules.Validate(CopilotTasks.LettererShorten, "abcdef", "abcdefg", 10).Should().NotBeEmpty();
         CopilotRules.Validate(CopilotTasks.LettererShorten, "abcdef", "abcd", 3).Should().NotBeEmpty();
         CopilotRules.Validate(CopilotTasks.WriterRewrite, "abc", "abc", null).Should().NotBeEmpty();
+    }
+
+    private sealed class SequenceChat(params string[] replies) : IChatClient
+    {
+        private int _i;
+        public int Calls => _i;
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var text = replies[Math.Min(_i++, replies.Length - 1)];
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, text)));
+        }
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task NextLine_LowercaseDialogueKind_NormalizesSpeakerCasing()
+    {
+        var chat = new SequenceChat("""{"speaker":"an","text":"Trời mưa rồi.","reason":"đúng giọng"}""");
+        var agent = new CopilotAgent(new AgentRunner(chat, Options.Create(new ProviderOptions())));
+        var req = new CopilotRequest(CopilotTasks.WriterNextLine, AiProtocol.ProviderGemini, "m", "k", null, [], null, null,
+            NextLine: new NextLineContext("dialogue", ["An"], "Tiệm đồng hồ", null, [], []));
+
+        var res = await agent.RunAsync(req, default);
+
+        res.Succeeded.Should().BeTrue(res.ErrorMessage);
+        res.Speaker.Should().Be("An");
+    }
+
+    [Fact]
+    public async Task RunCopilot_MissingApiKey_ReleasesReservedTokens_AndTranslateReturnsValidation()
+    {
+        var (h, lineId) = await SetupAsync();
+
+        var translate = await Handler(h).Handle(
+            new RunCopilotCommand(AiDemoSeeder.SeriesId, AiHarness.Letterer, CopilotTasks.LettererTranslate, lineId, null, null), default);
+        translate.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+
+        h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("");
+        var missingKey = await Handler(h).Handle(Shorten(lineId), default);
+
+        // Plan 24 (AC #6): key không giải mã được thì tuyến coi như chưa đặt, không gọi provider với key rỗng
+        missingKey.ErrorCode.Should().Be(ResultErrorCodes.AiNotConfigured);
+        // Tuyến được kiểm trước khi giữ chỗ token: không giữ thì không có gì phải trả lại
+        h.Usage.Verify(u => u.TryStartRequestAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await h.Db.AiWorkflowRuns.AnyAsync(r => r.ReservedTokens > 0)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ContinuityAgent_NullLineKeyInArray_TriggersRepairInsteadOfProviderError()
+    {
+        var runId = Guid.NewGuid();
+        var sceneId = Guid.NewGuid();
+        var lineId = Guid.NewGuid();
+        var bibleEntry = new BibleEntryContext(Guid.NewGuid(), "AN", "Character", "An", "Thợ học việc.", Guid.NewGuid(), 1, 1);
+        var ctx = new AgentContext(runId, AiDemoSeeder.WorkspaceId, AiDemoSeeder.SeriesId, 1, sceneId, "H", null, "b",
+            "RightToLeft", 0, AiProtocol.ProviderGemini, "m", 2, [bibleEntry], [bibleEntry.RevisionId], []);
+        var draft = new ScriptDraft(1, runId, sceneId, 0, [new ScriptDraftLine(lineId, 1, bibleEntry.EntryId, "Chào", null)],
+            [bibleEntry.RevisionId], null);
+        var chat = new SequenceChat(
+            """{"findings":[{"severity":"Warning","category":"Character","description":"x","lineKeys":[null],"evidence":[{"bibleKey":"B1","quote":"Thợ học việc."}]}],"summary":"s"}""",
+            """{"findings":[],"summary":"Ổn"}""");
+
+        var (call, _) = await new ContinuityAgent(new AgentRunner(chat, Options.Create(new ProviderOptions())))
+            .RunAsync(ctx, new KeyMaps(ctx), draft, default);
+
+        call.Succeeded.Should().BeTrue(call.ErrorMessage);
+        call.RepairAttempts.Should().Be(1);
+        chat.Calls.Should().Be(2);
     }
 }

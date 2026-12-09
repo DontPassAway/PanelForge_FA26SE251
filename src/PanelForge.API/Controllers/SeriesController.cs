@@ -2,6 +2,7 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Features.ConsistencyRules.Models;
 using PanelForge.Application.Features.ConsistencyRules.Commands.CreateConsistencyRule;
@@ -19,6 +20,8 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Application.Features.Series.Commands.UpdateSeries;
 using PanelForge.Application.Features.Series.Commands.UpdateSeriesLanguages;
 using PanelForge.Application.Features.Series.Models;
+using PanelForge.Application.Features.Series.TranslationConfig;
+using PanelForge.Application.Features.Translation;
 using PanelForge.Application.Features.Series.Queries.GetSeriesById;
 using PanelForge.Application.Features.Series.Queries.GetSeriesList;
 using PanelForge.Application.Features.TypographyPresets.Commands.CreateTypographyPreset;
@@ -41,6 +44,31 @@ public sealed class SeriesController : ControllerBase
     public SeriesController(IMediator mediator)
     {
         _mediator = mediator;
+    }
+
+    [HttpGet("api/series/{seriesId:guid}/translation-config")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> ReadTranslationConfig(Guid seriesId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetSeriesTranslationSettingsQuery(seriesId), ct);
+        return result.IsSuccess ? Ok(result.Value) : NotFound(new { message = result.ErrorMessage });
+    }
+
+    public sealed record SaveTranslationConfigRequest(TranslationSettings Settings, uint? ExpectedVersion);
+
+    [HttpPut("api/series/{seriesId:guid}/translation-config")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> SaveTranslationConfig(Guid seriesId, SaveTranslationConfigRequest request, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new UpdateSeriesTranslationSettingsCommand(seriesId, request.Settings, request.ExpectedVersion), ct);
+        if (result.IsSuccess) return Ok(result.Value);
+        var body = new { message = result.ErrorMessage, code = result.ErrorCode };
+        return result.ErrorCode switch
+        {
+            ResultErrorCodes.Conflict => Conflict(body),
+            ResultErrorCodes.NotFound => NotFound(body),
+            _ => BadRequest(body)
+        };
     }
 
     private Guid GetCurrentUserId()
@@ -73,7 +101,10 @@ public sealed class SeriesController : ControllerBase
             Synopsis: body.Synopsis,
             Genre: body.Genre,
             StoryArc: body.StoryArc,
-            PipelineTemplateId: body.PipelineTemplateId
+            PipelineTemplateId: body.PipelineTemplateId,
+            AiImageLevel: body.AiImageLevel,
+            ColorMode: body.ColorMode,
+            ColorFirstPageCount: body.ColorFirstPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -93,6 +124,7 @@ public sealed class SeriesController : ControllerBase
     /// </summary>
     [HttpGet("api/workspaces/{workspaceId:guid}/series")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(IReadOnlyList<SeriesDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSeriesList(
         [FromRoute] Guid workspaceId,
@@ -155,7 +187,12 @@ public sealed class SeriesController : ControllerBase
             ReleaseScheduleJson: body.ReleaseScheduleJson,
             StoryArc: body.StoryArc,
             IsCompleted: body.IsCompleted,
-            AllowSoloCreatorReview: body.AllowSoloCreatorReview
+            AllowSoloCreatorReview: body.AllowSoloCreatorReview,
+            AiImageLevel: body.AiImageLevel,
+            AiReviewMode: body.AiReviewMode,
+            ResetAiImageModelPin: body.ResetAiImageModelPin,
+            ColorMode: body.ColorMode,
+            ColorFirstPageCount: body.ColorFirstPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -163,6 +200,8 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Conflict)
+                return Conflict(new { error = result.ErrorMessage });
 
             return BadRequest(new { error = result.ErrorMessage });
         }
@@ -197,9 +236,11 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorCode == ResultErrorCodes.Forbidden)
                 return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Conflict)
+                return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode });
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
-            return BadRequest(new { error = result.ErrorMessage });
+            return BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
         }
 
         return Ok(result.Value);
@@ -253,6 +294,7 @@ public sealed class SeriesController : ControllerBase
     /// </summary>
     [HttpGet("api/series/{seriesId:guid}/cover")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCover([FromRoute] Guid seriesId, CancellationToken cancellationToken)

@@ -65,17 +65,21 @@ public static class AiDemoSeeder
 
         // TASK-350: Studio chỉ dùng API dùng chung; key giả được IAiKeyProtector mock giải mã
         var cred = AiProviderCredential.Create("Gemini demo", AiProviderCredential.Gemini, null, "enc:demo",
-            "gemini-3.8-flash", null);
+            "gemini-3.8-flash", "gemini-2.5-flash-image");
         db.AiProviderCredentials.Add(cred);
-        var aiConfig = WorkspaceAiConfig.Create(
-            WorkspaceId, "Google Gemini", apiKey: null, monthlyTokenQuota: 1_000_000,
-            allowedModelsJson: WorkspaceAiConfig.DefaultAllowedModelsJson);
-        aiConfig.UseProviderCredential(cred.Id);
+        var aiConfig = WorkspaceAiConfig.Create(WorkspaceId, monthlyTokenQuota: 1_000_000);
         db.WorkspaceAiConfigs.Add(aiConfig);
+        // Plan 24: ảnh không còn mượn API chữ, mỗi loại việc cần tuyến riêng
+        db.AiRoutes.AddRange(
+            PanelForge.Domain.Entities.Ai.AiRoute.Create(
+                PanelForge.Domain.Enums.AiCapability.Text, cred.Id, null, null, DateTime.UtcNow),
+            PanelForge.Domain.Entities.Ai.AiRoute.Create(
+                PanelForge.Domain.Enums.AiCapability.Image, cred.Id, null, null, DateTime.UtcNow));
 
         var series = Series.Create(WorkspaceId, "Thành phố mưa", ReadingDirection.RightToLeft,
             "Thợ học việc An lần theo chiếc chìa khóa bạc bí ẩn giữa thành phố luôn có mưa.", "Mystery", "Manga");
         SetId(series, SeriesId);
+        series.SetAiImageLevel(AiImageLevel.DraftPerStep);
         db.Series.Add(series);
 
         var bible = SeriesBible.Create(SeriesId, WorkspaceId, "Series Bible – Thành phố mưa");

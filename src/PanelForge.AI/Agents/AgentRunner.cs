@@ -50,20 +50,20 @@ public sealed class AgentRunner
     private readonly IChatClient _chat;
     private readonly ProviderOptions _options;
     private readonly string? _model;
+    private readonly string? _provider;
 
-    public AgentRunner(IChatClient chat, IOptions<ProviderOptions> options, string? model = null)
+    public AgentRunner(IChatClient chat, IOptions<ProviderOptions> options, string? model = null, string? provider = null)
     {
         _chat = chat;
         _options = options.Value;
         _model = model;
+        _provider = provider;
     }
 
     /// <summary>
     /// Mức "thinking" cho bước nhẹ. Token thinking của Gemini 2.5 bị tính phí và trừ vào MaxOutputTokens;
     /// bước chỉ chọn hành động/viết lại một dòng không cần. 2.5 Pro không tắt hẳn được → "low".
     /// </summary>
-    internal static bool IsCloudflareModel(string? model) => model?.StartsWith("@cf/", StringComparison.Ordinal) == true;
-
     internal static string LightReasoningEffort(string? model) =>
         model?.Contains("pro", StringComparison.OrdinalIgnoreCase) == true ? "low" : "none";
 
@@ -79,7 +79,9 @@ public sealed class AgentRunner
         var started = DateTime.UtcNow;
         long? inTokens = null, outTokens = null;
         var maxOutputTokens = light ? Math.Min(LightMaxOutputTokens, _options.MaxOutputTokens) : _options.MaxOutputTokens;
-        var effort = light ? LightReasoningEffort(_model) : lowReasoning ? "low" : null;
+        // reasoning_effort "none"/"low" là cách tắt thinking của Gemini; OpenAI trả 400 với model không suy luận (gpt-4.1-*)
+        var effort = _provider == AiProtocol.ProviderOpenAi ? null
+            : light ? LightReasoningEffort(_model) : lowReasoning ? "low" : null;
         var parameters = AiJson.Serialize(new
         {
             temperature = _options.Temperature, maxOutputTokens,
@@ -101,9 +103,7 @@ public sealed class AgentRunner
                     {
                         Temperature = _options.Temperature,
                         MaxOutputTokens = maxOutputTokens,
-                        // JSON mode của Workers AI làm Llama sinh JSON hỏng cú pháp (vd. {"panels':[{": ...}); với model @cf/
-                        // để model trả văn bản và OutputParser tự tách đối tượng JSON
-                        ResponseFormat = IsCloudflareModel(_model) ? null : ChatResponseFormat.Json,
+                        ResponseFormat = ChatResponseFormat.Json,
                         // Gemini OpenAI-compat nhận reasoning_effort "none"/"low"
                         Reasoning = effort is null ? null : new ReasoningOptions
                         {

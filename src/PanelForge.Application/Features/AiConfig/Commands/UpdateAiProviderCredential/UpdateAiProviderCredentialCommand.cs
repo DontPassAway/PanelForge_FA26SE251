@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.AiConfig.Models;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiConfig.Commands.UpdateAiProviderCredential;
 
@@ -23,16 +24,17 @@ public sealed class UpdateAiProviderCredentialCommandHandler(
             return Result<AiProviderCredentialDto>.Failure("Không tìm thấy API AI này.", ResultErrorCodes.NotFound);
 
         var r = command.Request;
-        if (AiCredentials.Validate(r.Name, credential.ProviderType, r.AccountId, r.TextModel, r.ImageModel) is { } error)
+        if (r.DataUse is { } use && AiCredentials.DataPolicyError(use, r.LogRetentionDays) is { } policyError)
+            return Result<AiProviderCredentialDto>.Failure(policyError, ResultErrorCodes.Validation);
+        if (AiCredentials.Validate(r.Name, credential.ProviderType, r.AccountId, r.TextModel, r.ImageModel, r.ImageFallbackModel) is { } error)
             return Result<AiProviderCredentialDto>.Failure(error, ResultErrorCodes.Validation);
-        if (!r.IsEnabled && (credential.IsDefaultText || credential.IsDefaultImage))
+        var uses = await AiRoutes.UsesOfAsync(db, credential.Id, ct);
+        if (!r.IsEnabled && uses.Count > 0)
             return Result<AiProviderCredentialDto>.Failure(
-                "API này đang được đặt làm API mặc định. Hãy đổi hoặc bỏ API mặc định trước khi tắt.",
-                ResultErrorCodes.Validation);
-        if (credential.IsDefaultImage && string.IsNullOrWhiteSpace(r.ImageModel))
+                $"API này đang nằm trong tuyến {AiRoutes.Describe(uses)}. Đổi tuyến trước khi tắt.", ResultErrorCodes.Conflict);
+        if (string.IsNullOrWhiteSpace(r.ImageModel) && uses.Any(u => u.Capability == AiCapability.Image))
             return Result<AiProviderCredentialDto>.Failure(
-                "API này đang là mặc định sinh ảnh nên không thể xoá trống model sinh ảnh.",
-                ResultErrorCodes.Validation);
+                "API này đang nằm trong tuyến Ảnh nên không thể xoá trống model sinh ảnh.", ResultErrorCodes.Conflict);
 
         var newKey = string.IsNullOrWhiteSpace(r.ApiKey) ? null : r.ApiKey.Trim();
         if (newKey is not null && AiCredentials.ValidateApiKey(newKey) is { } keyError)
@@ -48,10 +50,11 @@ public sealed class UpdateAiProviderCredentialCommandHandler(
                 return Result<AiProviderCredentialDto>.Failure(check.ErrorMessage!, ResultErrorCodes.Validation);
         }
 
-        credential.Update(r.Name, r.AccountId, newKey is null ? null : protector.Protect(newKey), r.TextModel, r.ImageModel, r.IsEnabled);
+        credential.Update(r.Name, r.AccountId, newKey is null ? null : protector.Protect(newKey), r.TextModel, r.ImageModel, r.IsEnabled,
+            r.ImageFallbackModel);
+        if (r.DataUse is { } dataUse) credential.SetDataPolicy(dataUse, r.LogRetentionDays);
         await db.SaveChangesAsync(ct);
 
-        var count = await db.WorkspaceAiConfigs.CountAsync(w => w.ProviderCredentialId == credential.Id || w.ImageProviderCredentialId == credential.Id, ct);
-        return Result<AiProviderCredentialDto>.Success(AiCredentials.ToDto(credential, protector, count));
+        return Result<AiProviderCredentialDto>.Success(AiCredentials.ToDto(credential, protector, uses));
     }
 }

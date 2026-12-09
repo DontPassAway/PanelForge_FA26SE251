@@ -14,6 +14,8 @@ namespace PanelForge.Application.Features.Bible.Common;
 /// </summary>
 public static class BibleImageReader
 {
+    // Giới hạn kích thước data URL (~5 MB nhị phân ≈ ~6.8 MB base64) để tránh tràn RAM khi giải mã.
+    public const int MaxDataUrlLength = 7_000_000;
     /// <summary>
     /// Bản hiệu lực của từng mục tại MỘT panel (BR-15, BIB-11, Q23): bản riêng của Panel (hồi tưởng) → bản Chapter đang gắn →
     /// bản đã khoá mới nhất; ảnh là concept của bản đó, chưa có thì ảnh cấp mục. Kiểm ảnh và sinh ảnh cùng gọi hàm này nên
@@ -34,7 +36,10 @@ public static class BibleImageReader
         {
             var effectiveId = panelVariants.TryGetValue(e.Id, out var variantId) ? variantId
                 : chapterBindings.TryGetValue(e.Id, out var boundId) ? boundId : (Guid?)null;
+            // Chưa gắn bản: dùng Canon của biến thể mặc định như AiSnapshotBuilder / ChapterCastInheritanceResolver (Q23),
+            // không lấy bản khoá số lớn nhất của biến thể bất kỳ (vd "Lúc nhỏ") làm ảnh tham chiếu
             var revision = e.Revisions.FirstOrDefault(r => r.Id == effectiveId)
+                ?? (e.GetDefaultVariantRevision(canonOnly: true) is { IsLocked: true } defaultCanon ? defaultCanon : null)
                 ?? e.Revisions.Where(r => r.LockedAt != null).OrderByDescending(r => r.VersionNumber).FirstOrDefault();
             var url = string.IsNullOrWhiteSpace(revision?.ConceptImageUrl) ? e.ReferenceImageUrl : revision.ConceptImageUrl;
             return (revision, url);
@@ -48,7 +53,10 @@ public static class BibleImageReader
         url = url.Trim();
 
         if (url.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
+        {
+            if (url.Length > MaxDataUrlLength) return null;
             return url.IndexOf(',') is var i and >= 0 ? TryDecode(url[(i + 1)..]) : null;
+        }
 
         var (inStore, sha) = UploadBibleReferenceImageCommandHandler.ParseStoreUrl(seriesId, url);
         if (inStore)
@@ -58,7 +66,10 @@ public static class BibleImageReader
         foreach (var part in url.Split('?', '#')[0].Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             if (!Guid.TryParse(part, out var assetId)) continue;
-            var key = await db.Assets.AsNoTracking().Where(a => a.Id == assetId).Select(a => a.StorageKey).FirstOrDefaultAsync(ct);
+            // Chỉ Asset của cùng studio với series: id Asset lộ ra ở studio khác không được biến thành ảnh tham chiếu ở đây.
+            var key = await db.Assets.AsNoTracking()
+                .Where(a => a.Id == assetId && db.Series.Any(s => s.Id == seriesId && s.WorkspaceId == a.WorkspaceId))
+                .Select(a => a.StorageKey).FirstOrDefaultAsync(ct);
             if (key is not null) return await ReadKeyAsync(storage, key, ct);
         }
         return null;

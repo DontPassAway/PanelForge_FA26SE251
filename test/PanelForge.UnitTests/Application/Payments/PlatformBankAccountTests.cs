@@ -19,65 +19,57 @@ namespace PanelForge.UnitTests.Application.Payments;
 
 /// <summary>
 /// Q13 / BR-32 (đổi 2026-11-26, chốt lại 2026-11-28): tiền VietQR vào tài khoản ngân hàng của nền tảng,
-/// Publisher cấu hình (bắt buộc 2FA, append-only, có audit) và duyệt / từ chối giao dịch. Admin chỉ đọc.
+/// Publisher và Admin cấu hình (Q43; bắt buộc 2FA, append-only, có audit); chỉ Publisher duyệt / từ chối giao dịch.
 /// </summary>
 public class PlatformBankAccountTests
 {
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
 
     [Fact]
-    public void WorkspacePaymentsController_EnforcesPublisherOnlyWrites_AndAdminDashboardRead()
+    public void WorkspacePaymentsController_LeavesStudioScopeToHandlers_Q52()
     {
-        // Class-level [Authorize] without Roles so BR-32 read endpoint can allow Admin while writes are Publisher-only
-        var controllerAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
-        controllerAttr.Should().NotBeNull();
-        controllerAttr!.Roles.Should().BeNull();
-
-        // BR-32 read-only payments list: Publisher and Admin
-        var getPaymentsAttr = typeof(WorkspacePaymentsController)
-            .GetMethod(nameof(WorkspacePaymentsController.GetWorkspacePayments))!
-            .GetCustomAttribute<AuthorizeAttribute>();
-        getPaymentsAttr.Should().NotBeNull();
-        getPaymentsAttr!.Roles.Should().Be("Publisher,Admin");
-
-        // Q13 / BR-32: VietQR approve / reject are strictly Publisher-only (Admin -> 403)
-        foreach (var methodName in new[]
+        // Q52: một người có thể là Publisher ở Studio này và Producer ở Studio khác, nên quyền theo Studio
+        // (Producer/Owner cấu hình và đối soát, Publisher chỉ xem) kiểm tra trong handler, không theo vai toàn cục.
+        var type = typeof(WorkspacePaymentsController);
+        type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
+        type.GetCustomAttribute<PanelForge.API.Common.Attributes.RequireStudioPublisherAttribute>().Should().BeNull();
+        foreach (var method in new[]
         {
+            nameof(WorkspacePaymentsController.GetWorkspacePayments),
             nameof(WorkspacePaymentsController.ApprovePayment),
             nameof(WorkspacePaymentsController.RejectPayment),
+            nameof(WorkspacePaymentsController.GetBankAccount),
+            nameof(WorkspacePaymentsController.UpdateBankAccount),
         })
-        {
-            var attr = typeof(WorkspacePaymentsController).GetMethod(methodName)!.GetCustomAttribute<AuthorizeAttribute>();
-            attr.Should().NotBeNull($"{methodName} must declare [Authorize(Roles = \"Publisher\")]");
-            attr!.Roles.Should().Be("Publisher");
-        }
+            type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>().Should().BeNull($"{method} không gắn vai toàn cục");
     }
 
     [Fact]
-    public void PlatformPaymentsController_PublisherWrites_AdminReadsOnly()
+    public void PlatformPaymentsController_IsAdminOnly()
     {
         var type = typeof(PlatformPaymentsController);
         type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
-        foreach (var read in new[] { nameof(PlatformPaymentsController.GetPayments), nameof(PlatformPaymentsController.GetBankAccount) })
-            type.GetMethod(read)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
-        foreach (var write in new[]
+        // Q43, Q44: chỉ Admin xem và đổi tài khoản ngân hàng nền tảng, duyệt / từ chối giao dịch.
+        foreach (var method in new[]
         {
-            nameof(PlatformPaymentsController.Approve),
-            nameof(PlatformPaymentsController.Reject),
+            nameof(PlatformPaymentsController.GetPayments),
+            nameof(PlatformPaymentsController.GetBankAccount),
             nameof(PlatformPaymentsController.UpdateBankAccount),
         })
-            type.GetMethod(write)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
+            type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Admin");
+        foreach (var write in new[] { nameof(PlatformPaymentsController.Approve), nameof(PlatformPaymentsController.Reject) })
+            type.GetMethod(write)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Admin");
     }
 
     [Fact]
-    public void PublisherControllers_EnforcePublisherOnlyMonetization_AndAdminBr32DashboardReads()
+    public void PublisherControllers_EnforcePublisherOnlyMonetization_AndDashboardReads()
     {
-        // PublisherMonetizationController: class-level [Authorize], insights allows Publisher,Admin (BR-32),
+        // PublisherMonetizationController: class-level [Authorize], insights allows Publisher (BR-32),
         // SetEditionMonetization / GetManage / GetPageImage are Publisher-only (BR-33)
         typeof(PublisherMonetizationController).GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
         typeof(PublisherMonetizationController)
             .GetMethod(nameof(PublisherMonetizationController.GetInsights))!
-            .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+            .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         foreach (var methodName in new[]
         {
             nameof(PublisherMonetizationController.SetEditionMonetization),
@@ -89,7 +81,7 @@ public class PlatformBankAccountTests
                 .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         }
 
-        // PublisherController: revenue & workspaces allow Publisher,Admin (BR-32); chapters/series are Publisher-only
+        // PublisherController: revenue & workspaces allow Publisher (BR-32); chapters/series are Publisher-only
         typeof(PublisherController).GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
         foreach (var readMethod in new[]
         {
@@ -98,7 +90,7 @@ public class PlatformBankAccountTests
         })
         {
             typeof(PublisherController).GetMethod(readMethod)!
-                .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+                .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         }
         foreach (var pubOnlyMethod in new[]
         {
@@ -112,9 +104,9 @@ public class PlatformBankAccountTests
         }
     }
 
-    private User Publisher(bool twoFactor)
+    private User Admin(bool twoFactor)
     {
-        var user = User.Create("publisher@panelforge.vn", "Phát Hành", role: SystemRole.Publisher);
+        var user = User.Create("admin@panelforge.vn", "Quản Trị", role: SystemRole.Admin);
         if (twoFactor)
         {
             user.SetTwoFactorSecret("JBSWY3DPEHPK3PXP");
@@ -151,7 +143,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithValidCode_AppendsRecordAndAudit()
     {
-        var publisher = Publisher(twoFactor: true);
+        var publisher = Admin(twoFactor: true);
 
         (await Update(publisher.Id)).IsSuccess.Should().BeTrue();
         (await new UpdatePlatformBankAccountCommandHandler(_db, Totp(step: 1001))
@@ -172,7 +164,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithoutTwoFactor_IsForbidden()
     {
-        var publisher = Publisher(twoFactor: false);
+        var publisher = Admin(twoFactor: false);
 
         var result = await Update(publisher.Id);
 
@@ -184,7 +176,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithWrongOrReusedCode_IsRejected()
     {
-        var publisher = Publisher(twoFactor: true);
+        var publisher = Admin(twoFactor: true);
 
         (await Update(publisher.Id, code: "000000")).IsSuccess.Should().BeFalse();
         (await Update(publisher.Id)).IsSuccess.Should().BeTrue();
@@ -196,7 +188,7 @@ public class PlatformBankAccountTests
     [Fact]
     public async Task UpdatePlatformBankAccount_WithInvalidAccountNo_IsValidationError()
     {
-        var publisher = Publisher(twoFactor: true);
+        var publisher = Admin(twoFactor: true);
 
         var result = await Update(publisher.Id, accountNo: "12-34");
 

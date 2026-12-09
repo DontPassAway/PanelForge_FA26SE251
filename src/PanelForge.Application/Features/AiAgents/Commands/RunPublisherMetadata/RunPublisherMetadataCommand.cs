@@ -83,20 +83,35 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
             string.IsNullOrWhiteSpace(cmd.Instruction) ? Task : $"{Task}: {cmd.Instruction}",
             series.ReadingDirection, 0, chapter.VersionVector, null,
             AiJson.Serialize(context), AiJson.Serialize(bible.Select(b => b.RevisionId)), AiWorkflowType.Copilot);
+        run.HoldReservation(p.ReservedTokens);
         _db.AiWorkflowRuns.Add(run);
         await _db.SaveChangesAsync(ct);
 
         var apiKey = CopilotGate.ApiKey(_keyProtector, p);
         if (apiKey is "")
         {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
             AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail("Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.", ResultErrorCodes.AiUnavailable);
         }
 
-        var response = await _aiClient.RunCopilotAsync(
-            new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, cmd.Instruction?.Trim(), Series: context, AccountId: p.AccountId), ct);
+        CopilotResponse response;
+        try
+        {
+            response = await _aiClient.RunCopilotAsync(
+                new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, cmd.Instruction?.Trim(), Series: context, AccountId: p.AccountId, Fallback: p.Fallback), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+            run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
+            await _db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
         if (response.Succeeded && CopilotRules.ValidateMetadata(response.Metadata) is { Count: > 0 } errors)
             response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = string.Join(" ", errors) };
 
@@ -127,7 +142,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
         AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
 
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

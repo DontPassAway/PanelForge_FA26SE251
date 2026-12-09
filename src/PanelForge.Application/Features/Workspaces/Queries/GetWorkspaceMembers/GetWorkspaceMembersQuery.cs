@@ -5,6 +5,7 @@ using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.Workspaces.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceMembers;
 
@@ -44,8 +45,12 @@ public sealed class GetWorkspaceMembersQueryHandler
             .OrderBy(m => m.JoinedAt)
             .ToListAsync(cancellationToken);
 
+        var callerIsProducer = ownerId.Value == query.UserId || members.Any(m =>
+            m.UserId == query.UserId && m.Status == WorkspaceMemberStatus.Active && m.Role == WorkspaceRole.Producer);
+
         IReadOnlyList<WorkspaceMemberDto> result = members
-            .Select(m => WorkspaceMapper.ToMemberDto(m, m.User, ownerId.Value))
+            .Select(m => WorkspaceMapper.ToMemberDto(m, m.User, ownerId.Value,
+                hideContact: !callerIsProducer && m.Status != WorkspaceMemberStatus.Active))
             .ToList();
         return Result<IReadOnlyList<WorkspaceMemberDto>>.Success(result);
     }

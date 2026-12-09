@@ -62,7 +62,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
             return AiRunHelpers.Fail<RunWorkflowResponse>(
                 $"Brief là bắt buộc và tối đa {MaxBriefLength} ký tự.", ResultErrorCodes.Validation);
         // Copilot đi qua POST /ai/copilot (sync), không phải workflow batch
-        if (!Enum.IsDefined(cmd.WorkflowType) || cmd.WorkflowType is AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.Letterer or AiWorkflowType.Producer)
+        if (!Enum.IsDefined(cmd.WorkflowType) || cmd.WorkflowType is AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.ImageDraft or AiWorkflowType.Letterer or AiWorkflowType.Producer)
             return AiRunHelpers.Fail<RunWorkflowResponse>("workflowType không hợp lệ.", ResultErrorCodes.Validation);
         var panelFilter = cmd.PanelIds is { Count: > 0 } ? cmd.PanelIds.ToHashSet() : null;
         if (panelFilter is not null && cmd.WorkflowType != AiWorkflowType.Artist)
@@ -82,6 +82,11 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         // Quyền theo vai trò: Backend tự tra từ membership, không tin role/agent do client gửi
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct);
         var allowedRoles = AiWorkflowPolicy.RunRoles(type);
+        // Q45: workflow Artist không còn vai trò nào chạy; ảnh AI do Editor tạo trong AI Studio
+        if (allowedRoles.Length == 0)
+            return AiRunHelpers.Fail<RunWorkflowResponse>(
+                $"Nhiệm vụ {AiWorkflowPolicy.Title(type)} đã ngừng. Ảnh AI do Editor tạo trong AI Studio của Series.",
+                ResultErrorCodes.Forbidden);
         if (role is null || !allowedRoles.Contains(role.Value))
             return AiRunHelpers.Fail<RunWorkflowResponse>(
                 $"Chỉ {string.Join("/", allowedRoles)} của Workspace mới được chạy nhiệm vụ {AiWorkflowPolicy.Title(type)}.",
@@ -149,13 +154,11 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
                 availability.BlockedReason == AiUsageStatus.QuotaExceeded
                     ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled);
         }
-        var cred = await AiCredentials.ResolveAsync(_db, _keyProtector, config!, _settings.GeminiModel, ct);
+        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Text, ct);
+        if (!route.IsSuccess)
+            return AiRunHelpers.Fail<RunWorkflowResponse>(route.ErrorMessage!, route.ErrorCode);
+        var cred = route.Value!.Primary;
         var (provider, model) = (cred.Provider, cred.TextModel);
-        var allowed = JsonSerializer.Deserialize<List<string>>(config!.AllowedModelsJson) ?? [];
-        if (!cred.FromCredential && !allowed.Contains(model, StringComparer.OrdinalIgnoreCase))
-            return AiRunHelpers.Fail<RunWorkflowResponse>(
-                $"Model '{model}' chưa nằm trong danh sách model được phép của Workspace; Admin cần thêm qua PUT /api/Admin/workspaces/{{id}}/ai-config.",
-                ResultErrorCodes.Validation);
 
         var snapshot = await AiSnapshotBuilder.BuildAsync(_db, _pages, chapter, scene, type, DateTime.UtcNow, ct, panelFilter);
         if (snapshot is not null && cmd.AppendScript) snapshot = snapshot with { AppendScript = true };
@@ -187,13 +190,9 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         await _db.SaveChangesAsync(ct);
 
         // Key do Backend giải mã và chỉ gửi qua localhost cho lần chạy này; không lưu, không log.
-        var apiKey = cred.ApiKey;
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return await FailRunAsync(run, workspaceId.Value, cmd.UserId,
-                "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.", ct);
-
         var ack = await _aiClient.StartRunAsync(
-            new AiRunJob(run.Id, provider, model, apiKey, run.MaxRevisionRounds, AccountId: cred.AccountId), ct);
+            new AiRunJob(run.Id, provider, model, cred.ApiKey, run.MaxRevisionRounds, AccountId: cred.AccountId,
+                Fallback: route.Value.Fallback?.TextEndpoint()), ct);
         if (!ack.Accepted)
             return await FailRunAsync(run, workspaceId.Value, cmd.UserId, ack.Message ?? "AI service không khả dụng.", ct);
 

@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -46,15 +47,19 @@ public class StudioResourcePoolTests
         _db.SaveChanges();
     }
 
-    private async Task BuyPackage()
+    private async Task BuyPackage(int maxStudios = 10, int priceVnd = 100_000, string name = "Khởi đầu",
+        long? storageBytes = null, long? aiTokens = null)
     {
         var plans = await new SaveStudioPlanCommandHandler(_db).Handle(new SaveStudioPlanCommand(_admin.Id, null,
-            new SaveStudioPlanRequest("Khởi đầu", null, 100_000, _defaults.StorageQuotaBytes, _defaults.MonthlyTokenQuota,
-                false, 1, true)), default);
-        _db.ReaderWallets.Add(ReaderWallet.Create(_producer.Id, 1_000_000m));
+            new SaveStudioPlanRequest(name, null, priceVnd, storageBytes ?? _defaults.StorageQuotaBytes,
+                aiTokens ?? _defaults.MonthlyTokenQuota,
+                false, 1, true, MaxStudios: maxStudios)), default);
+        plans.IsSuccess.Should().BeTrue(plans.ErrorMessage);
+        if (!await _db.ReaderWallets.AnyAsync(w => w.UserId == _producer.Id))
+            _db.ReaderWallets.Add(ReaderWallet.Create(_producer.Id, 1_000_000m));
         await _db.SaveChangesAsync();
         var bought = await new PurchaseStudioPlanCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new PurchaseStudioPlanCommand(_producer.Id, plans.Value!.Plans.Single().Id, 100_000), default);
+            .Handle(new PurchaseStudioPlanCommand(_producer.Id, plans.Value!.Plans.Single(p => p.Name == name).Id, priceVnd), default);
         bought.IsSuccess.Should().BeTrue(bought.ErrorMessage);
     }
 
@@ -103,6 +108,72 @@ public class StudioResourcePoolTests
         var fits = await Create("Studio B", 2 * Gb, 400_000);
         fits.IsSuccess.Should().BeTrue("một gói tạo được nhiều Studio khi kho còn đủ");
         (await Resources()).Studios.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task FreePlanPool_SmallerThanPolicy_DefaultShareIsPoolRemainder()
+    {
+        await BuyPackage(maxStudios: 1, priceVnd: 0, name: "Miễn phí", storageBytes: Gb, aiTokens: 200_000);
+
+        var before = await Resources();
+        before.SuggestedStorageBytes.Should().Be(Gb, "gợi ý không vượt kho còn lại");
+        before.SuggestedTokens.Should().Be(200_000);
+
+        var created = await Create("Studio đầu tiên");
+        created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+        var workspace = await _db.StudioWorkspaces.SingleAsync();
+        workspace.StorageQuotaBytes.Should().Be(Gb);
+        (await _db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == workspace.Id)).MonthlyTokenQuota.Should().Be(200_000);
+
+        var after = await Resources();
+        after.Storage!.Remaining.Should().Be(0);
+        after.SuggestedStorageBytes.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CreateStudio_WithoutShare_WhenPoolEmpty_IsInsufficientResources()
+    {
+        await BuyPackage(maxStudios: 3, storageBytes: Gb, aiTokens: 200_000);
+        (await Create("A")).IsSuccess.Should().BeTrue();
+
+        var second = await Create("B");
+
+        second.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
+    }
+
+    [Fact]
+    public async Task CreateStudio_BeyondPlanStudioLimit_IsStudioLimitReached_UntilHigherPlan()
+    {
+        await BuyPackage(maxStudios: 1, priceVnd: 50_000, name: "Một Studio");
+        (await Create("Studio 1", 1 * Gb, 100_000)).IsSuccess.Should().BeTrue();
+
+        var second = await Create("Studio 2", 1 * Gb, 100_000);
+
+        second.ErrorCode.Should().Be(ResultErrorCodes.StudioLimitReached);
+        (await Resources()).MaxStudios.Should().Be(1);
+
+        await BuyPackage(maxStudios: 3, priceVnd: 100_000, name: "Ba Studio");
+        (await Create("Studio 2", 1 * Gb, 100_000)).IsSuccess.Should().BeTrue();
+        (await Resources()).MaxStudios.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task StudioLimit_TakesHighestPlan_NotSum()
+    {
+        await BuyPackage(maxStudios: 5, priceVnd: 100_000, name: "Năm Studio");
+        await BuyPackage(maxStudios: 3, priceVnd: 50_000, name: "Ba Studio");
+
+        (await Resources()).MaxStudios.Should().Be(5);
+    }
+
+    [Fact]
+    public void LegacyUnlimitedPool_StaysUnlimited_WhenOwnerBuysAnotherOpenStudioPlan()
+    {
+        var pool = StudioResourcePool.Create(_producer.Id, 0, 0);
+
+        pool.ApplyPlanStudioLimit(3, opensStudio: false);
+
+        pool.MaxStudios.Should().BeNull();
     }
 
     [Fact]
@@ -257,7 +328,7 @@ public class StudioResourcePoolTests
     }
 
     [Fact]
-    public async Task PublisherRevenue_IncludesStudioPackageAndResourceSales()
+    public async Task OnlyPlatformLedger_IncludesStudioPackageAndResourceSales()
     {
         await BuyPackage();
         await new SetStudioResourcePriceCommandHandler(_db).Handle(new SetStudioResourcePriceCommand(_admin.Id, 20_000, 50_000), default);
@@ -266,8 +337,21 @@ public class StudioResourcePoolTests
 
         var summary = (await new GetPublisherRevenueQueryHandler(_db).Handle(new GetPublisherRevenueQuery(), default)).Value!.Summary;
 
-        summary.StudioPackageRevenueVnd.Should().Be(100_000m);
-        summary.StudioResourcesRevenueVnd.Should().Be(70_000m);
-        summary.TotalRevenueVnd.Should().Be(170_000m);
+        summary.StudioPackageRevenueVnd.Should().Be(0m);
+        summary.StudioResourcesRevenueVnd.Should().Be(0m);
+        summary.TotalRevenueVnd.Should().Be(0m);
+        var platform = (await new GetWorkspacePaymentsQueryHandler(_db).Handle(new(null), default)).Value!;
+        platform.Summary.TotalRevenueVnd.Should().Be(170_000m);
+        platform.Summary.TotalUnlockRevenueVnd.Should().Be(0m);
+        platform.Summary.PaidTransactionsCount.Should().Be(2);
+        var handler = new GetWorkspacePaymentsQueryHandler(_db);
+        var range = new GetWorkspacePaymentsQuery(null, PageIndex: 2, PageSize: 1, From: DateTime.UtcNow.AddDays(-1), To: DateTime.UtcNow.AddDays(1));
+        var second = (await handler.Handle(range, default)).Value!;
+        second.Transactions.Items.Should().ContainSingle();
+        second.Summary.PackageSales!.Sum(x => x.RevenueVnd).Should().Be(170_000m);
+        var extra = (await handler.Handle(range with { PackageType = "StudioResources" }, default)).Value!;
+        extra.Summary.TotalRevenueVnd.Should().Be(70_000m);
+        (await handler.Handle(range with { PackageType = "ChapterUnlock" }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(range with { To = range.From }, default)).IsSuccess.Should().BeFalse();
     }
 }

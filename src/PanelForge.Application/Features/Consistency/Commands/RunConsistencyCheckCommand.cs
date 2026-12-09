@@ -94,7 +94,7 @@ public sealed class RunConsistencyCheckCommandHandler
 
             return new CheckLine(
                 l.Id, l.SceneId, sceneNumber[l.SceneId], l.LineOrder, l.DialogueText, l.StageDirection,
-                speakerId, links[l.Id].ToList(), l.PanelId, readingOrder, pageNumber, l.NarrationMode);
+                speakerId, links[l.Id].ToList(), l.PanelId, readingOrder, pageNumber, l.NarrationMode, l.SpeakerLabel);
         }).ToList();
 
         var bibleIds = await _db.SeriesBibles.AsNoTracking().Where(b => b.SeriesId == chapter.SeriesId)
@@ -158,13 +158,13 @@ public sealed class RunConsistencyCheckCommandHandler
             {
                 // Fallback tương thích cho các unit test cũ chưa nạp ChapterBibleBindings
                 // Nếu mục Bible có detailsJson chỉ định availableFromChapter/firstEffective thì tôn trọng
-                var checkEntryTemp = new CheckEntry(e.Id, e.Name, e.Category, true, 1, null, detailsJson: e.DetailsJson, isCrowd: e.IsCrowd);
+                var checkEntryTemp = new CheckEntry(e.Id, e.Name, e.Category, 1, null, detailsJson: e.DetailsJson, isCrowd: e.IsCrowd);
                 firstEffective = checkEntryTemp.AvailableFromChapter ?? 1;
                 firstLocked = e.Revisions.Any(r => r.LockedAt != null) ? 1 : null;
             }
 
             entries[e.Id] = new CheckEntry(
-                e.Id, e.Name, e.Category, true, firstEffective, firstLocked,
+                e.Id, e.Name, e.Category, firstEffective, firstLocked,
                 detailsJson: BibleDetailsParser.DetailsJsonOf(e.DetailsJson, effectiveRev), code: e.Id.ToString("N")[..8].ToUpperInvariant(), isCrowd: e.IsCrowd);
         }
 

@@ -34,11 +34,6 @@ public sealed class ToggleUserStatusCommandHandler
         }
         else
         {
-            if (user.Role == SystemRole.Publisher
-                && await SinglePublisherGuard.HasAnotherActivePublisherAsync(_dbContext, user.Id, cancellationToken))
-            {
-                return Result<AdminUserStatusDto>.Failure(SinglePublisherGuard.ConflictMessage, ResultErrorCodes.Conflict);
-            }
             user.Activate();
         }
 

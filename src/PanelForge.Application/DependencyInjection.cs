@@ -13,8 +13,11 @@ public static class DependencyInjection
         services.AddMediatR(cfg =>
         {
             cfg.RegisterServicesFromAssembly(typeof(DependencyInjection).Assembly);
+            cfg.AddOpenBehavior(typeof(Common.ChapterChangeBehavior<,>));
             cfg.AddOpenBehavior(typeof(Common.TransactionBehavior<,>));
         });
+
+        services.AddScoped<Common.ChapterChangeBatch>();
 
         services.AddScoped<Features.Chapters.Services.IChapterCastService, Features.Chapters.Services.ChapterCastService>();
         services.AddScoped<Features.Chapters.Services.IChapterCastGate, Features.Chapters.Services.ChapterCastGate>();

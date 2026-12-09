@@ -47,12 +47,16 @@ internal static class WorkspaceMapper
     /// <summary>Tóm tắt series và hoạt động gần nhất của một Studio cho danh sách Studio.</summary>
     public sealed record WorkspaceActivity(int SeriesCount, IReadOnlyList<WorkspaceSeriesPreviewDto> SeriesPreviews, DateTime? LastActivityAt);
 
-    public static WorkspaceMemberDto ToMemberDto(WorkspaceMember member, User user, Guid ownerId)
+    /// <param name="hideContact">
+    /// Ẩn email và số điện thoại: người chỉ mới được mời chưa đồng ý chia sẻ liên hệ với studio,
+    /// nên chỉ Producer (người mời) thấy.
+    /// </param>
+    public static WorkspaceMemberDto ToMemberDto(WorkspaceMember member, User user, Guid ownerId, bool hideContact = false)
         => new(
             UserId: user.Id,
             FullName: user.FullName,
-            Email: user.Email,
-            PhoneNumber: user.PhoneNumber,
+            Email: hideContact ? string.Empty : user.Email,
+            PhoneNumber: hideContact ? null : user.PhoneNumber,
             AvatarUrl: user.AvatarUrl,
             Role: member.Role,
             IsOwner: user.Id == ownerId,

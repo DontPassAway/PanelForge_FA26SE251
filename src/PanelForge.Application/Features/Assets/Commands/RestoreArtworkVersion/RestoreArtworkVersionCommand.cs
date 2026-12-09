@@ -57,7 +57,7 @@ public sealed class RestoreArtworkVersionCommandHandler
                 t.ChapterId == chapter.Id && t.PageId == source.PageId && t.PipelineStageId == source.PipelineStageId &&
                 t.Status == StageTaskStatus.Approved, ct))
             return Fail("Trang đã được duyệt ở công đoạn này. Cần Editor/Producer mở lại trang trước khi khôi phục ảnh cũ.",
-                ResultErrorCodes.Conflict);
+                ResultErrorCodes.PageApproved);
 
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
@@ -74,7 +74,9 @@ public sealed class RestoreArtworkVersionCommandHandler
         var asset = await _db.Assets.AsNoTracking().FirstAsync(a => a.Id == source.AssetId, ct);
         var reference = AssetReference.Create(
             source.AssetId, source.WorkspaceId, chapter.Id, source.PageId, source.PipelineStageId,
-            latest.VersionNumber + 1, source.LayerType, source.FileName, cmd.UserId, source.PanelId);
+            latest.VersionNumber + 1, source.LayerType, source.FileName, cmd.UserId, source.PanelId, source.SourceAiSuggestionId,
+            source.SourceAiImageDraftId, source.AiDownloadDraftIds, source.AiDownloadDeclined);
+        reference.InheritAiDeclarations(source);
         reference.CreatedBy = cmd.UserId.ToString();
         _db.AssetReferences.Add(reference);
 

@@ -66,7 +66,7 @@ public sealed class RequestReworkBibleEntryRevisionCommandHandler : IRequestHand
             return Result<BibleEntryRevisionDto>.Failure("Revision không tồn tại.", ResultErrorCodes.NotFound);
 
         if (revision.IsLocked)
-            return Result<BibleEntryRevisionDto>.Failure("Revision đã được khóa Canon, không thể yêu cầu sửa trực tiếp; phải dùng /supersede.", ResultErrorCodes.Conflict);
+            return Result<BibleEntryRevisionDto>.Failure("Revision đã được khóa Canon, không thể yêu cầu vẽ lại; muốn đổi thiết kế hãy tạo thời kỳ mới.", ResultErrorCodes.Conflict);
 
         var targetConceptEventId = revision.CurrentConceptEventId;
 

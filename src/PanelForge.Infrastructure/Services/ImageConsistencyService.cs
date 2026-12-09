@@ -95,8 +95,18 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             artworkQuery = artworkQuery.Where(a => a.Id == refId);
         }
 
-        var artworkRef = await artworkQuery
-            .OrderByDescending(a => a.VersionNumber)
+        // TASK-409: ảnh panel Artist đã tách luôn thắng ảnh cả trang.
+        // Số phiên bản đánh riêng theo (trang, panel, công đoạn) nên không so version chéo công đoạn:
+        // lấy công đoạn muộn nhất của pipeline (thumbnail < pencil < ink < color), rồi version, rồi bản tạo sau.
+        var artworkRef = await (
+                from a in artworkQuery
+                join s in _db.PipelineStages.AsNoTracking() on a.PipelineStageId equals s.Id into stages
+                from s in stages.DefaultIfEmpty()
+                orderby a.PanelId == panel.Id descending,
+                    (s == null ? -1 : s.StageOrder) descending,
+                    a.VersionNumber descending,
+                    a.CreatedAt descending
+                select a)
             .FirstOrDefaultAsync(cancellationToken);
 
         byte[]? artworkBytes = null;
@@ -152,23 +162,11 @@ public sealed class ImageConsistencyService : IImageConsistencyService
                 || (c.Category == BibleEntryCategory.Character && speakerNames.Contains(c.NormalizedName)))
             .OrderBy(c => c.Category).ThenBy(c => c.Name).ToList();
 
+        // TASK-400: không biết panel có ai/cái gì thì là "chưa kiểm được", không phải "đạt" (báo cáo chương đếm riêng)
         if (targets.Count == 0)
-        {
-            // Không có nhân vật nào trong Series Bible để đối chiếu
-            return new ImageConsistencyResultDto(
-                PanelId: panel.Id,
-                CharacterId: null,
-                CharacterName: null,
-                CharacterSheetVersion: null,
-                Score: 1.0m,
-                Threshold: targetThreshold,
-                Passed: true,
-                SummaryReason: "Chương / Panel chưa gắn nhân vật trong Series Bible.",
-                Deviations: Array.Empty<ImageConsistencyDeviationDto>(),
-                RevisionRef: revisionRef,
-                Skipped: true
-            );
-        }
+            return Skipped(panel.Id, targetThreshold,
+                "Panel chưa xác định nhân vật, địa điểm hay đạo cụ nào: gắn mục Series Bible cho dòng kịch bản của panel "
+                + "(hoặc ghi người nói) để kiểm được.", revisionRef);
 
         // Phiên bản hiệu lực tại Panel (BR-15, BIB-11): cùng hàm với sinh ảnh, nên Vision chấm theo đúng ảnh AI đã dùng để vẽ
         var sheets = await BibleImageReader.PickSheetsAsync(_db, panel.Id, chapter.Id, targets, cancellationToken);
@@ -204,8 +202,13 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             return Skipped(panel.Id, targetThreshold,
                 $"Nhân vật '{targets[0].Name}' chưa có ảnh character sheet (ReferenceImageUrl) để đối chiếu.", revisionRef);
 
-        // Kết quả chính là nhân vật điểm thấp nhất; từng nhân vật nằm trong Characters
-        return results.OrderBy(r => r.Score).First() with { Characters = results };
+        // Kết quả chính là đối tượng điểm thấp nhất trong số chấm được; từng đối tượng nằm trong Characters.
+        // Không đối tượng nào so được (TASK-408) thì cả panel là "chưa kiểm được".
+        var evaluated = results.Where(r => !r.Skipped).ToList();
+        if (evaluated.Count == 0)
+            return Skipped(panel.Id, targetThreshold, string.Join(" ", results.Select(r => r.SummaryReason)), revisionRef)
+                with { Characters = results };
+        return evaluated.OrderBy(r => r.Score).First() with { Characters = results };
     }
 
     public async Task<ImageConsistencyResultDto> CompareImagesAsync(
@@ -220,14 +223,10 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var availability = await _usageService.CheckAvailabilityAsync(input.WorkspaceId, cancellationToken);
         if (!availability.IsAvailable)
             throw new InvalidOperationException(availability.Message ?? "AI không khả dụng cho Workspace này.");
-        var config = await _db.WorkspaceAiConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.WorkspaceId == input.WorkspaceId, cancellationToken);
-        var cred = config is null ? null
-            : await AiCredentials.ResolveAsync(_db, _keyProtector, config, _aiSettings.GeminiModel, cancellationToken);
-        var (provider, model) = (cred?.Provider ?? AiProtocol.ProviderGemini, cred?.TextModel ?? _aiSettings.GeminiModel);
-        var apiKey = cred?.ApiKey;
-        if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Workspace chưa có API key Gemini hợp lệ (Admin cần nhập/nhập lại key).");
+        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Text, cancellationToken);
+        if (!route.IsSuccess)
+            throw new InvalidOperationException(route.ErrorMessage);
+        var primary = route.Value!.Primary;
 
         // OPS-24: một lần so ảnh là một lượt gọi AI của Studio (giới hạn tháng/phút)
         var started = await _usageService.TryStartRequestAsync(input.WorkspaceId, 0, cancellationToken);
@@ -241,16 +240,28 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             BibleEntryCategory.Prop => $"Đạo cụ: {input.CharacterName}",
             _ => input.CharacterName
         };
-        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(provider, model, apiKey, subject,
+        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(primary.Provider, primary.TextModel, primary.ApiKey, subject,
             new ImageReference("character-sheet", input.CharacterSheetMimeType, Convert.ToBase64String(input.CharacterSheetBytes)),
-            new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: cred?.AccountId), cancellationToken);
+            new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: primary.AccountId,
+            Fallback: route.Value.Fallback?.TextEndpoint()), cancellationToken);
+        var answered = route.Value.Answered(response.IsFallbackUsed);
 
+        if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
+            await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, cancellationToken);
         var durationMs = (int)(response.CompletedAtUtc - response.StartedAtUtc).TotalMilliseconds;
         await _usageService.RecordAsync(new AiUsageEntry(input.WorkspaceId, feature,
             response.Succeeded ? AiUsageStatus.Succeeded
                 : response.ErrorCode is "AI_UNAVAILABLE" or "PROVIDER_UNAVAILABLE" ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
-            Model: model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
-            ErrorMessage: response.ErrorMessage, DurationMs: durationMs, UserId: input.UserId, Provider: provider), cancellationToken);
+            Model: response.Model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
+            ErrorMessage: response.ErrorMessage, DurationMs: durationMs, UserId: input.UserId, Provider: answered.Provider,
+            CredentialId: answered.CredentialId, Capability: AiCapability.Text, IsFallback: answered.IsRouteFallback), cancellationToken);
+
+        // TASK-408: AI đọc được ảnh nhưng không có gì để so → "chưa kiểm được", không tạo hay mở lại finding lệch
+        if (response.Succeeded && !response.Comparable)
+            return new ImageConsistencyResultDto(input.PanelId, input.CharacterId, input.CharacterName, input.CharacterVersion,
+                0m, threshold, false, $"Chưa kiểm được '{input.CharacterName}': {response.SummaryReason}",
+                Array.Empty<ImageConsistencyDeviationDto>(), RevisionRef: input.RevisionRef,
+                AssetReferenceId: input.AssetReferenceId, Skipped: true);
 
         // Không đoán điểm khi AI lỗi / trả kết quả không đọc được: báo lỗi thay vì "đạt" giả
         if (!response.Succeeded || response.Score is not { } score)
@@ -259,7 +270,9 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var deviations = response.Deviations.Select(d => new ImageConsistencyDeviationDto(d.Aspect, d.Description, d.RegionHint)).ToList();
         var summaryReason = string.IsNullOrWhiteSpace(response.SummaryReason) ? "Khớp với tạo hình nhân vật." : response.SummaryReason;
         var passed = score >= threshold;
-        var findingId = await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken);
+        var findingId = input.RecordFinding
+            ? await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken)
+            : null;
 
         return new ImageConsistencyResultDto(
             PanelId: input.PanelId,
@@ -425,7 +438,8 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         _ => "image/png"
     };
 
+    // Passed = false: không gọi AI thì không có gì để coi là đạt; nơi gọi xét Skipped trước
     private static ImageConsistencyResultDto Skipped(Guid panelId, decimal threshold, string reason, string? revisionRef) =>
-        new(panelId, null, null, null, 0m, threshold, true, reason, Array.Empty<ImageConsistencyDeviationDto>(),
+        new(panelId, null, null, null, 0m, threshold, false, reason, Array.Empty<ImageConsistencyDeviationDto>(),
             RevisionRef: revisionRef, Skipped: true);
 }

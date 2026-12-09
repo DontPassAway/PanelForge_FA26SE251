@@ -23,10 +23,9 @@ public sealed class AiAgentSettings
     /// <summary>OPS-03: token giữ chỗ khi bắt đầu một workflow nhiều agent; bước đầu có token sẽ chốt về số thật.</summary>
     public long WorkflowReservedTokens { get; set; } = 20000;
 
-    /// <summary>Sinh ảnh thumbnail: Gemini (dùng key Workspace, nhận ảnh tham chiếu) hoặc Cloudflare (Workers AI text-to-image, token ở AI service).</summary>
+    /// <summary>Sinh ảnh thumbnail: Gemini (dùng key Workspace, nhận ảnh tham chiếu).</summary>
     public string ImageProvider { get; set; } = "Gemini";
     public string GeminiImageModel { get; set; } = "gemini-2.5-flash-image";
-    public string CloudflareImageModel { get; set; } = "@cf/black-forest-labs/flux-1-schnell";
     public int ImageTimeoutSeconds { get; set; } = 100;
     /// <summary>
     /// Phong cách chèn trước prompt ảnh khi prompt chưa nói tới manga/comic (prompt đã duyệt từ trước, model ảnh mặc định ra ảnh chụp).
@@ -36,6 +35,22 @@ public sealed class AiAgentSettings
         "Manga comic panel, black-and-white ink line art, screentone shading, expressive anime-style faces, dynamic comic composition, hand-drawn illustration, not a photograph.";
     /// <summary>Số job sinh ảnh chạy đồng thời tối đa cho MỘT Series.</summary>
     public int ImageJobsPerSeries { get; set; } = 2;
+    /// <summary>Chi phí ước tính MỘT ảnh AI (USD) cho bảng chi phí sinh ảnh (KE_HOACH_AI_SINH_ANH mục 13); chỉ để báo cáo.</summary>
+    public decimal ImageCostUsd { get; set; } = 0.039m;
+    /// <summary>
+    /// Số ngày giữ file ảnh của nháp AI đã bỏ / lỗi trước khi worker nền xoá file (TASK-425.23). Bản ghi nháp (truy vết) luôn giữ.
+    /// 0 hoặc âm = không dọn.
+    /// </summary>
+    public int ImageDraftRetentionDays { get; set; } = 30;
+
+    /// <summary>
+    /// Công cụ AI sinh ảnh đang tắt toàn hệ thống (TASK-425.21): công cụ không đạt ngưỡng Đợt 0 (KE_HOACH mục 16) đặt vào đây,
+    /// vd <c>"DisabledImageTools": ["FlatColor"]</c>. Tắt thì không tạo nháp mới, Producer không gắn được vào bước, Series mới không
+    /// gắn mặc định. Tắt TextToImage chặn cả ảnh tham khảo. Mặc định rỗng: không tắt gì.
+    /// </summary>
+    public List<PanelForge.Domain.Enums.AiImageTool> DisabledImageTools { get; set; } = [];
+
+    public bool IsImageToolEnabled(PanelForge.Domain.Enums.AiImageTool tool) => !DisabledImageTools.Contains(tool);
 
     /// <summary>Chế độ demo: hiện workflow FullScene (Script → Storyboard → Editor trong một lần chạy) trong danh sách nhiệm vụ.
     /// Tắt mặc định; FullScene vẫn chạy được qua API khi gọi trực tiếp.</summary>

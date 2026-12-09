@@ -52,15 +52,17 @@ public static class StudioResourceLedger
 
         var storageAllocated = studios.Sum(s => s.StorageQuotaBytes);
         var tokensAllocated = studios.Sum(s => s.TokenQuota);
+        // Gợi ý phần chia cho Studio mới không vượt phần kho còn lại (kho gói Miễn phí nhỏ hơn chính sách mặc định).
         return new StudioResourcesDto(
             true,
             Budget(pool.StorageBytes, storageAllocated),
             Budget(pool.Tokens, tokensAllocated),
             studios,
-            policy.StorageQuotaBytes,
-            policy.MonthlyTokenQuota,
+            Math.Min(policy.StorageQuotaBytes, Math.Max(0, pool.StorageBytes - storageAllocated)),
+            Math.Min(policy.MonthlyTokenQuota, Math.Max(0, pool.Tokens - tokensAllocated)),
             price?.PricePerGbVnd,
-            price?.PricePerMillionTokensVnd);
+            price?.PricePerMillionTokensVnd,
+            pool.MaxStudios);
     }
 
     public static Task<StudioResourcePrice?> CurrentPriceAsync(IPanelForgeDbContext db, CancellationToken ct) =>

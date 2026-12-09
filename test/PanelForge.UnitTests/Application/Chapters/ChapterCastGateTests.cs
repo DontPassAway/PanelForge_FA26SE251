@@ -172,6 +172,28 @@ public class ChapterCastGateTests
         binding2.ChosenByWriter.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task StartGate_WhenBindingHasNoRevision_UsesDefaultVariantOnly()
+    {
+        var hero = _bible.AddEntry(BibleEntryCategory.Character, "HERO", "Hero", "Anh hùng");
+        var defaultDraft = hero.AddRevision("Bản mặc định", "{}", "hash-v1", authorId: _writerId,
+            isInitialVersion: true, stageName: "Mặc định");
+        var alternate = hero.AddRevision("Hồi tưởng", "{}", "hash-v2", authorId: _writerId, stageName: "Hồi tưởng");
+        alternate.SubmitConcept(_writerId, "https://r2/flashback.png", null);
+        alternate.Lock(_editorId);
+
+        var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
+        _db.AddRange(hero, defaultDraft, alternate, chapter,
+            ChapterBibleBinding.Create(chapter.Id, hero.Id, null, ChapterBibleBindingSource.Speaker));
+        await _db.SaveChangesAsync();
+
+        var gate = new ChapterCastGate(_db, Mock.Of<IChapterCastService>(), _resolver);
+        var readiness = await gate.EvaluateStartAsync(chapter.Id);
+
+        readiness.CanStart.Should().BeFalse();
+        readiness.Blockers.Should().ContainSingle(b => b.BibleEntryId == hero.Id && b.RevisionId == defaultDraft.Id);
+    }
+
     /// <summary>
     /// D2: gửi duyệt đóng băng manifest (phiên bản kịch bản + bản Bible đã giải). Chuỗi kế thừa đổi sau đó (Ch1 chuyển sang
     /// Canon v2) thì manifest hiện tại của Ch2 không còn khớp — Gate 1 dựa vào đây để trả 409.
@@ -224,7 +246,7 @@ public class ChapterCastGateTests
     }
 
     [Fact]
-    public async Task Gate1_SequentialInheritanceAndSupersedeFlow()
+    public async Task Gate1_SequentialInheritanceAndNewVersionFlow()
     {
         // 1. Ch1 chốt với v1 CanonLocked
         var hero = _bible.AddEntry(BibleEntryCategory.Character, "NARUTO", "Naruto", "Ninja");

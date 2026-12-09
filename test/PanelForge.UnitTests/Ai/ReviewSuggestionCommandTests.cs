@@ -244,6 +244,27 @@ public class ReviewSuggestionCommandTests
     }
 
     [Fact]
+    public async Task Reject_ByMemberOfAnotherSeriesInSameWorkspace_IsForbidden()
+    {
+        var h = await AiHarness.CreateAsync();
+        var runId = await h.CompleteDemoRunAsync();
+        var script = await h.SuggestionAsync(runId, AiSuggestionKind.Script);
+
+        var otherSeries = Series.Create(AiDemoSeeder.WorkspaceId, "Series khác", ReadingDirection.RightToLeft);
+        var foreignWriter = Guid.NewGuid();
+        h.Db.Series.Add(otherSeries);
+        h.Db.WorkspaceMembers.Add(PanelForge.Domain.Entities.Workspaces.WorkspaceMember.Create(
+            AiDemoSeeder.WorkspaceId, foreignWriter, WorkspaceRole.Writer));
+        h.Db.SeriesMembers.Add(SeriesMember.Create(otherSeries.Id, foreignWriter, WorkspaceRole.Writer));
+        await h.Db.SaveChangesAsync();
+
+        var result = await h.ReviewAsync(script.Id, AiSuggestionStatus.Rejected, foreignWriter, reason: "Không phải series của tôi");
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await h.Db.AiSuggestions.SingleAsync(s => s.Id == script.Id)).Status.Should().Be(AiSuggestionStatus.Pending);
+    }
+
+    [Fact]
     public async Task SceneRevisions_ExposeProvenanceToMembersOnly_AndFeedTheNextRunBaseVersion()
     {
         var h = await AiHarness.CreateAsync();

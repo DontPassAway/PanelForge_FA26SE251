@@ -11,7 +11,9 @@ public sealed record PageDto(
     int ElementsCount,
     bool IsContentReady = false,
     DateTime? ContentReadyAt = null,
-    Guid? ContentReadyById = null
+    Guid? ContentReadyById = null,
+    bool HasAiInFinal = false,   // cờ AI theo trang: ảnh AI ở bước "điểm ảnh vào bản cuối" (luật 4)
+    bool HasUneditedAi = false   // dấu "AI chưa sửa": version hiện hành của một khung/bước là ảnh AI dùng nguyên
 );
 
 public sealed record PageDetailDto(
@@ -26,7 +28,9 @@ public sealed record PageDetailDto(
     int ActiveElementsCount,
     bool IsContentReady = false,
     DateTime? ContentReadyAt = null,
-    Guid? ContentReadyById = null
+    Guid? ContentReadyById = null,
+    bool HasAiInFinal = false,   // như PageDto (luật 4, TASK-425.24)
+    bool HasUneditedAi = false
 );
 
 public sealed record PageContentHierarchyDto(
@@ -42,7 +46,9 @@ public sealed record PageContentHierarchyDto(
     IReadOnlyList<PagePanelDetailDto> Panels,
     bool IsContentReady = false,
     DateTime? ContentReadyAt = null,
-    Guid? ContentReadyById = null
+    Guid? ContentReadyById = null,
+    bool HasAiInFinal = false,
+    bool HasUneditedAi = false
 );
 
 public sealed record PagePanelDetailDto(

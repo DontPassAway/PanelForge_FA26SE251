@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -14,7 +15,9 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTask;
 /// Editor/Producer duyệt một ô đã nộp (tự mở duyệt nếu ô còn Submitted). BR-06: người duyệt khác người làm ô;
 /// ô đang do người khác mở duyệt thì không duyệt chồng.
 /// </summary>
-public sealed record ApproveStageTaskCommand(Guid ChapterId, Guid TaskId, Guid UserId) : IRequest<Result<StageTaskDto>>, ITransactionalCommand;
+/// <param name="SubmissionId">Lần nộp người duyệt đang xem; đã có bản mới (Superseded) thì 409 (BR-27).</param>
+public sealed record ApproveStageTaskCommand(Guid ChapterId, Guid TaskId, Guid UserId, Guid? SubmissionId = null)
+    : IRequest<Result<StageTaskDto>>, ITransactionalCommand;
 
 public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStageTaskCommand, Result<StageTaskDto>>
 {
@@ -30,11 +33,13 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var task = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
         if (task is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
+        if (TaskGridRules.StaleSubmissionReason(task, cmd.SubmissionId) is { } stale) return Fail(stale, ResultErrorCodes.Conflict);
 
         var lot = task.LotId is { } lotId ? await _db.StageTaskLots.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lotId, ct) : null;
         // BR-06: người duyệt khác cả người đang giữ lô lẫn người đã nộp bản đang chờ (ô có thể đã đổi người sau khi nộp)
@@ -52,6 +57,8 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         var reviewScope = TaskGridRules.ReviewScope(task, stages, chapterTasks);
         if (await TaskGridRules.OpenChangeRequestCountAsync(_db, reviewScope, ct) is > 0 and var open)
             return Fail($"Trang còn {open} phiếu sửa chưa xử lý.", ResultErrorCodes.Conflict);
+        if (await AiImageProvenanceRules.UnreviewedAiMarkReasonAsync(_db, task, stages, chapterTasks, ct) is { } aiMark)
+            return Fail($"Chưa duyệt được: {aiMark}", ResultErrorCodes.Conflict);
 
         try
         {

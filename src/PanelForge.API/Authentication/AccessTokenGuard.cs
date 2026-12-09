@@ -16,7 +16,7 @@ public static class AccessTokenGuard
 
     /// <param name="sessionId">Claim <c>session_id</c>; null với token phát trước khi có claim (chỉ kiểm tra user).</param>
     public static async Task<bool> IsValidAsync(
-        IPanelForgeDbContext db, Guid userId, Guid? sessionId, DateTime now, CancellationToken ct)
+        IPanelForgeDbContext db, Guid userId, Guid? sessionId, DateTime now, CancellationToken ct, bool recordActivity = true)
     {
         if (!await db.Users.AnyAsync(u => u.Id == userId && u.IsActive, ct)) return false;
         if (sessionId is null) return true;
@@ -30,7 +30,7 @@ public static class AccessTokenGuard
         var policy = await SessionPolicy.ForUserAsync(db, userId, ct);
         if (policy.IsIdle(token.LastActiveAt, now)) return false;
 
-        if (now - token.LastActiveAt >= ActivityWriteInterval)
+        if (recordActivity && now - token.LastActiveAt >= ActivityWriteInterval)
         {
             token.MarkActive(now);
             await db.SaveChangesAsync(ct);

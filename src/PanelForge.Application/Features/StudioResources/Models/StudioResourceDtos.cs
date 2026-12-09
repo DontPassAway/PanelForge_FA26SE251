@@ -16,7 +16,7 @@ public sealed record StudioAllocationDto(
 /// GET /api/workspaces/resources — kho tài nguyên của Producer đang đăng nhập (D12).
 /// <paramref name="HasPool"/> = false: chưa có kho (cấp quyền trước D12), Storage/Tokens null và Studio mới
 /// nhận hạn mức mặc định như trước. <paramref name="SuggestedStorageBytes"/>/<paramref name="SuggestedTokens"/>:
-/// hạn mức mặc định của chính sách Admin, để gợi ý khi tạo Studio mới. Đơn giá null = Admin chưa mở bán tài nguyên.
+/// hạn mức mặc định của chính sách Admin, kẹp theo phần kho còn lại khi đã có kho. Đơn giá null = Admin chưa mở bán tài nguyên.
 /// </summary>
 public sealed record StudioResourcesDto(
     bool HasPool,
@@ -26,7 +26,8 @@ public sealed record StudioResourcesDto(
     long SuggestedStorageBytes,
     long SuggestedTokens,
     int? PricePerGbVnd = null,
-    int? PricePerMillionTokensVnd = null);
+    int? PricePerMillionTokensVnd = null,
+    int? MaxStudios = null);
 
 public sealed record AllocateStudioResourcesRequest(long StorageQuotaBytes, long TokenQuota);
 

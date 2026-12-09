@@ -87,7 +87,7 @@ public sealed class EditorAgent
 
         var lineKeys = KeyMaps.LineKeys(script);
         var call = await _runner.RunAsync<ReviewReport>(Prompt, sb.ToString(),
-            text => Parse(text, ctx, script, lineKeys, checklist), ct);
+            text => Parse(text, ctx, script, lineKeys, checklist), ct, lowReasoning: true);
         return (call, inputJson);
     }
 
@@ -101,10 +101,15 @@ public sealed class EditorAgent
         var items = new List<ReviewItem>();
         foreach (var i in model.Items ?? [])
         {
+            if (i is null)
+            {
+                errors.Add("Mục review chứa phần tử null.");
+                continue;
+            }
             var ids = new List<Guid>();
             foreach (var key in i.LineKeys ?? [])
             {
-                if (lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
+                if (!string.IsNullOrWhiteSpace(key) && lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
                 else errors.Add($"Mục '{i.Target}': lineKey '{key}' không có trong script.");
             }
             items.Add(new ReviewItem(i.Target?.Trim() ?? "Scene", i.Severity?.Trim() ?? "Info", i.Comment?.Trim() ?? "", ids));

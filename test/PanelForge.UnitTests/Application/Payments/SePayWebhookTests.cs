@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -59,6 +60,17 @@ public class SePayWebhookTests
         Handle(_db, Payload(order, amount, content, transferType, account, subAccount));
 
     [Fact]
+    public async Task Topup_IsApproved_WhenSePayCodeFieldTruncatesOrderCode()
+    {
+        var order = await CreateOrder(new TopupRequest(AmountVnd: 50000));
+        // Thật trên SePay: code = 8 ký tự đầu, nội dung chuyển khoản giữ mã đủ 12 ký tự.
+        var payload = Payload(order, 50000, content: $"MB {order.AccountNumber} {order.OrderId} chuyen tien")
+            with { Code = order.OrderId[..8] };
+
+        (await Handle(_db, payload)).Should().Be(SePayWebhookOutcome.Approved);
+    }
+
+    [Fact]
     public async Task Topup_IsApprovedAndCreditsWallet_WhenCodeAmountAndAccountMatch()
     {
         var order = await CreateOrder(new TopupRequest(AmountVnd: 50000));
@@ -72,11 +84,21 @@ public class SePayWebhookTests
     }
 
     [Fact]
-    public async Task ChapterUnlock_GrantsEntitlement()
+    public async Task ChapterUnlock_CreditsStudioAndGrantsEntitlementOnce()
     {
         var order = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
 
         (await Webhook(order, 15000)).Should().Be(SePayWebhookOutcome.Approved);
+        (await Webhook(order, 15000)).Should().Be(SePayWebhookOutcome.IgnoredAlreadyProcessed);
+        var ledger = new GetWorkspacePaymentsQueryHandler(_db);
+        var studio = (await ledger.Handle(new(_studio.Id), default)).Value!.Summary;
+        studio.TotalRevenueVnd.Should().Be(15000m);
+        studio.PaidTransactionsCount.Should().Be(1);
+        studio.TotalUnlockedChapters.Should().Be(1);
+        var sales = await new PanelForge.Application.Features.Readership.GetStudioSalesQueryHandler(_db)
+            .Handle(new(_studio.Id), default);
+        sales.Should().ContainSingle().Which.Amount.Should().Be(15000m);
+        (await ledger.Handle(new(null), default)).Value!.Summary.TotalRevenueVnd.Should().Be(0m);
 
         (await _db.ChapterEntitlements.AnyAsync(e => e.UserId == _readerId && e.ChapterId == _paidChapter.Id))
             .Should().BeTrue();

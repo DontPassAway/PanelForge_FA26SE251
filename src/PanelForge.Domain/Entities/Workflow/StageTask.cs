@@ -25,7 +25,7 @@ public class StageTask : BaseEntity
     /// <summary>
     /// Panel của trang cần xem/sửa lại ở lần gắn cờ hiện tại (đầu vào lỗi thời do kịch bản đổi, hoặc mở lại / yêu cầu sửa từ
     /// góp ý ghim trên Panel — Q27). Rỗng = cả trang. Ô vẫn là một việc cấp trang; danh sách chỉ khoanh phạm vi cho người làm,
-    /// Panel ngoài danh sách giữ nguyên ảnh đã duyệt. Xoá khi nộp lại, Impact Review giữ nguyên, giao lại, bỏ gán hoặc huỷ.
+    /// Panel ngoài danh sách giữ nguyên ảnh đã duyệt. Xoá khi nộp lại, Impact Review giữ nguyên, bỏ gán hoặc huỷ; giao lại thì giữ cho người mới.
     /// </summary>
     public List<Guid> FlaggedPanelIds { get; private set; } = [];
     public Guid? ReviewerUserId { get; private set; }
@@ -55,7 +55,10 @@ public class StageTask : BaseEntity
     private bool HasStarted => Status is StageTaskStatus.InProgress or StageTaskStatus.Submitted
         or StageTaskStatus.UnderReview or StageTaskStatus.Approved or StageTaskStatus.ReworkRequired;
 
-    /// <summary>Giao vào lô (lần đầu hoặc Transfer sang lô của người khác). Người mới chưa bắt đầu nên ô về Assigned.</summary>
+    /// <summary>
+    /// Giao vào lô (lần đầu hoặc Transfer sang lô của người khác). Người mới chưa bắt đầu nên ô về Assigned, trừ ô đang
+    /// Cần sửa: giữ ReworkRequired để người mới biết đây là việc sửa (ASG-08). Panel cần sửa đi theo ô sang người mới.
+    /// </summary>
     /// <param name="prerequisitesApproved">Mọi tiền đề trực tiếp đã duyệt: ô sẵn sàng ngay nên ghi <see cref="ReadyAt"/>.</param>
     public void AssignTo(Guid lotId, bool prerequisitesApproved = false)
     {
@@ -65,10 +68,20 @@ public class StageTask : BaseEntity
             throw Invalid("giao việc");
 
         LotId = lotId;
-        Status = StageTaskStatus.Assigned;
+        if (Status != StageTaskStatus.ReworkRequired) Status = StageTaskStatus.Assigned;
         ClearOutdated();
-        FlaggedPanelIds = [];
         ReadyAt = prerequisitesApproved ? DateTime.UtcNow : null;
+        Touch();
+    }
+
+    /// <summary>
+    /// Ô đang làm sang lô mới mà vẫn cùng người giữ (đổi hạn hoặc tách lô): giữ nguyên trạng thái và tiến độ.
+    /// </summary>
+    public void MoveToLot(Guid lotId)
+    {
+        if (lotId == Guid.Empty) throw new ArgumentException("Thiếu lô giao việc.", nameof(lotId));
+        if (Status is not (StageTaskStatus.InProgress or StageTaskStatus.ReworkRequired)) throw Invalid("chuyển lô");
+        LotId = lotId;
         Touch();
     }
 
@@ -117,11 +130,20 @@ public class StageTask : BaseEntity
         Touch();
     }
 
+    public const string ResubmitUnderReviewMessage =
+        "Editor đã mở duyệt ô này nên không nộp bản mới được nữa; chờ Editor duyệt xong, trả bài hoặc nhả khoá duyệt.";
+
+    /// <summary>
+    /// Nộp ô đang làm, hoặc nộp bản mới khi ô còn Submitted (BR-27, chốt 2026-12-03): bản mới thay bản đang chờ, người gọi
+    /// chuyển lần nộp cũ sang Superseded. Editor đã mở duyệt (UnderReview) thì không nộp chồng được.
+    /// </summary>
     /// <param name="submissionId">Lần nộp lưu lịch sử; null khi chưa nối bảng Submission (lát cắt sau).</param>
     /// <param name="isApprovalGate">Công đoạn có cổng duyệt; không có thì nộp là tự duyệt.</param>
     public void Submit(Guid? submissionId, bool isApprovalGate)
     {
-        if (Status != StageTaskStatus.InProgress) throw Invalid("nộp");
+        if (Status == StageTaskStatus.UnderReview) throw new InvalidOperationException(ResubmitUnderReviewMessage);
+        var isResubmit = Status == StageTaskStatus.Submitted && isApprovalGate;
+        if (Status != StageTaskStatus.InProgress && !isResubmit) throw Invalid("nộp");
         EnsureInputCurrent();
 
         CurrentSubmissionId = submissionId;
@@ -129,6 +151,23 @@ public class StageTask : BaseEntity
         FlaggedPanelIds = []; // đã sửa xong phạm vi được khoanh, người duyệt xem lại cả trang
         ReviewerUserId = null; // N5: gợi ý người duyệt của lần nộp trước không còn đúng
         Status = isApprovalGate ? StageTaskStatus.Submitted : StageTaskStatus.Approved;
+        Touch();
+    }
+
+    /// <summary>
+    /// Duyệt cấp chương (Q42): Editor đọc lại cả chương rồi xác nhận, ô Review cấp chương xong luôn, không qua Nộp/Duyệt.
+    /// </summary>
+    public void ConfirmChapterReview(Guid editorUserId, bool prerequisitesApproved)
+    {
+        if (PageId is not null) throw new InvalidOperationException("Chỉ ô cấp chương mới xác nhận duyệt chương được.");
+        if (Status is StageTaskStatus.Approved or StageTaskStatus.Cancelled) throw Invalid("xác nhận duyệt chương");
+        if (!prerequisitesApproved) throw new InvalidOperationException("Còn trang chưa qua duyệt Final.");
+        EnsureInputCurrent();
+
+        ReviewerUserId = editorUserId;
+        StartedAt ??= DateTime.UtcNow;
+        ReadyAt = null;
+        Status = StageTaskStatus.Approved;
         Touch();
     }
 

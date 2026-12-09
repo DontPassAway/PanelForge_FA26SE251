@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Pages.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 
 namespace PanelForge.Application.Features.Pages.Queries.GetPagesByChapter;
 
@@ -40,10 +41,14 @@ public sealed class GetPagesByChapterQueryHandler
                 p.Panels.Count,
                 p.IsContentReady,
                 p.ContentReadyAt,
-                p.ContentReadyById
+                p.ContentReadyById,
+                false,
+                false
             ))
             .ToListAsync(cancellationToken);
 
-        return Result<IReadOnlyList<PageDto>>.Success(pages);
+        var flags = await AiImageProvenanceRules.PageFlagsAsync(_dbContext, pages.Select(p => p.Id).ToList(), cancellationToken);
+        return Result<IReadOnlyList<PageDto>>.Success(pages
+            .Select(p => p with { HasAiInFinal = flags[p.Id].HasAiInFinal, HasUneditedAi = flags[p.Id].HasUneditedAi }).ToList());
     }
 }

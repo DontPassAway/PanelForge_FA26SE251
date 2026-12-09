@@ -11,8 +11,8 @@ using PanelForge.Domain.Entities.Payments;
 namespace PanelForge.Application.Features.Payments.Commands.UpdatePlatformBankAccount;
 
 /// <summary>
-/// Publisher đổi tài khoản ngân hàng nền tảng nhận tiền VietQR (Q13, BR-32). Đổi số tài khoản là thao tác chuyển hướng
-/// dòng tiền nên bắt buộc tài khoản Publisher đã bật 2FA và nhập mã đúng; ghi một bản ghi mới (append-only) và audit log.
+/// Admin (Q43, Q44) đổi tài khoản ngân hàng nền tảng nhận tiền VietQR (Q13, BR-32). Đổi số tài khoản là thao tác chuyển hướng
+/// dòng tiền nên bắt buộc tài khoản người đổi đã bật 2FA và nhập mã đúng; ghi một bản ghi mới (append-only) và audit log.
 /// Đơn Pending đã tạo giữ nguyên tài khoản cũ in trên mã QR.
 /// </summary>
 public sealed record UpdatePlatformBankAccountCommand(

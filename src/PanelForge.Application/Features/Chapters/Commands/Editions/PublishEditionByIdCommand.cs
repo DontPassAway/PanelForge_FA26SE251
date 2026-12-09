@@ -11,7 +11,7 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 /// <summary>
 /// AUD-BE-03 / BR-34: Phát hành hoặc hẹn giờ ấn bản theo <c>ChapterEdition.Id</c>.
 /// Ấn bản gốc đi qua <see cref="PublishChapterCommandHandler"/> (cập nhật trạng thái chương &amp; lịch phát hành);
-/// ấn bản dịch đi qua <see cref="PublishEditionCommandHandler"/> (chưa hỗ trợ hẹn giờ — GAP-01).
+/// ấn bản dịch đi qua <see cref="PublishEditionCommandHandler"/> (hẹn giờ riêng — GAP-01).
 /// </summary>
 public sealed record PublishEditionByIdCommand(
     Guid EditionId,
@@ -48,15 +48,13 @@ public sealed class PublishEditionByIdCommandHandler
                 .Handle(new PublishChapterCommand(edition.ChapterId, cmd.UserId, cmd.PublishAt), ct);
         }
 
-        if (cmd.IsSchedule || cmd.PublishAt.HasValue)
-        {
+        if (cmd.IsSchedule && !cmd.PublishAt.HasValue)
             return Result<ChapterReviewDto>.Failure(
-                $"Hẹn giờ phát hành cho ấn bản dịch '{edition.LanguageCode}' chưa được hỗ trợ (GAP-01).",
-                ResultErrorCodes.Conflict);
-        }
+                "Hẹn giờ phát hành cần thời điểm publishAt.", ResultErrorCodes.Validation);
 
+        // GAP-01: ấn bản dịch hẹn giờ độc lập với chương gốc.
         var publishResult = await new PublishEditionCommandHandler(_db)
-            .Handle(new PublishEditionCommand(edition.ChapterId, edition.LanguageCode, cmd.UserId), ct);
+            .Handle(new PublishEditionCommand(edition.ChapterId, edition.LanguageCode, cmd.UserId, cmd.PublishAt), ct);
 
         if (!publishResult.IsSuccess)
             return Result<ChapterReviewDto>.Failure(publishResult.ErrorMessage!, publishResult.ErrorCode);

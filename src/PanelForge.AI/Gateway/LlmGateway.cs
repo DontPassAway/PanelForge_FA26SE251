@@ -13,7 +13,11 @@ namespace PanelForge.AI.Gateway;
 /// <summary>Pipeline timeout + retry có giới hạn + circuit breaker, dùng chung (singleton) để trạng thái mạch tồn tại qua nhiều run.</summary>
 public sealed class LlmResilience
 {
-    public ResiliencePipeline Pipeline { get; }
+    /// <summary>Thử lại có giới hạn; mỗi lần thử đi qua <see cref="BreakerPipeline"/>.</summary>
+    public ResiliencePipeline RetryPipeline { get; }
+    /// <summary>Circuit breaker theo key, dùng chung cho cả cách gọi có thử lại và không thử lại.</summary>
+    public ResiliencePipeline BreakerPipeline { get; }
+    public ResiliencePipeline TimeoutPipeline { get; }
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _sync = new();
@@ -46,8 +50,10 @@ public sealed class LlmResilience
         await _gate.WaitAsync(ct);
         try
         {
+            DateTime cooldownUntil;
+            lock (_sync) cooldownUntil = _cooldownUntilUtc;
             var notBefore = _lastCallUtc + _minInterval;
-            if (_cooldownUntilUtc > notBefore) notBefore = _cooldownUntilUtc;
+            if (cooldownUntil > notBefore) notBefore = cooldownUntil;
             var wait = notBefore - DateTime.UtcNow;
             if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
             _lastCallUtc = DateTime.UtcNow;
@@ -74,7 +80,15 @@ public sealed class LlmResilience
     }
 
     /// <summary>Thời gian nghỉ còn lại (cho test/health).</summary>
-    public TimeSpan CooldownRemaining => _cooldownUntilUtc > DateTime.UtcNow ? _cooldownUntilUtc - DateTime.UtcNow : TimeSpan.Zero;
+    public TimeSpan CooldownRemaining
+    {
+        get
+        {
+            DateTime until;
+            lock (_sync) until = _cooldownUntilUtc;
+            return until > DateTime.UtcNow ? until - DateTime.UtcNow : TimeSpan.Zero;
+        }
+    }
 
     public LlmResilience(IOptions<ProviderOptions> options, ILogger? logger = null)
     {
@@ -89,7 +103,7 @@ public sealed class LlmResilience
             .Handle<TimeoutRejectedException>()
             .Handle<ClientResultException>(IsTransient);
 
-        Pipeline = new ResiliencePipelineBuilder()
+        RetryPipeline = new ResiliencePipelineBuilder()
             .AddRetry(new RetryStrategyOptions
             {
                 ShouldHandle = transient,
@@ -103,6 +117,9 @@ public sealed class LlmResilience
                     return default;
                 }
             })
+            .Build();
+
+        BreakerPipeline = new ResiliencePipelineBuilder()
             .AddCircuitBreaker(new CircuitBreakerStrategyOptions
             {
                 ShouldHandle = transient,
@@ -117,6 +134,9 @@ public sealed class LlmResilience
                     return default;
                 }
             })
+            .Build();
+
+        TimeoutPipeline = new ResiliencePipelineBuilder()
             .AddTimeout(TimeSpan.FromSeconds(o.CallTimeoutSeconds))
             .Build();
     }
@@ -135,16 +155,18 @@ public sealed class ProviderPausedException(string? cause, int seconds)
 /// <summary>
 /// Cổng duy nhất tới model: mọi agent gọi qua IChatClient này. Thêm timeout/retry/circuit breaker;
 /// lỗi tạm thời được thử lại có giới hạn, mạch mở thì trả lỗi ngay (BrokenCircuitException) mà không gọi provider.
+/// <paramref name="retry"/> = false khi API này còn API dự phòng phía sau: lỗi tạm thời ném ra ngay để
+/// <see cref="FallbackChatClient"/> chuyển sang dự phòng, thay vì chờ vài phút thử lại API đang lỗi (plan 24).
 /// </summary>
 public sealed class LlmGateway : DelegatingChatClient
 {
-    private readonly ResiliencePipeline _pipeline;
     private readonly LlmResilience _resilience;
+    private readonly bool _retry;
 
-    public LlmGateway(IChatClient inner, LlmResilience resilience) : base(inner)
+    public LlmGateway(IChatClient inner, LlmResilience resilience, bool retry = true) : base(inner)
     {
-        _pipeline = resilience.Pipeline;
         _resilience = resilience;
+        _retry = retry;
     }
 
     public override async Task<ChatResponse> GetResponseAsync(
@@ -163,21 +185,46 @@ public sealed class LlmGateway : DelegatingChatClient
 
     private async Task<ChatResponse> ExecuteAsync(IList<ChatMessage> list, ChatOptions? options, CancellationToken cancellationToken)
     {
-        return await _pipeline.ExecuteAsync(async ct =>
+        if (!_retry)
         {
-            // Mỗi lần thử (kể cả retry) đều qua cổng giãn cách: sau 429 mọi run cùng nghỉ, không dồn dập thêm
-            await _resilience.ThrottleAsync(ct);
+            // Đang nghỉ sau 429: không chờ hết giờ nghỉ mà báo ngay để chuyển sang API dự phòng.
+            if (_resilience.CooldownRemaining is { TotalSeconds: > 0 } wait)
+                throw new ProviderPausedException(_resilience.LastFailure, (int)Math.Ceiling(wait.TotalSeconds));
             try
             {
-                var response = await base.GetResponseAsync(list, options, ct);
-                _resilience.RegisterSuccess();
-                return response;
+                return await AttemptAsync(list, options, cancellationToken);
             }
-            catch (ClientResultException e) when (e.Status == 429)
+            catch (Exception e) when (e is HttpRequestException or TimeoutRejectedException
+                || e is ClientResultException c && LlmResilience.IsTransient(c))
             {
-                _resilience.RegisterRateLimited(RetryAfter(e));
+                _resilience.RecordFailure(e, 0);
                 throw;
             }
+        }
+        return await _resilience.RetryPipeline.ExecuteAsync(ct => new ValueTask<ChatResponse>(AttemptAsync(list, options, ct)),
+            cancellationToken);
+    }
+
+    private async Task<ChatResponse> AttemptAsync(IList<ChatMessage> list, ChatOptions? options, CancellationToken cancellationToken)
+    {
+        return await _resilience.BreakerPipeline.ExecuteAsync(async ct =>
+        {
+            // Mỗi lần thử (kể cả retry) đều qua cổng giãn cách bên ngoài timeout từng lần gọi: tránh sleep 429 gây TimeoutRejectedException giả
+            await _resilience.ThrottleAsync(ct);
+            return await _resilience.TimeoutPipeline.ExecuteAsync(async callCt =>
+            {
+                try
+                {
+                    var response = await base.GetResponseAsync(list, options, callCt);
+                    _resilience.RegisterSuccess();
+                    return response;
+                }
+                catch (ClientResultException e) when (e.Status == 429)
+                {
+                    _resilience.RegisterRateLimited(RetryAfter(e));
+                    throw;
+                }
+            }, ct);
         }, cancellationToken);
     }
 
@@ -192,7 +239,7 @@ public sealed class LlmGateway : DelegatingChatClient
     public static string Describe(Exception e) => e switch
     {
         ClientResultException { Status: 429 } => "HTTP 429, giới hạn tần suất hoặc hết quota",
-        ClientResultException { Status: >= 500 } c => $"HTTP {c.Status}, Gemini quá tải hoặc lỗi máy chủ",
+        ClientResultException { Status: >= 500 } c => $"HTTP {c.Status}, nhà cung cấp AI quá tải hoặc lỗi máy chủ",
         ClientResultException c => $"HTTP {c.Status}",
         TimeoutRejectedException => "hết thời gian chờ phản hồi",
         HttpRequestException => "không kết nối được",
@@ -203,17 +250,17 @@ public sealed class LlmGateway : DelegatingChatClient
     public static (string Code, string Message) Classify(Exception ex) => ex switch
     {
         ProviderPausedException p => ("PROVIDER_UNAVAILABLE",
-            $"Tạm dừng gọi Gemini {p.Seconds} giây vì lỗi liên tiếp (lỗi gần nhất: {p.Cause ?? "không rõ"}). Thử lại sau {p.Seconds} giây."),
-        BrokenCircuitException => ("PROVIDER_UNAVAILABLE", "Tạm dừng gọi Gemini vì lỗi liên tiếp. Thử lại sau ít phút."),
-        TimeoutRejectedException => ("PROVIDER_UNAVAILABLE", "Gemini không phản hồi trong thời gian chờ. Thử lại sau."),
-        HttpRequestException => ("PROVIDER_UNAVAILABLE", "Không kết nối được Gemini. Kiểm tra mạng rồi thử lại."),
-        ClientResultException { Status: 401 or 403 } e => ("PROVIDER_AUTH_FAILED", $"Gemini từ chối API key (HTTP {e.Status})."),
+            $"Tạm dừng gọi nhà cung cấp AI {p.Seconds} giây vì lỗi liên tiếp (lỗi gần nhất: {p.Cause ?? "không rõ"}). Thử lại sau {p.Seconds} giây."),
+        BrokenCircuitException => ("PROVIDER_UNAVAILABLE", "Tạm dừng gọi nhà cung cấp AI vì lỗi liên tiếp. Thử lại sau ít phút."),
+        TimeoutRejectedException => ("PROVIDER_UNAVAILABLE", "Nhà cung cấp AI không phản hồi trong thời gian chờ. Thử lại sau."),
+        HttpRequestException => ("PROVIDER_UNAVAILABLE", "Không kết nối được nhà cung cấp AI. Kiểm tra mạng rồi thử lại."),
+        ClientResultException { Status: 401 or 403 } e => ("PROVIDER_AUTH_FAILED", $"Nhà cung cấp AI từ chối API key (HTTP {e.Status})."),
         ClientResultException { Status: 404 } => ("MODEL_UNAVAILABLE", "Model không tồn tại hoặc không khả dụng cho API key này (HTTP 404)."),
         ClientResultException { Status: 429 } => ("PROVIDER_UNAVAILABLE",
-            "Gemini giới hạn tần suất hoặc API key đã hết quota (HTTP 429). Thử lại sau khoảng 1 phút; nếu vẫn lỗi, Admin kiểm tra quota của key."),
+            "Nhà cung cấp AI giới hạn tần suất hoặc API key đã hết quota (HTTP 429). Thử lại sau khoảng 1 phút; nếu vẫn lỗi, Admin kiểm tra quota của key."),
         ClientResultException { Status: >= 500 } e => ("PROVIDER_ERROR",
-            $"Gemini đang quá tải hoặc lỗi máy chủ (HTTP {e.Status}). Thử lại sau ít phút."),
-        ClientResultException e => ("PROVIDER_ERROR", $"Gemini trả lỗi HTTP {e.Status}."),
+            $"Nhà cung cấp AI đang quá tải hoặc lỗi máy chủ (HTTP {e.Status}). Thử lại sau ít phút."),
+        ClientResultException e => ("PROVIDER_ERROR", $"Nhà cung cấp AI trả lỗi HTTP {e.Status}."),
         OperationCanceledException => ("RUN_TIMEOUT", "Run bị huỷ hoặc quá thời gian."),
         _ => ("PROVIDER_ERROR", $"Lỗi khi gọi provider ({ex.GetType().Name}).")
     };

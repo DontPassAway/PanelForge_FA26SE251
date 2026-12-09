@@ -5,6 +5,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
+using PanelForge.Application.Features.ScriptLines.Models;
 using PanelForge.Domain.Entities.Content;
 
 namespace PanelForge.Application.Features.ScriptVersions;
@@ -26,7 +27,8 @@ public sealed record ScriptVersionRow(
     IReadOnlyList<ScriptVersionRowRef>? Refs = null,
     IReadOnlyList<ScriptVersionRowCast>? CastRevisions = null,
     Guid? EntityId = null,
-    string? BoundingBox = null);
+    string? BoundingBox = null,
+    ScriptLineSfxHint? Sfx = null);
 
 public sealed record ScriptCastChoiceItem(Guid BibleEntryId, Guid? RevisionId);
 
@@ -76,7 +78,8 @@ public static class ScriptSnapshotBuilder
             .Select(l => new
             {
                 l.Id, l.PanelId, l.LineOrder, l.Kind, l.SpeakerLabel,
-                Text = l.Text ?? string.Empty
+                Text = l.Text ?? string.Empty,
+                l.SfxFontFamily, l.SfxSizeLevel
             })
             .ToListAsync(ct);
 
@@ -130,7 +133,8 @@ public static class ScriptSnapshotBuilder
                     placed.Add(l.Id);
                     var lRefs = refsByLine.GetValueOrDefault(l.Id);
                     rows.Add(new ScriptVersionRow($"line:{l.Id}", l.Kind.ToString(), page.PageNumber, panel.PanelNumber,
-                        l.SpeakerLabel, l.Text.Trim(), lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id));
+                        l.SpeakerLabel, l.Text.Trim(), lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id,
+                        Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel)));
                 }
             }
         }
@@ -138,7 +142,8 @@ public static class ScriptSnapshotBuilder
         {
             var lRefs = refsByLine.GetValueOrDefault(l.Id);
             rows.Add(new ScriptVersionRow($"line:{l.Id}", l.Kind.ToString(), 0, 0, l.SpeakerLabel, l.Text.Trim(),
-                lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id));
+                lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id,
+                Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel)));
         }
 
         var lineCount = rows.Count(r => r.Key.StartsWith("line:", StringComparison.Ordinal));
@@ -158,6 +163,8 @@ public static class ScriptSnapshotBuilder
                 baseLine += $"|cast:{string.Join(',', sortedCasts)}";
             }
             if (r.BoundingBox is not null) baseLine += $"|bbox:{r.BoundingBox}";
+            // Chỉ nối khi có gợi ý để băm của phiên bản cũ không đổi
+            if (r.Sfx is { } sfx) baseLine += $"|sfx:{sfx.FontFamily}:{sfx.SizeLevel}";
             return baseLine;
         }).ToList();
 
@@ -170,6 +177,9 @@ public static class ScriptSnapshotBuilder
         var hash = AiContentValidator.Sha256(string.Join('\n', rowLines));
         return (rows, hash, lineCount, writerChoices);
     }
+
+    private static ScriptLineSfxHint? SfxHintOf(string? font, Domain.Enums.SfxSizeLevel? level) =>
+        font is null && level is null ? null : new ScriptLineSfxHint(font, level);
 
     public static async Task<(IReadOnlyList<ScriptVersionRow> Rows, string Hash, int LineCount)> BuildAsync(
         IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)

@@ -12,7 +12,8 @@ public sealed record GetPublisherSeriesQuery(
     string? Filter = null,
     Guid? WorkspaceId = null,
     string? Search = null,
-    string? SortBy = null
+    string? SortBy = null,
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null
 ) : IRequest<Result<IReadOnlyList<PublisherSeriesListItemDto>>>;
 
 public sealed class GetPublisherSeriesQueryHandler
@@ -34,6 +35,11 @@ public sealed class GetPublisherSeriesQueryHandler
             .Include(s => s.Workspace)
             .AsQueryable();
 
+        if (query.ScopeWorkspaceIds is { } scope)
+        {
+            baseQuery = baseQuery.Where(s => scope.Contains(s.WorkspaceId));
+        }
+
         if (query.WorkspaceId.HasValue && query.WorkspaceId.Value != Guid.Empty)
         {
             baseQuery = baseQuery.Where(s => s.WorkspaceId == query.WorkspaceId.Value);
@@ -50,7 +56,7 @@ public sealed class GetPublisherSeriesQueryHandler
         var utcNow = DateTime.UtcNow;
         if (string.Equals(query.Filter, "needs_review", StringComparison.OrdinalIgnoreCase))
         {
-            baseQuery = baseQuery.Where(s => s.Chapters.Any(c => c.IsHandedOff && c.Status == ChapterStatus.ChapterApproved));
+            baseQuery = baseQuery.Where(s => s.Chapters.Any(c => (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) && c.Status == ChapterStatus.ChapterApproved));
         }
         else if (string.Equals(query.Filter, "scheduled", StringComparison.OrdinalIgnoreCase))
         {
@@ -65,7 +71,7 @@ public sealed class GetPublisherSeriesQueryHandler
         {
             // Default or "latest": Series with Approved chapters first, then by updated date / created date descending
             baseQuery = baseQuery
-                .OrderByDescending(s => s.Chapters.Count(c => c.IsHandedOff && c.Status == ChapterStatus.ChapterApproved))
+                .OrderByDescending(s => s.Chapters.Count(c => (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) && c.Status == ChapterStatus.ChapterApproved))
                 .ThenByDescending(s => s.UpdatedAt ?? s.CreatedAt);
         }
 
@@ -83,7 +89,7 @@ public sealed class GetPublisherSeriesQueryHandler
                 s.ReadingDirection,
                 s.CoverImageSha256,
                 TotalChaptersCount = s.Chapters.Count,
-                ApprovedChaptersCount = s.Chapters.Count(c => c.IsHandedOff && c.Status == ChapterStatus.ChapterApproved),
+                ApprovedChaptersCount = s.Chapters.Count(c => (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) && c.Status == ChapterStatus.ChapterApproved),
                 PublishedChaptersCount = s.Chapters.Count(c => c.Status == ChapterStatus.HandedOffAndPublished),
                 LatestChapter = s.Chapters
                     .OrderByDescending(c => c.ChapterNumber)

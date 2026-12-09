@@ -296,7 +296,7 @@ public sealed class ElementsController : ControllerBase
         message ??= "Yêu cầu không hợp lệ.";
         if (code == ResultErrorCodes.ChapterReadOnly) // BR-12, không có field conflict nên FE không mở hộp thoại tải lại
             return Conflict(new { message, code });
-        if (code == ResultErrorCodes.Conflict)
+        if (code is ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved) // PAGE_APPROVED: trang đã duyệt, phải mở lại (BC-03)
             return Conflict(new { message, code });
         if (code == ResultErrorCodes.Forbidden) // ngoài phạm vi việc được giao (WorkScopeGuard)
             return StatusCode(StatusCodes.Status403Forbidden, new { message, code });

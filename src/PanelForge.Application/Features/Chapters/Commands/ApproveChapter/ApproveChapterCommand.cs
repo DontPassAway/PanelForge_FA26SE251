@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Consistency.Commands;
@@ -16,7 +17,8 @@ namespace PanelForge.Application.Features.Chapters.Commands.ApproveChapter;
 /// Điều kiện: có ít nhất một Page, mọi việc giao đã Approved, không còn yêu cầu sửa Open/Resolved, không còn lỗi nhất quán Blocking đang mở. Từ đây việc/tiến độ bị khoá (BR-12).
 /// </summary>
 // Transaction: để khoá chương của lượt kiểm nhất quán giữ tới khi duyệt xong (ITransactionalCommand)
-public sealed record ApproveChapterCommand(Guid ChapterId, Guid UserId) : IRequest<Result<ChapterReviewDto>>, ITransactionalCommand;
+public sealed record ApproveChapterCommand(Guid ChapterId, Guid UserId)
+    : IRequest<Result<ChapterReviewDto>>, ITransactionalCommand;
 
 public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapterCommand, Result<ChapterReviewDto>>
 {
@@ -32,6 +34,8 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
 
     public async Task<Result<ChapterReviewDto>> Handle(ApproveChapterCommand cmd, CancellationToken ct)
     {
+        await _db.LockChapterAsync(cmd.ChapterId, ct);
+
         var loaded = await ChapterReviewRules.LoadAsync(_db, cmd.ChapterId, ChapterStatus.InProduction, ct);
         if (!loaded.IsSuccess)
             return Result<ChapterReviewDto>.Failure(loaded.ErrorMessage!, loaded.ErrorCode);
@@ -91,6 +95,17 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
         {
             _db.Notifications.Add(ChapterReviewRules.Notify(
                 memberId, NotificationType.AssignmentApproved, $"Chương {chapter.ChapterNumber} đã được duyệt", chapter));
+        }
+
+        if (series is { AiImageLevel: not AiImageLevel.Off })
+        {
+            // Plan 19 §6 (quyết định 7, 2026-12-06): nháp AI chưa dùng của chương tự bỏ khi chương được duyệt
+            var leftovers = await _db.AiImageDrafts.Where(d => d.ChapterId == chapter.Id && d.Status == AiImageDraftStatus.Ready).ToListAsync(ct);
+            foreach (var draft in leftovers) draft.Expire();
+            var submission = await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct);
+            if (submission.SubmittedByUserId is { } editorId && editorId != cmd.UserId)
+                _db.Notifications.Add(ChapterReviewRules.Notify(editorId, NotificationType.AiChapterApproved,
+                    $"Chương {chapter.ChapterNumber} đã duyệt ảnh AI", chapter));
         }
 
         await _db.SaveChangesAsync(ct);

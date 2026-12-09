@@ -1,3 +1,5 @@
+using PanelForge.Application.Features.Chapters.Commands.ArchiveChapter;
+using PanelForge.Application.Features.Chapters.Commands.RestoreChapter;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using MediatR;
@@ -34,7 +36,6 @@ using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 using PanelForge.Application.Features.ScriptComments;
 using PanelForge.Application.Features.ScriptVersions;
-using PanelForge.Application.Features.Chapters.Commands.SubmitChapterManuscript;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Bible.Models;
@@ -109,9 +110,10 @@ public sealed class ChaptersController : ControllerBase
         [FromRoute] Guid seriesId,
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] bool archived = false,
         CancellationToken cancellationToken = default)
     {
-        var query = new GetChaptersBySeriesQuery(seriesId, pageIndex, pageSize);
+        var query = new GetChaptersBySeriesQuery(seriesId, pageIndex, pageSize, archived);
         var result = await _mediator.Send(query, cancellationToken);
         return Ok(result.Value);
     }
@@ -218,7 +220,8 @@ public sealed class ChaptersController : ControllerBase
             TargetReleaseDate: body.TargetReleaseDate,
             IncrementVersion: body.IncrementVersion,
             Outline: body.Outline,
-            ExpectedChapterVersion: body.ExpectedChapterVersion
+            ExpectedChapterVersion: body.ExpectedChapterVersion,
+            ChapterNumber: body.ChapterNumber
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -252,6 +255,32 @@ public sealed class ChaptersController : ControllerBase
             return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
 
         return Ok(new { message = $"Chương {chapterId} đã được xóa thành công." });
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/archive — REL-11: lưu trữ chương đã có dữ liệu (không xoá).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/archive")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ArchiveChapter([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new ArchiveChapterCommand(chapterId, GetCurrentUserId()), cancellationToken);
+        if (result.IsSuccess) return NoContent();
+        return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/restore — REL-11: khôi phục chương đã lưu trữ.</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/restore")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreChapter([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new RestoreChapterCommand(chapterId, GetCurrentUserId()), cancellationToken);
+        if (result.IsSuccess) return NoContent();
+        return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
     }
 
     /// <summary>
@@ -448,8 +477,9 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new StartChapterProductionCommand(
-            chapterId, GetCurrentUserId(), body.PageAssignments, body.LettererAssignments, body.FirstStageOnly,
-            body.ExpectedSubmittedVersionId), cancellationToken);
+            chapterId, GetCurrentUserId(), body.PageAssignments ?? [], body.LettererAssignments, body.FirstStageOnly,
+            body.ExpectedSubmittedVersionId, body.StageAssignments, body.SplitMode, body.SaveSplitModeAsSeriesDefault),
+            cancellationToken);
         if (!result.IsSuccess && result.ErrorCode == ResultErrorCodes.Conflict &&
             result.ErrorDetails is IReadOnlyList<ChapterCastBlockerDto> blockers)
             return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, blockers });
@@ -466,20 +496,6 @@ public sealed class ChaptersController : ControllerBase
     [ProducesResponseType(typeof(ChapterLockGateDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetChapterLockGate([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(new GetChapterLockGateQuery(chapterId), cancellationToken));
-
-    /// <summary>
-    /// POST /api/chapters/{chapterId}/submit-manuscript
-    /// Nộp toàn bộ bản thảo chương trực tiếp sang hàng đợi thẩm định của Editor/Producer.
-    /// Không bắt buộc phải có phân công việc (Assign) trước đó.
-    /// </summary>
-    [HttpPost("api/chapters/{chapterId:guid}/submit-manuscript")]
-    [RequireWorkspaceRole]
-    [ProducesResponseType(typeof(AssignmentDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SubmitManuscript(
-        [FromRoute] Guid chapterId,
-        [FromQuery] Guid? stageId = null,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await _mediator.Send(new SubmitChapterManuscriptCommand(chapterId, GetCurrentUserId(), stageId), cancellationToken));
 
     [HttpPost("api/chapters/{chapterId:guid}/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
@@ -536,6 +552,7 @@ public sealed class ChaptersController : ControllerBase
     /// </summary>
     [HttpPost("api/editions/{editionId:guid}/publish")]
     [Authorize(Roles = "Publisher")]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(ChapterReviewDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> PublishEdition(
         [FromRoute] Guid editionId, [FromBody] PublishChapterRequest? body, CancellationToken cancellationToken) =>
@@ -547,6 +564,7 @@ public sealed class ChaptersController : ControllerBase
     /// </summary>
     [HttpPost("api/editions/{editionId:guid}/schedule")]
     [Authorize(Roles = "Publisher")]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(ChapterReviewDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> ScheduleEdition(
         [FromRoute] Guid editionId, [FromBody] PublishChapterRequest? body, CancellationToken cancellationToken) =>
@@ -642,7 +660,12 @@ public sealed class ChaptersController : ControllerBase
     private IActionResult ToActionResult<T>(Result<T> result) => result.IsSuccess ? Ok(result.Value) : result.ErrorCode switch
     {
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled =>
+            StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.AiQuotaExceeded =>
+            StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
+            StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Conflict
             or ResultErrorCodes.ChapterReadOnly
             or ResultErrorCodes.HashMismatch

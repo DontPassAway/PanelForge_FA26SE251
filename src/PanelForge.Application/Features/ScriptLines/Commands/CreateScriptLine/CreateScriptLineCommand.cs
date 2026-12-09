@@ -52,6 +52,9 @@ public sealed class CreateScriptLineCommandHandler : IRequestHandler<CreateScrip
             var replayAuth = await ScriptLineRules.AuthorizeAsync(_db, _auth, cmd.UserId, cmd.ChapterId, null, ct);
             if (!replayAuth.IsSuccess)
                 return Result<ScriptLineDto>.Failure(replayAuth.ErrorMessage!, replayAuth.ErrorCode);
+            // Chặn IDOR: bộ lọc chỉ kiểm chapterId; Scene phải thuộc Chapter đó như nhánh tạo mới
+            if (!await _db.Scenes.AsNoTracking().AnyAsync(s => s.Id == cmd.SceneId && s.ChapterId == cmd.ChapterId, ct))
+                return Result<ScriptLineDto>.Failure($"Scene {cmd.SceneId} không tồn tại trong Chapter này.", ResultErrorCodes.NotFound);
             if (existing.SceneId != cmd.SceneId)
                 return Result<ScriptLineDto>.Failure($"clientLineId {clientId} đã dùng cho dòng của Scene khác.", ResultErrorCodes.Conflict);
 

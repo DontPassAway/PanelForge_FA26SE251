@@ -1,5 +1,6 @@
 using FluentAssertions;
 using PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
+using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -32,15 +33,28 @@ public class SeriesReviewStatsTests
         _db.SaveChanges();
     }
 
-    private Assignment NewAssignment() => Assignment.Create(
-        _series.Id, _chapter.Id, WorkflowEntityType.Page, Guid.NewGuid(), Guid.NewGuid(), _artist, WorkspaceRole.Artist, "Vẽ");
+    /// <summary>Ô lưới đã nộp ở công đoạn có cổng duyệt, giao cho Artist qua <paramref name="lot"/>.</summary>
+    private StageTask SubmittedCell(StageTaskLot lot)
+    {
+        var cell = StageTask.Create(_series.Id, _chapter.Id, lot.PipelineStageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        cell.Submit(null, isApprovalGate: true);
+        return cell;
+    }
 
     [Fact]
     public async Task ReviewStats_CountsQueueChangeRequestsFindingsAndDecisions()
     {
-        var waiting = NewAssignment(); waiting.StartWork(); waiting.SubmitForReview();
-        var reviewing = NewAssignment(); reviewing.StartWork(); reviewing.SubmitForReview(); reviewing.OpenReview();
-        _db.Assignments.AddRange(waiting, reviewing);
+        var pencil = PipelineStage.Create(Guid.NewGuid(), "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, pencil.Id, _artist, WorkspaceRole.Artist, _editor, "Vẽ", null);
+        var waiting = SubmittedCell(lot);
+        var reviewing = SubmittedCell(lot);
+        reviewing.OpenReview(_editor);
+        _db.AddRange(pencil, lot, waiting, reviewing);
+        var page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
+        page.MarkContentReady(_editor);
+        _db.AddRange(page, ChapterEdition.Create(_chapter.Id, "en"));
 
         var open = ChangeRequest.Create(waiting.Id, _chapter.Id, null, _artist, _editor, "Sửa mắt", dueDate: DateTime.UtcNow.AddDays(-1));
         var resolved = ChangeRequest.Create(waiting.Id, _chapter.Id, null, _artist, _editor, "Sửa tóc");
@@ -51,13 +65,14 @@ public class SeriesReviewStatsTests
             ConsistencyFinding.Create(_chapter.Id, "SPEAKER_MISSING", ConsistencyFindingSeverity.Blocking, "Thiếu người nói", "fp-1"),
             ConsistencyFinding.Create(_chapter.Id, "RULE_PATTERN", ConsistencyFindingSeverity.Warning, "Sai tên", "fp-2"));
 
-        var firstPass = Submission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1);
+        var firstPass = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: false);
         firstPass.Approve(_editor);
-        var rejected = Submission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1);
+        var rejected = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: false);
         rejected.Reject(_editor, "Sai bố cục");
-        var selfApproved = Submission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1);
-        selfApproved.Approve(_artist);
-        _db.Submissions.AddRange(firstPass, rejected, selfApproved);
+        var selfApproved = StageTaskSubmission.Create(Guid.NewGuid(), _chapter.Id, _artist, 1, null, autoApproved: true);
+        var pending = StageTaskSubmission.Create(waiting.Id, _chapter.Id, _artist, 1, null, autoApproved: false);
+        _db.StageTaskSubmissions.AddRange(firstPass, rejected, selfApproved, pending);
+        _chapter.UpdateDetails("Launch", DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-2)));
         await _db.SaveChangesAsync();
 
         var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
@@ -68,6 +83,14 @@ public class SeriesReviewStatsTests
         (c.OpenChangeRequests, c.ResolvedChangeRequests, c.OverdueChangeRequests).Should().Be((1, 1, 1));
         (c.OpenFindings, c.BlockingFindings).Should().Be((2, 1));
         (c.Approved, c.Rejected, c.FirstPassApproved).Should().Be((1, 1, 1), "lần tự duyệt không tính");
+        result.Value.Quality.Should().Be(new ReviewQualityDto(1, 2, 1, 0, 0, 0, 1));
+        result.Value.Schedule!.Overdue.Should().Be(1);
+        result.Value.WeeklyPages!.Should().HaveCount(8);
+        result.Value.WeeklyPages!.Last().Count.Should().Be(1);
+        result.Value.Reasons!.Single().Count.Should().Be(2);
+        result.Value.StageLoads!.Single().Waiting.Should().Be(2);
+        result.Value.EditionProgress!.Single().Should().Be(
+            new EditionProgressDto(_chapter.Id, "en", "Draft", 0, 1, 0, 0));
         result.Value.Decisions.Should().HaveCount(GetSeriesReviewStatsQueryHandler.WindowDays);
         result.Value.Decisions.Last().Should().Be(new ReviewDecisionPointDto(DateOnly.FromDateTime(DateTime.UtcNow), 1, 1));
         result.Value.AvgReviewHours.Should().NotBeNull();
@@ -98,6 +121,66 @@ public class SeriesReviewStatsTests
 
         var c = result.Value!.Chapters.Should().ContainSingle().Subject;
         (c.WaitingReview, c.InReview).Should().Be((1, 1));
+    }
+
+    [Fact]
+    public async Task ReviewStats_CountsCellsHeldForAiAtNonGateStages()
+    {
+        // TASK-425.25, luật 2: ô Ink (không cổng) bị giữ duyệt vì có ảnh AI vẫn là việc chờ Editor; ô Ink cũ không có AI thì không
+        var ink = PipelineStage.Create(Guid.NewGuid(), "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
+        _db.PipelineStages.Add(ink);
+        Guid usedPage = Guid.NewGuid(), downloadedPage = Guid.NewGuid(), manualPage = Guid.NewGuid();
+        StageTask Held(Guid pageId)
+        {
+            var cell = StageTask.Create(_series.Id, _chapter.Id, ink.Id, pageId);
+            cell.AssignTo(Guid.NewGuid(), prerequisitesApproved: true);
+            cell.Start(prerequisitesApproved: true);
+            cell.Submit(null, isApprovalGate: true);
+            return cell;
+        }
+        var reviewing = Held(downloadedPage);
+        reviewing.OpenReview(_editor);
+        _db.StageTasks.AddRange(Held(usedPage), reviewing, Held(manualPage));
+        _db.AssetReferences.AddRange(
+            AssetReference.Create(Guid.NewGuid(), _series.WorkspaceId, _chapter.Id, usedPage, ink.Id, 1, null, "ai.png", _artist,
+                sourceAiImageDraftId: Guid.NewGuid()),
+            AssetReference.Create(Guid.NewGuid(), _series.WorkspaceId, _chapter.Id, downloadedPage, ink.Id, 1, null, "sua.png", _artist,
+                aiDownloadDraftIds: [Guid.NewGuid()]),
+            AssetReference.Create(Guid.NewGuid(), _series.WorkspaceId, _chapter.Id, manualPage, ink.Id, 1, null, "tay.png", _artist,
+                aiDownloadDraftIds: [Guid.NewGuid()], aiDownloadDeclined: true));
+        await _db.SaveChangesAsync();
+
+        var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+
+        var c = result.Value!.Chapters.Should().ContainSingle().Subject;
+        (c.WaitingReview, c.InReview).Should().Be((1, 1), "khai báo không dùng ảnh AI đã tải thì không tính");
+    }
+
+    [Fact]
+    public async Task ReviewStats_CountsUnreviewedAiMarksSeparately()
+    {
+        // TASK-425.22: chế độ PassWithMark, ô Ink đã qua bước kèm dấu AI mà Editor chưa xác nhận: đếm riêng, không vào Bàn duyệt
+        var ink = PipelineStage.Create(Guid.NewGuid(), "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
+        _db.PipelineStages.Add(ink);
+        StageTaskSubmission Passed()
+        {
+            var cell = StageTask.Create(_series.Id, _chapter.Id, ink.Id, Guid.NewGuid());
+            cell.AssignTo(_artist, prerequisitesApproved: true);
+            cell.Start(prerequisitesApproved: true);
+            var submission = StageTaskSubmission.Create(cell.Id, _chapter.Id, _artist, 1, null, autoApproved: true, aiMarked: true);
+            cell.Submit(submission.Id, isApprovalGate: false);
+            _db.StageTasks.Add(cell);
+            _db.StageTaskSubmissions.Add(submission);
+            return submission;
+        }
+        Passed();
+        Passed().AcknowledgeAi(_editor);
+        await _db.SaveChangesAsync();
+
+        var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+
+        var c = result.Value!.Chapters.Should().ContainSingle().Subject;
+        (c.WaitingReview, c.InReview, c.AiMarksPending).Should().Be((0, 0, 1), "bản đã xác nhận không còn chờ");
     }
 
     [Fact]

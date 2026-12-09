@@ -139,6 +139,18 @@ public class ConsistencyFinding : BaseEntity
         }
     }
 
+    /// <summary>
+    /// Nguồn đối chiếu đổi (vd. thiết kế Bible khoá canon bản mới) nên kết luận cũ không còn chắc đúng: lỗi đang mở → Stale
+    /// tới lần kiểm sau (kiểm lại vẫn thấy thì <see cref="Redetected"/> mở lại). Ghi lịch sử, không người thực hiện.
+    /// </summary>
+    public void SourceChanged(string note, DateTime at)
+    {
+        if (!IsOpenStatus(Status)) return;
+        Record(Status, ConsistencyFindingStatus.Stale, note, null, at);
+        Status = ConsistencyFindingStatus.Stale;
+        UpdatedAt = at;
+    }
+
     /// <summary>Lần kiểm tra lại không còn thấy lỗi: Confirmed → Resolved (đã sửa); Open/NeedsClarification → Stale (nguồn đã đổi).</summary>
     public void NoLongerDetected(DateTime at)
     {

@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Domain.Events;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Domain.Entities.Content;
 
 namespace PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 
@@ -33,8 +34,8 @@ public sealed class AddElementCommandHandler
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<AddElementResponse>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyReasonAsync(_db, command.AddedByUserId, page.Id, command.PanelId, cancellationToken) is { } outOfScope)
-            return Result<AddElementResponse>.Failure(outOfScope, ResultErrorCodes.Forbidden);
+        if (await WorkScopeGuard.DenyAsync(_db, command.AddedByUserId, page.Id, command.PanelId, cancellationToken) is { } outOfScope)
+            return Result<AddElementResponse>.Failure(outOfScope.Message, outOfScope.Code);
 
         // NFR-09: gửi lại sau mất mạng → trả element đã tạo từ lần trước (idempotent), không thêm bản trùng
         if (command.ClientElementId is { } clientId && page.Elements.TryGetValue(clientId, out var existing))
@@ -109,7 +110,10 @@ public sealed class AddElementCommandHandler
 
         // 5. Persist: Marten APPEND ElementAddedEvent vào stream (không INSERT row elements).
         //    Stream đã đổi từ lúc load (request song song) → ConcurrentPageUpdateException, trả lỗi xung đột thay vì 500.
-        try { await _pageRepository.SaveAsync(page, cancellationToken); }
+        try
+        {
+            await _pageRepository.SaveAsync(page, cancellationToken);
+        }
         catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message); }
 
         return Result<AddElementResponse>.Success(new AddElementResponse(

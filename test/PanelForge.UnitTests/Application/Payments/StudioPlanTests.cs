@@ -40,8 +40,10 @@ public class StudioPlanTests
 
     private static SaveStudioPlanRequest Plan(
         string name = "Khởi đầu", int priceVnd = 100_000, long storageBytes = 5 * Gb, long aiTokens = 1_000_000,
-        bool isActive = true, int sortOrder = 1, bool highlighted = false) =>
-        new(name, "Mô tả", priceVnd, storageBytes, aiTokens, highlighted, sortOrder, isActive);
+        bool isActive = true, int sortOrder = 1, bool highlighted = false, StudioPlanKind kind = StudioPlanKind.OpenStudio,
+        int? maxStudios = 1) =>
+        new(name, "Mô tả", priceVnd, storageBytes, aiTokens, highlighted, sortOrder, isActive, kind,
+            kind == StudioPlanKind.OpenStudio ? maxStudios : null);
 
     private Task<Result<AdminStudioPlansDto>> Save(SaveStudioPlanRequest plan, Guid? id = null) =>
         new SaveStudioPlanCommandHandler(_db).Handle(new SaveStudioPlanCommand(_admin.Id, id, plan), default);
@@ -206,12 +208,10 @@ public class StudioPlanTests
         _db.StudioResourcePools.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData(SystemRole.Admin)]
-    [InlineData(SystemRole.Publisher)]
-    public async Task Purchase_ByAdminOrPublisher_IsForbidden(SystemRole role)
+    [Fact]
+    public async Task Purchase_ByAdmin_IsForbidden()
     {
-        var staff = User.Create($"{role}@pf.test", $"{role} Staff", role: role);
+        var staff = User.Create("admin@pf.test", "Admin Staff", role: SystemRole.Admin);
         _db.Users.Add(staff);
         var id = await CreatePlan(Plan());
         FundWallet(staff.Id, 500_000m);
@@ -229,6 +229,155 @@ public class StudioPlanTests
 
         result.IsSuccess.Should().BeFalse();
         _db.PaymentTransactions.Should().BeEmpty();
+    }
+
+    // ─── OPS-43: gói Miễn phí và gói mua thêm ────────────────────────────────────
+
+    [Fact]
+    public async Task FreeOpenStudioPlan_IsAllowed_ButFreeTopUpIsNot()
+    {
+        (await Save(Plan("Miễn phí", 0))).IsSuccess.Should().BeTrue();
+
+        var topUp = await Save(Plan("Token miễn phí", 0, kind: StudioPlanKind.TopUp));
+
+        topUp.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        topUp.ErrorMessage.Should().Contain("gói mua thêm");
+    }
+
+    [Fact]
+    public async Task ClaimFreePlan_OnceWithoutWallet_GrantsStudio_AddsResources_AndWritesNoTransaction()
+    {
+        var id = await CreatePlan(Plan("Miễn phí", 0, 1 * Gb, 200_000));
+
+        var result = await Purchase(_reader.Id, id, 0);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.OpenedStudio.Should().BeTrue();
+        result.Value.OrderCode.Should().BeEmpty();
+        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).CanCreateStudio.Should().BeTrue();
+        var pool = await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id);
+        pool.StorageBytes.Should().Be(1 * Gb);
+        pool.Tokens.Should().Be(200_000);
+        _db.PaymentTransactions.Should().BeEmpty();
+        _db.AuditLogs.Single(a => a.Action == "STUDIO_PLAN_FREE_CLAIMED").EntityId.Should().Be(id.ToString());
+
+        var again = await Purchase(_reader.Id, id, 0);
+
+        again.ErrorCode.Should().Be(ResultErrorCodes.AlreadyOwned);
+        (await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id)).Tokens.Should().Be(200_000);
+    }
+
+    [Fact]
+    public async Task ClaimFreePlan_AfterBuyingPaidPlan_IsAlreadyOwned()
+    {
+        var paid = await CreatePlan(Plan("Cơ bản", 50_000));
+        var free = await CreatePlan(Plan("Miễn phí", 0, sortOrder: 0));
+        FundWallet(_reader.Id, 50_000m);
+        (await Purchase(_reader.Id, paid, 50_000)).IsSuccess.Should().BeTrue();
+
+        (await Purchase(_reader.Id, free, 0)).ErrorCode.Should().Be(ResultErrorCodes.AlreadyOwned);
+    }
+
+    [Fact]
+    public async Task ClaimFreePlan_AfterAdminRevokedStudioRight_IsAlreadyOwned_AndAddsNothing()
+    {
+        var free = await CreatePlan(Plan("Miễn phí", 0, Gb, 200_000));
+        (await Purchase(_reader.Id, free, 0)).IsSuccess.Should().BeTrue();
+        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).RevokeStudioCreation();
+        await _db.SaveChangesAsync();
+
+        var again = await Purchase(_reader.Id, free, 0);
+
+        again.ErrorCode.Should().Be(ResultErrorCodes.AlreadyOwned);
+        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).CanCreateStudio.Should().BeFalse();
+        (await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id)).Tokens.Should().Be(200_000);
+    }
+
+    [Fact]
+    public async Task ClaimFreePlan_AfterAdminMadeItPaid_IsPriceChanged()
+    {
+        var id = await CreatePlan(Plan("Miễn phí", 0));
+        await Save(Plan("Miễn phí", 10_000), id);
+
+        (await Purchase(_reader.Id, id, 0)).ErrorCode.Should().Be(ResultErrorCodes.PriceChanged);
+        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).CanCreateStudio.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TopUp_WithoutStudioRight_IsForbidden_AndChargesNothing()
+    {
+        var id = await CreatePlan(Plan("+1 triệu token", 30_000, 0, 1_000_000, kind: StudioPlanKind.TopUp));
+        FundWallet(_reader.Id, 100_000m);
+
+        var result = await Purchase(_reader.Id, id, 30_000);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await _db.ReaderWallets.SingleAsync()).BalanceVnd.Should().Be(100_000m);
+        _db.StudioResourcePools.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TopUp_ForStudioOwner_AddsToPool_WithoutReopeningStudio()
+    {
+        var free = await CreatePlan(Plan("Miễn phí", 0, 1 * Gb, 200_000));
+        var topUp = await CreatePlan(Plan("Combo", 50_000, 3 * Gb, 2_000_000, kind: StudioPlanKind.TopUp));
+        (await Purchase(_reader.Id, free, 0)).IsSuccess.Should().BeTrue();
+        FundWallet(_reader.Id, 60_000m);
+
+        var result = await Purchase(_reader.Id, topUp, 50_000);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.OpenedStudio.Should().BeFalse();
+        result.Value.RemainingBalanceVnd.Should().Be(10_000);
+        var pool = await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id);
+        pool.StorageBytes.Should().Be(4 * Gb);
+        pool.Tokens.Should().Be(2_200_000);
+        (await _db.PaymentTransactions.SingleAsync()).StudioPlanId.Should().Be(topUp);
+    }
+
+    [Fact]
+    public async Task Catalog_AndAdmin_ExposeKind_AndAdminCountsFreeClaims()
+    {
+        var free = await CreatePlan(Plan("Miễn phí", 0));
+        await CreatePlan(Plan("+5 GB", 20_000, 5 * Gb, 0, kind: StudioPlanKind.TopUp));
+        var other = User.Create("other@pf.test", "Oanh Other");
+        _db.Users.Add(other);
+        await _db.SaveChangesAsync();
+        (await Purchase(_reader.Id, free, 0)).IsSuccess.Should().BeTrue();
+        (await Purchase(other.Id, free, 0)).IsSuccess.Should().BeTrue();
+
+        (await PublicPlans()).Select(p => (p.Name, p.Kind)).Should().Equal(
+            ("Miễn phí", StudioPlanKind.OpenStudio), ("+5 GB", StudioPlanKind.TopUp));
+        var admin = await new GetAdminStudioPlansQueryHandler(_db).Handle(new GetAdminStudioPlansQuery(), default);
+        admin.Value!.Plans.Single(p => p.Id == free).PurchaseCount.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(101)]
+    public async Task OpenStudioPlan_WithoutValidStudioCount_IsValidationError(int? maxStudios)
+    {
+        (await Save(Plan(maxStudios: maxStudios))).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task TopUpPlan_IgnoresStudioCount()
+    {
+        var saved = await Save(new SaveStudioPlanRequest("+5 GB", null, 20_000, 5 * Gb, 0, false, 1, true,
+            StudioPlanKind.TopUp, MaxStudios: 4));
+
+        saved.Value!.Plans.Single().MaxStudios.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Update_KeepsKind()
+    {
+        var id = await CreatePlan(Plan("+5 GB", 20_000, 5 * Gb, 0, kind: StudioPlanKind.TopUp));
+
+        var updated = await Save(Plan("+5 GB", 25_000, 5 * Gb, 0, kind: StudioPlanKind.OpenStudio), id);
+
+        updated.Value!.Plans.Single().Kind.Should().Be(StudioPlanKind.TopUp);
     }
 
     [Fact]

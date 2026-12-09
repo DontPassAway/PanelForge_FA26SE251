@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Common;
@@ -20,15 +21,27 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.Persistence;
 
-public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
+public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContext
 {
     private readonly ICurrentUserService? _currentUser;
+    private readonly INotificationSignal? _notificationSignal;
+    private readonly ChapterChangeBatch? _chapterChanges;
+
+    // Người nhận thông báo đã lưu nhưng chưa báo realtime: chờ transaction commit (NotificationSignalInterceptor)
+    private readonly HashSet<Guid> _unsignaledRecipients = [];
 
     /// <param name="currentUser">Null khi chạy ngoài HTTP request (design-time, migration, seeder).</param>
-    public PanelForgeDbContext(DbContextOptions<PanelForgeDbContext> options, ICurrentUserService? currentUser = null)
+    /// <param name="notificationSignal">Null khi không có SignalR (design-time, test): client vẫn polling.</param>
+    public PanelForgeDbContext(
+        DbContextOptions<PanelForgeDbContext> options,
+        ICurrentUserService? currentUser = null,
+        INotificationSignal? notificationSignal = null,
+        ChapterChangeBatch? chapterChanges = null)
         : base(options)
     {
         _currentUser = currentUser;
+        _notificationSignal = notificationSignal;
+        _chapterChanges = chapterChanges;
     }
 
     public DbSet<User> Users => Set<User>();
@@ -43,15 +56,23 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests => Set<QuotaIncreaseRequest>();
     public DbSet<UploadLimitPolicy> UploadLimitPolicies => Set<UploadLimitPolicy>();
     public DbSet<AiProviderCredential> AiProviderCredentials => Set<AiProviderCredential>();
+    public DbSet<AiRoute> AiRoutes => Set<AiRoute>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AiUsageRecord> AiUsageRecords => Set<AiUsageRecord>();
     public DbSet<AiWorkflowRun> AiWorkflowRuns => Set<AiWorkflowRun>();
     public DbSet<AiAgentStep> AiAgentSteps => Set<AiAgentStep>();
     public DbSet<AiSuggestion> AiSuggestions => Set<AiSuggestion>();
+    public DbSet<AiImageDraft> AiImageDrafts => Set<AiImageDraft>();
+    public DbSet<AiImageDraftDownload> AiImageDraftDownloads => Set<AiImageDraftDownload>();
+    public DbSet<AiPageReview> AiPageReviews => Set<AiPageReview>();
+    public DbSet<AiChapterSubmission> AiChapterSubmissions => Set<AiChapterSubmission>();
     public DbSet<AiSuggestionDecision> AiSuggestionDecisions => Set<AiSuggestionDecision>();
     public DbSet<ContentRevision> ContentRevisions => Set<ContentRevision>();
     public DbSet<ChapterSnapshot> ChapterSnapshots => Set<ChapterSnapshot>();
     public DbSet<ChapterEdition> ChapterEditions => Set<ChapterEdition>();
+    public DbSet<PageTranslationReview> PageTranslationReviews => Set<PageTranslationReview>();
+    public DbSet<EditionBalloonChangeRequest> EditionBalloonChangeRequests => Set<EditionBalloonChangeRequest>();
+    public DbSet<SeriesLocalization> SeriesLocalizations => Set<SeriesLocalization>();
 
     // Master Data
     public DbSet<ElementTypeMasterData> ElementTypes => Set<ElementTypeMasterData>();
@@ -70,6 +91,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ChapterBibleBinding> ChapterBibleBindings => Set<ChapterBibleBinding>();
     public DbSet<PanelBibleVariant> PanelBibleVariants => Set<PanelBibleVariant>();
     public DbSet<BibleConceptComment> BibleConceptComments => Set<BibleConceptComment>();
+    public DbSet<BibleGlossaryTerm> BibleGlossaryTerms => Set<BibleGlossaryTerm>();
     public DbSet<PipelineDefinition> PipelineDefinitions => Set<PipelineDefinition>();
     public DbSet<PipelineStage> PipelineStages => Set<PipelineStage>();
     public DbSet<StageTransition> StageTransitions => Set<StageTransition>();
@@ -108,6 +130,7 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ReaderWallet> ReaderWallets => Set<ReaderWallet>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
+    public DbSet<StudioBankAccount> StudioBankAccounts => Set<StudioBankAccount>();
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings => Set<PanelForge.Domain.Entities.Platform.PlatformEmailSettings>();
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates => Set<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate>();
     public DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs => Set<PanelForge.Domain.Entities.Platform.EmailDeliveryLog>();
@@ -117,6 +140,9 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
     public DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings => Set<PanelForge.Domain.Entities.Content.SeriesRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews => Set<PanelForge.Domain.Entities.Content.ChapterView>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadSession> ChapterReadSessions => Set<PanelForge.Domain.Entities.Content.ChapterReadSession>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterReadershipMetric> ChapterReadershipMetrics => Set<PanelForge.Domain.Entities.Content.ChapterReadershipMetric>();
+    public DbSet<PanelForge.Domain.Entities.Content.ChapterRating> ChapterRatings => Set<PanelForge.Domain.Entities.Content.ChapterRating>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems => Set<PanelForge.Domain.Entities.Content.ReaderLibraryItem>();
     public DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones => Set<PanelForge.Domain.Entities.Content.PageKeepOutZones>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress => Set<PanelForge.Domain.Entities.Content.ReaderReadingProgress>();
@@ -125,6 +151,40 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         Database.IsRelational()
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM chapters WHERE id = {chapterId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
+
+    public void DiscardChanges()
+    {
+        foreach (var entry in ChangeTracker.Entries().ToList())
+        {
+            switch (entry.State)
+            {
+                case EntityState.Added:
+                    entry.State = EntityState.Detached;
+                    break;
+                case EntityState.Modified:
+                case EntityState.Deleted:
+                    entry.CurrentValues.SetValues(entry.OriginalValues);
+                    entry.State = EntityState.Unchanged;
+                    break;
+            }
+        }
+    }
+
+    public Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default) =>
+        Database.IsRelational()
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR UPDATE", cancellationToken)
+            : Task.CompletedTask;
+
+    // NO KEY UPDATE: không chặn các INSERT có khoá ngoại tới users (ví, bình luận, lượt đọc...).
+    public Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        Database.IsRelational()
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM users WHERE id = {userId} FOR NO KEY UPDATE", cancellationToken)
+            : Task.CompletedTask;
+
+    public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
+    public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
+    public DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags =>
+        Set<PanelForge.Domain.Entities.Platform.TranslationProviderFlag>();
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -135,9 +195,10 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
         var actorId = _currentUser?.UserId?.ToString();
 
         // Chụp trạng thái TRƯỚC khi đổi Deleted → Modified (soft-delete), để audit ghi đúng hành động DELETE.
+        var tracked = ChangeTracker.Entries().ToList();
+        Guid[] chapterIds = _chapterChanges is null ? [] : await ResolveChangedChaptersAsync(tracked, cancellationToken);
         var pending = new List<(EntityEntry Entry, string Action, string? ChangesJson)>();
-
-        foreach (var entry in ChangeTracker.Entries().ToList())
+        foreach (var entry in tracked)
         {
             if (entry.State is EntityState.Detached or EntityState.Unchanged)
                 continue;
@@ -218,8 +279,44 @@ public sealed class PanelForgeDbContext : DbContext, IPanelForgeDbContext
             }
         }
 
-        return await base.SaveChangesAsync(cancellationToken);
+        var recipients = ChangeTracker.Entries<Notification>()
+            .Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity.UserId)
+            .ToList();
+
+        var saved = await base.SaveChangesAsync(cancellationToken);
+        await RecordChapterChangesAsync(chapterIds);
+        _unsignaledRecipients.UnionWith(recipients);
+        // Trong transaction: đợi commit mới báo, để client tải lại thấy đúng dữ liệu (NotificationSignalInterceptor)
+        if (Database.CurrentTransaction is null)
+            await FlushNotificationSignalsAsync();
+
+        return saved;
     }
+
+    /// <summary>
+    /// UC-14: báo realtime cho người nhận thông báo vừa lưu (đã commit). Lỗi SignalR chỉ bị bỏ qua:
+    /// dữ liệu đã lưu, client vẫn polling định kỳ nên không mất thông báo.
+    /// </summary>
+    internal async Task FlushNotificationSignalsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_unsignaledRecipients.Count == 0) return;
+        var userIds = _unsignaledRecipients.ToList();
+        _unsignaledRecipients.Clear();
+        if (_notificationSignal is null) return;
+
+        try
+        {
+            await _notificationSignal.NotifyAsync(userIds, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // ponytail: bỏ qua lỗi gửi tín hiệu; polling phía client là đường dự phòng
+        }
+    }
+
+    /// <summary>Transaction rollback: thông báo không được lưu nên không báo.</summary>
+    internal void DiscardNotificationSignals() => _unsignaledRecipients.Clear();
 
     /// <summary>
     /// Các entity lịch sử append-only (Module 4, BR-01) và các cột nghiệp vụ được phép đổi sau khi tạo.

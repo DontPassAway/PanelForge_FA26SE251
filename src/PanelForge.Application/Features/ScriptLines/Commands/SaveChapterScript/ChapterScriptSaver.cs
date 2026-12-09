@@ -47,6 +47,10 @@ internal static class ChapterScriptSaver
         string? message,
         CancellationToken ct)
     {
+        // Xếp hàng với Gate 1 (StartChapterProduction cũng khoá chương) và với lần lưu khác của cùng chương:
+        // không khoá thì bản lưu kiểm quyền trước lúc chốt vẫn ghi đè kịch bản sau khi đã Frozen,
+        // và hai lần lưu cùng expectedRevisionId đụng unique index phiên bản thành 500 thay vì 409.
+        await db.LockChapterAsync(chapterId, ct);
         var authorized = await ScriptLineRules.AuthorizeAsync(db, auth, userId, chapterId, null, ct);
         if (!authorized.IsSuccess)
             throw new ScriptSaveAbortException(authorized.ErrorMessage!, authorized.ErrorCode);
@@ -259,6 +263,7 @@ internal static class ChapterScriptSaver
                 {
                     line.UpdateContent(null, null, line.NarrationMode, wanted.Kind, speakerLabel, text);
                 }
+                ApplySfxHint(line, wanted.Sfx);
                 line.Reorder(order);
                 if (line.SceneId != scene.Id) line.MoveToScene(scene.Id);
                 line.AssignToPanel(panelId);
@@ -268,6 +273,7 @@ internal static class ChapterScriptSaver
 
             var created = ScriptLine.Create(
                 scene.Id, order, null, null, wanted.Id, scene.DefaultNarrationMode, wanted.Kind, speakerLabel, text);
+            ApplySfxHint(created, wanted.Sfx);
             created.AssignToPanel(panelId);
             db.ScriptLines.Add(created);
             return created;
@@ -276,6 +282,12 @@ internal static class ChapterScriptSaver
         {
             throw new ScriptSaveAbortException($"{label}: {ex.Message}", ResultErrorCodes.Validation);
         }
+    }
+
+    private static void ApplySfxHint(ScriptLine line, ScriptLineSfxHint? hint)
+    {
+        if (hint is null || hint.IsEmpty) line.SetSfxHint(null, null);
+        else line.SetSfxHint(hint.FontFamily, hint.SizeLevel);
     }
 
     private static readonly StageTaskStatus[] NotStartedTaskStatuses =
@@ -336,20 +348,6 @@ internal static class ChapterScriptSaver
                 blockedPageIds.Add(p.Id);
             foreach (var panel in droppedPanels.Where(p => !droppedPageIds.Contains(p.PageId) && startedPageIds.Contains(p.PageId)))
                 blockedPanelIds.Add(panel.Id);
-
-            var allTargets = droppedPageIds.Concat(droppedPanelIds).ToList();
-            if (allTargets.Count > 0)
-            {
-                var legacyAssignedTargets = await db.Assignments.AsNoTracking()
-                    .Where(a => a.EntityType != WorkflowEntityType.Chapter && allTargets.Contains(a.TargetEntityId))
-                    .Select(a => a.TargetEntityId)
-                    .ToListAsync(ct);
-                foreach (var id in legacyAssignedTargets)
-                {
-                    if (droppedPageIds.Contains(id)) blockedPageIds.Add(id);
-                    if (droppedPanelIds.Contains(id)) blockedPanelIds.Add(id);
-                }
-            }
 
             var lineIdsByPanel = existingLines
                 .Where(l => l.PanelId.HasValue)

@@ -8,7 +8,7 @@ using PanelForge.Application.Features.AiConfig.Models;
 
 namespace PanelForge.Application.Features.AiConfig.Queries.GetAiProviderCredentials;
 
-/// <summary>Danh sách API AI Admin đã khai báo (UC-02 mở rộng), kèm số Workspace đang dùng mỗi API.</summary>
+/// <summary>Danh sách API AI Admin đã khai báo (UC-02 mở rộng), kèm tuyến đang dùng mỗi API (plan 24).</summary>
 public sealed record GetAiProviderCredentialsQuery : IRequest<Result<IReadOnlyList<AiProviderCredentialDto>>>;
 
 public sealed class GetAiProviderCredentialsQueryHandler(IPanelForgeDbContext db, IAiKeyProtector protector)
@@ -17,18 +17,8 @@ public sealed class GetAiProviderCredentialsQueryHandler(IPanelForgeDbContext db
     public async Task<Result<IReadOnlyList<AiProviderCredentialDto>>> Handle(GetAiProviderCredentialsQuery request, CancellationToken ct)
     {
         var credentials = await db.AiProviderCredentials.AsNoTracking().OrderBy(c => c.Name).ToListAsync(ct);
-        // Một Studio dùng API cho cả chữ lẫn ảnh chỉ tính một lần
-        var links = await db.WorkspaceAiConfigs.AsNoTracking()
-            .Where(w => w.ProviderCredentialId != null || w.ImageProviderCredentialId != null)
-            .Select(w => new { w.WorkspaceId, w.ProviderCredentialId, w.ImageProviderCredentialId })
-            .ToListAsync(ct);
-        var usage = links
-            .SelectMany(w => new[] { w.ProviderCredentialId, w.ImageProviderCredentialId }.OfType<Guid>().Distinct()
-                .Select(id => (id, w.WorkspaceId)))
-            .GroupBy(x => x.id)
-            .ToDictionary(g => g.Key, g => g.Count());
-
+        var uses = await AiRoutes.UsesAsync(db, ct);
         return Result<IReadOnlyList<AiProviderCredentialDto>>.Success(
-            credentials.Select(c => AiCredentials.ToDto(c, protector, usage.GetValueOrDefault(c.Id))).ToList());
+            credentials.Select(c => AiCredentials.ToDto(c, protector, uses.GetValueOrDefault(c.Id) ?? [])).ToList());
     }
 }

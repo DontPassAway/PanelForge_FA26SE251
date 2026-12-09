@@ -7,6 +7,7 @@ using PanelForge.Application.Features.Panels.Models;
 using PanelForge.Application.Features.Panels.Services;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Panels.Commands.ReplacePageLayout;
 
@@ -30,15 +31,17 @@ public sealed class ReplacePageLayoutCommandHandler : IRequestHandler<ReplacePag
 
     public async Task<Result<PageLayoutDto>> Handle(ReplacePageLayoutCommand command, CancellationToken ct)
     {
-        var status = await _db.Pages.Where(p => p.Id == command.PageId)
-            .Select(p => (ChapterStatus?)p.Chapter.Status)
+        var target = await _db.Pages.Where(p => p.Id == command.PageId)
+            .Select(p => new { p.ChapterId, p.Chapter.Status })
             .FirstOrDefaultAsync(ct);
-        if (status is null)
+        if (target is null)
             return Result<PageLayoutDto>.Failure($"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
-        if (status != ChapterStatus.InProduction)
+        if (await ScriptLayoutLock.PreProductionDeniedAsync(_db, target.ChapterId, command.UserId, ct) is { } preProduction)
+            return Result<PageLayoutDto>.Failure(preProduction.Message, preProduction.Code);
+        if (target.Status != ChapterStatus.InProduction)
             return Result<PageLayoutDto>.Failure("Chương không còn ở trạng thái sản xuất, không dựng lại bố cục được (BR-12).", ResultErrorCodes.Conflict);
-        if (await WorkScopeGuard.DenyReasonAsync(_db, command.UserId, command.PageId, null, ct, layout: true) is { } outOfScope)
-            return Result<PageLayoutDto>.Failure(outOfScope, ResultErrorCodes.Forbidden);
+        if (await WorkScopeGuard.DenyAsync(_db, command.UserId, command.PageId, null, ct, layout: true) is { } outOfScope)
+            return Result<PageLayoutDto>.Failure(outOfScope.Message, outOfScope.Code);
         if (command.Panels.Count == 0)
             return Result<PageLayoutDto>.Failure("Bố cục phải có ít nhất một Panel.", ResultErrorCodes.Validation);
 
@@ -58,6 +61,8 @@ public sealed class ReplacePageLayoutCommandHandler : IRequestHandler<ReplacePag
         if (panels.Select(p => p.PanelNumber).Distinct().Count() != panels.Count ||
             panels.Select(p => p.ReadingOrder).Distinct().Count() != panels.Count)
             return Result<PageLayoutDto>.Failure("PanelNumber và ReadingOrder không được trùng nhau.", ResultErrorCodes.Validation);
+        if (await ScriptLayoutLock.PanelSetMismatchAsync(_db, command.PageId, panels.Select(p => p.PanelNumber), ct) is { } mismatch)
+            return Result<PageLayoutDto>.Failure(mismatch.Message, mismatch.Code);
 
         var replacement = await _replacer.ReplaceAsync(page, panels, command.UserId, ct);
         return Result<PageLayoutDto>.Success(new PageLayoutDto(

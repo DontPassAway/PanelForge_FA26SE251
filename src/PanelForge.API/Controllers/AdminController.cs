@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Admin.Commands.AssignUserRole;
 using PanelForge.Application.Features.Admin.Commands.CreateUserByAdmin;
+using PanelForge.Application.Features.Admin.Commands.ConfirmUserEmailByAdmin;
 using PanelForge.Application.Features.Admin.Commands.DeactivateUser;
+using PanelForge.Application.Features.Admin.Commands.ResendUserVerificationByAdmin;
 using PanelForge.Application.Features.Admin.Commands.ResetUserPasswordByAdmin;
 using PanelForge.Application.Features.Admin.Commands.RestoreEmailSettings;
 using PanelForge.Application.Features.Admin.Commands.SendTestEmail;
@@ -64,11 +66,10 @@ using PanelForge.Application.Features.AiConfig.Commands.CreateAiProviderCredenti
 using PanelForge.Application.Features.AiConfig.Commands.UpdateAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.DeleteAiProviderCredential;
 using PanelForge.Application.Features.AiConfig.Commands.TestAiProviderCredential;
-using PanelForge.Application.Features.AiConfig.Commands.SetWorkspaceAiProvider;
-using PanelForge.Application.Features.AiConfig.Commands.SetDefaultAiProvider;
-using PanelForge.Application.Features.AiConfig.Commands.SetWorkspaceAiImageProvider;
+using PanelForge.Application.Features.AiConfig.Commands.UpdateAiRoute;
+using PanelForge.Application.Features.AiConfig.Commands.SetAiRouteEnabled;
+using PanelForge.Application.Features.AiConfig.Queries.GetAiRoutes;
 using PanelForge.Application.Features.AiConfig.Queries.GetAiProviderCredentials;
-using PanelForge.Application.Features.AiConfig.Queries.GetAiProviderModels;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateWorkspaceSessionPolicy;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceSessionPolicy;
@@ -215,17 +216,58 @@ public class AdminController : ControllerBase
         [FromBody] ResetPasswordByAdminRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new ResetUserPasswordByAdminCommand(id, request.NewPassword), cancellationToken);
+        var result = await _mediator.Send(new ResetUserPasswordByAdminCommand(id, request.NewPassword, CurrentUserId()), cancellationToken);
         if (!result.IsSuccess) return ToError(result);
 
         return Ok(new { message = $"Đã đặt lại mật khẩu cho tài khoản {result.Value!.Email} thành công." });
     }
 
+    /// <summary>
+    /// POST /api/admin/users/{id}/resend-verification
+    /// Gửi lại mã OTP xác thực email cho tài khoản chưa xác thực (có audit). 409 khi đã xác thực / đang chờ lời mời, 503 khi SMTP lỗi.
+    /// </summary>
+    [HttpPost("users/{id:guid}/resend-verification")]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> ResendUserVerification(Guid id, CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new ResendUserVerificationByAdminCommand(adminId, id), cancellationToken);
+        if (!result.IsSuccess)
+            return result.ErrorCode == ResultErrorCodes.EmailDeliveryFailed
+                ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode })
+                : ToError(result);
+
+        return Ok(new { message = $"Đã gửi lại mã xác thực tới {result.Value!.Email}." });
+    }
+
+    /// <summary>
+    /// POST /api/admin/users/{id}/confirm-email
+    /// Admin đánh dấu email đã xác thực thủ công, bắt buộc kèm lý do (ghi audit log).
+    /// </summary>
+    [HttpPost("users/{id:guid}/confirm-email")]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ConfirmUserEmail(
+        Guid id,
+        [FromBody] ConfirmEmailByAdminRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new ConfirmUserEmailByAdminCommand(adminId, id, request.Reason), cancellationToken);
+        if (!result.IsSuccess) return ToError(result);
+
+        return Ok(new { message = $"Đã đánh dấu email {result.Value!.Email} là đã xác thực." });
+    }
+
     [HttpGet("system-stats")]
     [ProducesResponseType(typeof(SystemStatsDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetSystemStats(CancellationToken cancellationToken)
+    public async Task<IActionResult> GetSystemStats(CancellationToken cancellationToken, [FromQuery] DateOnly? start = null, [FromQuery] DateOnly? end = null)
     {
-        var result = await _mediator.Send(new GetSystemStatsQuery(), cancellationToken);
+        var result = await _mediator.Send(new GetSystemStatsQuery(start, end), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -286,9 +328,11 @@ public class AdminController : ControllerBase
         [FromQuery] DateTime? to,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 30,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] bool hideSystemLogs = false)
     {
-        var query = new GetAuditLogsQuery(workspaceId, action, page, pageSize, userId, userEmail, entityName, entityId, from, to);
+        var query = new GetAuditLogsQuery(workspaceId, action, page, pageSize, userId, userEmail, entityName, entityId, from, to,
+            HideContent: true, HideSystemLogs: hideSystemLogs);
         var result = await _mediator.Send(query, cancellationToken);
         if (!result.IsSuccess)
             return BadRequest(new { message = result.ErrorMessage });
@@ -312,9 +356,10 @@ public class AdminController : ControllerBase
         [FromQuery] string? entityId,
         [FromQuery] DateTime? from,
         [FromQuery] DateTime? to,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] bool hideSystemLogs = false)
     {
-        var filter = new GetAuditLogsQuery(workspaceId, action, 1, 1, userId, userEmail, entityName, entityId, from, to);
+        var filter = new GetAuditLogsQuery(workspaceId, action, 1, 1, userId, userEmail, entityName, entityId, from, to, HideContent: true, HideSystemLogs: hideSystemLogs);
         var result = await _mediator.Send(new ExportAuditLogsQuery(filter), cancellationToken);
         return ToCsvFile(result);
     }
@@ -416,7 +461,7 @@ public class AdminController : ControllerBase
 
     /// <summary>
     /// PUT /api/admin/workspaces/{workspaceId}/ai-config
-    /// Bật/tắt AI, Models được phép và quota theo Workspace (UC-02). API chọn qua ai-provider và ai-image-provider.
+    /// Bật/tắt AI và quota theo Workspace (UC-02). API theo tuyến nền tảng ở /api/admin/ai-routes (plan 24).
     /// </summary>
     [HttpPut("workspaces/{workspaceId:guid}/ai-config")]
     [ProducesResponseType(typeof(WorkspaceAiConfigDto), StatusCodes.Status200OK)]
@@ -429,8 +474,8 @@ public class AdminController : ControllerBase
             WorkspaceId: workspaceId,
             IsEnabled: request.IsEnabled,
             MonthlyTokenQuota: request.MonthlyTokenQuota,
-            AllowedModels: request.AllowedModels,
-            MonthlyImageQuota: request.MonthlyImageQuota
+            MonthlyImageQuota: request.MonthlyImageQuota,
+            DailyImageQuota: request.DailyImageQuota
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -440,7 +485,7 @@ public class AdminController : ControllerBase
         return Ok(result.Value);
     }
 
-    // ─── UC-02 mở rộng: nhiều API AI (Gemini / Cloudflare Workers AI) ─────────
+    // ─── UC-02 mở rộng: nhiều API AI (Gemini / OpenAI) ─────────
 
     /// <summary>GET /api/admin/ai-providers — danh sách API AI đã khai báo (không trả key, chỉ KeyHint).</summary>
     [HttpGet("ai-providers")]
@@ -460,20 +505,6 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : ToError(result);
     }
 
-    /// <summary>
-    /// PUT /api/admin/ai-providers/default — TASK-355: API mặc định cho Studio chưa tự chọn API.
-    /// Body { kind: "text"|"image", providerCredentialId } (null = bỏ mặc định). Trả lại danh sách API.
-    /// </summary>
-    [HttpPut("ai-providers/default")]
-    [ProducesResponseType(typeof(IReadOnlyList<AiProviderCredentialDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SetDefaultAiProvider([FromBody] SetDefaultAiProviderRequest request, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new SetDefaultAiProviderCommand(request.Kind, request.ProviderCredentialId), cancellationToken);
-        if (!result.IsSuccess) return ToError(result);
-        var list = await _mediator.Send(new GetAiProviderCredentialsQuery(), cancellationToken);
-        return list.IsSuccess ? Ok(list.Value) : ToError(list);
-    }
-
     /// <summary>PUT /api/admin/ai-providers/{id} — sửa API AI (ApiKey trống = giữ key cũ).</summary>
     [HttpPut("ai-providers/{id:guid}")]
     [ProducesResponseType(typeof(AiProviderCredentialDto), StatusCodes.Status200OK)]
@@ -483,7 +514,7 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>DELETE /api/admin/ai-providers/{id} — xoá mềm; 409 nếu còn Workspace đang dùng.</summary>
+    /// <summary>DELETE /api/admin/ai-providers/{id} — xoá mềm; 409 nếu API còn nằm trong tuyến.</summary>
     [HttpDelete("ai-providers/{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> DeleteAiProvider(Guid id, CancellationToken cancellationToken)
@@ -491,18 +522,6 @@ public class AdminController : ControllerBase
         var result = await _mediator.Send(new DeleteAiProviderCredentialCommand(id), cancellationToken);
         if (result.IsSuccess) return NoContent();
         return result.ErrorCode == ResultErrorCodes.Conflict ? Conflict(new { message = result.ErrorMessage }) : ToError(result);
-    }
-
-    /// <summary>
-    /// GET /api/admin/ai-providers/{id}/models — model sinh chữ (kind=text) và sinh ảnh (kind=image) của API Cloudflare đã lưu.
-    /// free=true: model @cf/ (phần miễn phí Workers AI); false: model đối tác cần credit.
-    /// </summary>
-    [HttpGet("ai-providers/{id:guid}/models")]
-    [ProducesResponseType(typeof(IReadOnlyList<AiProviderModelDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetAiProviderModels(Guid id, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetAiProviderModelsQuery(id), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     /// <summary>POST /api/admin/ai-providers/{id}/test — gọi thử provider bằng key đã lưu.</summary>
@@ -514,34 +533,43 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? Ok(new { ok = true }) : ToError(result);
     }
 
-    /// <summary>
-    /// PUT /api/admin/workspaces/{workspaceId}/ai-provider — chọn API AI cho Workspace (body providerCredentialId, null = bỏ chọn).
-    /// Trả lại cấu hình AI của Workspace.
-    /// </summary>
-    [HttpPut("workspaces/{workspaceId:guid}/ai-provider")]
-    [ProducesResponseType(typeof(WorkspaceAiConfigDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SetWorkspaceAiProvider(Guid workspaceId, [FromBody] SetWorkspaceAiProviderRequest request,
-        CancellationToken cancellationToken)
+    // ─── Plan 24: tuyến AI của nền tảng (Chữ, Ảnh, Dịch), mỗi tuyến một API chính và một API dự phòng ──
+
+    /// <summary>GET /api/admin/ai-routes — ba tuyến kèm số lần dùng API dự phòng trong 24 giờ.</summary>
+    [HttpGet("ai-routes")]
+    [ProducesResponseType(typeof(IReadOnlyList<AiRouteDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAiRoutes(CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new SetWorkspaceAiProviderCommand(workspaceId, request.ProviderCredentialId), cancellationToken);
-        if (!result.IsSuccess) return ToError(result);
-        var config = await _mediator.Send(new GetWorkspaceAiConfigQuery(workspaceId), cancellationToken);
-        return config.IsSuccess ? Ok(config.Value) : ToError(config);
+        var result = await _mediator.Send(new GetAiRoutesQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     /// <summary>
-    /// PUT /api/admin/workspaces/{workspaceId}/ai-image-provider — chọn API riêng cho sinh ảnh (credential phải có model ảnh).
-    /// Body providerCredentialId, null = sinh ảnh theo API chữ như trước. Trả lại cấu hình AI của Workspace.
+    /// PUT /api/admin/ai-routes/{capability} — đặt API chính và dự phòng. 400 khi API tắt, thiếu model, trùng nhau, hoặc tuyến Dịch
+    /// không phải Gemini/OpenAI; 409 khi version cũ.
     /// </summary>
-    [HttpPut("workspaces/{workspaceId:guid}/ai-image-provider")]
-    [ProducesResponseType(typeof(WorkspaceAiConfigDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SetWorkspaceAiImageProvider(Guid workspaceId, [FromBody] SetWorkspaceAiProviderRequest request,
+    [HttpPut("ai-routes/{capability}")]
+    [ProducesResponseType(typeof(AiRouteDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateAiRoute(AiCapability capability, [FromBody] UpdateAiRouteRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new SetWorkspaceAiImageProviderCommand(workspaceId, request.ProviderCredentialId), cancellationToken);
-        if (!result.IsSuccess) return ToError(result);
-        var config = await _mediator.Send(new GetWorkspaceAiConfigQuery(workspaceId), cancellationToken);
-        return config.IsSuccess ? Ok(config.Value) : ToError(config);
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+        var result = await _mediator.Send(new UpdateAiRouteCommand(capability, request, adminId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// PUT /api/admin/ai-routes/{capability}/enabled — bật/tắt loại việc AI cho mọi Studio, giữ API đã chọn. Tắt thì gọi AI
+    /// loại này trả 403 AI_DISABLED. 400 khi tuyến chưa có API chính; 409 khi version cũ.
+    /// </summary>
+    [HttpPut("ai-routes/{capability}/enabled")]
+    [ProducesResponseType(typeof(AiRouteDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetAiRouteEnabled(AiCapability capability, [FromBody] SetAiRouteEnabledRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+        var result = await _mediator.Send(new SetAiRouteEnabledCommand(capability, request, adminId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     // ─── V1.2: Workspace Session Policy (Admin Only) ──────────────────────────
@@ -1119,7 +1147,8 @@ public class AdminController : ControllerBase
         var result = await _mediator.Send(new UpdateWorkspaceResourcesCommand(
             id, adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
             request.AiEnabled, request.Reason ?? string.Empty,
-            request.MonthlyRequestQuota, request.RequestsPerMinute), cancellationToken);
+            request.MonthlyRequestQuota, request.RequestsPerMinute,
+            request.MonthlyTranslationCharacterQuota, request.MonthlyTranslationTokenQuota), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
