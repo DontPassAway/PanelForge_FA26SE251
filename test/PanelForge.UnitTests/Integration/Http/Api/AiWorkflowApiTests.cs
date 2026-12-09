@@ -165,10 +165,7 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
         var cred = AiProviderCredential.Create(
             $"Gemini Test {Guid.NewGuid():N}", AiProviderCredential.Gemini, null,
             protector.Protect("test-gemini-api-key"), GeminiModel, null);
-        var aiConfig = WorkspaceAiConfig.Create(
-            studio.Id, "Google Gemini", apiKey: null, monthlyTokenQuota: monthlyTokenQuota,
-            allowedModelsJson: WorkspaceAiConfig.DefaultAllowedModelsJson);
-        aiConfig.UseProviderCredential(cred.Id);
+        var aiConfig = WorkspaceAiConfig.Create(studio.Id, monthlyTokenQuota: monthlyTokenQuota);
         if (usedTokens > 0)
             aiConfig.RecordUsage(usedTokens);
 
@@ -203,6 +200,12 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
         db.Scenes.Add(scene);
         db.AiProviderCredentials.Add(cred);
         db.WorkspaceAiConfigs.Add(aiConfig);
+        // Spec Q50: tuyến AI dùng chung cả nền tảng, mỗi loại việc một dòng; seed sau ghi đè tuyến Text về credential của mình
+        var textRoute = await db.AiRoutes.SingleOrDefaultAsync(r => r.Capability == AiCapability.Text);
+        if (textRoute is null)
+            db.AiRoutes.Add(AiRoute.Create(AiCapability.Text, cred.Id, null, null, DateTime.UtcNow));
+        else
+            textRoute.Change(cred.Id, null, null, DateTime.UtcNow);
         db.SeriesBibles.Add(bible);
 
         db.WorkspaceMembers.AddRange(
@@ -550,19 +553,24 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
             new { monthlyTokenQuota = 5_000_000L, reason = "Producer thử tự tăng quota" });
         producerQuotaRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
-        // Producer thử đổi AI provider của Studio -> 403
+        // Producer thử đổi tuyến AI (API chính dùng chung nền tảng, spec Q50) -> 403, tuyến giữ nguyên
         var producerProviderRes = await ApiTestSuiteFixture.PutJsonAsync(
             fx.ProducerClient,
-            $"/api/admin/workspaces/{seed.WorkspaceId}/ai-provider",
-            new { providerCredentialId = seed.CredentialId });
+            "/api/admin/ai-routes/Text",
+            new { primaryCredentialId = Guid.NewGuid(), fallbackCredentialId = (Guid?)null, version = (uint?)null });
         producerProviderRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var textPrimary = await fx.WithDbAsync(db =>
+            db.AiRoutes.AsNoTracking().Where(r => r.Capability == AiCapability.Text).Select(r => r.PrimaryCredentialId).SingleAsync());
+        textPrimary.Should().Be(seed.CredentialId);
 
-        // Producer thử bật/tắt provider ở AdminTranslationProvidersController -> 403 (chỉ kiểm phân quyền route, không dùng dữ liệu dịch)
+        // Producer thử tắt loại việc AI cho mọi Studio -> 403, tuyến vẫn bật
         var producerToggleRes = await ApiTestSuiteFixture.PutJsonAsync(
             fx.ProducerClient,
-            "/api/admin/translation-providers/Gemini",
-            new { enabled = false });
+            "/api/admin/ai-routes/Text/enabled",
+            new { isEnabled = false, version = (uint?)null });
         producerToggleRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await fx.WithDbAsync(db => db.AiRoutes.AsNoTracking().Where(r => r.Capability == AiCapability.Text).Select(r => r.IsEnabled).SingleAsync()))
+            .Should().BeTrue();
 
         // Quota trong DB không thay đổi
         var quotaBeforeAdmin = await fx.WithDbAsync(db =>

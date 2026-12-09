@@ -241,9 +241,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
         var startRes = await ApiTestSuiteFixture.PostJsonAsync(
             fx.ProducerClient,
             $"/api/chapters/{chapterId}/start-production",
-            new StartChapterProductionRequest(
-                PageAssignments: [new ProductionPageAssignmentRequest(fx.Artist.Id, 1, 1)],
-                LettererAssignments: [new ProductionPageAssignmentRequest(fx.Letterer.Id, 1, 1)]));
+            await StartProductionBodyAsync(chapterId));
 
         startRes.StatusCode.Should().Be(HttpStatusCode.OK);
 
@@ -295,14 +293,21 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
         submitRes.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var startRes = await ApiTestSuiteFixture.PostJsonAsync(
-            fx.ProducerClient, $"/api/chapters/{chapterId}/start-production", StartProductionBody());
+            fx.ProducerClient, $"/api/chapters/{chapterId}/start-production", await StartProductionBodyAsync(chapterId));
         startRes.StatusCode.Should().Be(HttpStatusCode.OK);
         return chapterId;
     }
 
-    private StartChapterProductionRequest StartProductionBody() => new(
-        PageAssignments: [new ProductionPageAssignmentRequest(fx.Artist.Id, 1, 1)],
-        LettererAssignments: [new ProductionPageAssignmentRequest(fx.Letterer.Id, 1, 1)]);
+    /// <summary>Q26: Producer chốt đúng bản Writer đã nộp (ExpectedSubmittedVersionId là bắt buộc).</summary>
+    private async Task<StartChapterProductionRequest> StartProductionBodyAsync(Guid chapterId)
+    {
+        var submitted = await fx.WithDbAsync(db => db.Chapters.AsNoTracking()
+            .Where(c => c.Id == chapterId).Select(c => c.LastSubmittedVersionId).SingleAsync());
+        return new(
+            PageAssignments: [new ProductionPageAssignmentRequest(fx.Artist.Id, 1, 1)],
+            LettererAssignments: [new ProductionPageAssignmentRequest(fx.Letterer.Id, 1, 1)],
+            ExpectedSubmittedVersionId: submitted);
+    }
 
     /// <summary>Q32 (Master Spec V2.6): Frozen là vĩnh viễn, không có "chốt lại" (refreeze); bấm Bắt đầu sản xuất lần hai bị từ chối.</summary>
     [Fact]
@@ -313,7 +318,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
         var before = await fx.WithDbAsync(db => db.Chapters.AsNoTracking().SingleAsync(c => c.Id == chapterId));
 
         var again = await ApiTestSuiteFixture.PostJsonAsync(
-            fx.ProducerClient, $"/api/chapters/{chapterId}/start-production", StartProductionBody());
+            fx.ProducerClient, $"/api/chapters/{chapterId}/start-production", await StartProductionBodyAsync(chapterId));
 
         again.StatusCode.Should().Be(HttpStatusCode.Conflict);
         var after = await fx.WithDbAsync(db => db.Chapters.AsNoTracking().SingleAsync(c => c.Id == chapterId));
