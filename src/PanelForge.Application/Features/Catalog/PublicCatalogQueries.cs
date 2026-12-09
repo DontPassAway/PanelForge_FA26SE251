@@ -30,7 +30,8 @@ public sealed record PublicSeriesDto(
     int ViewsLast7Days = 0,
     int ViewsLast30Days = 0,
     IReadOnlyList<string>? AvailableLanguages = null,
-    string OriginalLanguage = ContentLanguages.Original);
+    string OriginalLanguage = ContentLanguages.Original,
+    ReaderLayout ReaderLayout = ReaderLayout.Paged);
 
 /// <param name="CoverUrl">Ảnh bìa chương công khai (không cần đăng nhập); null = chương chưa có bìa.</param>
 public sealed record PublicChapterDto(
@@ -62,7 +63,8 @@ public sealed record PublicSeriesDetailDto(
     int RatingCount = 0,
     int? MyRating = null,
     string Language = ContentLanguages.Original,
-    string OriginalLanguage = ContentLanguages.Original);
+    string OriginalLanguage = ContentLanguages.Original,
+    ReaderLayout ReaderLayout = ReaderLayout.Paged);
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
@@ -147,7 +149,8 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
                     _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id && v.ViewedAt >= week),
                     _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id && v.ViewedAt >= month),
                     null,
-                    ContentLanguages.Original),
+                    ContentLanguages.Original,
+                    s.ReaderLayout),
                 s.CoverImageSha256,
                 s.OriginalLanguage
             })
@@ -224,6 +227,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
                 s.Genre,
                 s.Format,
                 s.ReadingDirection,
+                s.ReaderLayout,
                 s.WorkspaceId,
                 s.OriginalLanguage,
                 StudioName = s.Workspace.Name,
@@ -353,6 +357,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             RatingCount: ratings?.Count ?? 0,
             MyRating: myRating,
             Language: language,
-            OriginalLanguage: originalLanguage));
+            OriginalLanguage: originalLanguage,
+            ReaderLayout: series.ReaderLayout));
     }
 }

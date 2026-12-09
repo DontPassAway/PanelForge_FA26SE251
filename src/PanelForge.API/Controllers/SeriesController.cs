@@ -104,7 +104,8 @@ public sealed class SeriesController : ControllerBase
             PipelineTemplateId: body.PipelineTemplateId,
             AiImageLevel: body.AiImageLevel,
             ColorMode: body.ColorMode,
-            ColorFirstPageCount: body.ColorFirstPageCount
+            ColorFirstPageCount: body.ColorFirstPageCount,
+            ReaderLayout: body.ReaderLayout
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -192,7 +193,8 @@ public sealed class SeriesController : ControllerBase
             AiReviewMode: body.AiReviewMode,
             ResetAiImageModelPin: body.ResetAiImageModelPin,
             ColorMode: body.ColorMode,
-            ColorFirstPageCount: body.ColorFirstPageCount
+            ColorFirstPageCount: body.ColorFirstPageCount,
+            ReaderLayout: body.ReaderLayout
         );
 
         var result = await _mediator.Send(command, cancellationToken);

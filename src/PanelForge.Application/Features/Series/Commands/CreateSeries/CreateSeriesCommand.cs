@@ -27,13 +27,14 @@ public sealed record CreateSeriesCommand(
     Guid? PipelineTemplateId = null,
     AiImageLevel AiImageLevel = AiImageLevel.Off,
     SeriesColorMode? ColorMode = null,
-    int? ColorFirstPageCount = null
+    int? ColorFirstPageCount = null,
+    ReaderLayout? ReaderLayout = null
 ) : IRequest<Result<SeriesDto>>;
 
 /// <summary>
 /// Lightweight CreateSeriesCommandHandler (UC-03).
 /// Accepts minimal input (Title + Format) or full initial setup (ReadingDirection, Genre, Synopsis, StoryArc):
-/// - Defaults reading direction to RTL for Manga, Vertical for Webtoon if not specified.
+/// - Defaults reading direction to RTL for Manga, LTR otherwise; Webtoon defaults to vertical-scroll display.
 /// - Clones active or requested PipelineTemplate.
 /// - Initializes empty Series Bible v1.0.
 /// </summary>
@@ -67,11 +68,16 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
         if (member.Role != WorkspaceRole.Producer)
             return Result<SeriesDto>.Failure("Chỉ người dùng có vai trò Producer mới có quyền tạo Series trong Workspace (UC-03).");
 
-        // 3. Tự động xác định Hướng đọc (ReadingDirection) dựa trên Format nếu không được chỉ định
+        // 3. Hướng sản xuất luôn trái/phải; cuộn dọc chỉ là cách hiển thị (quyết định 2026-12-09)
         var formatUpper = (command.Format ?? "MANGA").Trim().ToUpperInvariant();
         var readingDir = command.ReadingDirection ?? (formatUpper.Contains("MANGA")
             ? ReadingDirection.RightToLeft
-            : ReadingDirection.Vertical);
+            : ReadingDirection.LeftToRight);
+        var readerLayout = command.ReaderLayout ?? (formatUpper.Contains("WEBTOON")
+            ? ReaderLayout.VerticalScroll
+            : ReaderLayout.Paged);
+        if (!Enum.IsDefined(readingDir) || !Enum.IsDefined(readerLayout))
+            return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
 
         // Q45: Producer bật AI sinh ảnh ở cấp Series ngay khi tạo, chỉ khi Studio đã bật AI
         if (command.AiImageLevel != AiImageLevel.Off
@@ -89,7 +95,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 synopsis: string.IsNullOrWhiteSpace(command.Synopsis) ? null : command.Synopsis.Trim(),
                 genre: string.IsNullOrWhiteSpace(command.Genre) ? "Shonen Manga" : command.Genre.Trim(),
                 format: command.Format ?? "B5 Tankōbon (600 DPI)",
-                releaseScheduleJson: null
+                releaseScheduleJson: null,
+                readerLayout: readerLayout
             );
 
             if (!string.IsNullOrWhiteSpace(command.StoryArc))
@@ -163,7 +170,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             ReleaseLanguages: series.ReleaseLanguages,
             AiImageLevel: series.AiImageLevel,
             ColorMode: series.ColorMode,
-            ColorFirstPageCount: series.ColorFirstPageCount
+            ColorFirstPageCount: series.ColorFirstPageCount,
+            ReaderLayout: series.ReaderLayout
         ));
     }
 }

@@ -21,6 +21,7 @@ public class Series : BaseEntity
     /// <summary>V1.2: story arc của Series (Producer/Writer ghi), đưa vào input Writer Agent.</summary>
     public string? StoryArc { get; private set; }
     public ReadingDirection ReadingDirection { get; private set; }
+    public ReaderLayout ReaderLayout { get; private set; }
     public string Genre { get; private set; } = "Action";
     public string Format { get; private set; } = "Manga";
     public string? ReleaseScheduleJson { get; private set; }
@@ -85,7 +86,8 @@ public class Series : BaseEntity
         string? synopsis = null,
         string genre = "Action",
         string format = "Manga",
-        string? releaseScheduleJson = null)
+        string? releaseScheduleJson = null,
+        ReaderLayout readerLayout = ReaderLayout.Paged)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
 
@@ -95,6 +97,7 @@ public class Series : BaseEntity
             Title = title.Trim(),
             Synopsis = synopsis?.Trim(),
             ReadingDirection = readingDirection,
+            ReaderLayout = readerLayout,
             Genre = string.IsNullOrWhiteSpace(genre) ? "Action" : genre.Trim(),
             Format = string.IsNullOrWhiteSpace(format) ? "Manga" : format.Trim(),
             ReleaseScheduleJson = releaseScheduleJson?.Trim()
@@ -210,13 +213,15 @@ public class Series : BaseEntity
         string? genre = null,
         string? format = null,
         string? releaseScheduleJson = null,
-        string? storyArc = null)
+        string? storyArc = null,
+        ReaderLayout? readerLayout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         Title = title.Trim();
         if (storyArc != null) StoryArc = string.IsNullOrWhiteSpace(storyArc) ? null : storyArc.Trim();
         Synopsis = synopsis?.Trim();
         ReadingDirection = readingDirection;
+        if (readerLayout is { } layout) ReaderLayout = layout;
         if (!string.IsNullOrWhiteSpace(genre)) Genre = genre.Trim();
         if (!string.IsNullOrWhiteSpace(format)) Format = format.Trim();
         if (releaseScheduleJson != null) ReleaseScheduleJson = releaseScheduleJson.Trim();

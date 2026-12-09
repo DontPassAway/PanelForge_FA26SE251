@@ -43,9 +43,9 @@ public sealed record AssignPanelScriptLinesRequest(IReadOnlyList<Guid> ScriptLin
 
 public sealed record AutoAssignScriptLinesRequest(Guid SceneId, bool DryRun = false);
 
+/// <summary>Thứ tự đọc không nhận từ client: server tính theo vị trí khung và hướng của Series (ART-01).</summary>
 public sealed record CreatePanelRequest(
     int? PanelNumber = null,
-    int? ReadingOrder = null,
     string? BoundingBox = null,
     string? Direction = null
 );
@@ -53,6 +53,5 @@ public sealed record CreatePanelRequest(
 /// <param name="ExpectedVersion">Version của panel lúc client tải (BR-11). Lệch → 409; null = không kiểm (client cũ).</param>
 public sealed record UpdatePanelCoordinatesRequest(
     string BoundingBox,
-    int? ReadingOrder = null,
     int? ExpectedVersion = null
 );

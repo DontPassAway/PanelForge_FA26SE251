@@ -59,6 +59,6 @@ public sealed class OpenPreviewCommandHandler : IRequestHandler<OpenPreviewComma
 
         return Result<PreviewChapterDto>.Success(new PreviewChapterDto(
             chapter.Id, series.Title, chapter.ChapterNumber, chapter.Title, series.ReadingDirection,
-            link.RecipientEmail, $"Bản xem thử – {link.RecipientEmail} – không chia sẻ", link.ExpiresAt, link.ChapterVersion, items));
+            link.RecipientEmail, $"Bản xem thử – {link.RecipientEmail} – không chia sẻ", link.ExpiresAt, link.ChapterVersion, items, series.ReaderLayout));
     }
 }

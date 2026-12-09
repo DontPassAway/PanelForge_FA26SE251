@@ -27,7 +27,8 @@ public sealed record UpdateSeriesCommand(
     AiReviewMode? AiReviewMode = null,
     bool ResetAiImageModelPin = false,
     SeriesColorMode? ColorMode = null,
-    int? ColorFirstPageCount = null
+    int? ColorFirstPageCount = null,
+    ReaderLayout? ReaderLayout = null
 ) : IRequest<Result<SeriesDto>>;
 
 public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCommand, Result<SeriesDto>>
@@ -48,6 +49,9 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
         if (series == null)
             return Result<SeriesDto>.Failure($"Series {command.SeriesId} không tồn tại.");
 
+        if (!Enum.IsDefined(command.ReadingDirection) || command.ReaderLayout is { } layout && !Enum.IsDefined(layout))
+            return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
+
         try
         {
             series.UpdateDetails(
@@ -57,7 +61,8 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
                 command.Genre,
                 command.Format,
                 command.ReleaseScheduleJson,
-                command.StoryArc
+                command.StoryArc,
+                command.ReaderLayout
             );
             series.SetPipelineDefinition(command.PipelineDefinitionId);
             if (command.IsCompleted is { } completed) series.SetCompleted(completed);
@@ -103,7 +108,8 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             AiImageLevel: series.AiImageLevel,
             AiReviewMode: series.AiReviewMode,
             ColorMode: series.ColorMode,
-            ColorFirstPageCount: series.ColorFirstPageCount
+            ColorFirstPageCount: series.ColorFirstPageCount,
+            ReaderLayout: series.ReaderLayout
         ));
     }
 

@@ -14,7 +14,6 @@ public sealed record UpdatePanelCoordinatesCommand(
     Guid PanelId,
     Guid UserId,
     string BoundingBox,
-    int? ReadingOrder = null,
     int? ExpectedVersion = null   // BR-11: version client đã thấy; null = không kiểm
 ) : IRequest<Result<PanelDto>>;
 
@@ -50,16 +49,14 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
         try
         {
             panel.UpdateBoundingBox(command.BoundingBox);
-            if (command.ReadingOrder.HasValue && command.ReadingOrder.Value > 0)
-            {
-                panel.UpdateReadingOrder(command.ReadingOrder.Value);
-            }
             panel.UpdatedBy = command.UserId.ToString();
         }
         catch (ArgumentException ex)
         {
             return Result<PanelDto>.Failure(ex.Message);
         }
+
+        await PageReadingOrder.RecomputeAsync(_dbContext, panel.PageId, cancellationToken);
 
         try
         {

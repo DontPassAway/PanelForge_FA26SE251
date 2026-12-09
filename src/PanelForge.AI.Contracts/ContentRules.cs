@@ -250,7 +250,6 @@ public static class ContentRules
 
         var seq = all.OrderBy(x => x.Panel.ReadingOrder).ToList();
         var rtl = string.Equals(readingDirection, "RightToLeft", StringComparison.OrdinalIgnoreCase);
-        var vertical = string.Equals(readingDirection, "Vertical", StringComparison.OrdinalIgnoreCase);
 
         for (var i = 1; i < seq.Count; i++)
         {
@@ -261,7 +260,7 @@ public static class ContentRules
 
             var (acx, acy) = (a.Bbox.X + a.Bbox.W / 2, a.Bbox.Y + a.Bbox.H / 2);
             var (bcx, bcy) = (b.Bbox.X + b.Bbox.W / 2, b.Bbox.Y + b.Bbox.H / 2);
-            var sameRow = !vertical && Math.Abs(acy - bcy) < Math.Min(a.Bbox.H, b.Bbox.H) / 2;
+            var sameRow = Math.Abs(acy - bcy) < Math.Min(a.Bbox.H, b.Bbox.H) / 2;
             var ok = sameRow ? (rtl ? bcx < acx : bcx > acx) : bcy > acy;
             if (!ok)
                 errors.Add($"readingOrder sai hướng {readingDirection}: panel {pb}.{b.PanelNumber} đọc sau panel {pa}.{a.PanelNumber}.");

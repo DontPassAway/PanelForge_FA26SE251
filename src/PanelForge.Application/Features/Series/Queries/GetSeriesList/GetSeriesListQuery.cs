@@ -87,7 +87,8 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 s.AiImageLevel,
                 s.AiReviewMode,
                 s.ColorMode,
-                s.ColorFirstPageCount
+                s.ColorFirstPageCount,
+                s.ReaderLayout
             ))
             .ToListAsync(cancellationToken);
 

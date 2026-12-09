@@ -44,7 +44,7 @@ public static class PanelOverlap
         }
     }
 
-    private static Box? ParsePanelBox(string json)
+    internal static Box? ParsePanelBox(string json)
     {
         try
         {
@@ -99,5 +99,5 @@ public static class PanelOverlap
             ? value.GetString()
             : null;
 
-    private readonly record struct Box(double X, double Y, double Width, double Height);
+    internal readonly record struct Box(double X, double Y, double Width, double Height);
 }
