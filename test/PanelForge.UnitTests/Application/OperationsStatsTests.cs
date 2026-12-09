@@ -38,5 +38,12 @@ public class OperationsStatsTests
         stats.Weeks!.Sum(x => x.EmailsFailed).Should().Be(1);
         stats.Forecasts!.Single().DaysLeft.Should().Be(140);
         stats.Forecasts!.Single().WorkspaceId.Should().Be(studio.Id);
+        var handler = new GetSystemStatsQueryHandler(db);
+        var today = DateOnly.FromDateTime(now);
+        var range = (await handler.Handle(new(today.AddDays(-6), today), default)).Value!;
+        range.Weeks!.Should().HaveCount(7);
+        range.Weeks!.Sum(x => x.EmailsFailed).Should().Be(0);
+        range.Forecasts!.Single().DaysLeft.Should().Be(140);
+        (await handler.Handle(new(today, today.AddDays(-1)), default)).IsSuccess.Should().BeFalse();
     }
 }

@@ -33,6 +33,9 @@ internal static class AuditLogFiltering
 
     public static IQueryable<AuditLog> ApplyFilter(this IQueryable<AuditLog> query, GetAuditLogsQuery f)
     {
+        if (f.HideSystemLogs)
+            query = query.Where(a => a.UserId != null || !string.IsNullOrEmpty(a.UserEmail));
+
         if (f.WorkspaceId.HasValue)
             query = query.Where(a => a.WorkspaceId == f.WorkspaceId.Value);
 

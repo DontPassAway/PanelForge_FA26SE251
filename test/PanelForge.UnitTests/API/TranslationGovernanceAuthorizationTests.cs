@@ -16,6 +16,20 @@ namespace PanelForge.UnitTests.API;
 public sealed class TranslationGovernanceAuthorizationTests
 {
     [Fact]
+    public async Task HideSystemLogsFiltersListAndExportBeforePaging()
+    {
+        await using var db = InMemoryDb.Create();
+        db.AuditLogs.AddRange(AuditLog.Create("HUMAN", "User", userId: Guid.NewGuid()), AuditLog.Create("MACHINE", "User"));
+        await db.SaveChangesAsync();
+        var query = new GetAuditLogsQuery(PageSize: 1, HideContent: true, HideSystemLogs: true);
+        var page = (await new GetAuditLogsQueryHandler(db).Handle(query, default)).Value!;
+        page.TotalCount.Should().Be(1);
+        page.Items.Single().Action.Should().Be("HUMAN");
+        var csv = (await new ExportAuditLogsQueryHandler(db).Handle(new(query), default)).Value!;
+        System.Text.Encoding.UTF8.GetString(csv.Content).Should().Contain("HUMAN").And.NotContain("MACHINE");
+    }
+
+    [Fact]
     public async Task AdminAuditListAndExportRedactLegacyDialogueButKeepQuotaMetadata()
     {
         await using var db = InMemoryDb.Create();

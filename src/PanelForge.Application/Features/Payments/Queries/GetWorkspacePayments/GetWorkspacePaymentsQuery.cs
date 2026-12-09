@@ -20,7 +20,10 @@ public sealed record GetWorkspacePaymentsQuery(
     string? Search = null,
     int PageIndex = 1,
     int PageSize = 20,
-    Guid? ViewerUserId = null
+    Guid? ViewerUserId = null,
+    string? PackageType = null,
+    DateTime? From = null,
+    DateTime? To = null
 ) : IRequest<Result<WorkspacePaymentsResponseDto>>;
 
 public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorkspacePaymentsQuery, Result<WorkspacePaymentsResponseDto>>
@@ -43,6 +46,33 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
         scoped = q.WorkspaceId is { } studioId
             ? scoped.Where(t => t.WorkspaceId == studioId && t.Type == PaymentTransactionType.ChapterUnlock)
             : scoped.Where(t => t.Type == PaymentTransactionType.StudioPackage || t.Type == PaymentTransactionType.StudioResources);
+
+        List<PackageSalesBucket>? sales = null;
+        if (q.WorkspaceId is null)
+        {
+            if (q.From >= q.To)
+                return Result<WorkspacePaymentsResponseDto>.Failure("Khoảng ngày không hợp lệ.");
+            if (!string.IsNullOrEmpty(q.PackageType))
+            {
+                if (q.PackageType is not ("StudioPackage" or "StudioResources"))
+                    return Result<WorkspacePaymentsResponseDto>.Failure("Loại gói không hợp lệ.");
+                var type = Enum.Parse<PaymentTransactionType>(q.PackageType);
+                scoped = scoped.Where(t => t.Type == type);
+            }
+            if (q.From is { } start) scoped = scoped.Where(t => (t.ConfirmedAt ?? t.CreatedAt) >= start);
+            if (q.To is { } to) scoped = scoped.Where(t => (t.ConfirmedAt ?? t.CreatedAt) < to);
+            if (q.From.HasValue && q.To.HasValue && (q.To.Value - q.From.Value).TotalDays <= 366)
+            {
+                var buckets = await (from tx in scoped
+                    join plan in _db.StudioPlans on tx.StudioPlanId equals (Guid?)plan.Id into plans
+                    from plan in plans.DefaultIfEmpty()
+                    group tx by new { Day = (tx.ConfirmedAt ?? tx.CreatedAt).Date, tx.Type, tx.Status, Plan = plan == null ? null : plan.Name } into g
+                    orderby g.Key.Day
+                    select new { g.Key.Day, g.Key.Type, g.Key.Status, g.Key.Plan, Orders = g.Count(), Amount = g.Sum(t => t.AmountVnd) }).ToListAsync(ct);
+                sales = buckets.Select(b => new PackageSalesBucket(DateOnly.FromDateTime(b.Day), b.Type.ToString(),
+                    b.Status.ToString(), b.Plan, b.Orders, b.Status == PaymentTransactionStatus.Approved ? b.Amount : 0m)).ToList();
+            }
+        }
 
         var revenue = await scoped.Where(t => t.Status == PaymentTransactionStatus.Approved)
             .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
@@ -78,7 +108,8 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
             TotalUnlockRevenueVnd: q.WorkspaceId == null ? 0m : revenue,
             StudioAccountRevenueVnd: studioAccountRevenue,
             PendingStudioCount: pendingStudioCount,
-            ByLanguage: byLanguage
+            ByLanguage: byLanguage,
+            PackageSales: sales
         );
 
         // 2. Query danh sách giao dịch
@@ -110,6 +141,7 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
 
         var items = await query
             .OrderByDescending(t => t.CreatedAt)
+            .ThenByDescending(t => t.Id)
             .Skip((pageIndex - 1) * pageSize)
             .Take(pageSize)
             .Select(t => new WorkspacePaymentItemDto(

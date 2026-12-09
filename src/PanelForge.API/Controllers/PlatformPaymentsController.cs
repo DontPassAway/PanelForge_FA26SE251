@@ -40,9 +40,12 @@ public class PlatformPaymentsController : ControllerBase
         [FromQuery] string? search,
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] string? packageType = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null)
         => ToActionResult(await _mediator.Send(
-            new GetWorkspacePaymentsQuery(null, status, seriesId, search, pageIndex, pageSize), cancellationToken));
+            new GetWorkspacePaymentsQuery(null, status, seriesId, search, pageIndex, pageSize, PackageType: packageType, From: from, To: to), cancellationToken));
 
     /// <summary>POST /api/platform/payments/{transactionId}/approve — Admin duyệt tay (Q44) giao dịch VietQR đã nhận tiền.</summary>
     [HttpPost("{transactionId:guid}/approve")]

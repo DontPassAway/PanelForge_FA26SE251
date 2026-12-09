@@ -94,11 +94,14 @@ public sealed record WorkspacePaymentsSummaryDto(
     // Q52: phần tiền mở khoá chuyển thẳng vào tài khoản Studio (Producer đối soát); phần còn lại vào tài khoản nền tảng (Admin).
     decimal StudioAccountRevenueVnd = 0m,
     int PendingStudioCount = 0,
-    IReadOnlyList<PaymentLanguageRevenueDto>? ByLanguage = null
+    IReadOnlyList<PaymentLanguageRevenueDto>? ByLanguage = null,
+    IReadOnlyList<PackageSalesBucket>? PackageSales = null
 );
 
 /// <summary>Doanh thu mở khoá đã duyệt theo ngôn ngữ ấn bản (BR-33/34); đơn cũ không ghi ngôn ngữ tính là bản gốc.</summary>
 public sealed record PaymentLanguageRevenueDto(string Language, decimal RevenueVnd, int UnlockCount);
+
+public sealed record PackageSalesBucket(DateOnly Day, string Type, string Status, string? Plan, int Orders, decimal RevenueVnd);
 
 public sealed record WorkspacePaymentItemDto(
     Guid Id,

@@ -9,7 +9,7 @@ using PanelForge.Domain.Entities.Workspaces;
 namespace PanelForge.Application.Features.Admin.Queries.GetSystemStats;
 
 /// <summary>GET /api/admin/system-stats — số liệu tổng quan cho Admin dashboard.</summary>
-public sealed record GetSystemStatsQuery : IRequest<Result<SystemStatsDto>>;
+public sealed record GetSystemStatsQuery(DateOnly? Start = null, DateOnly? End = null) : IRequest<Result<SystemStatsDto>>;
 
 public sealed class GetSystemStatsQueryHandler : IRequestHandler<GetSystemStatsQuery, Result<SystemStatsDto>>
 {
@@ -28,13 +28,25 @@ public sealed class GetSystemStatsQueryHandler : IRequestHandler<GetSystemStatsQ
         var now = DateTime.UtcNow;
         var end = now.Date.AddDays(-((int)now.DayOfWeek + 6) % 7);
         var start = end.AddDays(-56);
+        var step = 7;
+        if (query.Start != null || query.End != null)
+        {
+            if (query.Start is not { } first || query.End is not { } last || first > last
+                || last.DayNumber - first.DayNumber >= 366 || last == DateOnly.MaxValue)
+                return Result<SystemStatsDto>.Failure("Chọn khoảng từ 1 đến 366 ngày.");
+            start = first.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            end = last.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            step = (int)Math.Ceiling((end - start).TotalDays / 12);
+        }
+        var since = now.Date.AddDays(-28);
+        var assetStart = start < since ? start : since;
         var users = await _dbContext.Users.AsNoTracking().Where(x => x.CreatedAt >= start && x.CreatedAt < end)
             .GroupBy(x => x.CreatedAt.Date).Select(g => new { Day = g.Key, Count = g.Count() })
             .ToListAsync(cancellationToken);
         var studios = await _dbContext.StudioWorkspaces.AsNoTracking()
             .Select(x => new { x.Id, x.Name, x.CreatedAt, x.UsedStorageBytes, x.StorageQuotaBytes })
             .ToListAsync(cancellationToken);
-        var assets = await _dbContext.Assets.AsNoTracking().Where(x => x.CreatedAt >= start && x.CreatedAt < now)
+        var assets = await _dbContext.Assets.AsNoTracking().Where(x => x.CreatedAt >= assetStart && x.CreatedAt < now)
             .GroupBy(x => new { x.WorkspaceId, Day = x.CreatedAt.Date })
             .Select(g => new { g.Key.WorkspaceId, g.Key.Day, Bytes = g.Sum(x => x.SizeBytes) })
             .ToListAsync(cancellationToken);
@@ -57,15 +69,15 @@ public sealed class GetSystemStatsQueryHandler : IRequestHandler<GetSystemStatsQ
             .ToListAsync(cancellationToken);
         var plans = await (from tx in _dbContext.PaymentTransactions.AsNoTracking()
                            join plan in _dbContext.StudioPlans on tx.StudioPlanId equals (Guid?)plan.Id
-                           where !tx.IsDeleted && tx.Status == PaymentTransactionStatus.Approved
+                           where !tx.IsDeleted && (tx.Type == PaymentTransactionType.StudioPackage || tx.Type == PaymentTransactionType.StudioResources) && tx.Status == PaymentTransactionStatus.Approved
                                  && (tx.ConfirmedAt ?? tx.CreatedAt) >= start && (tx.ConfirmedAt ?? tx.CreatedAt) < end
                            group tx by new { plan.Id, plan.Name } into g
                            orderby g.Count() descending
                            select new PlanSalesDto(g.Key.Name, g.Count())).ToListAsync(cancellationToken);
-        var weeks = Enumerable.Range(0, 8).Select(index =>
+        var weeks = Enumerable.Range(0, (int)Math.Ceiling((end - start).TotalDays / step)).Select(index =>
         {
-            var monday = start.AddDays(index * 7);
-            var next = monday.AddDays(7);
+            var monday = start.AddDays(index * step);
+            var next = monday.AddDays(step) < end ? monday.AddDays(step) : end;
             bool InWeek(DateTime date) => date >= monday && date < next;
             var calls = ai.Where(x => InWeek(x.Day)).ToList();
             var usage = translations.Where(x => InWeek(x.Day)).ToList();
@@ -78,7 +90,6 @@ public sealed class GetSystemStatsQueryHandler : IRequestHandler<GetSystemStatsQ
         }).ToList();
 
         // Retained uploads are a proxy for growth. Require two distinct upload days and a full observation window.
-        var since = now.Date.AddDays(-28);
         var history = assets.Where(x => x.Day >= since && x.Day < now.Date)
             .GroupBy(x => x.WorkspaceId).Where(g => g.Count() >= 2)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Bytes));
