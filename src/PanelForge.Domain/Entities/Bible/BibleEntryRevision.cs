@@ -71,7 +71,8 @@ public class BibleEntryRevision : BaseEntity
     public ICollection<BibleRevisionEvent> Events { get; private set; } = [];
 
     /// <summary>Đã qua ít nhất một bước kiểm duyệt (ngoài sự kiện Created): xoá đi sẽ mất provenance.</summary>
-    public bool HasReviewHistory => Events.Any(e => e.Type is not (BibleRevisionEventType.Created or BibleRevisionEventType.DraftOverwritten));
+    public bool HasReviewHistory => Events.Any(e => e.Type is not (
+        BibleRevisionEventType.Created or BibleRevisionEventType.DraftOverwritten or BibleRevisionEventType.DesignStarted));
 
     /// <summary>Editor đã xác nhận và khoá revision này làm Canon tham chiếu. Chỉ thêm metadata, nội dung vẫn bất biến; không có thao tác mở khoá.</summary>
     public DateTime? LockedAt { get; private set; }
@@ -242,10 +243,11 @@ public class BibleEntryRevision : BaseEntity
         if (artistUserId is not null && ReviewStatus is not (BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired))
             throw new InvalidOperationException("Chỉ giao người vẽ cho bản đang chờ vẽ (Nháp hoặc Cần vẽ lại).");
 
+        if (AssignedArtistUserId != artistUserId)
+            AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
         AssignedArtistUserId = artistUserId;
         AssignmentDueDate = artistUserId is null ? null : dueDate;
         AssignedById = artistUserId is null ? null : byUserId;
-        AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
     }
 
     public bool HasStartedDesign(Guid artistId, DateTime? assignedAt)

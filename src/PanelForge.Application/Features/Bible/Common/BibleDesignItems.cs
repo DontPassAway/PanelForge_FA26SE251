@@ -50,9 +50,10 @@ internal static class BibleDesignItems
                     || e.Category == BibleEntryCategory.Location
                     || e.Category == BibleEntryCategory.Prop))
             .Include(e => e.Revisions);
-        var entries = await (includeProductionEvents
+        IQueryable<BibleEntry> productionQuery = includeProductionEvents
             ? entryQuery.ThenInclude(r => r.Events.Where(ev => ev.Type == BibleRevisionEventType.DesignStarted))
-            : entryQuery).ToListAsync(ct);
+            : entryQuery;
+        var entries = await productionQuery.ToListAsync(ct);
 
         // BIB-13: chỉ chương chưa Frozen mới còn "chờ" mục Bible
         var nonFrozenChapters = await db.Chapters.AsNoTracking()

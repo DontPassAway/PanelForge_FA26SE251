@@ -115,10 +115,11 @@ public class BibleEntry : BaseEntity
             throw new InvalidOperationException(
                 "Chỉ giao người vẽ cho mục có hình (Nhân vật, Bối cảnh, Đạo cụ) đã được Writer định nghĩa, không phải mục quần chúng.");
 
+        if (AssignedArtistUserId != artistUserId)
+            AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
         AssignedArtistUserId = artistUserId;
         AssignmentDueDate = artistUserId is null ? null : dueDate;
         AssignedById = artistUserId is null ? null : byUserId;
-        AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
         UpdatedAt = DateTime.UtcNow;
     }
 

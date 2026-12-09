@@ -2,6 +2,7 @@ using System.Security.Claims;
 using MediatR;
 using PanelForge.Application.Features.Bible.Commands.SubmitBibleConcept;
 using PanelForge.Application.Features.Bible.Commands.AssignBibleDesign;
+using PanelForge.Application.Features.Bible.Commands.StartBibleDesign;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
@@ -321,8 +322,7 @@ public sealed class BibleController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(
-            new PanelForge.Application.Features.Bible.Commands.StartBibleDesign.StartBibleDesignCommand(
-                seriesId, entryId, revisionId, GetCurrentUserId()), cancellationToken);
+            new StartBibleDesignCommand(seriesId, entryId, revisionId, GetCurrentUserId()), cancellationToken);
         if (result.IsSuccess) return NoContent();
         return result.ErrorCode switch
         {
