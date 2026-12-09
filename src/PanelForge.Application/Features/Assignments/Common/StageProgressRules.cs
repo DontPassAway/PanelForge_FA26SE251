@@ -32,6 +32,8 @@ internal static class StageProgressRules
 
         if (panels.Any(p => p.ReadingOrder <= 0))
             return "Các panel cần có thứ tự đọc (reading order) hợp lệ trước khi nộp.";
+        if (panels.GroupBy(p => p.PageId).Any(page => page.Select(p => p.ReadingOrder).Distinct().Count() != page.Count()))
+            return "Có hai khung trùng thứ tự đọc trên cùng một trang. Đánh lại thứ tự đọc trước khi nộp.";
 
         var pageIds = panels.Select(p => p.PageId).Distinct().ToList();
         var uploads = await db.AssetReferences.AsNoTracking()

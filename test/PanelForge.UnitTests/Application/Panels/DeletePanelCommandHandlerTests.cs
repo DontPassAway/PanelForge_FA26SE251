@@ -31,4 +31,18 @@ public class DeletePanelCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         _db.Panels.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task Handle_ReleasesScriptLinesAnchoredToDeletedPanel()
+    {
+        var line = ScriptLine.Create(Guid.NewGuid(), 1, "Xin chào");
+        line.AssignToPanel(_panel.Id);
+        _db.ScriptLines.Add(line);
+        await _db.SaveChangesAsync();
+
+        (await Delete()).IsSuccess.Should().BeTrue();
+
+        // Dòng phải về trạng thái chưa gắn khung để cổng nộp Pencil (ART-03) còn đếm được
+        _db.ScriptLines.Should().ContainSingle(l => l.Id == line.Id && l.PanelId == null);
+    }
 }

@@ -1,5 +1,6 @@
 using PanelForge.Domain.Entities.Identity;
 using FluentAssertions;
+using PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
 using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -1112,6 +1113,23 @@ public class TaskGridHandlerTests
         (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue("dòng của phân cảnh khác không chặn trang này");
     }
 
+    /// <summary>Nộp Pencil: hai khung cùng trang trùng thứ tự đọc thì chặn (thứ tự đọc phải là 1..N không lặp).</summary>
+    [Fact]
+    public async Task Submit_Pencil_RejectsDuplicateReadingOrderOnPage()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        var second = Panel.Create(f.Pages[0].Id, 2, 1, "{\"x\":0,\"y\":0.5,\"width\":10,\"height\":10}");
+        f.Panels.Add(second);
+        var pencil = f.Cell(f.Pencil, 0);
+        await f.Start(pencil, f.ArtistId);
+
+        (await f.Submit(f.ArtistId, pencil)).ErrorMessage.Should().Contain("trùng thứ tự đọc");
+
+        second.UpdateReadingOrder(2);
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+    }
+
     /// <summary>BR-31: Artist tự đặt chữ thì công đoạn Lettering là lớp chữ vector, không bắt tải ảnh như Pencil/Ink.</summary>
     [Fact]
     public async Task Submit_ArtistLetteringCell_DoesNotRequireArtwork_BR31()
@@ -1977,6 +1995,11 @@ public class TaskGridHandlerTests
         (await Deny(f.ArtistId)).Should().BeNull("Ink vẫn vẽ được lên trang");
         (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))?.Message
             .Should().Contain("Bố cục khung", "Ink không được đổi khung Pencil đã duyệt");
+        var inkPanel = f.Panels.Single(p => p.PageId == page);
+        // DbSet giả không chạy Include: gắn sẵn điều hướng Page như EF nạp
+        typeof(Panel).GetProperty(nameof(Panel.Page))!.SetValue(inkPanel, f.Pages[0]);
+        (await new AssignPanelScriptLinesCommandHandler(f.Db.Object).Handle(new(inkPanel.Id, [], f.ArtistId), default))
+            .ErrorMessage.Should().Contain("Bố cục khung", "gắn dòng kịch bản vào khung là việc bố cục của Pencil");
         await f.Submit(f.ArtistId, ink);
         var color = f.Cell(f.Color, 0);
         if (color.Status != StageTaskStatus.Unassigned)
