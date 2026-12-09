@@ -91,15 +91,6 @@ internal sealed class ChapterCastRevisionChange
                     $"Revision {revisionId.Value} không thuộc mục Bible '{entry.Name}'.", ResultErrorCodes.Conflict);
             }
 
-            var isSuperseded = targetRevision.Events.Any(e => e.Type == BibleRevisionEventType.Superseded)
-                || entry.Revisions.Any(other => other.SupersedesRevisionId == targetRevision.Id && other.IsLocked);
-
-            if (isSuperseded)
-            {
-                return Result<Applied>.Failure(
-                    "Không thể chọn bản đã bị thay thế (Superseded).", ResultErrorCodes.Conflict);
-            }
-
             // Gắn bản do Writer tự chọn (kể cả chưa khoá)
             binding.UpdateBinding(
                 boundRevisionId: targetRevision.Id,

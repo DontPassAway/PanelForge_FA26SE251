@@ -20,7 +20,7 @@ namespace PanelForge.UnitTests.Application.Bible;
 
 /// <summary>
 /// IMP-0.1: handler Bible tự kiểm lại vai trò Series (WorkspaceAuthorizationService thật).
-/// IMP-0.2 / SEC-02: supersede chỉ gắn bản vào chương thuộc đúng Series và chưa Frozen.
+/// IMP-0.2 / SEC-02: tạo thời kỳ mới từ kịch bản chỉ gắn bản vào chương thuộc đúng Series và chưa Frozen.
 /// </summary>
 public class BibleHandlerRoleAndChapterGuardTests
 {
@@ -60,19 +60,20 @@ public class BibleHandlerRoleAndChapterGuardTests
     private WorkspaceAuthorizationService Auth => new(_db);
 
     private AddBibleEntryRevisionCommandHandler AddRevisionHandler() =>
-        new(_db, Mock.Of<IAssetStorage>(), Auth);
+        new(_db, Mock.Of<IAssetStorage>(), Auth, new ChapterCastInheritanceResolver(_db));
 
-    private AddBibleEntryRevisionCommand Supersede(Guid userId, Guid chapterId) => new(
+    // Q53: đổi thiết kế = tạo thời kỳ mới, gắn luôn cho chương đang viết.
+    private AddBibleEntryRevisionCommand NewEraForChapter(Guid userId, Guid chapterId) => new(
         SeriesId: _series.Id,
         BibleEntryId: _entry.Id,
         UserId: userId,
         Summary: "Đổi áo",
         Name: _entry.Name,
         Description: _entry.Description,
-        SupersedesRevisionId: _v1.Id,
-        SupersedeReason: "Đổi áo",
-        StageName: "Mặc định",
-        ChapterId: chapterId);
+        IsNewVariant: true,
+        VariantLabel: "Áo mới",
+        ChapterId: chapterId,
+        BindTo: "chapter");
 
     [Fact]
     public async Task SetCrowd_ByProducerOrEditor_IsForbidden_AndEntryUnchanged()
@@ -118,25 +119,25 @@ public class BibleHandlerRoleAndChapterGuardTests
     }
 
     [Fact]
-    public async Task Supersede_ByProducer_IsForbidden()
+    public async Task NewEraForChapter_ByProducer_IsForbidden()
     {
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
         await _db.SaveChangesAsync();
 
-        var result = await AddRevisionHandler().Handle(Supersede(_producerId, chapter.Id), default);
+        var result = await AddRevisionHandler().Handle(NewEraForChapter(_producerId, chapter.Id), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
     [Fact]
-    public async Task Supersede_WithChapterOfAnotherSeries_IsNotFound_AndWritesNoBindingOrRevision()
+    public async Task NewEraForChapter_WithChapterOfAnotherSeries_IsNotFound_AndWritesNoBindingOrRevision()
     {
         var foreignChapter = Chapter.Create(Guid.NewGuid(), 1, "Chương Series khác");
         _db.Chapters.Add(foreignChapter);
         await _db.SaveChangesAsync();
 
-        var result = await AddRevisionHandler().Handle(Supersede(_writerId, foreignChapter.Id), default);
+        var result = await AddRevisionHandler().Handle(NewEraForChapter(_writerId, foreignChapter.Id), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         (await _db.ChapterBibleBindings.AnyAsync()).Should().BeFalse();
@@ -144,16 +145,16 @@ public class BibleHandlerRoleAndChapterGuardTests
     }
 
     [Fact]
-    public async Task Supersede_WithUnknownChapter_IsNotFound()
+    public async Task NewEraForChapter_WithUnknownChapter_IsNotFound()
     {
-        var result = await AddRevisionHandler().Handle(Supersede(_writerId, Guid.NewGuid()), default);
+        var result = await AddRevisionHandler().Handle(NewEraForChapter(_writerId, Guid.NewGuid()), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         (await _db.ChapterBibleBindings.AnyAsync()).Should().BeFalse();
     }
 
     [Fact]
-    public async Task Supersede_WithFrozenChapter_IsConflict_AndWritesNoBinding()
+    public async Task NewEraForChapter_WithFrozenChapter_IsConflict_AndWritesNoBinding()
     {
         var frozen = Chapter.Create(_series.Id, 1, "Chương 1");
         frozen.SubmitScript(_writerId);
@@ -161,7 +162,7 @@ public class BibleHandlerRoleAndChapterGuardTests
         _db.Chapters.Add(frozen);
         await _db.SaveChangesAsync();
 
-        var result = await AddRevisionHandler().Handle(Supersede(_writerId, frozen.Id), default);
+        var result = await AddRevisionHandler().Handle(NewEraForChapter(_writerId, frozen.Id), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.ScriptFrozen);
         (await _db.ChapterBibleBindings.AnyAsync()).Should().BeFalse();
@@ -169,15 +170,16 @@ public class BibleHandlerRoleAndChapterGuardTests
     }
 
     [Fact]
-    public async Task Supersede_WithOwnSeriesDraftChapter_BindsReplacement()
+    public async Task NewEraForChapter_WithOwnSeriesDraftChapter_BindsNewEra()
     {
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
+        _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(chapter.Id, _entry.Id, _v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: false));
         await _db.SaveChangesAsync();
 
-        var result = await AddRevisionHandler().Handle(Supersede(_writerId, chapter.Id), default);
+        var result = await AddRevisionHandler().Handle(NewEraForChapter(_writerId, chapter.Id), default);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         var binding = await _db.ChapterBibleBindings.SingleAsync();
         binding.ChapterId.Should().Be(chapter.Id);
         binding.BoundRevisionId.Should().Be(result.Value!.Id);

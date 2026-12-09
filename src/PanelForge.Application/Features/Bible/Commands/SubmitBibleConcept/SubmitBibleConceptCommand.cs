@@ -126,7 +126,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
 
         if (target.IsLocked)
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Phiên bản v{target.VersionNumber} đã khoá Canon. Muốn đổi thiết kế, Writer phải tạo bản Thay thế (supersede).",
+                $"Phiên bản v{target.VersionNumber} đã khoá Canon. Muốn đổi thiết kế, Writer tạo thời kỳ mới.",
                 ResultErrorCodes.Conflict);
 
         // Q20: SHA của ảnh do server lấy từ kho Bible, bỏ qua body.AssetSha256 client gửi

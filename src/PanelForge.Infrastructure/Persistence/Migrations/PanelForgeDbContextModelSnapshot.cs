@@ -1551,6 +1551,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("created_by");
 
+                    b.Property<string>("DefaultStageName")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("default_stage_name");
+
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("deleted_at");
@@ -1759,10 +1763,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(500)")
                         .HasColumnName("summary");
 
-                    b.Property<Guid?>("SupersedesRevisionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("supersedes_revision_id");
-
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("updated_at");
@@ -1796,9 +1796,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_bible_entry_revisions_content_hash");
 
                     b.HasIndex("CurrentConceptEventId");
-
-                    b.HasIndex("SupersedesRevisionId")
-                        .HasDatabaseName("ix_bible_entry_revisions_supersedes_revision_id");
 
                     b.HasIndex("BibleEntryId", "StageName", "VersionNumber")
                         .IsUnique()
@@ -9094,16 +9091,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("CurrentConceptEventId")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("PanelForge.Domain.Entities.Bible.BibleEntryRevision", "SupersedesRevision")
-                        .WithMany()
-                        .HasForeignKey("SupersedesRevisionId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.Navigation("BibleEntry");
 
                     b.Navigation("CurrentConceptEvent");
-
-                    b.Navigation("SupersedesRevision");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Bible.BibleGlossaryTerm", b =>

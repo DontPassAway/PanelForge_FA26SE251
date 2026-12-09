@@ -44,7 +44,7 @@ public sealed class ChapterCastInheritanceResolver : IChapterCastInheritanceReso
 
         if (bindings.Count == 0) return;
 
-        // 3. Tải SeriesBible và các BibleEntry cùng Revisions và Events để duyệt chuỗi thay thế
+        // 3. Tải SeriesBible và các BibleEntry cùng Revisions và Events
         var seriesBibleId = await _dbContext.SeriesBibles
             .Where(b => b.SeriesId == seriesId)
             .Select(b => (Guid?)b.Id)
@@ -107,13 +107,12 @@ public sealed class ChapterCastInheritanceResolver : IChapterCastInheritanceReso
                 Guid? targetRevisionId = null;
                 if (closestPrevBinding?.BoundRevisionId != null)
                 {
-                    // Đi theo chuỗi thay thế tới bản đã khoá Canon mới nhất
-                    targetRevisionId = entry.ResolveLatestLockedReplacement(closestPrevBinding.BoundRevisionId.Value).Id;
+                    targetRevisionId = closestPrevBinding.BoundRevisionId.Value;
                 }
                 else
                 {
-                    // Chưa có chương nào phía trước: lấy bản CanonLocked mới nhất (chưa Superseded) của biến thể mặc định,
-                    // nếu chưa có bản khoá thì lấy bản mới nhất của biến thể mặc định.
+                    // Chưa có chương nào phía trước: bản CanonLocked mới nhất của thời kỳ Mặc định (Q53),
+                    // nếu chưa có bản khoá thì bản mới nhất của thời kỳ đó.
                     targetRevisionId = (entry.GetDefaultVariantRevision(canonOnly: true) ?? entry.GetDefaultVariantRevision(canonOnly: false))?.Id;
                 }
 

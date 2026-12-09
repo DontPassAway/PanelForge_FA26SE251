@@ -298,7 +298,6 @@ public sealed class GetChapterCastQueryHandler
 
             // Available revisions
             var available = entry.Revisions
-                .Where(r => !r.IsSuperseded)
                 .OrderByDescending(r => r.VersionNumber)
                 .Select(r => new ChapterCastAvailableRevisionDto(
                     r.Id,

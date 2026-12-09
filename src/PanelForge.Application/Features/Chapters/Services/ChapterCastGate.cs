@@ -201,18 +201,6 @@ public sealed class ChapterCastGate : IChapterCastGate
                 ? "bản do Writer chọn"
                 : (inheritedChapterNumber.HasValue ? $"kế thừa từ chương {inheritedChapterNumber}" : "bản mặc định");
 
-            if (entry.IsVisualDesign && !b.ChosenByWriter && boundRev is { IsLocked: true } &&
-                entry.Revisions.Any(r => r.SupersedesRevisionId == boundRev.Id && r.IsLocked))
-            {
-                var replacement = entry.ResolveLatestLockedReplacement(boundRev.Id);
-                startBlockers.Add(new ChapterCastBlockerDto(
-                    entry.Id,
-                    entry.Name,
-                    boundRev.Id,
-                    $"Bản '{boundRev.StageName}' v{boundRev.VersionNumber} đã được thay thế. Hãy cập nhật lên v{replacement.VersionNumber}.",
-                    $"chờ cập nhật {entry.Name} lên v{replacement.VersionNumber}, {sourceText}"));
-            }
-
             // Non-visual categories (Term, Rule, Event) do not have concept art and cannot be CanonLocked.
             if (entry.IsVisualDesign && (boundRev is null || !boundRev.IsLocked))
             {

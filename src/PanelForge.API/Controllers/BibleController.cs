@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Bible.Commands.AddBibleEntryRevision;
-using PanelForge.Application.Features.Bible.Commands.CancelReplacementRevision;
+using PanelForge.Application.Features.Bible.Commands.SetBibleDefaultStage;
 using PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.DefineBibleEntry;
 using PanelForge.Application.Features.Bible.Commands.EndorseBibleRevision;
@@ -367,7 +367,7 @@ public sealed class BibleController : ControllerBase
     /// <summary>
     /// POST /api/series/{seriesId}/bible/entries/{entryId}/concept
     /// V2.5: Artist tải lên bản vẽ thiết kế / Model Sheet cho phiên bản hiện hành (-> ConceptSubmitted). Chỉ ảnh = thêm sự kiện,
-    /// không tăng version; kèm sửa nội dung = phiên bản mới; phiên bản đã khoá = 409 (dùng /supersede).
+    /// không tăng version; kèm sửa nội dung = phiên bản mới; phiên bản đã khoá = 409 (đổi thiết kế thì tạo thời kỳ mới).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/concept")]
     [RequireWorkspaceRole(WorkspaceRole.Artist)]
@@ -451,89 +451,6 @@ public sealed class BibleController : ControllerBase
     };
 
     /// <summary>
-    /// POST /api/series/{seriesId}/bible/entries/{entryId}/revisions/{revisionId}/supersede
-    /// Writer thay thế một bản character sheet đã khoá: tạo revision mới cùng chương, ghi lý do.
-    /// V2.6 (Q19/Q20): Chỉ Writer mới có quyền supersede.
-    /// </summary>
-    [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}/supersede")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
-    [ProducesResponseType(typeof(BibleEntryRevisionDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> SupersedeBibleEntryRevision(
-        [FromRoute] Guid seriesId,
-        [FromRoute] Guid entryId,
-        [FromRoute] Guid revisionId,
-        [FromBody] SupersedeBibleEntryRevisionRequest body,
-        CancellationToken cancellationToken)
-    {
-        var command = new AddBibleEntryRevisionCommand(
-            SeriesId: seriesId,
-            BibleEntryId: entryId,
-            UserId: GetCurrentUserId(),
-            Summary: body.Reason,
-            Name: body.Name,
-            Description: body.Description,
-            DetailsJson: body.EffectiveDetailsJson,
-            ReferenceImageUrl: body.EffectiveImageUrl,
-            ExpectedVersionNumber: body.ExpectedVersionNumber,
-            SupersedesRevisionId: revisionId,
-            SupersedeReason: body.Reason,
-            StageName: body.EffectiveStageName,
-            ChapterId: body.ChapterId,
-            Age: body.Age,
-            ArtistNotes: body.ArtistNotes
-        );
-        var result = await _mediator.Send(command, cancellationToken);
-        if (!result.IsSuccess)
-        {
-            return result.ErrorCode switch
-            {
-                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
-                _ => BadRequest(new { error = result.ErrorMessage })
-            };
-        }
-
-        return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// POST /api/series/{seriesId}/bible/entries/{entryId}/revisions/{revisionId}/cancel-replacement
-    /// Writer huỷ bản thay thế chưa có sự kiện kiểm duyệt (Q23); binding đang trỏ bản đó quay về bản kế thừa.
-    /// </summary>
-    [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}/cancel-replacement")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> CancelReplacementRevision(
-        [FromRoute] Guid seriesId,
-        [FromRoute] Guid entryId,
-        [FromRoute] Guid revisionId,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new CancelReplacementRevisionCommand(seriesId, entryId, revisionId, GetCurrentUserId()),
-            cancellationToken);
-
-        if (!result.IsSuccess)
-        {
-            return result.ErrorCode switch
-            {
-                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
-                _ => BadRequest(new { error = result.ErrorMessage })
-            };
-        }
-
-        return Ok(new { success = true });
-    }
-
-    /// <summary>
     /// POST /api/series/{seriesId}/bible/revisions/{revisionId}/endorse
     /// Soft Writer endorsement (non-blocking) khi bản vẽ đang ở ConceptSubmitted.
     /// </summary>
@@ -563,38 +480,6 @@ public sealed class BibleController : ControllerBase
         }
 
         return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// DELETE /api/series/{seriesId}/bible/revisions/{revisionId}/cancel-replacement
-    /// Writer huỷ bản thay thế chưa khoá và chưa có lịch sử kiểm duyệt.
-    /// </summary>
-    [HttpDelete("api/series/{seriesId:guid}/bible/revisions/{revisionId:guid}/cancel-replacement")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> CancelReplacementRevisionById(
-        [FromRoute] Guid seriesId,
-        [FromRoute] Guid revisionId,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new CancelReplacementRevisionCommand(seriesId, null, revisionId, GetCurrentUserId()),
-            cancellationToken);
-
-        if (!result.IsSuccess)
-        {
-            return result.ErrorCode switch
-            {
-                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
-                _ => BadRequest(new { error = result.ErrorMessage })
-            };
-        }
-
-        return Ok(new { success = true });
     }
 
     /// <summary>
@@ -853,13 +738,13 @@ public sealed class BibleController : ControllerBase
 
     /// <summary>
     /// DELETE /api/series/{seriesId}/bible/entries/{entryId}/revisions/{revisionId}
-    /// Xóa một bản sửa đổi (revision) của mục Bible (chỉ cho phép nếu chưa khóa Canon và không phải bản gốc ban đầu).
+    /// Q53: Writer xoá một bản (kể cả đã khoá Canon) khi chưa chương/Panel nào dùng; đang dùng hoặc là bản cuối thì 409.
     /// </summary>
     [HttpDelete("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}")]
     [RequireWorkspaceRole(WorkspaceRole.Writer)] // TASK-41.6 #3: Producer chỉ đọc Bible (Q19)
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteRevision(
         [FromRoute] Guid seriesId,
         [FromRoute] Guid entryId,
@@ -870,10 +755,42 @@ public sealed class BibleController : ControllerBase
         var result = await _mediator.Send(new DeleteBibleEntryRevisionCommand(seriesId, entryId, revisionId, userId), cancellationToken);
         if (!result.IsSuccess)
         {
-            if (result.ErrorCode == ResultErrorCodes.NotFound) return NotFound(new { error = result.ErrorMessage });
-            return BadRequest(new { error = result.ErrorMessage });
+            return result.ErrorCode switch
+            {
+                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                _ => BadRequest(new { error = result.ErrorMessage })
+            };
         }
         return NoContent();
+    }
+
+    /// <summary>
+    /// PUT /api/series/{seriesId}/bible/entries/{entryId}/default-stage
+    /// Q53: Writer chọn thời kỳ Mặc định của mục (ban đầu là thời kỳ tạo đầu tiên).
+    /// </summary>
+    [HttpPut("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/default-stage")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(BibleEntryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetDefaultStage(
+        [FromRoute] Guid seriesId,
+        [FromRoute] Guid entryId,
+        [FromBody] SetBibleDefaultStageRequest body,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new SetBibleDefaultStageCommand(seriesId, entryId, body.StageName, GetCurrentUserId()), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return result.ErrorCode switch
+            {
+                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                _ => BadRequest(new { error = result.ErrorMessage })
+            };
+        }
+        return Ok(result.Value);
     }
 
     /// <summary>
