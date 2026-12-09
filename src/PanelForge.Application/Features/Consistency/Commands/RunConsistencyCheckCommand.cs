@@ -64,6 +64,13 @@ public sealed class RunConsistencyCheckCommandHandler
         var panels = await _db.Panels.AsNoTracking().Where(p => panelIds.Contains(p.Id))
             .Select(p => new { p.Id, p.ReadingOrder, PageNumber = p.Page.PageNumber })
             .ToDictionaryAsync(p => p.Id, ct);
+        var panelVariantRevsByEntry = panelIds.Count > 0
+            ? (await _db.PanelBibleVariants.AsNoTracking()
+                .Include(v => v.Revision)
+                .Where(v => v.PanelId.HasValue && panelIds.Contains(v.PanelId.Value))
+                .ToListAsync(ct))
+                .ToLookup(v => v.BibleEntryId, v => v.Revision)
+            : Enumerable.Empty<BibleEntryRevision>().ToLookup(_ => Guid.Empty);
 
         var bibleNames = await _db.BibleEntries.AsNoTracking()
             .Where(e => e.SeriesBible.SeriesId == chapter.SeriesId)
@@ -122,24 +129,25 @@ public sealed class RunConsistencyCheckCommandHandler
 
             if (bindings.Count > 0)
             {
+                var hasUnlockedPanelVariant = panelVariantRevsByEntry[e.Id].Any(r => r == null || !r.IsLocked);
                 if (bindingByEntryId.TryGetValue(e.Id, out var cb))
                 {
                     firstEffective = chapterInt;
                     var boundRev = cb.BoundRevisionId.HasValue
                         ? e.Revisions.FirstOrDefault(r => r.Id == cb.BoundRevisionId.Value)
-                        : null;
+                        : (e.GetDefaultVariantRevision(canonOnly: true) ?? e.GetDefaultVariantRevision());
                     effectiveRev = boundRev;
-                    firstLocked = (boundRev?.IsLocked == true) ? chapterInt : null;
+                    firstLocked = (boundRev?.IsLocked == true && !hasUnlockedPanelVariant) ? chapterInt : null;
                 }
                 else if (!isFrozen)
                 {
-                    // Trước Gate 1: dùng bản tự gắn (auto binding)
-                    var autoRev = e.GetDefaultVariantRevision(canonOnly: false);
+                    // Trước Gate 1: dùng bản tự gắn (auto binding), ưu tiên bản đã khoá canon giống ChapterCastGate
+                    var autoRev = e.GetDefaultVariantRevision(canonOnly: true) ?? e.GetDefaultVariantRevision();
                     effectiveRev = autoRev;
                     if (autoRev != null)
                     {
                         firstEffective = chapterInt;
-                        firstLocked = autoRev.IsLocked ? chapterInt : null;
+                        firstLocked = (autoRev.IsLocked && !hasUnlockedPanelVariant) ? chapterInt : null;
                     }
                     else
                     {
