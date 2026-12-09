@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.ScriptLines.Models;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.ScriptLines.Queries.GetChapterScriptLines;
@@ -21,7 +22,8 @@ public sealed record ChapterScriptLineDto(
     string? Text,
     Guid? PageId,
     int? PageNumber,
-    int? PanelNumber);
+    int? PanelNumber,
+    ScriptLineSfxHint? Sfx = null);
 
 /// <summary>TASK-74.4: thay GET scenes/{id} — toàn bộ dòng kịch bản của chương theo LineOrder.</summary>
 public sealed record GetChapterScriptLinesQuery(Guid ChapterId, Guid UserId)
@@ -71,7 +73,8 @@ public sealed class GetChapterScriptLinesQueryHandler
             var p = l.PanelId is { } pid ? panels.GetValueOrDefault(pid) : null;
             return new ChapterScriptLineDto(l.Id, l.LineOrder, l.DialogueText, l.StageDirection, l.PanelId,
                 links[l.Id].ToList(), l.NarrationMode, l.Kind, l.SpeakerLabel, l.Text,
-                p?.PageId, p?.PageNumber, p?.PanelNumber);
+                p?.PageId, p?.PageNumber, p?.PanelNumber,
+                l.SfxFontFamily is null && l.SfxSizeLevel is null ? null : new ScriptLineSfxHint(l.SfxFontFamily, l.SfxSizeLevel));
         }).ToList();
         return Result<IReadOnlyList<ChapterScriptLineDto>>.Success(result);
     }
