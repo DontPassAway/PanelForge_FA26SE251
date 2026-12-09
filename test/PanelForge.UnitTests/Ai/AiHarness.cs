@@ -119,11 +119,11 @@ public sealed class AiHarness
     {
         var chapter = await Db.Chapters.AsNoTracking().SingleAsync();
         var latestScript = await Db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == AiDemoSeeder.SceneId && r.Kind == ContentRevisionKind.Script)
+            .Where(r => r.ChapterId == AiDemoSeeder.ChapterId && r.Kind == ContentRevisionKind.Script)
             .OrderByDescending(r => r.VersionNumber).Select(r => (Guid?)r.Id).FirstOrDefaultAsync();
         return new RunWorkflowCommand(
             AiDemoSeeder.SeriesId, user ?? DefaultUser(type), AiDemoSeeder.ChapterId,
-            type == AiWorkflowType.Producer ? null : AiDemoSeeder.SceneId, brief, ReadingDirection.RightToLeft,
+            brief, ReadingDirection.RightToLeft,
             chapter.VersionVector, latestScript, type);
     }
 
@@ -164,7 +164,7 @@ public sealed class AiHarness
     public RunWorkflowCommand RunCommand(
         string brief = "Viết cảnh An dọn tiệm đồng hồ lúc nửa đêm thì bà Lan xuất hiện ngoài hiên.",
         Guid? user = null, long chapterVersion = 0, Guid? baseScriptRevision = null) =>
-        new(AiDemoSeeder.SeriesId, user ?? Writer, AiDemoSeeder.ChapterId, AiDemoSeeder.SceneId, brief,
+        new(AiDemoSeeder.SeriesId, user ?? Writer, AiDemoSeeder.ChapterId, brief,
             ReadingDirection.RightToLeft, chapterVersion, baseScriptRevision);
 
     public async Task<Guid> StartRunAsync(string? brief = null)

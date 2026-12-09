@@ -58,8 +58,7 @@ public sealed record PagePanelDetailDto(
     string BoundingBox,
     int ReadingOrder,
     Guid? CurrentStageId,
-    DateTime CreatedAt,
-    Guid? SceneId = null
+    DateTime CreatedAt
 );
 
 public sealed record ReorderPageRequest(

@@ -45,10 +45,8 @@ public class LetteringGateAndSeriesProgressTests
 
     private async Task<ScriptLine> AnchoredLineAsync(string? dialogue)
     {
-        var scene = Scene.Create(_chapter.Id, 1);
-        var line = ScriptLine.Create(scene.Id, 1, dialogue, stageDirection: dialogue is null ? "Cảnh mưa" : null);
+        var line = ScriptLine.Create(_chapter.Id, 1, dialogue, stageDirection: dialogue is null ? "Cảnh mưa" : null);
         line.AssignToPanel(_panel.Id);
-        _db.Scenes.Add(scene);
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
         return line;
@@ -83,10 +81,8 @@ public class LetteringGateAndSeriesProgressTests
     public async Task LetteringGate_BlocksWhenAnchoredScriptSfxHasNoElement()
     {
         // Writer lưu SFX theo Kind, chữ ở Text/StageDirection, DialogueText rỗng
-        var scene = Scene.Create(_chapter.Id, 3);
-        var sfx = ScriptLine.Create(scene.Id, 1, stageDirection: "BÙM!", kind: ScriptLineKind.Sfx, text: "BÙM!");
+        var sfx = ScriptLine.Create(_chapter.Id, 1, stageDirection: "BÙM!", kind: ScriptLineKind.Sfx, text: "BÙM!");
         sfx.AssignToPanel(_panel.Id);
-        _db.Scenes.Add(scene);
         _db.ScriptLines.Add(sfx);
         await _db.SaveChangesAsync();
 
@@ -102,9 +98,7 @@ public class LetteringGateAndSeriesProgressTests
     [Fact]
     public async Task LetteringGate_IgnoresLinesNotAnchoredToThisPage()
     {
-        var scene = Scene.Create(_chapter.Id, 2);
-        _db.Scenes.Add(scene);
-        _db.ScriptLines.Add(ScriptLine.Create(scene.Id, 1, "Chưa neo vào panel nào")); // PanelId null
+        _db.ScriptLines.Add(ScriptLine.Create(_chapter.Id, 1, "Chưa neo vào panel nào")); // PanelId null
         await _db.SaveChangesAsync();
 
         (await GateAsync()).Should().BeNull();

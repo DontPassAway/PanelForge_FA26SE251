@@ -87,12 +87,12 @@ public class ContentRulesTests
         var foreignLine = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, Guid.NewGuid())]));
         var foreignChar = Layout("RightToLeft", new LayoutPage(1, [
             new LayoutPanel(1, 1, new Bbox(0, 0, 1, 1), AiProtocol.PagePixelSpace, "wide", "d", [Guid.NewGuid()], [L1, L2])]));
-        var wrongScene = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, L2)])) with { SceneId = Guid.NewGuid() };
+        var wrongChapter = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, L2)])) with { ChapterId = Guid.NewGuid() };
         var wrongRun = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, L2)])) with { RunId = Guid.NewGuid() };
 
         Validate(foreignLine).Should().Contain(e => e.Contains("không tồn tại trong script"));
         Validate(foreignChar).Should().Contain(e => e.Contains("characterId"));
-        Validate(wrongScene).Should().Contain(e => e.Contains("sceneId"));
+        Validate(wrongChapter).Should().Contain(e => e.Contains("chapterId"));
         Validate(wrongRun).Should().Contain(e => e.Contains("runId"));
     }
 
@@ -150,7 +150,7 @@ public class ContentRulesTests
     {
         var entry = new BibleEntryContext(Guid.NewGuid(), "CHIA_KHOA", "Prop", "Chìa khóa bạc",
             "Đạo cụ mở tủ đồng hồ.", Guid.NewGuid(), 1, 1, """{"availableFromChapter": 5}""");
-        var ctx = new AgentContext(RunId, Guid.NewGuid(), Guid.NewGuid(), 3, SceneId, "H", null, "b", "RightToLeft",
+        var ctx = new AgentContext(RunId, Guid.NewGuid(), Guid.NewGuid(), 3, "H", "b", "RightToLeft",
             0, "Gemini", "m", 2, [entry], [entry.RevisionId], []);
         var maps = new PanelForge.AI.Agents.KeyMaps(ctx);
 

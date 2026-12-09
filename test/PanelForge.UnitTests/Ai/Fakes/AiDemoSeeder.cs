@@ -13,7 +13,7 @@ namespace PanelForge.Infrastructure.Persistence.Seeders;
 
 /// <summary>
 /// Dữ liệu mẫu cho demo AI Multi-Agent (CHỈ chạy khi bật AiService:SeedDemoData, môi trường Development).
-/// Studio Moonlight / Series "Thành phố mưa" / Chapter 3 / một Scene. Bible ghi rõ An chỉ nhận chìa khóa bạc từ Chapter 5.
+/// Studio Moonlight / Series "Thành phố mưa" / Chapter 3. Bible ghi rõ An chỉ nhận chìa khóa bạc từ Chapter 5.
 /// Idempotent: nếu Workspace mẫu (Id cố định) đã có thì không làm gì, không bao giờ sửa dữ liệu có sẵn.
 /// Cần tài khoản dev của DevUserSeeder (producer, writer, editor, artist).
 /// </summary>
@@ -22,7 +22,6 @@ public static class AiDemoSeeder
     public static readonly Guid WorkspaceId = Guid.Parse("a1000000-0000-0000-0000-000000000001");
     public static readonly Guid SeriesId = Guid.Parse("a1000000-0000-0000-0000-000000000002");
     public static readonly Guid ChapterId = Guid.Parse("a1000000-0000-0000-0000-000000000003");
-    public static readonly Guid SceneId = Guid.Parse("a1000000-0000-0000-0000-000000000004");
 
     private static readonly Guid ProducerUser = Guid.Parse("33333333-3333-3333-3333-333333333333");
     private static readonly Guid WriterUser = Guid.Parse("44444444-4444-4444-4444-444444444444");
@@ -97,10 +96,6 @@ public static class AiDemoSeeder
         var chapter = Chapter.Create(SeriesId, 3, "Tiếng mưa đêm");
         SetId(chapter, ChapterId);
         db.Chapters.Add(chapter);
-        var scene = Scene.Create(ChapterId, 1, "Tiệm đồng hồ trong đêm mưa",
-            "An dọn tiệm đồng hồ lúc nửa đêm thì thấy bà Lan đứng ngoài hiên, nhìn chằm chằm vào ổ khóa chiếc tủ cũ.");
-        SetId(scene, SceneId);
-        db.Scenes.Add(scene);
 
         await db.SaveChangesAsync(ct);
         return true;

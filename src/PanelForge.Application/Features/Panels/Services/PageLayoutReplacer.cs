@@ -39,9 +39,6 @@ public sealed class PageLayoutReplacer
             var newByNumber = newPanels.GroupBy(p => p.PanelNumber).ToDictionary(g => g.Key, g => g.First());
             var replacements = oldPanels.ToDictionary(
                 p => p.Id, p => newByNumber.TryGetValue(p.PanelNumber, out var next) ? next.Id : (Guid?)null);
-            foreach (var old in oldPanels)
-                if (old.SceneId is { } sceneId && newByNumber.TryGetValue(old.PanelNumber, out var next))
-                    next.AssignToScene(sceneId);
             var oldPanelIds = replacements.Keys.ToList();
             // Nạp dòng trước khi xoá khung: dòng đang được theo dõi sẽ bị EF gán PanelId = null khi khung cũ bị xoá.
             var scriptLines = (await _db.ScriptLines

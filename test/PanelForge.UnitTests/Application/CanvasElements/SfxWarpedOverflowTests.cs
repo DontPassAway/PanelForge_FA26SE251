@@ -12,7 +12,7 @@ public class SfxWarpedOverflowTests
     private static List<ElementWarningDto> Warn(TextStyle style, string text = "BÙM", double w = 200, double h = 120) =>
         LetteringWarningRules.Evaluate(
             [new ElementState { ElementId = Guid.NewGuid(), ElementType = "SOUND_EFFECT", Width = w, Height = h, Content = text, Style = style }],
-            ReadingDirection.LeftToRight, new Dictionary<Guid, (int, int)>());
+            ReadingDirection.LeftToRight, new Dictionary<Guid, int>());
 
     private static TextStyle Sfx(string? warp = null, double? amount = null, double? skew = null, double? taper = null) =>
         new("Bangers", 48, Warp: warp, WarpAmount: amount, Skew: skew, Taper: taper);

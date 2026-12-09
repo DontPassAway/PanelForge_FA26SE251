@@ -13,21 +13,19 @@ internal static class AiSnapshotBuilder
 {
     /// <summary>
     /// Chụp context của run. Mọi loại workflow: Bible hiệu lực tại Chapter (BR-15: revision có EffectiveFromChapterNumber ≤ chương
-    /// hiện tại, lớn nhất rồi đến VersionNumber lớn nhất; Nhân vật chỉ lấy bản đã khoá) + revision IDs + script nền của Scene. Thêm theo loại: layout đã Accept (Editor/Artist/Letterer),
+    /// hiện tại, lớn nhất rồi đến VersionNumber lớn nhất; Nhân vật chỉ lấy bản đã khoá) + revision IDs + script nền của chương. Thêm theo loại: layout đã Accept (Editor/Artist/Letterer),
     /// panel + style rules (Artist).
     /// Trả null nếu Series chưa có Bible mà workflow cần Bible.
     /// </summary>
     public static async Task<RunSnapshot?> BuildAsync(
-        IPanelForgeDbContext db, IPageRepository pages, Chapter chapter, Scene? scene, AiWorkflowType type, DateTime nowUtc,
+        IPanelForgeDbContext db, IPageRepository pages, Chapter chapter, AiWorkflowType type, DateTime nowUtc,
         CancellationToken ct, IReadOnlySet<Guid>? artistPanelIds = null)
     {
-        if (scene is null) return null;
-
         var entries = await BuildBibleAsync(db, chapter, ct);
         if (entries is null) return null;
 
         var rawLines = await db.ScriptLines.AsNoTracking()
-            .Where(l => l.SceneId == scene.Id)
+            .Where(l => l.ChapterId == chapter.Id)
             .OrderBy(l => l.LineOrder)
             .Select(l => new { l.Id, l.LineOrder, l.DialogueText, l.StageDirection, l.SpeakerLabel })
             .ToListAsync(ct);
@@ -52,11 +50,11 @@ internal static class AiSnapshotBuilder
 
         var storyArc = await db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.StoryArc).FirstOrDefaultAsync(ct);
-        var snapshot = new RunSnapshot(chapter.ChapterNumber, scene.Heading ?? $"Scene {scene.SceneNumber}", scene.Summary, entries, lines,
+        var snapshot = new RunSnapshot(chapter.ChapterNumber, AiRunHelpers.ChapterTitle(chapter), entries, lines,
             SeriesStoryArc: storyArc, ChapterOutline: chapter.Outline);
         if (type is not (AiWorkflowType.Editor or AiWorkflowType.Artist)) return snapshot;
 
-        var layoutRevision = await AiWorkflowFacts.LatestLayoutAsync(db, scene.Id, ct);
+        var layoutRevision = await AiWorkflowFacts.LatestLayoutAsync(db, chapter.Id, ct);
         var layout = layoutRevision is null ? null : AiContentValidator.TryParse<StoryboardLayout>(layoutRevision.PayloadJson, out _);
         snapshot = snapshot with { ExistingLayout = layout, LayoutRevisionId = layoutRevision?.Id };
         if (layoutRevision is null || layout is null) return snapshot;

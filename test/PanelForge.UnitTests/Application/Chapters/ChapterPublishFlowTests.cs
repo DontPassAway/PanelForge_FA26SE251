@@ -255,11 +255,9 @@ public class ChapterPublishFlowTests
     [Fact]
     public async Task Approve_RunsScriptCheck_BlocksNeverCheckedChapter_ThenPassesOnceFixed()
     {
-        var scene = Scene.Create(_chapter.Id, 1);
         var bible = PanelForge.Domain.Entities.Bible.SeriesBible.Create(_series.Id, _series.WorkspaceId, "Bible");
         bible.AddEntry(BibleEntryCategory.Location, "CASTLE", "Castle", "Lâu đài");
-        var line = ScriptLine.Create(scene.Id, 1, "I am the castle.", speakerLabel: "Castle");
-        _db.Scenes.Add(scene);
+        var line = ScriptLine.Create(_chapter.Id, 1, "I am the castle.", speakerLabel: "Castle");
         _db.SeriesBibles.Add(bible);
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();

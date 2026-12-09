@@ -70,12 +70,8 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                .HasDefaultValue(ChangeRequestReason.None)
                .IsRequired();
 
-        // Không khóa ngoại tới scene/script_line: Writer có thể xoá dòng khi sửa, yêu cầu sửa vẫn phải giữ làm lịch sử
+        // Không khóa ngoại tới script_line: Writer có thể xoá dòng khi sửa, yêu cầu sửa vẫn phải giữ làm lịch sử
         // (BR-01); quoted_text lưu nguyên văn tại lần nộp.
-        builder.Property(c => c.SceneId)
-               .HasColumnName("scene_id")
-               .HasColumnType("uuid");
-
         builder.Property(c => c.ScriptLineId)
                .HasColumnName("script_line_id")
                .HasColumnType("uuid");

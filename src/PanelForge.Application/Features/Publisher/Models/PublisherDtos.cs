@@ -15,7 +15,6 @@ public sealed record PublisherChapterDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     string? CreatedBy,
-    int ScenesCount,
     int PagesCount,
     ChapterStatus Status,
     DateTime? PublishedAt = null,

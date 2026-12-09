@@ -65,18 +65,18 @@ internal static class AiRunHelpers
     {
         var roles = AiWorkflowPolicy.ReviewRoles(s.Kind);
         return new AiSuggestionDto(
-            s.Id, s.RunId, s.StepId, s.SceneId, s.Kind, s.Status, s.Summary, ToElement(s.PayloadJson), s.PayloadHash,
+            s.Id, s.RunId, s.StepId, s.ChapterId, s.Kind, s.Status, s.Summary, ToElement(s.PayloadJson), s.PayloadHash,
             s.BaseChapterVersion, s.BaseScriptRevisionId, ReadGuidList(s.BibleRevisionIdsJson), s.ParentSuggestionId,
             s.HasBlockingFindings, s.CreatedAt, decisions.OrderBy(d => d.DecidedAtUtc).Select(ToDto).ToList(),
             roles, s.Status == AiSuggestionStatus.Pending && viewerRole is { } r && roles.Contains(r),
             s.Status == AiSuggestionStatus.Pending && viewerRole is { } a && AiWorkflowPolicy.AcceptRoles(s.Kind).Contains(a));
     }
 
-    /// <summary>Lý do "Yêu cầu sửa" của đề xuất cùng Series và Scene; null nếu đề xuất không ở trạng thái đó.</summary>
-    public static async Task<string?> RevisionFeedbackAsync(IPanelForgeDbContext db, Guid seriesId, Guid suggestionId, Guid sceneId, CancellationToken ct)
+    /// <summary>Lý do "Yêu cầu sửa" của đề xuất cùng Series và chương; null nếu đề xuất không ở trạng thái đó.</summary>
+    public static async Task<string?> RevisionFeedbackAsync(IPanelForgeDbContext db, Guid seriesId, Guid suggestionId, Guid chapterId, CancellationToken ct)
     {
         var valid = await db.AiSuggestions.AsNoTracking().AnyAsync(s => s.Id == suggestionId && s.SeriesId == seriesId
-            && s.SceneId == sceneId && s.Status == AiSuggestionStatus.ChangesRequested, ct);
+            && s.ChapterId == chapterId && s.Status == AiSuggestionStatus.ChangesRequested, ct);
         if (!valid) return null;
         return await db.AiSuggestionDecisions.AsNoTracking()
             .Where(d => d.SuggestionId == suggestionId && d.Decision == AiSuggestionStatus.ChangesRequested)
@@ -95,6 +95,9 @@ internal static class AiRunHelpers
     }
 
     /// <summary>Quyền đọc: thành viên Workspace chứa Series (BR-07, BR-23). Run/suggestion phải thuộc đúng Series trên route.</summary>
+    public static string ChapterTitle(Domain.Entities.Content.Chapter chapter) =>
+        string.IsNullOrWhiteSpace(chapter.Title) ? $"Chương {chapter.ChapterNumber}" : chapter.Title;
+
     public static async Task<Guid?> WorkspaceOfSeriesAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct) =>
         await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct);
 }

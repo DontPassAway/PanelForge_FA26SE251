@@ -28,7 +28,7 @@ public sealed class CopilotTests
         h.AiClient.Setup(c => c.RunCopilotAsync(It.IsAny<CopilotRequest>(), It.IsAny<CancellationToken>()))
             .Returns((CopilotRequest r, CancellationToken ct) =>
                 new CopilotAgent(new AgentRunner(new MockChatClient(), Options.Create(new ProviderOptions()))).RunAsync(r, ct));
-        var line = ScriptLine.Create(AiDemoSeeder.SceneId, 99, LongLine);
+        var line = ScriptLine.Create(AiDemoSeeder.ChapterId, 99, LongLine);
         h.Db.ScriptLines.Add(line);
         await h.Db.SaveChangesAsync();
         return (h, line.Id);
@@ -58,7 +58,7 @@ public sealed class CopilotTests
         accept.IsSuccess.Should().BeTrue(accept.ErrorMessage);
         var text = (await h.Db.ScriptLines.SingleAsync(l => l.Id == lineId)).DialogueText!;
         text.Length.Should().BeLessThanOrEqualTo(40);
-        (await h.Db.ContentRevisions.CountAsync(r => r.SceneId == AiDemoSeeder.SceneId && r.Kind == ContentRevisionKind.Script))
+        (await h.Db.ContentRevisions.CountAsync(r => r.ChapterId == AiDemoSeeder.ChapterId && r.Kind == ContentRevisionKind.Script))
             .Should().Be(2, "baseline + revision mới (append-only)");
     }
 
@@ -234,7 +234,7 @@ public sealed class CopilotTests
         var chat = new SequenceChat("""{"speaker":"an","text":"Trời mưa rồi.","reason":"đúng giọng"}""");
         var agent = new CopilotAgent(new AgentRunner(chat, Options.Create(new ProviderOptions())));
         var req = new CopilotRequest(CopilotTasks.WriterNextLine, AiProtocol.ProviderGemini, "m", "k", null, [], null, null,
-            NextLine: new NextLineContext("dialogue", ["An"], "Tiệm đồng hồ", null, [], []));
+            NextLine: new NextLineContext("dialogue", ["An"], "Tiệm đồng hồ", [], []));
 
         var res = await agent.RunAsync(req, default);
 
@@ -268,7 +268,7 @@ public sealed class CopilotTests
         var sceneId = Guid.NewGuid();
         var lineId = Guid.NewGuid();
         var bibleEntry = new BibleEntryContext(Guid.NewGuid(), "AN", "Character", "An", "Thợ học việc.", Guid.NewGuid(), 1, 1);
-        var ctx = new AgentContext(runId, AiDemoSeeder.WorkspaceId, AiDemoSeeder.SeriesId, 1, sceneId, "H", null, "b",
+        var ctx = new AgentContext(runId, AiDemoSeeder.WorkspaceId, AiDemoSeeder.SeriesId, 1, "H", "b",
             "RightToLeft", 0, AiProtocol.ProviderGemini, "m", 2, [bibleEntry], [bibleEntry.RevisionId], []);
         var draft = new ScriptDraft(1, runId, sceneId, 0, [new ScriptDraftLine(lineId, 1, bibleEntry.EntryId, "Chào", null)],
             [bibleEntry.RevisionId], null);

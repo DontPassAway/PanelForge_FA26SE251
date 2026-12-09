@@ -18,7 +18,7 @@ public class SfxNearPanelEdgeTests
     private static List<ElementWarningDto> Warn(double x, double y, string type = "SOUND_EFFECT") =>
         LetteringWarningRules.Evaluate(
             [new ElementState { ElementId = Guid.NewGuid(), ElementType = type, X = x, Y = y, Width = 100, Height = 60, Content = "BÙM", PanelId = PanelId }],
-            ReadingDirection.LeftToRight, new Dictionary<Guid, (int, int)>(), panelRects: Panels);
+            ReadingDirection.LeftToRight, new Dictionary<Guid, int>(), panelRects: Panels);
 
     [Theory]
     [InlineData(103, 200)] // cách mép trái 3px

@@ -41,9 +41,7 @@ public sealed class BibleChangeConsistencyTests
 
         _chapter = Chapter.Create(_series.Id, 2m, "Chương 2");
         _db.Chapters.Add(_chapter);
-        var scene = Scene.CreateDefault(_chapter.Id);
-        _db.Scenes.Add(scene);
-        _db.ScriptLines.Add(ScriptLine.Create(scene.Id, 1, dialogueText: "Ai đó?")); // chưa có người nói → SPEAKER_MISSING
+        _db.ScriptLines.Add(ScriptLine.Create(_chapter.Id, 1, dialogueText: "Ai đó?")); // chưa có người nói → SPEAKER_MISSING
         _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(_chapter.Id, _mai.Id, Guid.NewGuid(), ChapterBibleBindingSource.Speaker));
 
         _imageFinding = ConsistencyFinding.Create(_chapter.Id, ConsistencyChecker.ImageInconsistency, ConsistencyFindingSeverity.Warning,

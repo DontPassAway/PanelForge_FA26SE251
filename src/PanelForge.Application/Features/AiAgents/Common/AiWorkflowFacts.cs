@@ -52,7 +52,7 @@ internal sealed record AssignmentGate(bool RoleHasAssignments, string? BlockedRe
 
 /// <summary>
 /// Dữ kiện do CODE đọc từ DB để quyết định ai được chạy workflow nào và còn thiếu điều kiện gì:
-/// membership + vai trò, AI bật cho Workspace, trạng thái Chapter (khoá), assignment của người gọi, và context Scene.
+/// membership + vai trò, AI bật cho Workspace, trạng thái Chapter (khoá), assignment của người gọi, và context kịch bản của chương.
 /// Dùng chung cho RunWorkflow (chặn thật) và API availability (báo cho Frontend) nên hai nơi không thể lệch nhau.
 /// </summary>
 internal sealed record AiWorkflowFacts(
@@ -65,7 +65,7 @@ internal sealed record AiWorkflowFacts(
     int DialogueLineCount,
     Guid? LatestLayoutRevisionId,
     int LayoutPanelsAlive,
-    int ScenePageCount,
+    int ChapterPageCount,
     AssignmentGate Assignment,
     string? ScriptLockReason,
     int LinkedLineCount)
@@ -74,28 +74,25 @@ internal sealed record AiWorkflowFacts(
 
     public static async Task<AiWorkflowFacts> LoadAsync(
         IPanelForgeDbContext db, IWorkspaceAuthorizationService auth, Guid userId, Guid workspaceId,
-        Chapter chapter, Scene? scene, CancellationToken ct)
+        Chapter chapter, CancellationToken ct)
     {
         var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct); // spec D10: vai trò theo Series
         var aiEnabled = await db.WorkspaceAiConfigs.AsNoTracking().AnyAsync(c => c.WorkspaceId == workspaceId && c.IsEnabled, ct);
         var hasBible = await db.SeriesBibles.AsNoTracking().AnyAsync(b => b.SeriesId == chapter.SeriesId, ct);
 
-        int lines = 0, dialogue = 0, pages = 0, alive = 0, linked = 0;
+        var lines = await db.ScriptLines.AsNoTracking().CountAsync(l => l.ChapterId == chapter.Id, ct);
+        var dialogue = await db.ScriptLines.AsNoTracking().CountAsync(
+            l => l.ChapterId == chapter.Id && l.DialogueText != null && l.DialogueText != "", ct);
+        var linked = await db.ScriptLines.AsNoTracking().CountAsync(l => l.ChapterId == chapter.Id && l.PanelId != null, ct);
+        var pages = await db.Pages.AsNoTracking().CountAsync(p => p.ChapterId == chapter.Id, ct);
+        var alive = 0;
         Guid? layoutRevisionId = null;
-        if (scene is not null)
+        var layout = await LatestLayoutAsync(db, chapter.Id, ct);
+        if (layout is not null)
         {
-            lines = await db.ScriptLines.AsNoTracking().CountAsync(l => l.SceneId == scene.Id, ct);
-            dialogue = await db.ScriptLines.AsNoTracking().CountAsync(
-                l => l.SceneId == scene.Id && l.DialogueText != null && l.DialogueText != "", ct);
-            linked = await db.ScriptLines.AsNoTracking().CountAsync(l => l.SceneId == scene.Id && l.PanelId != null, ct);
-            pages = await db.Panels.AsNoTracking().Where(p => p.SceneId == scene.Id).Select(p => p.PageId).Distinct().CountAsync(ct);
-            var layout = await LatestLayoutAsync(db, scene.Id, ct);
-            if (layout is not null)
-            {
-                layoutRevisionId = layout.Id;
-                var panelIds = AiLayoutMapping.Read(layout.MappingJson).Select(p => p.PanelId).ToList();
-                alive = await db.Panels.AsNoTracking().CountAsync(p => panelIds.Contains(p.Id), ct);
-            }
+            layoutRevisionId = layout.Id;
+            var panelIds = AiLayoutMapping.Read(layout.MappingJson).Select(p => p.PanelId).ToList();
+            alive = await db.Panels.AsNoTracking().CountAsync(p => panelIds.Contains(p.Id), ct);
         }
 
         var gate = role is null or WorkspaceRole.Producer
@@ -106,9 +103,9 @@ internal sealed record AiWorkflowFacts(
             layoutRevisionId, alive, pages, gate, chapter.ScriptLockReason, linked);
     }
 
-    public static Task<ContentRevision?> LatestLayoutAsync(IPanelForgeDbContext db, Guid sceneId, CancellationToken ct) =>
+    public static Task<ContentRevision?> LatestLayoutAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct) =>
         db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == sceneId && r.Kind == ContentRevisionKind.Layout)
+            .Where(r => r.ChapterId == chapterId && r.Kind == ContentRevisionKind.Layout)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
 
     /// <summary>
@@ -185,18 +182,18 @@ internal sealed record AiWorkflowFacts(
             case AiWorkflowType.Script or AiWorkflowType.FullScene:
                 // Viết nối chỉ thêm dòng mới nên không đụng liên kết Panel của dòng cũ
                 if (LinkedLineCount > 0 && !(appendScript && type == AiWorkflowType.Script))
-                    Add("SCENE_LINES_LINKED", "State", "Scene có dòng đã gắn Panel; thay cả script bằng AI sẽ làm mất liên kết này.");
+                    Add("SCRIPT_LINES_LINKED", "State", "Kịch bản có dòng đã gắn Panel; thay cả script bằng AI sẽ làm mất liên kết này.");
                 break;
             case AiWorkflowType.Storyboard:
-                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Scene chưa có script. Chạy workflow Script và Accept trước.");
-                if (ScenePageCount > 0 || LinkedLineCount > 0)
-                    Add("SCENE_HAS_PAGES", "State", "Scene đã có Page hoặc dòng đã gắn Panel; layout AI chỉ áp dụng vào Scene chưa phân khung.");
+                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Chương chưa có script. Chạy workflow Script và Accept trước.");
+                if (ChapterPageCount > 0 || LinkedLineCount > 0)
+                    Add("CHAPTER_HAS_PAGES", "State", "Chương đã có Page hoặc dòng đã gắn Panel; layout AI chỉ áp dụng vào chương chưa phân khung.");
                 break;
             case AiWorkflowType.Editor:
-                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Scene chưa có script để review.");
+                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Chương chưa có script để review.");
                 break;
             case AiWorkflowType.Artist:
-                if (LatestLayoutRevisionId is null) Add("NO_LAYOUT", "Context", "Scene chưa có layout đã Accept. Chạy Storyboard và Accept layout trước.");
+                if (LatestLayoutRevisionId is null) Add("NO_LAYOUT", "Context", "Chương chưa có layout đã Accept. Chạy Storyboard và Accept layout trước.");
                 else if (LayoutPanelsAlive == 0) Add("NO_PANELS", "Context", "Các Panel của layout đã Accept không còn tồn tại.");
                 break;
         }

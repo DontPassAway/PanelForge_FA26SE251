@@ -36,7 +36,7 @@ public enum AiStepStatus
     Failed = 2
 }
 
-/// <summary>Loại nội dung có revision (script / layout của một Scene).</summary>
+/// <summary>Loại nội dung có revision (script / layout của một chương).</summary>
 public enum ContentRevisionKind
 {
     Script = 1,

@@ -32,21 +32,19 @@ public sealed class StartChapterProductionTests
         public readonly Guid Artist1Id = Guid.NewGuid();
         public readonly Guid Artist2Id = Guid.NewGuid();
         public readonly Chapter Chapter;
-        public readonly Scene Scene;
 
         public Fixture(bool legacySubmittedVersion = false)
         {
             var studio = StudioWorkspace.Create("Studio", ProducerId);
             var series = DomainSeries.Create(studio.Id, "Series", ReadingDirection.LeftToRight);
             Chapter = Chapter.Create(series.Id, 1, "Chapter 1");
-            Scene = Scene.Create(Chapter.Id, 1, "Scene");
             var pipeline = PipelineDefinition.Create(studio.Id, "Production", seriesId: series.Id);
             var pencil = pipeline.AddStage(
                 "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
             var letter = pipeline.AddStage(
                 "Lettering", "lettering", 2, allowedRole: WorkspaceRole.Letterer);
 
-            Db.AddRange(studio, series, Chapter, Scene, pipeline, pencil, letter);
+            Db.AddRange(studio, series, Chapter, pipeline, pencil, letter);
             Db.WorkspaceMembers.AddRange(
                 WorkspaceMember.Create(studio.Id, WriterId, WorkspaceRole.Writer),
                 WorkspaceMember.Create(studio.Id, Artist1Id, WorkspaceRole.Artist),
@@ -58,7 +56,7 @@ public sealed class StartChapterProductionTests
                 SeriesMember.Create(series.Id, Artist2Id, WorkspaceRole.Artist));
             for (var pageNumber = 1; pageNumber <= 4; pageNumber++)
                 Db.Pages.Add(Page.CreateNew(Chapter.Id, pageNumber, LayoutFormat.StandardPage, 1200, 1800, 300));
-            Db.ScriptLines.Add(ScriptLine.Create(Scene.Id, 1, stageDirection: "Opening action"));
+            Db.ScriptLines.Add(ScriptLine.Create(Chapter.Id, 1, stageDirection: "Opening action"));
             Db.SaveChanges();
 
             var snapshot = ScriptSnapshotBuilder.BuildAsync(Db, Chapter.Id, default).GetAwaiter().GetResult();
@@ -253,7 +251,7 @@ public sealed class StartChapterProductionTests
     {
         var f = new Fixture();
         f.Db.ScriptComments.Add(ScriptComment.Create(
-            f.Chapter.Id, f.Scene.Id, null, null, "Please reconsider this line", f.ProducerId));
+            f.Chapter.Id, null, null, "Please reconsider this line", f.ProducerId));
         await f.Db.SaveChangesAsync();
 
         var result = await f.Handler.Handle(f.Command(), default);

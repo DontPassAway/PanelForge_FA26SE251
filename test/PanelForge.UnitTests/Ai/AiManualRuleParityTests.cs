@@ -92,7 +92,7 @@ public sealed class AiManualRuleParityTests
     {
         var h = await AiHarness.CreateAsync();
         var script = await h.SuggestionAsync(await h.CompleteDemoRunAsync(), AiSuggestionKind.Script);
-        var line = ScriptLine.Create(AiDemoSeeder.SceneId, 99, "Thoại đã gắn", null, Guid.NewGuid());
+        var line = ScriptLine.Create(AiDemoSeeder.ChapterId, 99, "Thoại đã gắn", null, Guid.NewGuid());
         line.AssignToPanel(Guid.NewGuid());
         h.Db.ScriptLines.Add(line);
         await h.Db.SaveChangesAsync();

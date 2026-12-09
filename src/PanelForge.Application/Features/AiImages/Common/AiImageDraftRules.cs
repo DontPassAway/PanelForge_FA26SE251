@@ -227,11 +227,12 @@ internal static class AiImageDraftRules
 
     private static string Clip(string s, int max) => (s = s.Trim()).Length <= max ? s : s[..max];
 
-    /// <summary>Mô tả cảnh: prompt ảnh đã duyệt của Artist Agent (ImagePrompt mới nhất của Scene); chưa có thì hướng dẫn của panel.</summary>
+    /// <summary>Mô tả cảnh: prompt ảnh đã duyệt của Artist Agent (ImagePrompt mới nhất của chương); chưa có thì hướng dẫn của panel.</summary>
     public static async Task<SceneContext> LoadSceneAsync(IPanelForgeDbContext db, Panel panel, CancellationToken ct)
     {
-        var revision = panel.SceneId is null ? null : await db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == panel.SceneId && r.Kind == ContentRevisionKind.ImagePrompt)
+        var chapterId = await db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstAsync(ct);
+        var revision = await db.ContentRevisions.AsNoTracking()
+            .Where(r => r.ChapterId == chapterId && r.Kind == ContentRevisionKind.ImagePrompt)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
         var panelPrompt = revision is null ? null
             : AiContentValidator.TryParse<ArtistPromptSet>(revision.PayloadJson, out _)?.Panels.FirstOrDefault(p => p.PanelId == panel.Id);
@@ -437,7 +438,7 @@ internal static class AiImageDraftRules
 
     /// <summary>
     /// Mục 12 bậc 8: version đã duyệt mới nhất của panel liền trước (cùng trang theo thứ tự đọc, hoặc khung cuối của trang trước)
-    /// nếu cùng cảnh, ưu tiên bước muộn nhất đã duyệt. null = không có panel trước cùng cảnh hoặc chưa duyệt bước nào.
+    /// trong chương, ưu tiên bước muộn nhất đã duyệt. null = không có panel trước hoặc chưa duyệt bước nào.
     /// </summary>
     public static async Task<AssetReference?> PreviousPanelArtworkAsync(
         IPanelForgeDbContext db, Guid chapterId, Panel panel, Page page, CancellationToken ct)
@@ -452,7 +453,7 @@ internal static class AiImageDraftRules
                 prev = await db.Panels.AsNoTracking().Where(p => p.PageId == prevPageId)
                     .OrderByDescending(p => p.ReadingOrder).FirstOrDefaultAsync(ct);
         }
-        if (prev is null || (panel.SceneId is not null && prev.SceneId != panel.SceneId)) return null;
+        if (prev is null) return null;
 
         var approvedStages = await WorkScopeGuard.UsesGridAsync(db, chapterId, ct)
             ? await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapterId && t.PageId == prev.PageId

@@ -1152,9 +1152,9 @@ public sealed class AiImageDraftTests
         foreach (var old in await c.H.Db.ScriptLines.Where(l => l.PanelId == c.Panel.Id).ToListAsync()) old.AssignToPanel(null);
         var an = await c.H.Db.BibleEntries.SingleAsync(e => e.Name == "An");
         var lan = await c.H.Db.BibleEntries.SingleAsync(e => e.Name == "Bà Lan");
-        var action = ScriptLine.Create(AiDemoSeeder.SceneId, 901, stageDirection: "Cô đẩy cửa tiệm bước vào.", kind: ScriptLineKind.Action);
-        var talk = ScriptLine.Create(AiDemoSeeder.SceneId, 902, dialogueText: "Đồng hồ ngừng rồi.", kind: ScriptLineKind.Dialogue, speakerLabel: "An");
-        var sfx = ScriptLine.Create(AiDemoSeeder.SceneId, 903, dialogueText: "TÍCH TẮC", kind: ScriptLineKind.Sfx);
+        var action = ScriptLine.Create(AiDemoSeeder.ChapterId, 901, stageDirection: "Cô đẩy cửa tiệm bước vào.", kind: ScriptLineKind.Action);
+        var talk = ScriptLine.Create(AiDemoSeeder.ChapterId, 902, dialogueText: "Đồng hồ ngừng rồi.", kind: ScriptLineKind.Dialogue, speakerLabel: "An");
+        var sfx = ScriptLine.Create(AiDemoSeeder.ChapterId, 903, dialogueText: "TÍCH TẮC", kind: ScriptLineKind.Sfx);
         foreach (var l in new[] { action, talk, sfx }) l.AssignToPanel(c.Panel.Id);
         c.H.Db.ScriptLines.AddRange(action, talk, sfx);
         c.H.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(action.Id, lan.Id, "Cô"));

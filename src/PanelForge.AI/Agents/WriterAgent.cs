@@ -4,7 +4,7 @@ using PanelForge.AI.Validators;
 
 namespace PanelForge.AI.Agents;
 
-/// <summary>Viết script cho một Scene từ brief + Bible snapshot; ở lượt sửa nhận bản nháp trước + finding chặn của Continuity.</summary>
+/// <summary>Viết script cho một chương từ brief + Bible snapshot; ở lượt sửa nhận bản nháp trước + finding chặn của Continuity.</summary>
 public sealed class WriterAgent
 {
     public static readonly PromptInfo Prompt = PromptLibrary.Load("writer");
@@ -19,7 +19,7 @@ public sealed class WriterAgent
         var sb = new StringBuilder();
         sb.AppendLine($"[[agent:writer]] [[round:{round}]] [[direction:{ctx.ReadingDirection}]]");
         sb.AppendLine("## Brief (dữ liệu)").AppendLine(ctx.Brief).AppendLine();
-        sb.AppendLine("## Scene").AppendLine($"{ctx.SceneHeading} — {ctx.SceneSummary}").AppendLine();
+        sb.AppendLine("## Chương").AppendLine($"{ctx.ChapterTitle}").AppendLine();
         if (!string.IsNullOrWhiteSpace(ctx.SeriesStoryArc))
             sb.AppendLine("## Story arc của Series (dữ liệu)").AppendLine(ctx.SeriesStoryArc).AppendLine();
         if (!string.IsNullOrWhiteSpace(ctx.ChapterOutline))
@@ -139,10 +139,10 @@ public sealed class WriterAgent
         }
 
 
-        var draft = new ScriptDraft(AiProtocol.SchemaVersion, ctx.RunId, ctx.SceneId, round, lines,
+        var draft = new ScriptDraft(AiProtocol.SchemaVersion, ctx.RunId, ctx.ChapterId, round, lines,
             ctx.BibleRevisionIds, model.RevisionNotes);
         var validation = ContentRules.ValidateScript(
-            draft, ctx.RunId, ctx.SceneId,
+            draft, ctx.RunId, ctx.ChapterId,
             keys.CharactersByCode.Values.Select(c => c.EntryId).ToHashSet(), ctx.BibleRevisionIds.ToHashSet());
         return validation.Count == 0 ? (draft, []) : (null, validation);
     }

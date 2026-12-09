@@ -89,11 +89,11 @@ internal static class AiWorkflowPolicy
         _ => true
     };
 
-    public static bool NeedsScene(AiWorkflowType type) => type != AiWorkflowType.Producer;
+    public static bool NeedsScript(AiWorkflowType type) => type != AiWorkflowType.Producer;
 
     public static string Title(AiWorkflowType type) => type switch
     {
-        AiWorkflowType.FullScene => "Scene đầy đủ (script → storyboard → review)",
+        AiWorkflowType.FullScene => "Chương đầy đủ (script → storyboard → review)",
         AiWorkflowType.Script => "Viết script",
         AiWorkflowType.Storyboard => "Storyboard từ script có sẵn",
         AiWorkflowType.Artist => "Prompt ảnh cho panel",
@@ -105,7 +105,7 @@ internal static class AiWorkflowPolicy
     {
         AiWorkflowType.FullScene => "Writer viết, Continuity kiểm tra với Bible (tối đa 2 lượt sửa), rồi Storyboard chia panel và Editor viết báo cáo review.",
         AiWorkflowType.Script => "Writer viết/sửa script, Continuity kiểm tra với Bible; kết thúc khi script sạch hoặc dừng chờ người nếu còn finding chặn.",
-        AiWorkflowType.Storyboard => "Continuity kiểm tra script hiện có rồi Storyboard chia Page/Panel và Editor review. Chỉ áp dụng được vào Scene chưa có Page.",
+        AiWorkflowType.Storyboard => "Continuity kiểm tra script hiện có rồi Storyboard chia Page/Panel và Editor review. Chỉ áp dụng được vào chương chưa có Page.",
         AiWorkflowType.Artist => "Artist soạn prompt ảnh cho từng panel của layout đã duyệt, dùng Bible hiệu lực tại chương và style rules. Không sinh ảnh.",
         AiWorkflowType.Editor => "Continuity kiểm tra script có sẵn và Editor tổng hợp báo cáo review (kèm layout đã duyệt nếu có). Báo cáo tham khảo, không có Accept.",
         _ => "Nhiệm vụ đã ngừng hỗ trợ."

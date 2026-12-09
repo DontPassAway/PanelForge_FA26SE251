@@ -30,9 +30,7 @@ public class ChangeRequest : BaseEntity
     public ChangeRequestLayer Layer { get; private set; }
     /// <summary>Lý do có sẵn Editor chọn (TASK-425.36), để đếm chỉ số "lệch so với bước trước"; mặc định None.</summary>
     public ChangeRequestReason Reason { get; private set; }
-    /// <summary>Phân cảnh kịch bản bị nhận xét (cổng Script); null với yêu cầu sửa trên tranh.</summary>
-    public Guid? SceneId { get; private set; }
-    /// <summary>Dòng kịch bản bị nhận xét; null = nhận xét cả phân cảnh hoặc cả bài nộp.</summary>
+    /// <summary>Dòng kịch bản bị nhận xét; null = nhận xét cả bài nộp.</summary>
     public Guid? ScriptLineId { get; private set; }
     /// <summary>
     /// Nguyên văn đoạn kịch bản tại lần nộp bị nhận xét. Dòng có thể bị Writer sửa sau đó; trích dẫn giữ yêu cầu sửa
@@ -64,12 +62,9 @@ public class ChangeRequest : BaseEntity
     public static ChangeRequest Create(
         Guid assignmentId, Guid chapterId, Guid? submissionId, Guid responsibleUserId, Guid createdByUserId,
         string description, string? regionJson = null, DateTime? dueDate = null, Guid? assetReferenceId = null, Guid? panelId = null,
-        Guid? sceneId = null, Guid? scriptLineId = null, string? quotedText = null,
+        Guid? scriptLineId = null, string? quotedText = null,
         Guid? groupId = null, ChangeRequestLayer layer = ChangeRequestLayer.Artwork, string? languageCode = null)
     {
-        if (scriptLineId is not null && sceneId is null)
-            throw new ArgumentException("Nhận xét dòng kịch bản phải kèm phân cảnh chứa dòng đó.", nameof(sceneId));
-
         ArgumentException.ThrowIfNullOrWhiteSpace(description);
         if (ValidateRegion(regionJson) is { } regionError) throw new ArgumentException(regionError, nameof(regionJson));
 
@@ -86,7 +81,6 @@ public class ChangeRequest : BaseEntity
             PanelId = panelId,
             GroupId = groupId,
             Layer = layer,
-            SceneId = sceneId,
             ScriptLineId = scriptLineId,
             QuotedText = string.IsNullOrWhiteSpace(quotedText) ? null : quotedText.Trim(),
             LanguageCode = string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim(),

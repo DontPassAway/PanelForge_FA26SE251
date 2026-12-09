@@ -16,7 +16,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Commands.RecordAgentStep;
 
 /// <summary>
-/// Callback nội bộ từ AI service sau MỖI step. Phạm vi (workspace/series/chapter/scene/user) luôn lấy từ run đã lưu,
+/// Callback nội bộ từ AI service sau MỖI step. Phạm vi (workspace/series/chapter/user) luôn lấy từ run đã lưu,
 /// không lấy từ request. Idempotent theo (RunId, StepIndex): retry không nhân đôi step hay usage.
 /// Chuỗi step hợp lệ do <see cref="WorkflowRules"/> theo loại workflow của run (AI service chỉ là bên đề xuất, Backend kiểm lại).
 /// BR-01/10 (step append-only), BR-02 (suggestion), BR-18 (audit qua SaveChanges).
@@ -242,7 +242,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
     private static AiSuggestion Suggestion(
         AiWorkflowRun run, AiAgentStep step, AiSuggestionKind kind, string summary, Guid? parentSuggestionId, bool hasBlocking = false) =>
         AiSuggestion.Create(
-            run.Id, step.Id, run.WorkspaceId, run.SeriesId, run.ChapterId, run.SceneId!.Value, kind,
+            run.Id, step.Id, run.WorkspaceId, run.SeriesId, run.ChapterId, kind,
             step.OutputJson!, AiContentValidator.Sha256(step.OutputJson!), summary,
             run.BaseChapterVersion, run.BaseScriptRevisionId, run.BibleRevisionIdsJson, parentSuggestionId, hasBlocking);
 
@@ -332,7 +332,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
                 break;
         }
 
-        // Script nền: bản Writer mới nhất, hoặc script có sẵn của Scene khi workflow không có Writer
+        // Script nền: bản Writer mới nhất, hoặc script có sẵn của chương khi workflow không có Writer
         ScriptDraft? script = null;
         if (agent is AiAgentType.Continuity or AiAgentType.Storyboard or AiAgentType.Editor)
         {
@@ -345,7 +345,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             else
             {
                 script = AiContentValidator.BaselineDraft(run, snap);
-                if (script.Lines.Count == 0) return "Scene không có script để kiểm tra.";
+                if (script.Lines.Count == 0) return "Chương không có script để kiểm tra.";
             }
         }
 
@@ -400,9 +400,8 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
 
     private async Task SyncContinuityFindingsAsync(AiWorkflowRun run, ContinuityReport report, CancellationToken ct)
     {
-        if (run.SceneId is not { } sceneId) return;
         var existing = await _db.ConsistencyFindings
-            .Where(f => f.ChapterId == run.ChapterId && f.SceneId == sceneId
+            .Where(f => f.ChapterId == run.ChapterId
                 && f.RuleCode.StartsWith(ConsistencyChecker.AiContinuityPrefix))
             .ToListAsync(ct);
         var byFp = existing.ToDictionary(f => f.Fingerprint);
@@ -422,13 +421,13 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             var bibleId = f.Evidence.FirstOrDefault()?.BibleEntryId;
             var ev = string.Join(" | ", f.Evidence.Select(e => e.Quote));
             var msg = string.IsNullOrWhiteSpace(f.SuggestedFix) ? f.Description : $"{f.Description} (Gợi ý: {f.SuggestedFix})";
-            var fp = new DetectedFinding(ruleCode, sev, msg, ev, sceneId, lineId, bibleId, null).Fingerprint;
+            var fp = new DetectedFinding(ruleCode, sev, msg, ev, lineId, bibleId, null).Fingerprint;
             if (!active.Add(fp)) continue;
 
             if (byFp.TryGetValue(fp, out var old)) old.Redetected(now, msg, ev, sev);
             else
             {
-                var created = ConsistencyFinding.Create(run.ChapterId, ruleCode, sev, msg, fp, ev, sceneId, lineId, bibleId);
+                var created = ConsistencyFinding.Create(run.ChapterId, ruleCode, sev, msg, fp, ev, lineId, bibleId);
                 created.CreatedBy = run.RequestedByUserId.ToString();
                 _db.ConsistencyFindings.Add(created);
                 existing.Add(created);

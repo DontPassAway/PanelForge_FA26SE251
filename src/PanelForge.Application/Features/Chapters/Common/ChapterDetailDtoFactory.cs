@@ -8,8 +8,6 @@ internal static class ChapterDetailDtoFactory
 {
     public static ChapterDetailDto Create(Chapter chapter)
     {
-        var scenes = chapter.Scenes.OrderBy(s => s.SceneNumber).Select(s => new ChapterSceneSummaryDto(
-            s.Id, s.SceneNumber, s.Heading, s.Summary)).ToList();
         var pages = chapter.Pages.OrderBy(p => p.PageNumber).Select(p => new ChapterPageSummaryDto(
             p.Id, p.PageNumber, p.LayoutFormat.ToString(), p.WidthPx, p.HeightPx, p.Dpi)).ToList();
 
@@ -23,7 +21,6 @@ internal static class ChapterDetailDtoFactory
             CreatedAt: chapter.CreatedAt,
             UpdatedAt: chapter.UpdatedAt,
             CreatedBy: chapter.CreatedBy,
-            Scenes: scenes,
             Pages: pages,
             Status: chapter.Status,
             PublishedAt: chapter.PublishedAt,

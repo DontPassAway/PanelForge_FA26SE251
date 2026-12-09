@@ -33,7 +33,6 @@ public class BaseEntityAuditAndSoftDeleteTests
         // Arrange
         var series = Series.Create(Guid.NewGuid(), "One Piece", ReadingDirection.RightToLeft);
         var chapter = Chapter.Create(series.Id, 1, "Romance Dawn");
-        var scene = Scene.Create(chapter.Id, 1, "Luffy at sea");
         var panel = Panel.Create(Guid.NewGuid(), 1, 1, "{}");
 
         // Assert
@@ -45,8 +44,6 @@ public class BaseEntityAuditAndSoftDeleteTests
         chapter.Should().BeAssignableTo<ISoftDelete>();
         chapter.IsDeleted.Should().BeFalse();
 
-        scene.Should().BeAssignableTo<IAuditableEntity>();
-        scene.Should().BeAssignableTo<ISoftDelete>();
 
         panel.Should().BeAssignableTo<IAuditableEntity>();
         panel.Should().BeAssignableTo<ISoftDelete>();

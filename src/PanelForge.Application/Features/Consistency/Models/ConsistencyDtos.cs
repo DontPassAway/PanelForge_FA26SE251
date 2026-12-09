@@ -11,7 +11,6 @@ public sealed record ConsistencyFindingDto(
     ConsistencyFindingSeverity Severity,
     string Message,
     string? Evidence,
-    Guid? SceneId,
     Guid? ScriptLineId,
     Guid? BibleEntryId,
     ConsistencyFindingStatus Status,
@@ -20,11 +19,11 @@ public sealed record ConsistencyFindingDto(
     DateTime? TriagedAt,
     DateTime LastDetectedAt,
     DateTime CreatedAt,
-    // Panel của finding ảnh (trước đây nằm nhầm trong SceneId); null với finding kịch bản
+    // Panel của finding ảnh; null với finding kịch bản
     Guid? PanelId = null)
 {
     public static ConsistencyFindingDto From(ConsistencyFinding f) => new(
-        f.Id, f.ChapterId, f.RuleCode, f.ConsistencyRuleId, f.Severity, f.Message, f.Evidence, f.SceneId, f.ScriptLineId,
+        f.Id, f.ChapterId, f.RuleCode, f.ConsistencyRuleId, f.Severity, f.Message, f.Evidence, f.ScriptLineId,
         f.BibleEntryId, f.Status, f.TriageNote, f.TriagedByUserId, f.TriagedAt, f.LastDetectedAt, f.CreatedAt, f.PanelId);
 }
 

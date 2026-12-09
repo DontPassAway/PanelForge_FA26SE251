@@ -49,7 +49,7 @@ public sealed class CopilotAgent
         if (req.Translation is { } translation)
         {
             sb.AppendLine($"sourceLanguage={translation.SourceLanguage} | targetLanguage={translation.TargetLanguage}");
-            sb.AppendLine($"scene=\"{Flat(translation.SceneHeading)}\" | summary=\"{Flat(translation.SceneSummary)}\"");
+            sb.AppendLine($"chapter=\"{Flat(translation.ChapterTitle)}\"");
         }
         sb.AppendLine("## Bible liên quan (dữ liệu)");
         foreach (var b in bible)
@@ -98,14 +98,14 @@ public sealed class CopilotAgent
         foreach (var b in bible)
             sb.AppendLine($"- code={b.Code} | category={b.Category} | {Flat(b.EvidenceText)}");
         if (bible.Count == 0) sb.AppendLine("(không có)");
-        sb.AppendLine().AppendLine("## Scene (dữ liệu)");
-        sb.AppendLine($"heading=\"{Flat(ctx.SceneHeading)}\" | summary=\"{Flat(ctx.SceneSummary)}\"");
+        sb.AppendLine().AppendLine("## Chương (dữ liệu)");
+        sb.AppendLine($"title=\"{Flat(ctx.ChapterTitle)}\"");
         sb.AppendLine().AppendLine("## Các dòng TRƯỚC vị trí chèn (dữ liệu, không sửa)");
         foreach (var l in before) sb.AppendLine($"- {Flat(l)}");
-        if (before.Count == 0) sb.AppendLine("(đầu Scene)");
+        if (before.Count == 0) sb.AppendLine("(đầu kịch bản)");
         sb.AppendLine().AppendLine("## Các dòng SAU vị trí chèn (dữ liệu, không sửa)");
         foreach (var l in after) sb.AppendLine($"- {Flat(l)}");
-        if (after.Count == 0) sb.AppendLine("(cuối Scene)");
+        if (after.Count == 0) sb.AppendLine("(cuối kịch bản)");
         sb.AppendLine().AppendLine("## Dòng cần viết");
         sb.AppendLine($"kind={ctx.Kind}");
         sb.AppendLine($"allowedSpeakers={string.Join(" | ", allowedSpeakers)}");

@@ -120,7 +120,7 @@ public sealed class ChaptersController : ControllerBase
 
     /// <summary>
     /// GET /api/chapters/{chapterId}
-    /// Lấy thông tin chi tiết của một chương kèm danh sách Scene và Page.
+    /// Lấy thông tin chi tiết của một chương kèm danh sách Page.
     /// </summary>
     [HttpGet("api/chapters/{chapterId:guid}")]
     [RequireWorkspaceRole]
@@ -437,7 +437,7 @@ public sealed class ChaptersController : ControllerBase
         [FromBody] AddScriptCommentRequest body,
         CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(new AddScriptCommentCommand(
-            chapterId, GetCurrentUserId(), body.SceneId, body.ScriptLineId, body.QuotedText, body.Body), cancellationToken));
+            chapterId, GetCurrentUserId(), body.ScriptLineId, body.QuotedText, body.Body), cancellationToken));
 
     /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/close — BR-37.4: Writer đóng góp ý (Fixed / Kept).</summary>
     [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/close")]
@@ -684,7 +684,7 @@ public sealed record SubmitScriptRequest(string? Message);
 
 /// <param name="ExpectedRevisionId">Phiên bản kịch bản mới nhất client đang thấy (null khi chương chưa có phiên bản).</param>
 public sealed record RestoreScriptVersionRequest(Guid? ExpectedRevisionId);
-public sealed record AddScriptCommentRequest(Guid? SceneId, Guid? ScriptLineId, string? QuotedText, string Body);
+public sealed record AddScriptCommentRequest(Guid? ScriptLineId, string? QuotedText, string Body);
 
 public sealed record CloseScriptCommentRequest(
     [property: JsonConverter(typeof(JsonStringEnumConverter))]

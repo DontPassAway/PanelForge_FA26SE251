@@ -129,11 +129,9 @@ public class PanelBibleBindingAndVariantTests
         var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         _db.Pages.Add(page);
 
-        var scene = Scene.Create(chapter.Id, 1);
-        _db.Scenes.Add(scene);
 
-        var panel1Flashback = Panel.Create(page.Id, 1, 1, boundingBox: "{}", sceneId: scene.Id, direction: "Panel 1: Hồi tưởng thơ ấu");
-        var panel2Present = Panel.Create(page.Id, 2, 2, boundingBox: "{}", sceneId: scene.Id, direction: "Panel 2: Hiện tại");
+        var panel1Flashback = Panel.Create(page.Id, 1, 1, boundingBox: "{}", direction: "Panel 1: Hồi tưởng thơ ấu");
+        var panel2Present = Panel.Create(page.Id, 2, 2, boundingBox: "{}", direction: "Panel 2: Hiện tại");
         _db.Panels.AddRange(panel1Flashback, panel2Present);
 
         // Gắn binding mặc định của chapter cho hero = v1 ("Mặc định")
@@ -154,9 +152,9 @@ public class PanelBibleBindingAndVariantTests
         _db.PanelBibleVariants.Add(panel1Variant);
 
         // Cả 2 panel đều có dòng thoại của Akira
-        var line1 = ScriptLine.Create(scene.Id, 1, "Hồi đó tôi còn nhỏ...", null, speakerLabel: "Akira");
+        var line1 = ScriptLine.Create(chapter.Id, 1, "Hồi đó tôi còn nhỏ...", null, speakerLabel: "Akira");
         line1.AssignToPanel(panel1Flashback.Id);
-        var line2 = ScriptLine.Create(scene.Id, 2, "Bây giờ tôi đã lớn!", null, speakerLabel: "Akira");
+        var line2 = ScriptLine.Create(chapter.Id, 2, "Bây giờ tôi đã lớn!", null, speakerLabel: "Akira");
         line2.AssignToPanel(panel2Present.Id);
         _db.ScriptLines.AddRange(line1, line2);
 
@@ -190,10 +188,8 @@ public class PanelBibleBindingAndVariantTests
         var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         _db.Pages.Add(page);
 
-        var scene = Scene.Create(chapter.Id, 1);
-        _db.Scenes.Add(scene);
 
-        var panel = Panel.Create(page.Id, 1, 1, boundingBox: "{}", sceneId: scene.Id, direction: "Panel đám đông");
+        var panel = Panel.Create(page.Id, 1, 1, boundingBox: "{}", direction: "Panel đám đông");
         _db.Panels.Add(panel);
 
         // Tạo thêm một nhân vật quần chúng
@@ -214,7 +210,7 @@ public class PanelBibleBindingAndVariantTests
         _db.ChapterBibleBindings.Add(crowdBinding);
 
         // Panel có người nói là Dân làng A
-        var line = ScriptLine.Create(scene.Id, 1, "Cứu với!", null, speakerLabel: "Dân làng A");
+        var line = ScriptLine.Create(chapter.Id, 1, "Cứu với!", null, speakerLabel: "Dân làng A");
         line.AssignToPanel(panel.Id);
         _db.ScriptLines.Add(line);
 
@@ -236,10 +232,8 @@ public class PanelBibleBindingAndVariantTests
         var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         _db.Pages.Add(page);
 
-        var scene = Scene.Create(chapter.Id, 1);
-        _db.Scenes.Add(scene);
 
-        var panel = Panel.Create(page.Id, 1, 1, boundingBox: "{}", sceneId: scene.Id, direction: "Panel bối cảnh");
+        var panel = Panel.Create(page.Id, 1, 1, boundingBox: "{}", direction: "Panel bối cảnh");
         _db.Panels.Add(panel);
 
         // Địa điểm: Tháp cổ
@@ -260,7 +254,7 @@ public class PanelBibleBindingAndVariantTests
         _db.ChapterBibleBindings.Add(towerBinding);
 
         // Dòng action không có người nói, nhưng có script_line_bible_links tham chiếu Tháp Cổ
-        var actionLine = ScriptLine.Create(scene.Id, 1, null, "Họ tiến về phía Tháp Cổ.");
+        var actionLine = ScriptLine.Create(chapter.Id, 1, null, "Họ tiến về phía Tháp Cổ.");
         actionLine.AssignToPanel(panel.Id);
         _db.ScriptLines.Add(actionLine);
 

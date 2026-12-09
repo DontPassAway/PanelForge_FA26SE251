@@ -13,7 +13,6 @@ public class AiSuggestion : BaseEntity
     public Guid WorkspaceId { get; private set; }
     public Guid SeriesId { get; private set; }
     public Guid ChapterId { get; private set; }
-    public Guid SceneId { get; private set; }
     public AiSuggestionKind Kind { get; private set; }
     public AiSuggestionStatus Status { get; private set; }
     public string PayloadJson { get; private set; } = default!;
@@ -30,7 +29,7 @@ public class AiSuggestion : BaseEntity
     private AiSuggestion() { }
 
     public static AiSuggestion Create(
-        Guid runId, Guid stepId, Guid workspaceId, Guid seriesId, Guid chapterId, Guid sceneId,
+        Guid runId, Guid stepId, Guid workspaceId, Guid seriesId, Guid chapterId,
         AiSuggestionKind kind, string payloadJson, string payloadHash, string summary,
         long baseChapterVersion, Guid? baseScriptRevisionId, string bibleRevisionIdsJson,
         Guid? parentSuggestionId, bool hasBlockingFindings)
@@ -45,7 +44,6 @@ public class AiSuggestion : BaseEntity
             WorkspaceId = workspaceId,
             SeriesId = seriesId,
             ChapterId = chapterId,
-            SceneId = sceneId,
             Kind = kind,
             Status = AiSuggestionStatus.Pending,
             PayloadJson = payloadJson,

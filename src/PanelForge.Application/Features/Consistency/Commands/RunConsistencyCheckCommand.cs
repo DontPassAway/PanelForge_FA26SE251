@@ -47,13 +47,8 @@ public sealed class RunConsistencyCheckCommandHandler
         await _db.LockChapterAsync(chapter.Id, ct);
 
         // ── Dữ liệu nguồn ──
-        var scenes = await _db.Scenes.AsNoTracking().Where(s => s.ChapterId == chapter.Id)
-            .Select(s => new { s.Id, s.SceneNumber }).ToListAsync(ct);
-        var sceneIds = scenes.Select(s => s.Id).ToList();
-        var sceneNumber = scenes.ToDictionary(s => s.Id, s => s.SceneNumber);
-
-        var rawLines = await _db.ScriptLines.AsNoTracking().Where(l => sceneIds.Contains(l.SceneId))
-            .Select(l => new { l.Id, l.SceneId, l.LineOrder, l.DialogueText, l.StageDirection, l.PanelId, l.NarrationMode, l.SpeakerLabel })
+        var rawLines = await _db.ScriptLines.AsNoTracking().Where(l => l.ChapterId == chapter.Id)
+            .Select(l => new { l.Id, l.LineOrder, l.DialogueText, l.StageDirection, l.PanelId, l.NarrationMode, l.SpeakerLabel })
             .ToListAsync(ct);
         var lineIds = rawLines.Select(l => l.Id).ToList();
         var links = (await _db.ScriptLineBibleLinks.AsNoTracking().Where(k => lineIds.Contains(k.ScriptLineId))
@@ -93,7 +88,7 @@ public sealed class RunConsistencyCheckCommandHandler
             }
 
             return new CheckLine(
-                l.Id, l.SceneId, sceneNumber[l.SceneId], l.LineOrder, l.DialogueText, l.StageDirection,
+                l.Id, l.LineOrder, l.DialogueText, l.StageDirection,
                 speakerId, links[l.Id].ToList(), l.PanelId, readingOrder, pageNumber, l.NarrationMode, l.SpeakerLabel);
         }).ToList();
 
@@ -200,7 +195,7 @@ public sealed class RunConsistencyCheckCommandHandler
                 continue;
             }
             var finding = ConsistencyFinding.Create(chapter.Id, d.RuleCode, d.Severity, d.Message, d.Fingerprint,
-                d.Evidence, d.SceneId, d.ScriptLineId, d.BibleEntryId, d.ConsistencyRuleId);
+                d.Evidence, d.ScriptLineId, d.BibleEntryId, d.ConsistencyRuleId);
             finding.CreatedBy = cmd.UserId.ToString();
             _db.ConsistencyFindings.Add(finding);
             existing.Add(finding);

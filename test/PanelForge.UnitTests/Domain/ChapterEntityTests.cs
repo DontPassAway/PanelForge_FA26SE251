@@ -4,7 +4,7 @@ using Xunit;
 
 namespace PanelForge.UnitTests.Domain;
 
-public class ChapterAndSceneTests
+public class ChapterEntityTests
 {
     [Fact]
     public void Chapter_Create_ValidParameters_ShouldInstantiateProperly()
@@ -34,42 +34,6 @@ public class ChapterAndSceneTests
     {
         // Act
         Action act = () => Chapter.Create(Guid.NewGuid(), invalidNumber);
-
-        // Assert
-        act.Should().Throw<ArgumentOutOfRangeException>();
-    }
-
-    [Fact]
-    public void Scene_Create_ValidParameters_ShouldInstantiateProperly()
-    {
-        // Arrange & Act
-        var chapterId = Guid.NewGuid();
-        var scene = Scene.Create(chapterId, 1, "Intro Scene", "Summary of scene 1");
-
-        // Assert
-        scene.Should().NotBeNull();
-        scene.ChapterId.Should().Be(chapterId);
-        scene.SceneNumber.Should().Be(1);
-        scene.Heading.Should().Be("Intro Scene");
-        scene.Summary.Should().Be("Summary of scene 1");
-
-        // Update content
-        scene.UpdateContent("Revised Heading", "Updated Summary");
-        scene.Heading.Should().Be("Revised Heading");
-        scene.Summary.Should().Be("Updated Summary");
-
-        // Reorder
-        scene.Reorder(2);
-        scene.SceneNumber.Should().Be(2);
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void Scene_Create_InvalidSceneNumber_ShouldThrowArgumentOutOfRangeException(int invalidNumber)
-    {
-        // Act
-        Action act = () => Scene.Create(Guid.NewGuid(), invalidNumber);
 
         // Assert
         act.Should().Throw<ArgumentOutOfRangeException>();

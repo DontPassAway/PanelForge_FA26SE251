@@ -167,15 +167,15 @@ internal static class ScriptLineRules
             .Select(l => new BaselineScriptLine(l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)).ToList();
 
     /// <summary>
-    /// Ghi lịch sử append-only (BR-01) cùng lần Save với thay đổi: nếu Scene chưa có revision mà đã có dòng thì chụp baseline trước;
+    /// Ghi lịch sử append-only (BR-01) cùng lần Save với thay đổi: nếu chương chưa có revision mà đã có dòng thì chụp baseline trước;
     /// rồi thêm revision Script mới = toàn bộ dòng sau thay đổi. Đề xuất AI cũ thành stale (409) nhờ revision mới này.
     /// </summary>
     public static async Task<ContentRevision> RecordRevisionAsync(
-        IPanelForgeDbContext db, Chapter chapter, Guid sceneId, string summary,
+        IPanelForgeDbContext db, Chapter chapter, string summary,
         IReadOnlyList<BaselineScriptLine> before, IReadOnlyList<BaselineScriptLine> after, CancellationToken ct,
         string? mappingJson = null)
     {
-        var latest = await db.ContentRevisions.Where(r => r.SceneId == sceneId && r.Kind == ContentRevisionKind.Script)
+        var latest = await db.ContentRevisions.Where(r => r.ChapterId == chapter.Id && r.Kind == ContentRevisionKind.Script)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
 
         var payload = AiJson.Serialize(after);
@@ -189,7 +189,7 @@ internal static class ScriptLineRules
         if (latest is null && before.Count > 0)
         {
             var baselinePayload = AiJson.Serialize(before);
-            var baseline = ContentRevision.Create(chapter.Id, sceneId, ContentRevisionKind.Script, 1,
+            var baseline = ContentRevision.Create(chapter.Id, ContentRevisionKind.Script, 1,
                 "Baseline: script có sẵn trước khi sửa tay", baselinePayload, AiContentValidator.Sha256(baselinePayload), null, null);
             db.ContentRevisions.Add(baseline);
             previousId = baseline.Id;
@@ -197,7 +197,7 @@ internal static class ScriptLineRules
             if (baseline.ContentHash == hash) return baseline;
         }
 
-        var revision = ContentRevision.Create(chapter.Id, sceneId, ContentRevisionKind.Script, next, summary,
+        var revision = ContentRevision.Create(chapter.Id, ContentRevisionKind.Script, next, summary,
             payload, hash, previousId, null, mappingJson);
         db.ContentRevisions.Add(revision);
         // Quy ước version: lưu tay trong phiên không tăng VersionVector, xung đột với AI được phát hiện qua revision Script.
@@ -223,18 +223,5 @@ internal static class ScriptLineRules
         {
             return null;
         }
-    }
-
-    /// <summary>SCR-05: Lấy Scene mặc định của Chapter, tạo nếu chưa có (D2: Scene ẩn với người dùng)</summary>
-    public static async Task<Scene> EnsureDefaultSceneAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct = default)
-    {
-        var scene = await db.Scenes.FirstOrDefaultAsync(s => s.ChapterId == chapterId, ct);
-        if (scene is null)
-        {
-            scene = Scene.CreateDefault(chapterId);
-            db.Scenes.Add(scene);
-            await db.SaveChangesAsync(ct);
-        }
-        return scene;
     }
 }

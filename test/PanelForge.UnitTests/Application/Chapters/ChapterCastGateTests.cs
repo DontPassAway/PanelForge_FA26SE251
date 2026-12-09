@@ -93,15 +93,13 @@ public class ChapterCastGateTests
     {
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
 
         // Tạo mục stub chưa định nghĩa
         var stub = BibleEntry.CreateStub(_bible.Id, BibleEntryCategory.Character, "Kage");
         _db.BibleEntries.Add(stub);
 
         // Script line nhắc tới Kage
-        var line = ScriptLine.Create(scene.Id, 1, "Tôi là Kage", speakerLabel: "Kage");
+        var line = ScriptLine.Create(chapter.Id, 1, "Tôi là Kage", speakerLabel: "Kage");
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
 
@@ -116,14 +114,12 @@ public class ChapterCastGateTests
     {
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
 
         var stub = BibleEntry.CreateStub(_bible.Id, BibleEntryCategory.Character, "Dân Làng");
         stub.SetCrowd(true);
         _db.BibleEntries.Add(stub);
 
-        var line = ScriptLine.Create(scene.Id, 1, "Cứu với!", speakerLabel: "Dân Làng");
+        var line = ScriptLine.Create(chapter.Id, 1, "Cứu với!", speakerLabel: "Dân Làng");
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
 
@@ -153,9 +149,7 @@ public class ChapterCastGateTests
         // Ch2 kịch bản nhắc tới Hero nhưng Writer không đổi bản (chosenByWriter = false)
         var ch2 = Chapter.Create(_series.Id, 2, "Chương 2");
         _db.Chapters.Add(ch2);
-        var scene2 = Scene.Create(ch2.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene2);
-        var line2 = ScriptLine.Create(scene2.Id, 1, "Tôi trở lại!", speakerLabel: "Hero");
+        var line2 = ScriptLine.Create(ch2.Id, 1, "Tôi trở lại!", speakerLabel: "Hero");
         _db.ScriptLines.Add(line2);
         await _db.SaveChangesAsync();
 
@@ -213,9 +207,7 @@ public class ChapterCastGateTests
         _db.ChapterBibleBindings.Add(b1);
         var ch2 = Chapter.Create(_series.Id, 2, "Chương 2");
         _db.Chapters.Add(ch2);
-        var scene2 = Scene.Create(ch2.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene2);
-        _db.ScriptLines.Add(ScriptLine.Create(scene2.Id, 1, "Tôi trở lại!", speakerLabel: "Hero"));
+        _db.ScriptLines.Add(ScriptLine.Create(ch2.Id, 1, "Tôi trở lại!", speakerLabel: "Hero"));
         await _db.SaveChangesAsync();
 
         var submit = await new ScriptLifecycleCommandHandler(_db, _auth.Object, _castGate, _castService)
@@ -258,9 +250,7 @@ public class ChapterCastGateTests
 
         var ch1 = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(ch1);
-        var sc1 = Scene.Create(ch1.Id, 1, "Scene 1");
-        _db.Scenes.Add(sc1);
-        _db.ScriptLines.Add(ScriptLine.Create(sc1.Id, 1, "Dattebayo!", speakerLabel: "Naruto"));
+        _db.ScriptLines.Add(ScriptLine.Create(ch1.Id, 1, "Dattebayo!", speakerLabel: "Naruto"));
         await _db.SaveChangesAsync();
 
         var submitHandler = new ScriptLifecycleCommandHandler(_db, _auth.Object, _castGate, _castService);
@@ -280,9 +270,7 @@ public class ChapterCastGateTests
 
         var ch2 = Chapter.Create(_series.Id, 2, "Chương 2");
         _db.Chapters.Add(ch2);
-        var sc2 = Scene.Create(ch2.Id, 1, "Scene 2");
-        _db.Scenes.Add(sc2);
-        _db.ScriptLines.Add(ScriptLine.Create(sc2.Id, 1, "Rasengan!", speakerLabel: "Naruto"));
+        _db.ScriptLines.Add(ScriptLine.Create(ch2.Id, 1, "Rasengan!", speakerLabel: "Naruto"));
         await _db.SaveChangesAsync();
 
         // Gán v2 cho Ch2 (cần recompute trước để sinh binding kế thừa từ Ch1)
@@ -315,9 +303,7 @@ public class ChapterCastGateTests
         // 4. Ch3 kế thừa v2; Ch1 vẫn giữ nguyên v1
         var ch3 = Chapter.Create(_series.Id, 3, "Chương 3");
         _db.Chapters.Add(ch3);
-        var sc3 = Scene.Create(ch3.Id, 1, "Scene 3");
-        _db.Scenes.Add(sc3);
-        _db.ScriptLines.Add(ScriptLine.Create(sc3.Id, 1, "Chào mọi người!", speakerLabel: "Naruto"));
+        _db.ScriptLines.Add(ScriptLine.Create(ch3.Id, 1, "Chào mọi người!", speakerLabel: "Naruto"));
         await _db.SaveChangesAsync();
 
         await submitHandler.Handle(new SubmitScriptCommand(ch3.Id, _writerId), default);
@@ -343,8 +329,6 @@ public class ChapterCastGateTests
 
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
 
         var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
         _db.Pages.Add(page);
@@ -355,7 +339,7 @@ public class ChapterCastGateTests
         var pv = PanelBibleVariant.Create(panel.Id, hero.Id, vChildhood.Id, _writerId);
         _db.PanelBibleVariants.Add(pv);
 
-        var line = ScriptLine.Create(scene.Id, 1, "Hồi tưởng...", speakerLabel: "Sasuke");
+        var line = ScriptLine.Create(chapter.Id, 1, "Hồi tưởng...", speakerLabel: "Sasuke");
         line.AssignToPanel(panel.Id);
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
@@ -384,9 +368,7 @@ public class ChapterCastGateTests
 
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
-        _db.ScriptLines.Add(ScriptLine.Create(scene.Id, 1, "Chidori!", speakerLabel: "Kakashi"));
+        _db.ScriptLines.Add(ScriptLine.Create(chapter.Id, 1, "Chidori!", speakerLabel: "Kakashi"));
         await _db.SaveChangesAsync();
 
         var submitHandler = new ScriptLifecycleCommandHandler(_db, _auth.Object, _castGate, _castService);
@@ -443,9 +425,7 @@ public class ChapterCastGateTests
         // Ch1 chốt với v1
         var ch1 = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(ch1);
-        var sc1 = Scene.Create(ch1.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(sc1);
-        _db.ScriptLines.Add(ScriptLine.Create(sc1.Id, 1, "Bắt đầu", speakerLabel: "Tsunade"));
+        _db.ScriptLines.Add(ScriptLine.Create(ch1.Id, 1, "Bắt đầu", speakerLabel: "Tsunade"));
         _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(ch1.Id, hero.Id, v1.Id, ChapterBibleBindingSource.Speaker, chosenByWriter: false));
         ch1.SubmitScript(_writerId);
         ch1.StartProduction(_producerId, "hash-ch1");

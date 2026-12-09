@@ -64,7 +64,6 @@ public class TaskGridHandlerTests
         public readonly List<Page> Pages = [];
         public readonly List<Panel> Panels = [];
         public readonly List<ChangeRequest> ChangeRequests = [];
-        public readonly List<Scene> Scenes = [];
         public readonly List<ScriptLine> ScriptLines = [];
         public readonly List<StageTask> Tasks = [];
         public readonly List<StageTaskLot> Lots = [];
@@ -154,7 +153,6 @@ public class TaskGridHandlerTests
                 return r;
             })).ToList();
             Db.Setup(d => d.Panels).Returns(DbSetMockHelper.CreateDbSetMock(Panels));
-            Db.Setup(d => d.Scenes).Returns(DbSetMockHelper.CreateDbSetMock(Scenes));
             Db.Setup(d => d.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(ScriptLines));
             Db.Setup(d => d.AssetReferences).Returns(DbSetMockHelper.CreateDbSetMock(Artwork));
             Db.Setup(d => d.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(AiDrafts));
@@ -1093,9 +1091,7 @@ public class TaskGridHandlerTests
         await f.AssignPageOne();
         f.Artwork.RemoveAll(r => r.PipelineStageId == f.Pencil.Id && r.PageId == f.Pages[1].Id);
         f.Panels.RemoveAll(p => p.PageId == f.Pages[1].Id);
-        var scene = Scene.Create(f.Chapter.Id, 1);
-        f.Scenes.Add(scene);
-        f.ScriptLines.Add(ScriptLine.Create(scene.Id, 1, dialogueText: "Chưa gắn khung"));
+        f.ScriptLines.Add(ScriptLine.Create(f.Chapter.Id, 1, dialogueText: "Chưa gắn khung"));
         var pencil = f.Cell(f.Pencil, 0);
         await f.Start(pencil, f.ArtistId);
 

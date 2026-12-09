@@ -118,7 +118,7 @@ public class NewWorkflowsEndToEndTests
     {
         var h = await AiHarness.CreateAsync();
         var an = (await h.Db.BibleEntries.SingleAsync(e => e.Name == "An")).Id;
-        h.Db.ScriptLines.Add(ScriptLine.Create(AiDemoSeeder.SceneId, 1, "Cháu có chìa khóa bạc đây, bà thử xem.", null, speakerLabel: "An"));
+        h.Db.ScriptLines.Add(ScriptLine.Create(AiDemoSeeder.ChapterId, 1, "Cháu có chìa khóa bạc đây, bà thử xem.", null, speakerLabel: "An"));
         await h.Db.SaveChangesAsync();
 
         var runId = await h.RunMockAsync(AiWorkflowType.Storyboard, AiHarness.Writer);
@@ -279,7 +279,7 @@ public class NewWorkflowsEndToEndTests
         Agents(await h.StepsAsync(runId)).Count.Should().Be(13, "chuỗi 13 step của Hướng B không đổi");
         var dto = (await new GetRunQueryHandler(h.Db, h.Auth).Handle(new GetRunQuery(AiDemoSeeder.SeriesId, runId, AiHarness.Editor), default)).Value!;
         dto.WorkflowType.Should().Be(AiWorkflowType.FullScene);
-        dto.SceneId.Should().Be(AiDemoSeeder.SceneId);
+        dto.ChapterId.Should().Be(AiDemoSeeder.ChapterId);
         dto.Suggestions.Should().HaveCount(2);
     }
 
@@ -302,7 +302,7 @@ public class NewWorkflowsEndToEndTests
     [Fact]
     public void LegacyHandlers_StillWork_DemoRouteDefaultsToFullScene()
     {
-        new RunWorkflowRequest(Guid.NewGuid(), Guid.NewGuid(), "brief", ReadingDirection.RightToLeft, 0).WorkflowType
+        new RunWorkflowRequest(Guid.NewGuid(), "brief", ReadingDirection.RightToLeft, 0).WorkflowType
             .Should().Be(AiWorkflowType.FullScene);
     }
 }

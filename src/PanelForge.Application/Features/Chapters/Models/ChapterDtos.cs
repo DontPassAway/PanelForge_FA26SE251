@@ -12,7 +12,6 @@ public sealed record ChapterDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     string? CreatedBy,
-    int ScenesCount,
     int PagesCount,
     ChapterStatus Status = ChapterStatus.InProduction,
     DateTime? PublishedAt = null,
@@ -35,13 +34,6 @@ public sealed record ChapterDto(
     Guid? FrozenScriptVersionId = null
 );
 
-public sealed record ChapterSceneSummaryDto(
-    Guid Id,
-    int SceneNumber,
-    string? Heading,
-    string? Summary
-);
-
 public sealed record ChapterPageSummaryDto(
     Guid Id,
     int PageNumber,
@@ -61,7 +53,6 @@ public sealed record ChapterDetailDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     string? CreatedBy,
-    IReadOnlyList<ChapterSceneSummaryDto> Scenes,
     IReadOnlyList<ChapterPageSummaryDto> Pages,
     ChapterStatus Status = ChapterStatus.InProduction,
     DateTime? PublishedAt = null,

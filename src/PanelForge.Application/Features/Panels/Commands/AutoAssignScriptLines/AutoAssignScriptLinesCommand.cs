@@ -10,12 +10,11 @@ using PanelForge.Application.Features.Panels.Common;
 namespace PanelForge.Application.Features.Panels.Commands.AutoAssignScriptLines;
 
 /// <summary>
-/// Tự phân bổ ScriptLine của một Scene vào các Panel của một Page theo thứ tự đọc.
+/// Tự phân bổ ScriptLine của chương vào các Panel của một Page theo thứ tự đọc.
 /// Mỗi dòng chỉ dẫn (không có thoại) mở một cụm mới; các dòng thoại theo sau vào chung cụm đó. Cụm thứ i → Panel thứ i.
-/// Chỉ đụng dòng chưa gán hoặc đang gán ở chính Page này (dòng đã nằm ở Page khác giữ nguyên) và Panel chưa gán Scene
-/// hoặc đã gán đúng Scene này. DryRun = chỉ trả gợi ý, không ghi.
+/// Chỉ đụng dòng chưa gán hoặc đang gán ở chính Page này (dòng đã nằm ở Page khác giữ nguyên). DryRun = chỉ trả gợi ý, không ghi.
 /// </summary>
-public sealed record AutoAssignScriptLinesCommand(Guid PageId, Guid SceneId, bool DryRun, Guid UserId)
+public sealed record AutoAssignScriptLinesCommand(Guid PageId, bool DryRun, Guid UserId)
     : IRequest<Result<AutoAssignScriptLinesResult>>;
 
 public sealed record PanelLineGroup(Guid PanelId, IReadOnlyList<Guid> ScriptLineIds);
@@ -38,11 +37,6 @@ public sealed class AutoAssignScriptLinesCommandHandler
         var page = await _db.Pages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == command.PageId, ct);
         if (page is null)
             return Result<AutoAssignScriptLinesResult>.Failure($"Page {command.PageId} không tồn tại.");
-        var scene = await _db.Scenes.AsNoTracking().FirstOrDefaultAsync(s => s.Id == command.SceneId, ct);
-        if (scene is null)
-            return Result<AutoAssignScriptLinesResult>.Failure($"Scene {command.SceneId} không tồn tại.");
-        if (scene.ChapterId != page.ChapterId)
-            return Result<AutoAssignScriptLinesResult>.Failure("Scene và Page phải thuộc cùng một Chapter.");
 
         if (!command.DryRun)
         {
@@ -56,9 +50,9 @@ public sealed class AutoAssignScriptLinesCommandHandler
 
         var pagePanels = await _db.Panels.Where(p => p.PageId == page.Id).OrderBy(p => p.ReadingOrder).ToListAsync(ct);
         var pagePanelIds = pagePanels.Select(p => p.Id).ToHashSet();
-        var panels = pagePanels.Where(p => p.SceneId is null || p.SceneId == scene.Id).ToList();
+        var panels = pagePanels;
         var lines = await _db.ScriptLines
-            .Where(l => l.SceneId == scene.Id && (l.PanelId == null || pagePanelIds.Contains(l.PanelId.Value)))
+            .Where(l => l.ChapterId == page.ChapterId && (l.PanelId == null || pagePanelIds.Contains(l.PanelId.Value)))
             .OrderBy(l => l.LineOrder)
             .ToListAsync(ct);
 
@@ -76,8 +70,6 @@ public sealed class AutoAssignScriptLinesCommandHandler
             .ToDictionary(x => x.LineId, x => (Guid?)x.PanelId);
         foreach (var line in lines)
             line.AssignToPanel(target.GetValueOrDefault(line.Id));
-        foreach (var a in assignments)
-            panels.First(p => p.Id == a.PanelId).AssignToScene(scene.Id);
 
         await _db.SaveChangesAsync(ct);
         return Result<AutoAssignScriptLinesResult>.Success(new(assignments, unassigned, missing, true));
