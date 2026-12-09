@@ -265,12 +265,12 @@ public sealed class CopilotTests
     public async Task ContinuityAgent_NullLineKeyInArray_TriggersRepairInsteadOfProviderError()
     {
         var runId = Guid.NewGuid();
-        var sceneId = Guid.NewGuid();
+        var chapterId = Guid.NewGuid();
         var lineId = Guid.NewGuid();
         var bibleEntry = new BibleEntryContext(Guid.NewGuid(), "AN", "Character", "An", "Thợ học việc.", Guid.NewGuid(), 1, 1);
         var ctx = new AgentContext(runId, AiDemoSeeder.WorkspaceId, AiDemoSeeder.SeriesId, 1, "H", "b",
             "RightToLeft", 0, AiProtocol.ProviderGemini, "m", 2, [bibleEntry], [bibleEntry.RevisionId], []);
-        var draft = new ScriptDraft(1, runId, sceneId, 0, [new ScriptDraftLine(lineId, 1, bibleEntry.EntryId, "Chào", null)],
+        var draft = new ScriptDraft(1, runId, chapterId, 0, [new ScriptDraftLine(lineId, 1, bibleEntry.EntryId, "Chào", null)],
             [bibleEntry.RevisionId], null);
         var chat = new SequenceChat(
             """{"findings":[{"severity":"Warning","category":"Character","description":"x","lineKeys":[null],"evidence":[{"bibleKey":"B1","quote":"Thợ học việc."}]}],"summary":"s"}""",
