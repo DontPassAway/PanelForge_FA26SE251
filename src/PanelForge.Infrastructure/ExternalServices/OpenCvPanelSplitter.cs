@@ -1,13 +1,12 @@
 using OpenCvSharp;
 using PanelForge.Application.Common.Interfaces.Services;
-using PanelForge.Domain.Enums;
 using SkiaSharp;
 
 namespace PanelForge.Infrastructure.ExternalServices;
 
 /// <summary>
 /// Tách panel + bong bóng thoại từ ảnh một trang manga bằng OpenCV, chạy trong tiến trình .NET.
-/// Port 1:1 từ <c>src/PanelForge.PanelSplitter/app.py</c> (giữ file đó làm nguồn đối chiếu parity): cùng ngưỡng, cùng thứ tự.
+/// Port 1:1 từ <c>src/PanelForge.PanelSplitter/app.py</c> (giữ file đó làm nguồn đối chiếu parity): cùng ngưỡng, cùng thứ tự trả về.
 /// Stateless, an toàn đa luồng (mỗi lần gọi dùng Mat riêng) → đăng ký Singleton.
 /// </summary>
 public sealed class OpenCvPanelSplitter : IPanelSplitter
@@ -15,29 +14,17 @@ public sealed class OpenCvPanelSplitter : IPanelSplitter
     internal const long MaxImagePixels = 100_000_000L;
     internal const int MaxWorkingSidePx = 2400;
 
-    public Task<PanelSplitResult> SplitAsync(
-        Stream image, string fileName, bool rightToLeft, CancellationToken cancellationToken = default) =>
-        SplitAsync(
-            image,
-            fileName,
-            rightToLeft ? ReadingDirection.RightToLeft : ReadingDirection.LeftToRight,
-            cancellationToken);
-
-    public async Task<PanelSplitResult> SplitAsync(
-        Stream image, string fileName, ReadingDirection readingDirection, CancellationToken cancellationToken = default)
+    public async Task<PanelSplitResult> SplitAsync(Stream image, string fileName, CancellationToken cancellationToken = default)
     {
         using var buffer = new MemoryStream();
         await image.CopyToAsync(buffer, cancellationToken);
         var bytes = buffer.ToArray();
 
         // CPU nặng (ảnh tới 20MB): không chạy trên thread của request
-        return await Task.Run(() => Split(bytes, readingDirection, cancellationToken), cancellationToken);
+        return await Task.Run(() => Split(bytes, cancellationToken), cancellationToken);
     }
 
-    internal static PanelSplitResult Split(byte[] bytes, bool rightToLeft, CancellationToken ct = default) =>
-        Split(bytes, rightToLeft ? ReadingDirection.RightToLeft : ReadingDirection.LeftToRight, ct);
-
-    internal static PanelSplitResult Split(byte[] bytes, ReadingDirection readingDirection, CancellationToken ct = default)
+    internal static PanelSplitResult Split(byte[] bytes, CancellationToken ct = default)
     {
         if (bytes.Length == 0) throw new InvalidImageException("File không phải ảnh hợp lệ.");
 
@@ -56,7 +43,7 @@ public sealed class OpenCvPanelSplitter : IPanelSplitter
         var maxSide = Math.Max(W, H);
         if (maxSide <= MaxWorkingSidePx)
         {
-            var panels = FindPanels(gray, W, H, readingDirection);
+            var panels = FindPanels(gray, W, H);
             ct.ThrowIfCancellationRequested();
             var bubbles = FindBubbles(gray, W, H, panels);
 
@@ -73,7 +60,7 @@ public sealed class OpenCvPanelSplitter : IPanelSplitter
         using var resizedGray = new Mat();
         Cv2.Resize(gray, resizedGray, new Size(workW, workH), 0, 0, InterpolationFlags.Area);
 
-        var scaledPanels = FindPanels(resizedGray, workW, workH, readingDirection);
+        var scaledPanels = FindPanels(resizedGray, workW, workH);
         ct.ThrowIfCancellationRequested();
         var scaledBubbles = FindBubbles(resizedGray, workW, workH, scaledPanels);
 
@@ -123,9 +110,9 @@ public sealed class OpenCvPanelSplitter : IPanelSplitter
     /// <summary>Khung tìm được: hộp bao (để sắp thứ tự đọc, giữ parity với app.py) + đa giác thật (khung cắt chéo).</summary>
     private sealed record PanelShape(Rect Box, Point[] Polygon);
 
-    // Panels: viền tối → contour ngoài cùng → bbox đủ lớn; thứ tự đọc theo hàng (y), trong hàng theo x (đảo nếu RTL);
-    // riêng Vertical bỏ phân hàng ngang và sắp theo Y tăng dần (trên → dưới).
-    private static List<PanelShape> FindPanels(Mat gray, int W, int H, ReadingDirection readingDirection)
+    // Panels: viền tối → contour ngoài cùng → bbox đủ lớn; chỉ sắp trên → dưới, trái → phải.
+    // Thứ tự đọc không tính ở đây (PanelReadingOrder theo hướng của Series).
+    private static List<PanelShape> FindPanels(Mat gray, int W, int H)
     {
         // Otsu thay ngưỡng cứng 100: viền xám / scan nhạt vẫn tách được; kẹp [100, 200] để trang gần trắng tinh không bị nhiễu
         using var dark = new Mat();
@@ -153,25 +140,7 @@ public sealed class OpenCvPanelSplitter : IPanelSplitter
                 found.Add(new PanelShape(box, Simplify(contours[i])));
         }
 
-        var panels = found.OrderBy(p => p.Box.Y).ToList(); // OrderBy ổn định như list.sort của Python
-        if (readingDirection == ReadingDirection.Vertical)
-            return panels.OrderBy(p => p.Box.Y).ThenBy(p => p.Box.X).ToList();
-
-        var rows = new List<List<PanelShape>>();
-        var row = new List<PanelShape>();
-        foreach (var p in panels)
-        {
-            if (row.Count > 0 && p.Box.Y > row[0].Box.Y + row[0].Box.Height * 0.5)
-            {
-                rows.Add(row);
-                row = [];
-            }
-            row.Add(p);
-        }
-        if (row.Count > 0) rows.Add(row);
-
-        var rightToLeft = readingDirection == ReadingDirection.RightToLeft;
-        return rows.SelectMany(r => rightToLeft ? r.OrderBy(p => -p.Box.X) : r.OrderBy(p => p.Box.X)).ToList();
+        return found.OrderBy(p => p.Box.Y).ThenBy(p => p.Box.X).ToList();
     }
 
     /// <summary>

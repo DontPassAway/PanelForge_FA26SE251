@@ -20,6 +20,7 @@ using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Services;
 
 namespace PanelForge.Application.Features.AiAgents.Commands.ReviewSuggestion;
 
@@ -39,7 +40,6 @@ public sealed record ReviewSuggestionCommand(
 public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSuggestionCommand, Result<ReviewSuggestionResponse>>
 {
     private const int PageWidthPx = 1200, PageHeightPx = 1800; // mặc định của CreatePageCommand
-    private const int WebtoonWidthPx = 1080, WebtoonHeightPx = 1920; // khổ dọc 9:16 của mẫu khung Webtoon
 
     private readonly IPanelForgeDbContext _db;
     private readonly IWorkspaceAuthorizationService _auth;
@@ -674,9 +674,9 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
 
         var maxPage = await _db.Pages.Where(p => p.ChapterId == chapter.Id).MaxAsync(p => (int?)p.PageNumber, ct) ?? 0;
         var mapping = new List<object>();
-        var (format, widthPx, heightPx) = run.ReadingDirection == ReadingDirection.Vertical
-            ? (LayoutFormat.WebtoonLongstrip, WebtoonWidthPx, WebtoonHeightPx)
-            : (LayoutFormat.StandardPage, PageWidthPx, PageHeightPx);
+        // Khổ trang sản xuất không phụ thuộc cách hiển thị (cuộn dọc chỉ là cách đọc, quyết định 2026-12-09)
+        var (format, widthPx, heightPx) = (LayoutFormat.StandardPage, PageWidthPx, PageHeightPx);
+        var direction = await _db.Series.Where(x => x.Id == chapter.SeriesId).Select(x => x.ReadingDirection).FirstAsync(ct);
         foreach (var lp in layout.Pages.OrderBy(p => p.PageNumber))
         {
             var page = Page.CreateNew(chapter.Id, maxPage + lp.PageNumber, format, widthPx, heightPx, 300);
@@ -686,6 +686,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             // Panel.ReadingOrder trong DB là thứ tự trong từng Page (xem CreatePanelCommand) → xếp hạng lại theo readingOrder toàn scene
             var ranked = lp.Panels.OrderBy(p => p.ReadingOrder).Select((p, i) => (Panel: p, Rank: i + 1)).ToList();
             var panelMap = new List<object>();
+            var pagePanels = new List<Panel>();
             foreach (var (lpPanel, rank) in ranked)
             {
                 // Dữ liệu Panel có sẵn dùng toạ độ pixel {x,y,width,height} trên canvas của Page → ghi dạng đó để tương thích,
@@ -700,6 +701,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
                 });
                 var panel = Panel.Create(page.Id, lpPanel.PanelNumber, rank, bbox, s.SceneId);
                 _db.Panels.Add(panel);
+                pagePanels.Add(panel);
                 // Neo ScriptLine vào Panel (tối đa một Panel mỗi dòng: dòng xuất hiện ở nhiều panel thì giữ panel đầu theo thứ tự đọc)
                 foreach (var line in liveLines.Where(l => l.PanelId is null && lpPanel.SourceScriptLineIds.Contains(l.Id)))
                     line.AssignToPanel(panel.Id);
@@ -709,6 +711,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
                     sourceScriptLineIds = lpPanel.SourceScriptLineIds
                 });
             }
+            PanelReadingOrder.Apply(pagePanels, direction);
             mapping.Add(new { layoutPageNumber = lp.PageNumber, pageNumber = page.PageNumber, pageId = page.Id, panels = panelMap });
         }
 

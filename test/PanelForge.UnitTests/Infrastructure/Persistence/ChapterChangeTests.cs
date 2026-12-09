@@ -51,8 +51,12 @@ public sealed class ChapterChangeTests
         var publisher = new SpyPublisher();
         var batch = new ChapterChangeBatch(publisher);
         await using var db = CreateDb(batch);
-        var page = NewPage();
+        var series = PanelForge.Domain.Entities.Content.Series.Create(Guid.NewGuid(), "S", ReadingDirection.RightToLeft);
+        var chapter = Chapter.Create(series.Id, 1);
+        var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         var panel = Panel.Create(page.Id, 1, 1);
+        db.Series.Add(series);
+        db.Chapters.Add(chapter);
         db.Pages.AddRange(page, NewPage());
         db.Panels.Add(panel);
         await db.SaveChangesAsync();

@@ -91,7 +91,8 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             AiImageModel: series.AiImageModel,
             AiImageFallbackModel: series.AiImageFallbackModel,
             ColorMode: series.ColorMode,
-            ColorFirstPageCount: series.ColorFirstPageCount
+            ColorFirstPageCount: series.ColorFirstPageCount,
+            ReaderLayout: series.ReaderLayout
         );
 
         return Result<SeriesDetailDto>.Success(detail);

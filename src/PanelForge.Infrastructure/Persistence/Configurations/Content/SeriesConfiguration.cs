@@ -119,6 +119,14 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                    v => Enum.Parse<ReadingDirection>(v))
                .IsRequired();
 
+        builder.Property(s => s.ReaderLayout)
+               .HasColumnName("reader_layout")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<ReaderLayout>(v))
+               .IsRequired();
+
         builder.Property(s => s.Genre)
                .HasColumnName("genre")
                .HasColumnType("varchar(100)")

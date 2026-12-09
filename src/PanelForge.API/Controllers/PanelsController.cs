@@ -57,7 +57,6 @@ public sealed class PanelsController : ControllerBase
             PageId: pageId,
             UserId: GetCurrentUserId(),
             PanelNumber: body.PanelNumber,
-            ReadingOrder: body.ReadingOrder,
             BoundingBox: body.BoundingBox,
             Direction: body.Direction
         );
@@ -153,7 +152,6 @@ public sealed class PanelsController : ControllerBase
             PanelId: panelId,
             UserId: GetCurrentUserId(),
             BoundingBox: body.BoundingBox,
-            ReadingOrder: body.ReadingOrder,
             ExpectedVersion: body.ExpectedVersion
         );
 

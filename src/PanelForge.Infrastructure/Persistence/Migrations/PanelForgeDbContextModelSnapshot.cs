@@ -4501,6 +4501,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("pipeline_definition_id");
 
+                    b.Property<string>("ReaderLayout")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("reader_layout");
+
                     b.Property<string>("ReadingDirection")
                         .IsRequired()
                         .HasColumnType("varchar(20)")

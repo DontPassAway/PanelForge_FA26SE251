@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using FluentAssertions;
 using OpenCvSharp;
 using PanelForge.Application.Common.Interfaces.Services;
-using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.ExternalServices;
 using Xunit;
 
@@ -22,13 +21,13 @@ public class OpenCvPanelSplitterTests
         return png;
     }
 
-    private static Task<PanelSplitResult> Split(byte[] bytes, bool rtl) =>
-        new OpenCvPanelSplitter().SplitAsync(new MemoryStream(bytes), "page.png", rtl);
+    private static Task<PanelSplitResult> Split(byte[] bytes) =>
+        new OpenCvPanelSplitter().SplitAsync(new MemoryStream(bytes), "page.png");
 
     [Fact]
-    public async Task LeftToRight_FindsPanelsInReadingOrder_AndBubbleInRightPanel()
+    public async Task FindsPanelsTopToBottomLeftToRight_AndBubbleInRightPanel()
     {
-        var result = await Split(SyntheticPage(), rtl: false);
+        var result = await Split(SyntheticPage());
 
         result.Width.Should().Be(900);
         result.Height.Should().Be(600);
@@ -43,31 +42,19 @@ public class OpenCvPanelSplitterTests
         bubble.Polygon.Length.Should().BeGreaterThan(4);
     }
 
-    [Fact]
-    public async Task RightToLeft_ReversesOrderWithinRow()
-    {
-        var result = await Split(SyntheticPage(), rtl: true);
-
-        result.Panels.Select(p => p.Bbox[0]).Should().Equal(458, 18, 18);
-        result.Bubbles.Should().ContainSingle().Which.PanelOrder.Should().Be(1); // khung phải đọc trước
-    }
-
     // Parity với app.py: expected.json do split_page (Python, OpenCV) sinh ra trên đúng các ảnh này
     // (script sinh: xem TestData/panel-splitter/README.md). Bbox bong bóng cho phép lệch ±1px do khác bản OpenCV.
     [Theory]
-    [InlineData("grid", false)]
-    [InlineData("grid", true)]
-    [InlineData("noisy", false)]
-    [InlineData("noisy", true)]
-    [InlineData("large", false)]
-    [InlineData("large", true)]
-    public async Task MatchesPythonReferenceOutput(string page, bool rtl)
+    [InlineData("grid")]
+    [InlineData("noisy")]
+    [InlineData("large")]
+    public async Task MatchesPythonReferenceOutput(string page)
     {
         var dir = Path.Combine(AppContext.BaseDirectory, "TestData", "panel-splitter");
         using var doc = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "expected.json")));
-        var exp = doc.RootElement.GetProperty(page).GetProperty(rtl ? "rtl" : "ltr");
+        var exp = doc.RootElement.GetProperty(page);
 
-        var result = await Split(await File.ReadAllBytesAsync(Path.Combine(dir, page + ".png")), rtl);
+        var result = await Split(await File.ReadAllBytesAsync(Path.Combine(dir, page + ".png")));
 
         result.Width.Should().Be(exp.GetProperty("width").GetInt32());
         result.Height.Should().Be(exp.GetProperty("height").GetInt32());
@@ -123,7 +110,7 @@ public class OpenCvPanelSplitterTests
     [Fact]
     public async Task FindsTailedBubbleAndCaptionBox()
     {
-        var result = await Split(RealisticPage(Scalar.Black), rtl: false);
+        var result = await Split(RealisticPage(Scalar.Black));
 
         result.Panels.Should().HaveCount(3);
         result.Bubbles.Select(b => b.PanelOrder).Should().Equal(1, 3);
@@ -133,7 +120,7 @@ public class OpenCvPanelSplitterTests
     [Fact]
     public async Task FindsPanelsWithLightGrayBorders()
     {
-        var result = await Split(RealisticPage(new Scalar(150, 150, 150)), rtl: false);
+        var result = await Split(RealisticPage(new Scalar(150, 150, 150)));
 
         result.Panels.Select(p => p.Bbox[0]).Should().Equal(18, 458, 18);
     }
@@ -141,7 +128,7 @@ public class OpenCvPanelSplitterTests
     [Fact]
     public async Task RectangularPanels_HaveFourCornerPolygon()
     {
-        var result = await Split(SyntheticPage(), rtl: false);
+        var result = await Split(SyntheticPage());
 
         result.Panels.Should().OnlyContain(p => p.Polygon != null && p.Polygon.Length == 4);
     }
@@ -159,7 +146,7 @@ public class OpenCvPanelSplitterTests
     [Fact]
     public async Task DiagonalGutter_ReturnsTwoSlantedPolygons()
     {
-        var result = await Split(DiagonalGutterPage(), rtl: false);
+        var result = await Split(DiagonalGutterPage());
 
         result.Panels.Should().HaveCount(2);
         foreach (var p in result.Panels)
@@ -180,29 +167,26 @@ public class OpenCvPanelSplitterTests
         return png;
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SharedDiagonalBorder_SplitsIntoTwoPanels_InReadingOrder(bool rtl)
+    [Fact]
+    public async Task SharedDiagonalBorder_SplitsIntoTwoPanels()
     {
-        var result = await Split(SharedDiagonalBorderPage(), rtl);
+        var result = await Split(SharedDiagonalBorderPage());
 
         result.Panels.Should().HaveCount(2);
         result.Panels.Should().OnlyContain(p => p.Polygon != null && p.Polygon.Length == 4);
-        var firstIsLeft = result.Panels[0].Bbox[0] < result.Panels[1].Bbox[0];
-        firstIsLeft.Should().Be(!rtl);
+        (result.Panels[0].Bbox[0] < result.Panels[1].Bbox[0]).Should().BeTrue();
     }
 
     [Fact]
     public async Task EmptyOrNonImageBytes_ThrowInvalidImageException()
     {
-        await FluentActions.Awaiting(() => Split([], rtl: false)).Should().ThrowAsync<InvalidImageException>();
-        await FluentActions.Awaiting(() => Split("not an image"u8.ToArray(), rtl: false))
+        await FluentActions.Awaiting(() => Split([])).Should().ThrowAsync<InvalidImageException>();
+        await FluentActions.Awaiting(() => Split("not an image"u8.ToArray()))
             .Should().ThrowAsync<InvalidImageException>();
     }
 
     [Fact]
-    public async Task Vertical_SortsPanelsTopToBottom_IgnoringHorizontalRowGrouping()
+    public async Task ReturnsPanelsByTopEdge_WithoutReadingDirection()
     {
         using var img = new Mat(800, 900, MatType.CV_8UC3, Scalar.White);
         // Hai khung cùng hàng ngang nhưng khung bên phải đặt cao hơn (Y=40) khung bên trái (Y=80)
@@ -212,17 +196,11 @@ public class OpenCvPanelSplitterTests
         Cv2.Ellipse(img, new Point(660, 170), new Size(80, 50), 0, 0, 360, Scalar.Black, 3);
         Cv2.ImEncode(".png", img, out var png);
 
-        var splitter = new OpenCvPanelSplitter();
-        var ltr = await splitter.SplitAsync(new MemoryStream(png), "page.png", ReadingDirection.LeftToRight);
-        var vertical = await splitter.SplitAsync(new MemoryStream(png), "page.png", ReadingDirection.Vertical);
+        var result = await Split(png);
 
-        ltr.Panels.Select(p => p.Bbox[0]).Should().Equal(18, 458, 18);
-        ltr.Bubbles.Should().ContainSingle().Which.PanelOrder.Should().Be(2);
-
-        vertical.Panels.Select(p => p.Order).Should().Equal(1, 2, 3);
-        vertical.Panels.Select(p => p.Bbox[1]).Should().BeInAscendingOrder();
-        vertical.Panels.Select(p => p.Bbox[0]).Should().Equal(458, 18, 18);
-        vertical.Bubbles.Should().ContainSingle().Which.PanelOrder.Should().Be(1);
+        result.Panels.Select(p => p.Order).Should().Equal(1, 2, 3);
+        result.Panels.Select(p => p.Bbox[0]).Should().Equal(458, 18, 18);
+        result.Bubbles.Should().ContainSingle().Which.PanelOrder.Should().Be(1);
     }
 
     [Fact]
@@ -231,7 +209,7 @@ public class OpenCvPanelSplitterTests
         var bombPng = CreatePngHeaderOnly(width: 12_000, height: 10_000); // 120 MP > 100 MP
 
         var act = () => new OpenCvPanelSplitter().SplitAsync(
-            new MemoryStream(bombPng), "bomb.png", ReadingDirection.LeftToRight);
+            new MemoryStream(bombPng), "bomb.png");
 
         await FluentActions.Awaiting(act).Should().ThrowAsync<InvalidImageException>();
     }
@@ -248,7 +226,7 @@ public class OpenCvPanelSplitterTests
         Cv2.ImEncode(".png", img, out var png);
 
         var result = await new OpenCvPanelSplitter().SplitAsync(
-            new MemoryStream(png), "oversized.png", ReadingDirection.LeftToRight);
+            new MemoryStream(png), "oversized.png");
 
         result.Width.Should().Be(w);
         result.Height.Should().Be(h);

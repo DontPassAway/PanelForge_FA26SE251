@@ -48,7 +48,8 @@ public sealed record PublicChapterReadDto(
     bool IsUnlocked = true,
     bool IsFree = true,
     string Language = ContentLanguages.Original,
-    IReadOnlyList<PublicChapterLanguageDto>? Languages = null);
+    IReadOnlyList<PublicChapterLanguageDto>? Languages = null,
+    ReaderLayout ReaderLayout = ReaderLayout.Paged);
 
 // ─── Chapter + danh sách trang ────────────────────────────────────────────────
 
@@ -82,7 +83,7 @@ public sealed class GetPublicChapterQueryHandler : IRequestHandler<GetPublicChap
             .Where(c => c.Id == q.ChapterId && c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now)
             .Select(c => new
             {
-                c.Id, c.SeriesId, SeriesTitle = c.Series.Title, c.Series.ReadingDirection,
+                c.Id, c.SeriesId, SeriesTitle = c.Series.Title, c.Series.ReadingDirection, c.Series.ReaderLayout,
                 c.ChapterNumber, c.Title, c.PublishedAt, c.CoverImageSha256,
                 c.Series.WorkspaceId
             })
@@ -136,7 +137,8 @@ public sealed class GetPublicChapterQueryHandler : IRequestHandler<GetPublicChap
             IsUnlocked: current.IsUnlocked,
             IsFree: !terms.IsLocked,
             Language: language,
-            Languages: languages);
+            Languages: languages,
+            ReaderLayout: chapter.ReaderLayout);
         return Result<PublicChapterReadDto>.Success(dto);
     }
 

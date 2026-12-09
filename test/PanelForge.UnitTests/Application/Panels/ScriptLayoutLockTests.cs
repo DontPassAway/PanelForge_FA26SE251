@@ -114,7 +114,7 @@ public class ScriptLayoutLockTests
     private Task<Result<PageLayoutDto>> ReplaceLayout(Guid user, params int[] panelNumbers) =>
         new ReplacePageLayoutCommandHandler(_db, _pages.Object, new PageLayoutReplacer(_db, _pages.Object, new PassThroughUnitOfWork()))
             .Handle(new ReplacePageLayoutCommand(_page.Id, user,
-                panelNumbers.Select((n, i) => new CreatePanelRequest { PanelNumber = n, ReadingOrder = panelNumbers.Length - i, BoundingBox = "{}" }).ToList()), default);
+                panelNumbers.Select(n => new CreatePanelRequest { PanelNumber = n, BoundingBox = "{}" }).ToList()), default);
 
     private static void ShouldBeFrozen<T>(Result<T> result)
     {

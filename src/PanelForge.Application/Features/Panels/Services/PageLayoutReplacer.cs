@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Panels.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Services;
 
 namespace PanelForge.Application.Features.Panels.Services;
 
@@ -52,6 +54,7 @@ public sealed class PageLayoutReplacer
             _db.Panels.RemoveRange(oldPanels);
             await _db.SaveChangesAsync(ct);
 
+            PanelReadingOrder.Apply(newPanels, await PageReadingOrder.DirectionOfPageAsync(_db, page.Id, ct));
             _db.Panels.AddRange(newPanels);
             await _db.SaveChangesAsync(ct);
 

@@ -138,7 +138,8 @@ public sealed class UpdateSeriesLanguagesCommandHandler
             ReleaseLanguages: series.ReleaseLanguages,
             AllowSoloCreatorReview: series.AllowSoloCreatorReview,
             AiImageLevel: series.AiImageLevel,
-            AiReviewMode: series.AiReviewMode
+            AiReviewMode: series.AiReviewMode,
+            ReaderLayout: series.ReaderLayout
         ));
     }
 }
