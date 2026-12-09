@@ -14,7 +14,7 @@ namespace PanelForge.Application.Features.Quotas.Commands.UpdateQuotaPolicy;
 /// </summary>
 public sealed record UpdateQuotaPolicyCommand(
     Guid AdminId, long StorageQuotaBytes, long MonthlyTokenQuota, long MonthlyImageQuota,
-    bool AiEnabledByDefault = true, int WarningThresholdPercent = QuotaPolicyEntity.DefaultWarningThresholdPercent,
+    int WarningThresholdPercent = QuotaPolicyEntity.DefaultWarningThresholdPercent,
     long MonthlyRequestQuota = QuotaPolicyEntity.DefaultMonthlyRequestQuota,
     int RequestsPerMinute = QuotaPolicyEntity.DefaultRequestsPerMinute)
     : IRequest<Result<QuotaPolicyDto>>;
@@ -34,7 +34,7 @@ public sealed class UpdateQuotaPolicyCommandHandler(IPanelForgeDbContext db, Wor
 
         db.QuotaPolicies.Add(QuotaPolicyEntity.Create(
             command.StorageQuotaBytes, command.MonthlyTokenQuota, command.MonthlyImageQuota, command.AdminId,
-            command.AiEnabledByDefault, command.WarningThresholdPercent,
+            aiEnabledByDefault: true, command.WarningThresholdPercent,
             command.MonthlyRequestQuota, command.RequestsPerMinute));
         await db.SaveChangesAsync(ct);
 

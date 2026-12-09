@@ -14,6 +14,7 @@ using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
 using PanelForge.Application.Features.StudioResources.Commands.PurchaseStudioResources;
 using PanelForge.Application.Features.StudioResources.Commands.SetStudioResourcePrice;
+using PanelForge.Application.Features.StudioResources.Common;
 using PanelForge.Application.Features.StudioResources.Models;
 using PanelForge.Application.Features.StudioResources.Queries.GetMyStudioResources;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
@@ -29,8 +30,8 @@ using Xunit;
 namespace PanelForge.UnitTests.Application.StudioResources;
 
 /// <summary>
-/// D12 (2026-11-28): gói Mở Studio kèm kho tài nguyên cho một Studio; một gói tạo được nhiều Studio; Producer chia kho
-/// (dung lượng, token AI mua một lần) cho từng Studio, thấy phần còn lại; thiếu thì báo; dùng hết thì mua thêm bằng Ví.
+/// D12 (2026-11-28, sửa 2026-12-09): gói Mở Studio kèm kho tài nguyên; một gói tạo được nhiều Studio; Producer chia
+/// dung lượng cho từng Studio, còn token AI mua một lần thì mọi Studio của chủ dùng chung; thiếu thì báo; hết thì mua thêm bằng Ví.
 /// </summary>
 public class StudioResourcePoolTests
 {
@@ -63,16 +64,16 @@ public class StudioResourcePoolTests
         bought.IsSuccess.Should().BeTrue(bought.ErrorMessage);
     }
 
-    private Task<Result<WorkspaceDto>> Create(string name, long? storage = null, long? tokens = null) =>
+    private Task<Result<WorkspaceDto>> Create(string name, long? storage = null) =>
         new CreateWorkspaceCommandHandler(_db, _defaults)
-            .Handle(new CreateWorkspaceCommand(_producer.Id, name, storage, tokens), default);
+            .Handle(new CreateWorkspaceCommand(_producer.Id, name, storage), default);
 
     private async Task<StudioResourcesDto> Resources() =>
         (await new GetMyStudioResourcesQueryHandler(_db, _defaults).Handle(new GetMyStudioResourcesQuery(_producer.Id), default)).Value!;
 
-    private Task<Result<StudioResourcesDto>> Allocate(Guid workspaceId, long storage, long tokens, Guid? by = null) =>
+    private Task<Result<StudioResourcesDto>> Allocate(Guid workspaceId, long storage, Guid? by = null) =>
         new AllocateStudioResourcesCommandHandler(_db, _defaults)
-            .Handle(new AllocateStudioResourcesCommand(by ?? _producer.Id, workspaceId, storage, tokens), default);
+            .Handle(new AllocateStudioResourcesCommand(by ?? _producer.Id, workspaceId, storage), default);
 
     [Fact]
     public async Task PackagePurchase_GrantsPoolForOneStudio_AtPolicyDefaults()
@@ -83,29 +84,29 @@ public class StudioResourcePoolTests
 
         resources.HasPool.Should().BeTrue();
         resources.Storage.Should().Be(new ResourceBudgetDto(5 * Gb, 0, 5 * Gb));
-        resources.Tokens.Should().Be(new ResourceBudgetDto(1_000_000, 0, 1_000_000));
+        resources.Tokens.Should().Be(new TokenPoolDto(1_000_000, 0, 1_000_000));
     }
 
     [Fact]
-    public async Task CreateStudio_TakesShareFromPool_AndSecondStudioFailsWhenPoolIsShort()
+    public async Task CreateStudio_TakesStorageShareFromPool_SharesTokens_AndFailsWhenStorageIsShort()
     {
         await BuyPackage();
 
-        var first = await Create("Studio A", 3 * Gb, 600_000);
+        var first = await Create("Studio A", 3 * Gb);
         first.IsSuccess.Should().BeTrue(first.ErrorMessage);
         var ai = await _db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == first.Value!.Id);
-        ai.IsPrepaidTokenBudget.Should().BeTrue("token chia từ kho là token mua một lần");
-        ai.MonthlyTokenQuota.Should().Be(600_000);
+        ai.IsPrepaidTokenBudget.Should().BeTrue("token của kho là token mua một lần");
+        ai.MonthlyTokenQuota.Should().Be(0, "Studio dùng chung token của kho, không có phần riêng");
 
         var resources = await Resources();
         resources.Storage!.Remaining.Should().Be(2 * Gb);
-        resources.Tokens!.Remaining.Should().Be(400_000);
+        resources.Tokens!.Remaining.Should().Be(1_000_000);
 
-        var second = await Create("Studio B", 3 * Gb, 100_000);
+        var second = await Create("Studio B", 3 * Gb);
         second.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
         _db.StudioWorkspaces.Count().Should().Be(1);
 
-        var fits = await Create("Studio B", 2 * Gb, 400_000);
+        var fits = await Create("Studio B", 2 * Gb);
         fits.IsSuccess.Should().BeTrue("một gói tạo được nhiều Studio khi kho còn đủ");
         (await Resources()).Studios.Should().HaveCount(2);
     }
@@ -117,13 +118,12 @@ public class StudioResourcePoolTests
 
         var before = await Resources();
         before.SuggestedStorageBytes.Should().Be(Gb, "gợi ý không vượt kho còn lại");
-        before.SuggestedTokens.Should().Be(200_000);
 
         var created = await Create("Studio đầu tiên");
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
         var workspace = await _db.StudioWorkspaces.SingleAsync();
         workspace.StorageQuotaBytes.Should().Be(Gb);
-        (await _db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == workspace.Id)).MonthlyTokenQuota.Should().Be(200_000);
+        (await _db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == workspace.Id)).MonthlyTokenQuota.Should().Be(0);
 
         var after = await Resources();
         after.Storage!.Remaining.Should().Be(0);
@@ -145,15 +145,15 @@ public class StudioResourcePoolTests
     public async Task CreateStudio_BeyondPlanStudioLimit_IsStudioLimitReached_UntilHigherPlan()
     {
         await BuyPackage(maxStudios: 1, priceVnd: 50_000, name: "Một Studio");
-        (await Create("Studio 1", 1 * Gb, 100_000)).IsSuccess.Should().BeTrue();
+        (await Create("Studio 1", 1 * Gb)).IsSuccess.Should().BeTrue();
 
-        var second = await Create("Studio 2", 1 * Gb, 100_000);
+        var second = await Create("Studio 2", 1 * Gb);
 
         second.ErrorCode.Should().Be(ResultErrorCodes.StudioLimitReached);
         (await Resources()).MaxStudios.Should().Be(1);
 
         await BuyPackage(maxStudios: 3, priceVnd: 100_000, name: "Ba Studio");
-        (await Create("Studio 2", 1 * Gb, 100_000)).IsSuccess.Should().BeTrue();
+        (await Create("Studio 2", 1 * Gb)).IsSuccess.Should().BeTrue();
         (await Resources()).MaxStudios.Should().Be(3);
     }
 
@@ -182,7 +182,7 @@ public class StudioResourcePoolTests
         _producer.GrantStudioCreation();
         await _db.SaveChangesAsync();
 
-        var created = await Create("Legacy", 1, 1);
+        var created = await Create("Legacy", 1);
 
         created.Value!.StorageQuotaBytes.Should().Be(5 * Gb, "Producer chưa có kho giữ hạn mức do chính sách Admin đặt");
         (await _db.WorkspaceAiConfigs.SingleAsync()).IsPrepaidTokenBudget.Should().BeFalse();
@@ -193,38 +193,54 @@ public class StudioResourcePoolTests
     public async Task Allocate_RespectsPool_UsedStorage_AndOwnership()
     {
         await BuyPackage();
-        var a = (await Create("A", 2 * Gb, 500_000)).Value!;
-        var b = (await Create("B", 2 * Gb, 300_000)).Value!;
+        var a = (await Create("A", 2 * Gb)).Value!;
+        var b = (await Create("B", 2 * Gb)).Value!;
 
-        (await Allocate(a.Id, 3 * Gb, 700_000)).IsSuccess.Should().BeTrue();
-        (await Allocate(a.Id, 3 * Gb + 1, 700_000)).ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
+        (await Allocate(a.Id, 3 * Gb)).IsSuccess.Should().BeTrue();
+        (await Allocate(a.Id, 3 * Gb + 1)).ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
 
         var workspace = await _db.StudioWorkspaces.SingleAsync(w => w.Id == b.Id);
         workspace.UpdateUsedStorage(Gb + 5);
         await _db.SaveChangesAsync();
-        (await Allocate(b.Id, Gb, 300_000)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "không chia thấp hơn phần đã dùng");
+        (await Allocate(b.Id, Gb)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "không chia thấp hơn phần đã dùng");
 
         var member = User.Create("member@pf.test", "Mai Member");
         _db.Users.Add(member);
         await _db.SaveChangesAsync();
-        (await Allocate(a.Id, Gb, 1, member.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await Allocate(a.Id, Gb, member.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
         _db.AuditLogs.Count(l => l.Action == "STUDIO_RESOURCES_ALLOCATED").Should().Be(1);
     }
 
     [Fact]
-    public void PrepaidTokens_AreNotResetAtMonthStart()
+    public void SharedPool_ReservesAndSettlesTokens_WithoutMonthlyReset()
+    {
+        var pool = StudioResourcePool.Create(_producer.Id, Gb, tokens: 1_000);
+
+        pool.TryReserveTokens(600).Should().BeTrue();
+        pool.TryReserveTokens(500).Should().BeFalse("hai Studio cùng kho không giữ quá phần còn lại");
+        pool.SettleTokens(reserved: 600, actualUsed: 900);
+
+        pool.UsedTokens.Should().Be(900);
+        pool.RemainingTokens.Should().Be(100);
+        pool.HasTokensFor(100).Should().BeTrue();
+        pool.HasTokensFor(101).Should().BeFalse();
+        pool.SettleTokens(reserved: 50, actualUsed: 0);
+        pool.UsedTokens.Should().Be(850, "lượt lỗi trả lại phần đã giữ");
+    }
+
+    [Fact]
+    public void SharedPoolStudio_IsNotBlockedByItsOwnMonthlyQuota()
     {
         var config = WorkspaceAiConfig.Create(Guid.NewGuid(), monthlyTokenQuota: 1_000);
-        config.UsePrepaidTokenBudget(1_000);
-        config.RecordUsage(900);
+        config.UseSharedTokenPool();
+        config.RecordUsage(5_000);
 
         config.ResetMonthlyUsage();
 
-        config.UsedTokensCurrentMonth.Should().Be(900, "token mua một lần dùng hết thì mua thêm, không trả lại đầu tháng");
-        config.HasQuotaRemaining().Should().BeTrue();
-        config.RecordUsage(100);
-        config.HasQuotaRemaining().Should().BeFalse();
+        config.MonthlyTokenQuota.Should().Be(0);
+        config.UsedTokensCurrentMonth.Should().Be(5_000, "token mua một lần không trả lại đầu tháng");
+        config.TryReserveTokens(1_000_000).Should().BeTrue("kho chung chặn, không phải hạn mức riêng của Studio");
     }
 
     [Fact]
@@ -273,26 +289,30 @@ public class StudioResourcePoolTests
 
         bought.IsSuccess.Should().BeTrue(bought.ErrorMessage);
         bought.Value!.Resources.Storage.Should().Be(new ResourceBudgetDto(15 * Gb, 5 * Gb, 10 * Gb));
-        bought.Value.Resources.Tokens.Should().Be(new ResourceBudgetDto(3_000_000, 1_000_000, 2_000_000));
+        bought.Value.Resources.Tokens.Should().Be(new TokenPoolDto(3_000_000, 0, 3_000_000));
     }
 
     // Admin đổi hạn mức Studio của Producer có kho: phải nằm trong kho, không tặng thêm ngoài phần đã mua.
     [Fact]
-    public async Task AdminUpdateResources_OnPooledStudio_CannotExceedPoolOrSetUnlimited()
+    public async Task AdminUpdateResources_OnPooledStudio_CannotExceedPool_OrSetStudioTokens()
     {
         await BuyPackage();
-        var studio = (await Create("A", 2 * Gb, 400_000)).Value!;
+        var studio = (await Create("A", 2 * Gb)).Value!;
         var handler = new UpdateWorkspaceResourcesCommandHandler(_db, _defaults);
 
         var tooMuch = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 6 * Gb, null, null, null, "Tăng"), default);
+            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 6 * Gb, null, null, "Tăng"), default);
         var unlimited = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, null, 0, null, null, "Bỏ giới hạn"), default);
+            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 0, null, null, "Bỏ giới hạn"), default);
+        var studioTokens = await handler.Handle(
+            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, null, 1_000_000, null, "Token riêng"), default);
         var withinPool = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 5 * Gb, 1_000_000, null, null, "Dùng hết kho"), default);
+            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 5 * Gb, null, null, "Dùng hết kho"), default);
 
         tooMuch.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
         unlimited.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
+        studioTokens.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
+        studioTokens.ErrorMessage.Should().Be(StudioResourceLedger.SharedTokenPoolMessage);
         withinPool.IsSuccess.Should().BeTrue(withinPool.ErrorMessage);
         (await Resources()).Storage.Should().Be(new ResourceBudgetDto(5 * Gb, 5 * Gb, 0));
     }
@@ -301,7 +321,7 @@ public class StudioResourcePoolTests
     public async Task AdminUpdateQuota_OnPooledStudio_CannotExceedPool()
     {
         await BuyPackage();
-        var studio = (await Create("A", 2 * Gb, 400_000)).Value!;
+        var studio = (await Create("A", 2 * Gb)).Value!;
 
         var result = await new UpdateWorkspaceQuotaCommandHandler(_db).Handle(new UpdateWorkspaceQuotaCommand(studio.Id, 8 * Gb), default);
 
@@ -313,7 +333,7 @@ public class StudioResourcePoolTests
     public async Task ApproveIncrease_OnPooledStudio_BeyondPool_IsRejectedAndRequestStaysPending()
     {
         await BuyPackage();
-        var studio = (await Create("A", 2 * Gb, 400_000)).Value!;
+        var studio = (await Create("A", 2 * Gb)).Value!;
         var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(_db).Handle(
             new SubmitQuotaIncreaseRequestCommand(studio.Id, _producer.Id, QuotaResourceType.Storage, 10 * Gb, "Thêm bộ mới"), default);
         submitted.IsSuccess.Should().BeTrue(submitted.ErrorMessage);
@@ -325,6 +345,20 @@ public class StudioResourcePoolTests
         _db.ChangeTracker.Clear();
         (await _db.QuotaIncreaseRequests.SingleAsync()).Status.Should().Be(QuotaIncreaseRequestStatus.Pending);
         (await _db.StudioWorkspaces.SingleAsync(w => w.Id == studio.Id)).StorageQuotaBytes.Should().Be(2 * Gb);
+    }
+
+    [Fact]
+    public async Task TokenIncreaseRequest_OnPooledStudio_IsRejected_OwnerBuysMoreInstead()
+    {
+        await BuyPackage();
+        var studio = (await Create("A", 2 * Gb)).Value!;
+
+        var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(_db).Handle(
+            new SubmitQuotaIncreaseRequestCommand(studio.Id, _producer.Id, QuotaResourceType.AiTokens, 5_000_000, "Thêm token"), default);
+
+        submitted.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        submitted.ErrorMessage.Should().Be(StudioResourceLedger.SharedTokenPoolMessage);
+        _db.QuotaIncreaseRequests.Should().BeEmpty();
     }
 
     [Fact]

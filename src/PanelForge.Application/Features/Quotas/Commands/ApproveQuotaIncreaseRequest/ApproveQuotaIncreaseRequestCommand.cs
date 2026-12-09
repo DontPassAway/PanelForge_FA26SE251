@@ -48,7 +48,8 @@ public sealed class ApproveQuotaIncreaseRequestCommandHandler(IPanelForgeDbConte
         if (request.ResourceType is QuotaResourceType.Storage or QuotaResourceType.AiTokens)
         {
             var poolError = await StudioResourceLedger.CheckAdminQuotaWithinPoolAsync(
-                db, request.Workspace, request.Workspace.StorageQuotaBytes, ai?.MonthlyTokenQuota ?? 0, ct);
+                db, request.Workspace, request.Workspace.StorageQuotaBytes,
+                changesTokens: request.ResourceType == QuotaResourceType.AiTokens, ct);
             if (poolError is not null)
                 return Result<QuotaIncreaseRequestDto>.Failure(poolError, ResultErrorCodes.InsufficientStudioResources);
         }

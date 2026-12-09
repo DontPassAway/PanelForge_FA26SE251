@@ -7,6 +7,7 @@ using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
+using PanelForge.Application.Features.StudioResources.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest;
@@ -36,6 +37,10 @@ public sealed class SubmitQuotaIncreaseRequestCommandHandler(IPanelForgeDbContex
         if (WorkspaceQuotas.Current(command.ResourceType, workspace, ai) is not { } current)
             return Result<QuotaIncreaseRequestDto>.Failure(
                 "Studio chưa được cấp AI. Liên hệ Admin để bật AI trước.", ResultErrorCodes.Validation);
+
+        if (command.ResourceType == QuotaResourceType.AiTokens
+            && await StudioResourceLedger.PoolOfWorkspaceAsync(db, workspace.Id, ct) is not null)
+            return Result<QuotaIncreaseRequestDto>.Failure(StudioResourceLedger.SharedTokenPoolMessage, ResultErrorCodes.Validation);
 
         var hasPending = await db.QuotaIncreaseRequests.AnyAsync(r =>
             r.WorkspaceId == workspace.Id && r.ResourceType == command.ResourceType

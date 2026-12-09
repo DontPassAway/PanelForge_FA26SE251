@@ -31,8 +31,7 @@ public sealed class GetAiUsageReportQueryHandler
             {
                 c.WorkspaceId,
                 c.MonthlyTokenQuota,
-                c.UsedTokensCurrentMonth,
-                c.IsEnabled
+                c.UsedTokensCurrentMonth
             })
             .ToListAsync(ct);
 
@@ -78,7 +77,6 @@ public sealed class GetAiUsageReportQueryHandler
                 MonthlyTokenQuota: quota,
                 UsedTokensCurrentMonth: used,
                 UsagePercent: quota > 0 ? (double)used / quota * 100 : 0,
-                IsEnabled: c?.IsEnabled ?? false,
                 PeriodFrom: from,
                 PeriodTo: to,
                 CallCount: rows.Sum(r => r.Calls),

@@ -40,13 +40,13 @@ public sealed record ResolvedAiRoute(AiCapability Capability, ResolvedAiCredenti
 /// </summary>
 public static class AiRoutes
 {
-    public const string NotConfiguredMessage = "Administrator chưa đặt API cho loại việc AI này. Liên hệ Administrator.";
+    public const string NotConfiguredMessage = "Admin chưa đặt API cho loại việc AI này. Bạn vẫn làm thủ công được.";
 
     public static string DisabledMessage(AiCapability capability) => capability switch
     {
-        AiCapability.Image => "Administrator đã tắt sinh ảnh AI.",
-        AiCapability.Translation => "Administrator đã tắt dịch AI.",
-        _ => "Administrator đã tắt AI chữ."
+        AiCapability.Image => "Admin đã tắt sinh ảnh AI.",
+        AiCapability.Translation => "Admin đã tắt dịch AI.",
+        _ => "Admin đã tắt AI chữ."
     };
 
     /// <summary>Admin đã tắt loại việc này. Chưa có tuyến không tính là tắt (đó là AI_NOT_CONFIGURED).</summary>

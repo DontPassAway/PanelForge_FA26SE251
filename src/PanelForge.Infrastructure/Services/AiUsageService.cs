@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.StudioResources.Common;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Enums;
@@ -24,9 +25,9 @@ public sealed class AiUsageService : IAiUsageService
         var config = await _dbContext.WorkspaceAiConfigs
             .FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, cancellationToken);
 
-        // API nằm ở tuyến nền tảng (plan 24); ở đây chỉ xét công tắc và hạn mức của Studio
-        if (config is null || !config.IsEnabled)
-            return AiAvailability.Blocked(AiUsageStatus.Disabled, "Tính năng AI đang bị tắt cho Workspace này.");
+        // API nằm ở tuyến nền tảng (plan 24); ở đây chỉ xét hạn mức. Studio không có công tắc AI riêng (2026-12-09).
+        if (config is null)
+            return AiAvailability.Blocked(AiUsageStatus.Disabled, NoConfigMessage);
 
         if (ResetIfNewMonth(config))
             await _dbContext.SaveChangesAsync(cancellationToken);
@@ -34,6 +35,11 @@ public sealed class AiUsageService : IAiUsageService
         if (!config.HasQuotaRemaining())
             return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded,
                 "Workspace đã dùng hết hạn mức token AI của tháng. Vui lòng tiếp tục bằng thao tác thủ công.");
+
+        if (config.IsPrepaidTokenBudget
+            && await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken) is { } pool
+            && !pool.HasTokensFor(0))
+            return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage);
 
         return AiAvailability.Available();
     }
@@ -45,13 +51,20 @@ public sealed class AiUsageService : IAiUsageService
             var config = await _dbContext.WorkspaceAiConfigs
                 .FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, cancellationToken);
             if (config is null)
-                return AiAvailability.Blocked(AiUsageStatus.Disabled, "Tính năng AI chưa được bật cho Workspace này.");
+                return AiAvailability.Blocked(AiUsageStatus.Disabled, NoConfigMessage);
 
             ResetIfNewMonth(config);
+            // Kho chung của chủ Studio chặn token (2026-12-09); kiểm trước để lượt bị từ chối không ghi gì vào Studio
+            var pool = config.IsPrepaidTokenBudget
+                ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken)
+                : null;
+            if (pool is not null && !pool.HasTokensFor(reserveTokens))
+                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage);
             var now = DateTime.UtcNow;
             var decision = config.TryStartRequest(reserveTokens, now);
             if (decision != AiRequestDecision.Accepted)
                 return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, RefusalMessage(config, decision, now));
+            pool?.TryReserveTokens(reserveTokens);
             try
             {
                 await _dbContext.SaveChangesAsync(cancellationToken);
@@ -59,10 +72,14 @@ public sealed class AiUsageService : IAiUsageService
             }
             catch (DbUpdateConcurrencyException ex) when (attempt < MaxConcurrencyRetries)
             {
-                await ReloadAsync(ex);
+                await ReloadAsync(ex, config, pool);
             }
         }
     }
+
+    private const string NoConfigMessage = "Studio chưa có cấu hình AI.";
+    private const string PoolExhaustedMessage =
+        "Kho token AI của chủ Studio không còn đủ cho lượt này. Chủ Studio mua thêm token, hoặc tiếp tục bằng thao tác thủ công.";
 
     private static string RefusalMessage(WorkspaceAiConfig config, AiRequestDecision decision, DateTime now) => decision switch
     {
@@ -82,8 +99,13 @@ public sealed class AiUsageService : IAiUsageService
                 .FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, cancellationToken);
             if (config is null) return;
 
-            // Sang tháng mới thì bộ đếm đã về 0, phần giữ chỗ của tháng trước không còn để trả.
-            if (!ResetIfNewMonth(config)) config.SettleReservedTokens(tokens, 0);
+            // Sang tháng mới thì bộ đếm theo tháng đã về 0, phần giữ chỗ của tháng trước không còn để trả.
+            // Token dùng kho chung không reset theo tháng nên luôn trả, cả ở Studio lẫn ở kho.
+            if (!ResetIfNewMonth(config) || config.IsPrepaidTokenBudget) config.SettleReservedTokens(tokens, 0);
+            var pool = config.IsPrepaidTokenBudget
+                ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken)
+                : null;
+            pool?.SettleTokens(tokens, 0);
             try
             {
                 await _dbContext.SaveChangesAsync(cancellationToken);
@@ -91,7 +113,7 @@ public sealed class AiUsageService : IAiUsageService
             }
             catch (DbUpdateConcurrencyException ex) when (attempt < MaxConcurrencyRetries)
             {
-                await ReloadAsync(ex);
+                await ReloadAsync(ex, config, pool);
             }
         }
     }
@@ -118,6 +140,9 @@ public sealed class AiUsageService : IAiUsageService
             isFallback: entry.IsFallback);
 
         _dbContext.AiUsageRecords.Add(record);
+        var pool = config is { IsPrepaidTokenBudget: true }
+            ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, entry.WorkspaceId, cancellationToken)
+            : null;
 
         // OPS-03: hai lượt AI xong cùng lúc không làm mất token của nhau (xmin): đụng nhau thì đọc lại rồi cộng lại
         for (var attempt = 0; ; attempt++)
@@ -130,6 +155,7 @@ public sealed class AiUsageService : IAiUsageService
                     config.SettleReservedTokens(entry.ReservedTokens, used);
                 else
                     config.RecordUsage(used);
+                pool?.SettleTokens(entry.ReservedTokens, used);
             }
 
             try
@@ -139,17 +165,25 @@ public sealed class AiUsageService : IAiUsageService
             }
             catch (DbUpdateConcurrencyException ex) when (attempt < MaxConcurrencyRetries)
             {
-                await ReloadAsync(ex);
+                await ReloadAsync(ex, config, pool);
             }
         }
     }
 
     private const int MaxConcurrencyRetries = 3;
 
-    private static async Task ReloadAsync(DbUpdateConcurrencyException ex)
+    /// <summary>
+    /// Đọc lại bản ghi bị xung đột và cả cấu hình Studio lẫn kho đang sửa: lần lưu hỏng không ghi gì, nên phải bỏ phần
+    /// vừa cộng ở bộ nhớ trước khi cộng lại (đọc lại bằng truy vấn không làm mới entity đang được theo dõi).
+    /// </summary>
+    private async Task ReloadAsync(DbUpdateConcurrencyException ex, params object?[] tracked)
     {
         foreach (var entry in ex.Entries)
             await entry.ReloadAsync();
+        var db = (DbContext)_dbContext;
+        foreach (var entity in tracked)
+            if (entity is not null && db.Entry(entity).State == EntityState.Modified)
+                await db.Entry(entity).ReloadAsync();
     }
 
     /// <summary>Hạn mức là theo tháng (UC-02): sang tháng mới (UTC) thì đưa UsedTokensCurrentMonth về 0.</summary>

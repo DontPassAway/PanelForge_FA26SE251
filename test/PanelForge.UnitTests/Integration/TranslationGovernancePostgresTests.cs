@@ -45,7 +45,7 @@ public sealed class TranslationGovernancePostgresTests
             var clock = new TestClock(DateTimeOffset.UtcNow);
             var ledger = new TranslationUsageLedger(db, new UnitOfWork(db), clock);
             var allocation = new UpdateWorkspaceResourcesCommandHandler(db, new WorkspaceDefaultsSettings());
-            var quotas = new UpdateWorkspaceResourcesCommand(workspace.Id, owner.Id, null, null, null, null,
+            var quotas = new UpdateWorkspaceResourcesCommand(workspace.Id, owner.Id, null, null, null,
                 "Test translation quotas", MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 25);
             var first = new TranslationReservation(workspace.Id, series.Id, chapter.Id, Guid.NewGuid(), 1,
                 TranslationProvider.Gemini, QuotaResourceType.TranslationTokens, 20, TimeSpan.FromMinutes(1));
@@ -117,7 +117,7 @@ public sealed class TranslationGovernancePostgresTests
                 new UpdateSeriesTranslationSettingsHandler(db).Handle(command with
                 {
                     ExpectedVersion = saved.Value.Version,
-                    Settings = command.Settings with { EnforceBalloonFit = false }
+                    Settings = command.Settings with { UseBibleContext = false }
                 }, ct));
             updated.Value!.Version.Should().NotBe(saved.Value.Version);
             var stale = await new UnitOfWork(parallelDb).ExecuteInTransactionAsync(ct =>

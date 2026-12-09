@@ -11,14 +11,14 @@ using PanelForge.Domain.Entities.Workspaces;
 namespace PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
 
 /// <summary>
-/// PUT /api/workspaces/{id}/resources — chủ Studio chia lại dung lượng và token AI từ kho của mình (D12).
+/// PUT /api/workspaces/{id}/resources — chủ Studio chia lại dung lượng từ kho của mình (D12).
 /// Chỉ chủ sở hữu (không phải mọi Producer được mời); không thấp hơn dung lượng đã dùng; tổng không vượt kho.
+/// Token không chia: mọi Studio của chủ dùng chung kho token (2026-12-09).
 /// </summary>
 public sealed record AllocateStudioResourcesCommand(
     Guid UserId,
     Guid WorkspaceId,
-    long StorageQuotaBytes,
-    long TokenQuota) : IRequest<Result<StudioResourcesDto>>;
+    long StorageQuotaBytes) : IRequest<Result<StudioResourcesDto>>;
 
 public sealed class AllocateStudioResourcesCommandHandler
     : IRequestHandler<AllocateStudioResourcesCommand, Result<StudioResourcesDto>>
@@ -34,8 +34,8 @@ public sealed class AllocateStudioResourcesCommandHandler
 
     public async Task<Result<StudioResourcesDto>> Handle(AllocateStudioResourcesCommand command, CancellationToken ct)
     {
-        if (command.StorageQuotaBytes <= 0 || command.TokenQuota <= 0)
-            return Failure("Dung lượng và token AI chia cho Studio phải lớn hơn 0.", ResultErrorCodes.Validation);
+        if (command.StorageQuotaBytes <= 0)
+            return Failure("Dung lượng chia cho Studio phải lớn hơn 0.", ResultErrorCodes.Validation);
 
         var workspace = await _db.StudioWorkspaces
             .FirstOrDefaultAsync(w => w.Id == command.WorkspaceId && !w.IsDeleted, ct);
@@ -47,7 +47,7 @@ public sealed class AllocateStudioResourcesCommandHandler
         var pool = await _db.StudioResourcePools
             .FirstOrDefaultAsync(p => p.OwnerId == command.UserId && !p.IsDeleted, ct);
         if (pool is null)
-            return Failure("Bạn chưa có kho tài nguyên. Liên hệ Administrator để mua dung lượng và token AI.",
+            return Failure("Bạn chưa có kho tài nguyên. Liên hệ Admin để mua dung lượng và token AI.",
                 ResultErrorCodes.Validation);
 
         if (command.StorageQuotaBytes < workspace.UsedStorageBytes)
@@ -55,32 +55,17 @@ public sealed class AllocateStudioResourcesCommandHandler
                 $"Studio đang dùng {StudioResourceLedger.FormatBytes(workspace.UsedStorageBytes)}, không chia thấp hơn mức này được.",
                 ResultErrorCodes.Validation);
 
-        var aiConfig = await _db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == workspace.Id, ct);
-        if (aiConfig is { IsPrepaidTokenBudget: true } && command.TokenQuota < aiConfig.UsedTokensCurrentMonth)
-            return Failure(
-                $"Studio đã dùng {aiConfig.UsedTokensCurrentMonth:N0} token, không chia thấp hơn mức này được.",
-                ResultErrorCodes.Validation);
-
         var others = (await StudioResourceLedger.OwnedStudiosAsync(_db, command.UserId, ct))
             .Where(s => s.WorkspaceId != workspace.Id)
             .ToList();
         var storageLeft = pool.StorageBytes - others.Sum(s => s.StorageQuotaBytes);
-        var tokensLeft = pool.Tokens - others.Sum(s => s.TokenQuota);
-        if (command.StorageQuotaBytes > storageLeft || command.TokenQuota > tokensLeft)
+        if (command.StorageQuotaBytes > storageLeft)
             return Failure(
-                $"Kho không đủ: chia tối đa {StudioResourceLedger.FormatBytes(Math.Max(0, storageLeft))} và " +
-                $"{Math.Max(0, tokensLeft):N0} token cho Studio này.",
+                $"Kho không đủ: chia tối đa {StudioResourceLedger.FormatBytes(Math.Max(0, storageLeft))} cho Studio này.",
                 ResultErrorCodes.InsufficientStudioResources);
 
-        if (aiConfig is null)
-        {
-            aiConfig = WorkspaceAiConfig.Create(workspace.Id, monthlyTokenQuota: command.TokenQuota);
-            _db.WorkspaceAiConfigs.Add(aiConfig);
-        }
-
-        var before = $"{StudioResourceLedger.FormatBytes(workspace.StorageQuotaBytes)}, {aiConfig.MonthlyTokenQuota:N0} token";
+        var before = StudioResourceLedger.FormatBytes(workspace.StorageQuotaBytes);
         workspace.SetStorageQuota(command.StorageQuotaBytes);
-        aiConfig.UsePrepaidTokenBudget(command.TokenQuota);
         pool.MarkAllocationChanged();
 
         _db.AuditLogs.Add(AuditLog.Create(
@@ -89,7 +74,7 @@ public sealed class AllocateStudioResourcesCommandHandler
             entityId: workspace.Id.ToString(),
             userId: command.UserId,
             details: $"Chia lại tài nguyên cho Studio \"{workspace.Name}\": {before} → " +
-                     $"{StudioResourceLedger.FormatBytes(command.StorageQuotaBytes)}, {command.TokenQuota:N0} token"));
+                     StudioResourceLedger.FormatBytes(command.StorageQuotaBytes)));
 
         // xmin của kho: hai lần chia song song → lần sau 409 (ConcurrencyConflictFilter), không cùng vượt kho.
         await _db.SaveChangesAsync(ct);

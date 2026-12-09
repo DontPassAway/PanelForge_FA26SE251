@@ -13,6 +13,7 @@ internal sealed class StudioResourcePoolConfiguration : IEntityTypeConfiguration
         {
             t.HasCheckConstraint("ck_studio_resource_pools_storage_non_negative", "storage_bytes >= 0");
             t.HasCheckConstraint("ck_studio_resource_pools_tokens_non_negative", "tokens >= 0");
+            t.HasCheckConstraint("ck_studio_resource_pools_used_tokens_non_negative", "used_tokens >= 0");
         });
 
         builder.HasKey(p => p.Id);
@@ -25,6 +26,8 @@ internal sealed class StudioResourcePoolConfiguration : IEntityTypeConfiguration
 
         builder.Property(p => p.StorageBytes).HasColumnName("storage_bytes").HasColumnType("bigint").IsRequired();
         builder.Property(p => p.Tokens).HasColumnName("tokens").HasColumnType("bigint").IsRequired();
+        builder.Property(p => p.UsedTokens).HasColumnName("used_tokens").HasColumnType("bigint").HasDefaultValue(0L).IsRequired();
+        builder.Ignore(p => p.RemainingTokens);
         builder.Property(p => p.MaxStudios).HasColumnName("max_studios").HasColumnType("integer");
 
         builder.Property(p => p.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();

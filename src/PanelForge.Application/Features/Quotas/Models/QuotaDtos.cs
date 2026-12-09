@@ -8,7 +8,6 @@ public sealed record QuotaPolicyDto(
     long StorageQuotaBytes,
     long MonthlyTokenQuota,
     long MonthlyImageQuota,
-    bool AiEnabledByDefault,
     int WarningThresholdPercent,
     bool IsFromSettings,
     DateTime? UpdatedAt,
@@ -20,7 +19,6 @@ public sealed record UpdateQuotaPolicyRequest(
     long StorageQuotaBytes,
     long MonthlyTokenQuota,
     long MonthlyImageQuota,
-    bool AiEnabledByDefault = true,
     int WarningThresholdPercent = 80,
     long MonthlyRequestQuota = QuotaPolicyDefaults.MonthlyRequestQuota,
     int RequestsPerMinute = QuotaPolicyDefaults.RequestsPerMinute);
@@ -73,7 +71,6 @@ public sealed record AdminWorkspaceResourceDto(
     int SeriesCount,
     DateTime CreatedAt,
     UsageMeterDto Storage,
-    bool AiEnabled,
     UsageMeterDto? AiTokens,
     UsageMeterDto? AiImages,
     DateTime AiNextResetAt,
@@ -84,7 +81,8 @@ public sealed record AdminWorkspaceResourceDto(
     TranslationMeterDto? TranslationCharacters = null,
     TranslationMeterDto? TranslationTokens = null,
     DateTime? TranslationNextResetAt = null,
-    IReadOnlyList<TranslationProviderUsageDto>? TranslationProviderUsage = null);
+    IReadOnlyList<TranslationProviderUsageDto>? TranslationProviderUsage = null,
+    bool SharedTokenPool = false);
 
 public sealed record TranslationMeterDto(long Used, long Reserved, long? Quota, long? Remaining, bool Exhausted);
 
@@ -100,7 +98,6 @@ public sealed record AdminResourceOverviewDto(
     long TotalStorageUsedBytes,
     long TotalTokensUsedThisMonth,
     long TotalImagesThisMonth,
-    int AiEnabledStudios,
     int NearLimitStudios,
     int ExhaustedStudios,
     int PendingRequests,
@@ -116,7 +113,6 @@ public sealed record UpdateWorkspaceResourcesRequest(
     long? StorageQuotaBytes,
     long? MonthlyTokenQuota,
     long? MonthlyImageQuota,
-    bool? AiEnabled,
     string? Reason,
     long? MonthlyRequestQuota = null,
     int? RequestsPerMinute = null,

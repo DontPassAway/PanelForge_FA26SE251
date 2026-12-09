@@ -29,9 +29,9 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
         return Result<AdminResourceOverviewDto>.Success(new AdminResourceOverviewDto(
             TotalStudios: studios.Count,
             TotalStorageUsedBytes: studios.Sum(s => s.Storage.Used),
-            TotalTokensUsedThisMonth: studios.Sum(s => s.AiTokens?.Used ?? 0),
+            // Kho token chung không tính theo tháng và nhiều Studio cùng trỏ một kho: chỉ cộng token theo tháng
+            TotalTokensUsedThisMonth: studios.Where(s => !s.SharedTokenPool).Sum(s => s.AiTokens?.Used ?? 0),
             TotalImagesThisMonth: studios.Sum(s => s.AiImages?.Used ?? 0),
-            AiEnabledStudios: studios.Count(s => s.AiEnabled),
             NearLimitStudios: studios.Count(s => s.Health == ResourceHealth.NearLimit),
             ExhaustedStudios: studios.Count(s => s.Health == ResourceHealth.Exhausted),
             PendingRequests: studios.Sum(s => s.PendingRequestCount),
@@ -60,11 +60,14 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
                 w.StorageQuotaBytes,
                 w.UsedStorageBytes,
                 Ai = db.WorkspaceAiConfigs.Where(c => c.WorkspaceId == w.Id)
-                    .Select(c => new { c.IsEnabled, c.MonthlyTokenQuota, c.UsedTokensCurrentMonth, c.MonthlyImageQuota, c.UsedImagesCurrentMonth,
+                    .Select(c => new { c.MonthlyTokenQuota, c.UsedTokensCurrentMonth, c.MonthlyImageQuota, c.UsedImagesCurrentMonth,
                         c.MonthlyRequestQuota, c.UsedRequestsCurrentMonth, c.RequestsPerMinuteLimit, c.LastResetAt, c.CreatedAt, c.IsPrepaidTokenBudget,
                         c.MonthlyTranslationCharacterQuota, c.MonthlyTranslationTokenQuota })
                     .FirstOrDefault(),
-                Pending = db.QuotaIncreaseRequests.Count(r => r.WorkspaceId == w.Id && r.Status == QuotaIncreaseRequestStatus.Pending)
+                Pending = db.QuotaIncreaseRequests.Count(r => r.WorkspaceId == w.Id && r.Status == QuotaIncreaseRequestStatus.Pending),
+                // Kho token chung của chủ Studio (2026-12-09): Studio của chủ có kho hiện token của kho, không của riêng Studio
+                Pool = db.StudioResourcePools.Where(p => p.OwnerId == w.OwnerId && !p.IsDeleted)
+                    .Select(p => new { p.Tokens, p.UsedTokens }).FirstOrDefault()
             })
             .ToListAsync(ct);
 
@@ -76,20 +79,21 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
             // OPS-22: bộ đếm của tháng trước (chưa có lượt gọi AI nào trong tháng này) hiện là 0
             var counted = r.Ai is not null && WorkspaceAiConfig.IsCountedThisMonth(r.Ai.LastResetAt, r.Ai.CreatedAt, now);
             var storage = Meter(r.UsedStorageBytes, r.StorageQuotaBytes);
-            var tokens = r.Ai is null ? null : Meter(counted || r.Ai.IsPrepaidTokenBudget ? r.Ai.UsedTokensCurrentMonth : 0, r.Ai.MonthlyTokenQuota);
+            var tokens = r.Pool is not null ? Meter(r.Pool.UsedTokens, r.Pool.Tokens)
+                : r.Ai is null ? null : Meter(counted || r.Ai.IsPrepaidTokenBudget ? r.Ai.UsedTokensCurrentMonth : 0, r.Ai.MonthlyTokenQuota);
             var images = r.Ai is null ? null : Meter(counted ? r.Ai.UsedImagesCurrentMonth : 0, r.Ai.MonthlyImageQuota);
             var requests = r.Ai is null ? null : Meter(counted ? r.Ai.UsedRequestsCurrentMonth : 0, r.Ai.MonthlyRequestQuota);
             var providerUsage = translationUsage[r.Id].OrderBy(u => u.Provider).ThenBy(u => u.Meter).ToArray();
             return new AdminWorkspaceResourceDto(
                 r.Id, r.Name, r.OwnerName, r.OwnerEmail, r.Members, r.Series, r.CreatedAt,
-                storage, r.Ai?.IsEnabled ?? false, tokens, images, nextReset, r.Pending,
+                storage, tokens, images, nextReset, r.Pending,
                 Health(warningPercent, storage.PercentUsed, tokens?.PercentUsed, images?.PercentUsed, requests?.PercentUsed),
                 requests, r.Ai?.RequestsPerMinuteLimit,
                 TranslationUsageLedger.Meter(r.Ai?.MonthlyTranslationCharacterQuota,
                     TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationCharacters)),
                 TranslationUsageLedger.Meter(r.Ai?.MonthlyTranslationTokenQuota,
                     TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationTokens)),
-                TranslationPeriod.Next(now), providerUsage);
+                TranslationPeriod.Next(now), providerUsage, SharedTokenPool: r.Pool is not null);
         }).ToList();
     }
 

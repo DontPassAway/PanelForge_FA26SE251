@@ -3,9 +3,9 @@ using PanelForge.Domain.Common;
 namespace PanelForge.Domain.Entities.Workspaces;
 
 /// <summary>
-/// Kho tài nguyên của một Producer (D12, 2026-11-28): Producer mua dung lượng lưu trữ và token AI bằng Ví (theo đơn giá Admin đặt),
-/// Producer chia kho này cho các Studio mình sở hữu (<see cref="StudioWorkspace.StorageQuotaBytes"/>,
-/// <see cref="WorkspaceAiConfig.TokenQuota"/>). Tổng phần đã chia không được vượt kho.
+/// Kho tài nguyên của một Producer (D12, 2026-11-28): Producer mua dung lượng lưu trữ và token AI bằng Ví (theo đơn giá Admin đặt).
+/// Dung lượng chia cho từng Studio (<see cref="StudioWorkspace.StorageQuotaBytes"/>), tổng không vượt kho.
+/// Token không chia (Kiên chốt 2026-12-09): mọi Studio của chủ kho dùng chung <see cref="Tokens"/>, đếm ở <see cref="UsedTokens"/>.
 /// Producer chưa có kho (cấp quyền trước D12) giữ cách cũ: hạn mức Studio do Admin đặt.
 /// </summary>
 public class StudioResourcePool : BaseEntity
@@ -16,6 +16,11 @@ public class StudioResourcePool : BaseEntity
     public Guid OwnerId { get; private set; }
     public long StorageBytes { get; private set; }
     public long Tokens { get; private set; }
+
+    /// <summary>Token các Studio của chủ kho đã dùng (kể cả phần đang giữ chỗ cho lượt đang chạy). Không reset theo tháng.</summary>
+    public long UsedTokens { get; private set; }
+
+    public long RemainingTokens => Math.Max(0, Tokens - UsedTokens);
 
     /// <summary>
     /// Số Studio chủ kho được tạo (OPS-43) = số lớn nhất trong các gói mở Studio đã mua/nhận.
@@ -57,6 +62,28 @@ public class StudioResourcePool : BaseEntity
         };
         if (next == MaxStudios) return;
         MaxStudios = next;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Còn đủ token cho lượt sắp chạy (giữ chỗ <paramref name="tokens"/>; 0 = chỉ cần kho chưa cạn).</summary>
+    public bool HasTokensFor(long tokens) => tokens <= 0 ? UsedTokens < Tokens : UsedTokens + tokens <= Tokens;
+
+    /// <summary>Giữ chỗ token trước khi gọi AI; cùng lần lưu với cấu hình Studio, xmin chặn hai lượt song song cùng lọt.</summary>
+    public bool TryReserveTokens(long tokens)
+    {
+        if (!HasTokensFor(tokens)) return false;
+        if (tokens > 0)
+        {
+            UsedTokens += tokens;
+            UpdatedAt = DateTime.UtcNow;
+        }
+        return true;
+    }
+
+    /// <summary>Chốt lượt đã giữ chỗ: trả phần giữ, cộng token thật (0 nếu lượt lỗi). Gọi với reserved = 0 để chỉ cộng token đã dùng.</summary>
+    public void SettleTokens(long reserved, long actualUsed)
+    {
+        UsedTokens = Math.Max(0, UsedTokens - Math.Max(0, reserved) + Math.Max(0, actualUsed));
         UpdatedAt = DateTime.UtcNow;
     }
 
