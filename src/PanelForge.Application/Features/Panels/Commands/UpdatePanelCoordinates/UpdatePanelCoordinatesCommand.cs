@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Panels.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Panels.Commands.UpdatePanelCoordinates;
 
@@ -35,6 +36,9 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
             return Result<PanelDto>.Failure($"Panel {command.PanelId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, panel.PageId, cancellationToken) is { } readOnly)
             return Result<PanelDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        var chapterId = await _dbContext.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstOrDefaultAsync(cancellationToken);
+        if (await ScriptLayoutLock.PreProductionDeniedAsync(_dbContext, chapterId, command.UserId, cancellationToken) is { } locked)
+            return Result<PanelDto>.Failure(locked.Message, locked.Code);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
         if (await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, panel.PageId, panel.Id, cancellationToken, layout: true) is { } outOfScope)
             return Result<PanelDto>.Failure(outOfScope.Message, outOfScope.Code);

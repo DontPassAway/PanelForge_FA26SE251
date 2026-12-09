@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Pages.Common;
 using PanelForge.Application.Features.Pages.Models;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Pages.Commands.ReorderPage;
 
@@ -46,6 +47,8 @@ public sealed class ReorderPageCommandHandler : IRequestHandler<ReorderPageComma
             return Result<PageDto>.Failure($"Page {command.PageId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<PageDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, page.ChapterId, command.UserId, cancellationToken) is { } locked)
+            return Result<PageDto>.Failure(locked.Message, locked.Code);
 
         // 2. Rút trang ra rồi chèn vào vị trí mới; các trang khác dời theo và được đánh số liền 1..N
         var order = await _dbContext.Pages.AsNoTracking()
