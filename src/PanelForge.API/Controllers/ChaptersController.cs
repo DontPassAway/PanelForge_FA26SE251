@@ -36,6 +36,7 @@ using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 using PanelForge.Application.Features.ScriptComments;
 using PanelForge.Application.Features.ScriptVersions;
+using PanelForge.Application.Features.ScriptLines.Queries.GetChapterScriptLines;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Bible.Models;
@@ -374,6 +375,13 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(
             new SubmitChapterScriptCommand(chapterId, GetCurrentUserId(), body, message), cancellationToken));
+
+    /// <summary>GET /api/chapters/{chapterId}/script-lines — toàn bộ dòng kịch bản của chương theo thứ tự (TASK-74.4, thay GET scenes/{id}).</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/script-lines")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<ChapterScriptLineDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetChapterScriptLines([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new GetChapterScriptLinesQuery(chapterId, GetCurrentUserId()), cancellationToken));
 
     /// <summary>GET /api/chapters/{chapterId}/script-versions — phiên bản kịch bản (lưu = commit, gửi duyệt = push), mới nhất trước.</summary>
     [HttpGet("api/chapters/{chapterId:guid}/script-versions")]
