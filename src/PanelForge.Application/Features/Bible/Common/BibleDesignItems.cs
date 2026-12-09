@@ -30,7 +30,8 @@ internal sealed record BibleDesignStage(
 internal static class BibleDesignItems
 {
     public static async Task<IReadOnlyList<BibleDesignEntry>> LoadAsync(
-        IPanelForgeDbContext db, IReadOnlyCollection<Guid> seriesIds, bool includeStubs, CancellationToken ct)
+        IPanelForgeDbContext db, IReadOnlyCollection<Guid> seriesIds, bool includeStubs, CancellationToken ct,
+        bool includeProductionEvents = false)
     {
         if (seriesIds.Count == 0) return [];
 
@@ -41,15 +42,17 @@ internal static class BibleDesignItems
         var seriesOfBible = bibles.ToDictionary(b => b.Id, b => b.SeriesId);
         var bibleIds = bibles.Select(b => b.Id).ToList();
 
-        var entries = await db.BibleEntries.AsNoTracking()
+        var entryQuery = db.BibleEntries.AsNoTracking()
             .Where(e => bibleIds.Contains(e.SeriesBibleId)
                 && (includeStubs || !e.IsStub)
                 && !e.IsCrowd
                 && (e.Category == BibleEntryCategory.Character
                     || e.Category == BibleEntryCategory.Location
                     || e.Category == BibleEntryCategory.Prop))
-            .Include(e => e.Revisions)
-            .ToListAsync(ct);
+            .Include(e => e.Revisions);
+        var entries = await (includeProductionEvents
+            ? entryQuery.ThenInclude(r => r.Events.Where(ev => ev.Type == BibleRevisionEventType.DesignStarted))
+            : entryQuery).ToListAsync(ct);
 
         // BIB-13: chỉ chương chưa Frozen mới còn "chờ" mục Bible
         var nonFrozenChapters = await db.Chapters.AsNoTracking()

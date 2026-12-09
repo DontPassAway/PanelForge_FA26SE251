@@ -297,13 +297,39 @@ public sealed class BibleController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetBibleDesignQueue(
         [FromRoute] Guid seriesId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] bool includeCompleted = false,
+        [FromQuery] bool assignedToMe = false)
     {
-        var result = await _mediator.Send(new GetBibleDesignQueueQuery(seriesId), cancellationToken);
+        var result = await _mediator.Send(
+            new GetBibleDesignQueueQuery(seriesId, includeCompleted, assignedToMe ? GetCurrentUserId() : null),
+            cancellationToken);
         if (!result.IsSuccess)
-            return NotFound(new { error = result.ErrorMessage });
+            return result.ErrorCode == ResultErrorCodes.Forbidden
+                ? StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage })
+                : NotFound(new { error = result.ErrorMessage });
 
         return Ok(result.Value);
+    }
+
+    [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}/start-design")]
+    [RequireWorkspaceRole(WorkspaceRole.Artist)]
+    public async Task<IActionResult> StartBibleDesign(
+        [FromRoute] Guid seriesId,
+        [FromRoute] Guid entryId,
+        [FromRoute] Guid revisionId,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new PanelForge.Application.Features.Bible.Commands.StartBibleDesign.StartBibleDesignCommand(
+                seriesId, entryId, revisionId, GetCurrentUserId()), cancellationToken);
+        if (result.IsSuccess) return NoContent();
+        return result.ErrorCode switch
+        {
+            ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
+            ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+            _ => Conflict(new { error = result.ErrorMessage })
+        };
     }
 
     /// <summary>

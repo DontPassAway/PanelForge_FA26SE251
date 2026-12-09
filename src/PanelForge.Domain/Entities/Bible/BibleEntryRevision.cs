@@ -248,6 +248,19 @@ public class BibleEntryRevision : BaseEntity
         AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
     }
 
+    public bool HasStartedDesign(Guid artistId, DateTime? assignedAt)
+        => Events.Any(e => e.Type == BibleRevisionEventType.DesignStarted && e.ActorId == artistId
+            && (assignedAt is null || e.CreatedAt >= assignedAt));
+
+    public void StartDesign(Guid artistId, DateTime? assignedAt)
+    {
+        if (IsLocked || ReviewStatus is not (BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired))
+            throw new InvalidOperationException("Chỉ bắt đầu thiết kế khi bản đang chờ vẽ.");
+
+        if (!HasStartedDesign(artistId, assignedAt))
+            Events.Add(BibleRevisionEvent.Create(Id, BibleRevisionEventType.DesignStarted, artistId));
+    }
+
     internal void CarryDesignAssigneeFrom(BibleEntryRevision previous)
     {
         if (previous.AssignedArtistUserId is null || IsLocked) return;

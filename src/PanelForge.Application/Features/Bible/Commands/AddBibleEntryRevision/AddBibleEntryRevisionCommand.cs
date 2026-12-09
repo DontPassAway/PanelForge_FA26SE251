@@ -396,6 +396,9 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
                 return Result<BibleEntryRevisionDto>.Failure("Không tìm thấy bản nháp để cập nhật.", ResultErrorCodes.NotFound);
             }
 
+            if (string.IsNullOrWhiteSpace(summary))
+                summary = $"Cập nhật nội dung: {stageName}";
+
             try
             {
                 targetDraft.UpdateDraft(summary, snapshotJson, contentHash, command.UserId, stageName);

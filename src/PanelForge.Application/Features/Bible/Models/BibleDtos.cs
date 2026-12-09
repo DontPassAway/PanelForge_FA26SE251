@@ -369,7 +369,12 @@ public sealed record BibleDesignQueueItemDto(
     Guid? AssignedArtistUserId = null,
     string? AssignedArtistName = null,
     DateOnly? AssignmentDueDate = null,
-    DateOnly? EarliestWaitingDueDate = null
+    DateOnly? EarliestWaitingDueDate = null,
+    Guid? AssignedByUserId = null,
+    string? AssignedByName = null,
+    bool InheritsAssignment = false,
+    bool HasLockedCanon = false,
+    bool ProductionStarted = false
 )
 {
     public BibleRevisionStatus ReviewStatus => Status;
