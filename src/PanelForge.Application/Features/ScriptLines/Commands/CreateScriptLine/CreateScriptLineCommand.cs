@@ -36,7 +36,7 @@ public sealed class CreateScriptLineCommandHandler : IRequestHandler<CreateScrip
 
     public async Task<Result<ScriptLineDto>> Handle(CreateScriptLineCommand cmd, CancellationToken ct)
     {
-        if (ScriptLineRules.ValidateContent(cmd.DialogueText, cmd.StageDirection) is { } invalid)
+        if (ScriptLineRules.ValidateContent(string.IsNullOrWhiteSpace(cmd.Text) ? cmd.DialogueText : cmd.Text, cmd.StageDirection) is { } invalid)
             return Result<ScriptLineDto>.Failure(invalid, ResultErrorCodes.Validation);
         if (cmd.LineOrder is < 1)
             return Result<ScriptLineDto>.Failure("LineOrder phải từ 1 trở lên.", ResultErrorCodes.Validation);
@@ -84,14 +84,22 @@ public sealed class CreateScriptLineCommandHandler : IRequestHandler<CreateScrip
         foreach (var l in lines.Where(l => l.LineOrder >= order)) l.Reorder(l.LineOrder + 1);
 
         var mode = cmd.NarrationMode ?? scene.DefaultNarrationMode;
-        var line = ScriptLine.Create(cmd.SceneId, order,
-            string.IsNullOrWhiteSpace(cmd.DialogueText) ? null : cmd.DialogueText,
-            string.IsNullOrWhiteSpace(cmd.StageDirection) ? null : cmd.StageDirection,
-            cmd.ClientLineId,
-            mode,
-            cmd.Kind,
-            cmd.SpeakerLabel,
-            cmd.Text);
+        ScriptLine line;
+        try
+        {
+            line = ScriptLine.Create(cmd.SceneId, order,
+                string.IsNullOrWhiteSpace(cmd.DialogueText) ? null : cmd.DialogueText,
+                string.IsNullOrWhiteSpace(cmd.StageDirection) ? null : cmd.StageDirection,
+                cmd.ClientLineId,
+                mode,
+                cmd.Kind,
+                cmd.SpeakerLabel,
+                cmd.Text);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return Result<ScriptLineDto>.Failure(ex.Message, ResultErrorCodes.Validation);
+        }
         _db.ScriptLines.Add(line);
         lines.Add(line);
 

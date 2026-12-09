@@ -478,6 +478,26 @@ public class ConsistencyCheckTests
     }
 
     [Fact]
+    public void ConsistencyChecker_Flashback_SuppressesProducerCharacterDeathRule()
+    {
+        // TASK-442 / TC-F05-02: luật CharacterDeath do Producer tạo cũng phải tôn trọng Flashback như dữ kiện Bible
+        var speakerId = Guid.NewGuid();
+        var entries = new Dictionary<Guid, CheckEntry>
+        {
+            [speakerId] = new(speakerId, "Lão Hạc", BibleEntryCategory.Character, 1)
+        };
+        var rule = new CheckRule(Guid.NewGuid(), "Lão Hạc mất ở chương 1", "CharacterDeath", null, "Error",
+            $$"""{"characterId":"{{speakerId}}","diesAtChapter":1}""");
+        CheckLine Line(NarrationMode mode) => new(Guid.NewGuid(), Guid.NewGuid(), 1, 1, "Nhớ tưới cây nhé.", null, speakerId, [],
+            NarrationMode: mode);
+
+        ConsistencyChecker.Check(2, [Line(NarrationMode.Present)], entries, [rule])
+            .Should().Contain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
+        ConsistencyChecker.Check(2, [Line(NarrationMode.Flashback)], entries, [rule])
+            .Should().NotContain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
+    }
+
+    [Fact]
     public void ConsistencyChecker_DreamAndImagination_SuppressDeathPropAndKnowledgeRules()
     {
         var speakerId = Guid.NewGuid();

@@ -149,6 +149,31 @@ public class SaveChapterScriptTests
     }
 
     [Fact]
+    public async Task SaveChapterScript_LineNarrationMode_SavedAndVersioned()
+    {
+        // TASK-442: chế độ kể từng dòng (Flashback) phải được lưu, tạo phiên bản mới, và null = giữ nguyên
+        var lineId = Guid.NewGuid();
+        ChapterScriptBody Body(Guid? expected, NarrationMode? mode) => new(expected,
+            [new ScriptTreePage(null, 1, [new ScriptTreePanel(null, 1, "Sân nhà.", null,
+                [new ScriptTreeLine(lineId, ScriptLineKind.Action, null, "Ông lão tưới cây.", NarrationMode: mode)])])]);
+        var handler = CreateSaveHandler();
+
+        var v1 = await handler.Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, Body(null, null)), default);
+        v1.IsSuccess.Should().BeTrue(v1.ErrorMessage);
+        (await _db.ScriptLines.SingleAsync(l => l.Id == lineId)).NarrationMode.Should().Be(NarrationMode.Present);
+
+        var v2 = await handler.Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, Body(v1.Value.RevisionId, NarrationMode.Flashback)), default);
+        v2.IsSuccess.Should().BeTrue(v2.ErrorMessage);
+        v2.Value.Created.Should().BeTrue("chỉ đổi chế độ kể cũng là nội dung mới");
+        (await _db.ScriptLines.SingleAsync(l => l.Id == lineId)).NarrationMode.Should().Be(NarrationMode.Flashback);
+
+        var v3 = await handler.Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, Body(v2.Value.RevisionId, null)), default);
+        v3.IsSuccess.Should().BeTrue(v3.ErrorMessage);
+        v3.Value.Created.Should().BeFalse();
+        (await _db.ScriptLines.SingleAsync(l => l.Id == lineId)).NarrationMode.Should().Be(NarrationMode.Flashback);
+    }
+
+    [Fact]
     public async Task SaveChapterScript_SameContent_NoNewVersion()
     {
         var body = new ChapterScriptBody(

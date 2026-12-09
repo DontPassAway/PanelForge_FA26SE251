@@ -384,7 +384,9 @@ public static class ConsistencyChecker
         if (string.Equals(rule.RuleType, CharacterAfterDeath, StringComparison.OrdinalIgnoreCase)
             || string.Equals(rule.RuleType, "CharacterDeath", StringComparison.OrdinalIgnoreCase))
         {
-            if (ParseDeathRule(rule.ConfigurationJson) is { } death
+            // Cùng ngoại lệ trần thuật như kiểm theo dữ kiện Bible: hồi tưởng / mơ / tưởng tượng thì người đã chết vẫn được nói (BR-15)
+            if (line.NarrationMode is not (NarrationMode.Flashback or NarrationMode.Dream or NarrationMode.Imagination)
+                && ParseDeathRule(rule.ConfigurationJson) is { } death
                 && line.SpeakerId == death.CharacterId
                 && chapterNumber > death.DiesAtChapter
                 && (death.RevivesAtChapter == null || chapterNumber < death.RevivesAtChapter))

@@ -37,7 +37,8 @@ public sealed class ScriptLinesController : ControllerBase
     {
         var result = await _mediator.Send(new CreateScriptLineCommand(
             chapterId, sceneId, GetCurrentUserId(), body.DialogueText, body.StageDirection,
-            body.LineOrder, body.ExpectedChapterVersion, body.ClientLineId, body.NarrationMode), ct);
+            body.LineOrder, body.ExpectedChapterVersion, body.ClientLineId, body.NarrationMode,
+            body.Kind, body.SpeakerLabel, body.Text), ct);
         return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : Error(result);
     }
 
@@ -50,7 +51,7 @@ public sealed class ScriptLinesController : ControllerBase
     {
         var result = await _mediator.Send(new UpdateScriptLineCommand(
             chapterId, lineId, GetCurrentUserId(), body.DialogueText, body.StageDirection,
-            body.ExpectedChapterVersion, body.NarrationMode), ct);
+            body.ExpectedChapterVersion, body.NarrationMode, body.Kind, body.SpeakerLabel, body.Text), ct);
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 

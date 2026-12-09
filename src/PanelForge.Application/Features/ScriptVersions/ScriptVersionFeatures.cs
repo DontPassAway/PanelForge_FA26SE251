@@ -28,7 +28,8 @@ public sealed record ScriptVersionRow(
     IReadOnlyList<ScriptVersionRowCast>? CastRevisions = null,
     Guid? EntityId = null,
     string? BoundingBox = null,
-    ScriptLineSfxHint? Sfx = null);
+    ScriptLineSfxHint? Sfx = null,
+    Domain.Enums.NarrationMode? NarrationMode = null);
 
 public sealed record ScriptCastChoiceItem(Guid BibleEntryId, Guid? RevisionId);
 
@@ -79,7 +80,7 @@ public static class ScriptSnapshotBuilder
             {
                 l.Id, l.PanelId, l.LineOrder, l.Kind, l.SpeakerLabel,
                 Text = l.Text ?? string.Empty,
-                l.SfxFontFamily, l.SfxSizeLevel
+                l.SfxFontFamily, l.SfxSizeLevel, l.NarrationMode
             })
             .ToListAsync(ct);
 
@@ -134,7 +135,7 @@ public static class ScriptSnapshotBuilder
                     var lRefs = refsByLine.GetValueOrDefault(l.Id);
                     rows.Add(new ScriptVersionRow($"line:{l.Id}", l.Kind.ToString(), page.PageNumber, panel.PanelNumber,
                         l.SpeakerLabel, l.Text.Trim(), lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id,
-                        Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel)));
+                        Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel), NarrationMode: NarrationOf(l.NarrationMode)));
                 }
             }
         }
@@ -143,7 +144,7 @@ public static class ScriptSnapshotBuilder
             var lRefs = refsByLine.GetValueOrDefault(l.Id);
             rows.Add(new ScriptVersionRow($"line:{l.Id}", l.Kind.ToString(), 0, 0, l.SpeakerLabel, l.Text.Trim(),
                 lRefs is { Count: > 0 } ? lRefs : null, EntityId: l.Id,
-                Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel)));
+                Sfx: SfxHintOf(l.SfxFontFamily, l.SfxSizeLevel), NarrationMode: NarrationOf(l.NarrationMode)));
         }
 
         var lineCount = rows.Count(r => r.Key.StartsWith("line:", StringComparison.Ordinal));
@@ -165,6 +166,7 @@ public static class ScriptSnapshotBuilder
             if (r.BoundingBox is not null) baseLine += $"|bbox:{r.BoundingBox}";
             // Chỉ nối khi có gợi ý để băm của phiên bản cũ không đổi
             if (r.Sfx is { } sfx) baseLine += $"|sfx:{sfx.FontFamily}:{sfx.SizeLevel}";
+            if (r.NarrationMode is { } nm) baseLine += $"|nm:{nm}";
             return baseLine;
         }).ToList();
 
@@ -177,6 +179,9 @@ public static class ScriptSnapshotBuilder
         var hash = AiContentValidator.Sha256(string.Join('\n', rowLines));
         return (rows, hash, lineCount, writerChoices);
     }
+
+    /// <summary>Present (mặc định) trả null để hàng và băm của phiên bản cũ không đổi (TASK-442).</summary>
+    private static Domain.Enums.NarrationMode? NarrationOf(Domain.Enums.NarrationMode mode) => mode == Domain.Enums.NarrationMode.Present ? null : mode;
 
     private static ScriptLineSfxHint? SfxHintOf(string? font, Domain.Enums.SfxSizeLevel? level) =>
         font is null && level is null ? null : new ScriptLineSfxHint(font, level);

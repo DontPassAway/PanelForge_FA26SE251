@@ -35,7 +35,7 @@ public sealed class UpdateScriptLineCommandHandler : IRequestHandler<UpdateScrip
 
     public async Task<Result<ScriptLineDto>> Handle(UpdateScriptLineCommand cmd, CancellationToken ct)
     {
-        if (ScriptLineRules.ValidateContent(cmd.DialogueText, cmd.StageDirection) is { } invalid)
+        if (ScriptLineRules.ValidateContent(string.IsNullOrWhiteSpace(cmd.Text) ? cmd.DialogueText : cmd.Text, cmd.StageDirection) is { } invalid)
             return Result<ScriptLineDto>.Failure(invalid, ResultErrorCodes.Validation);
 
         var authorized = await ScriptLineRules.AuthorizeAsync(_db, _auth, cmd.UserId, cmd.ChapterId, cmd.ExpectedChapterVersion, ct);
@@ -53,13 +53,20 @@ public sealed class UpdateScriptLineCommandHandler : IRequestHandler<UpdateScrip
         var before = ScriptLineRules.Snapshot(lines);
         var textBefore = ScriptLineRules.LetteringText(line);
 
-        line.UpdateContent(
-            string.IsNullOrWhiteSpace(cmd.DialogueText) ? null : cmd.DialogueText,
-            string.IsNullOrWhiteSpace(cmd.StageDirection) ? null : cmd.StageDirection,
-            cmd.NarrationMode ?? line.NarrationMode,
-            cmd.Kind,
-            cmd.SpeakerLabel,
-            cmd.Text);
+        try
+        {
+            line.UpdateContent(
+                string.IsNullOrWhiteSpace(cmd.DialogueText) ? null : cmd.DialogueText,
+                string.IsNullOrWhiteSpace(cmd.StageDirection) ? null : cmd.StageDirection,
+                cmd.NarrationMode ?? line.NarrationMode,
+                cmd.Kind,
+                cmd.SpeakerLabel,
+                cmd.Text);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return Result<ScriptLineDto>.Failure(ex.Message, ResultErrorCodes.Validation);
+        }
 
         var revision = await ScriptLineRules.RecordRevisionAsync(
             _db, chapter, line.SceneId, "Sửa dòng script thủ công", before, ScriptLineRules.Snapshot(lines), ct);
