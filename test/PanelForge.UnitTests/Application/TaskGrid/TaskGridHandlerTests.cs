@@ -1085,32 +1085,75 @@ public class TaskGridHandlerTests
         pencil.Status.Should().Be(StageTaskStatus.InProgress);
     }
 
-    /// <summary>
-    /// ART-03: nộp Pencil cần mọi dòng thoại của phân cảnh trên trang đã gắn khung. Trang chưa gắn phân cảnh nào thì xét cả chương;
-    /// trang có phân cảnh thì không bị chặn vì dòng của phân cảnh khác (dành cho trang khác).
-    /// </summary>
+    /// <summary>TASK-74.3: nộp Pencil một trang chỉ xét khung của trang đó; trang khác chưa vẽ, dòng thoại chưa gắn khung không chặn.</summary>
     [Fact]
-    public async Task Submit_Pencil_RequiresDialogueOfScenesOnPageAnchored()
+    public async Task Submit_Pencil_OtherPageUnfinished_DoesNotBlockThisPage()
     {
         var f = new Fixture();
         await f.AssignPageOne();
+        f.Artwork.RemoveAll(r => r.PipelineStageId == f.Pencil.Id && r.PageId == f.Pages[1].Id);
+        f.Panels.RemoveAll(p => p.PageId == f.Pages[1].Id);
         var scene = Scene.Create(f.Chapter.Id, 1);
-        var other = Scene.Create(f.Chapter.Id, 2);
-        f.Scenes.AddRange([scene, other]);
-        var line = ScriptLine.Create(scene.Id, 1, dialogueText: "Chạy đi!");
-        var laterPage = ScriptLine.Create(other.Id, 1, dialogueText: "Để sau");
-        f.ScriptLines.AddRange([line, laterPage]);
-        var panel = f.Panels.Single(p => p.PageId == f.Pages[0].Id);
+        f.Scenes.Add(scene);
+        f.ScriptLines.Add(ScriptLine.Create(scene.Id, 1, dialogueText: "Chưa gắn khung"));
         var pencil = f.Cell(f.Pencil, 0);
         await f.Start(pencil, f.ArtistId);
 
-        (await f.Submit(f.ArtistId, pencil)).ErrorMessage.Should().Contain("dòng thoại", "trang chưa gắn phân cảnh: xét cả chương");
+        var result = await f.Submit(f.ArtistId, pencil);
 
-        panel.AssignToScene(scene.Id);
-        (await f.Submit(f.ArtistId, pencil)).ErrorMessage.Should().Contain("1 dòng thoại");
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+    }
 
-        line.AssignToPanel(panel.Id);
-        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue("dòng của phân cảnh khác không chặn trang này");
+    /// <summary>TASK-74.3: trang có khung chưa đặt vị trí thì chặn, báo đúng số khung.</summary>
+    [Fact]
+    public async Task Submit_Pencil_PanelWithoutPosition_IsBlocked()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        f.Panels.Add(Panel.Create(f.Pages[0].Id, 2, 2, "{}"));
+        var pencil = f.Cell(f.Pencil, 0);
+        await f.Start(pencil, f.ArtistId);
+
+        var result = await f.Submit(f.ArtistId, pencil);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Trang 1").And.Contain("Khung 2 chưa có vị trí");
+    }
+
+    /// <summary>TASK-74.3: không có ảnh cả trang thì mọi khung phải có ảnh riêng; khung thiếu ảnh bị nêu tên.</summary>
+    [Fact]
+    public async Task Submit_Pencil_PanelWithoutArtwork_IsBlocked_UntilEveryPanelHasOne()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        var page = f.Pages[0];
+        var first = f.Panels.Single(p => p.PageId == page.Id);
+        var second = Panel.Create(page.Id, 2, 2, "{\"x\":10,\"y\":0,\"width\":10,\"height\":10}");
+        f.Panels.Add(second);
+        f.Artwork.RemoveAll(r => r.PipelineStageId == f.Pencil.Id && r.PageId == page.Id);
+        f.Artwork.Add(AssetReference.Create(Guid.NewGuid(), f.WorkspaceId, f.Chapter.Id, page.Id, f.Pencil.Id, 1, null,
+            "k1.png", f.ArtistId, panelId: first.Id));
+        var pencil = f.Cell(f.Pencil, 0);
+        await f.Start(pencil, f.ArtistId);
+
+        (await f.Submit(f.ArtistId, pencil)).ErrorMessage.Should().Contain("Khung 2 chưa có artwork");
+
+        f.Artwork.Add(AssetReference.Create(Guid.NewGuid(), f.WorkspaceId, f.Chapter.Id, page.Id, f.Pencil.Id, 2, null,
+            "k2.png", f.ArtistId, panelId: second.Id));
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+    }
+
+    /// <summary>TASK-74.3: trang không có khung nào theo kịch bản thì không nộp được.</summary>
+    [Fact]
+    public async Task Submit_Pencil_PageWithoutPanels_IsBlocked()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        f.Panels.RemoveAll(p => p.PageId == f.Pages[0].Id);
+        var pencil = f.Cell(f.Pencil, 0);
+        await f.Start(pencil, f.ArtistId);
+
+        (await f.Submit(f.ArtistId, pencil)).ErrorMessage.Should().Contain("chưa có khung nào");
     }
 
     /// <summary>Nộp Pencil: hai khung cùng trang trùng thứ tự đọc thì chặn (thứ tự đọc phải là 1..N không lặp).</summary>

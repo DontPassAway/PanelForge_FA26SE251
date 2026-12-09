@@ -19,6 +19,8 @@ public static class PanelOverlap
             .ToList();
     }
 
+    public static bool HasArea(string boundingBox) => ParsePanelBox(boundingBox) is not null;
+
     private static double OverlapRatio(Box error, Box panel)
     {
         var width = Math.Max(0, Math.Min(error.X + error.Width, panel.X + panel.Width) - Math.Max(error.X, panel.X));
