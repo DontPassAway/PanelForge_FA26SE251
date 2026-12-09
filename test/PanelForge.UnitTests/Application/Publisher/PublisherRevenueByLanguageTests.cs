@@ -58,7 +58,8 @@ public class PublisherRevenueByLanguageTests
         dto.ByLanguage.Should().BeEquivalentTo(new[]
         {
             new PublisherLanguageRevenueDto("vi", "VND", 8_000, 2, 1),
-            new PublisherLanguageRevenueDto("en", "VND", 7_000, 1, 2)
+            new PublisherLanguageRevenueDto("en", "VND", 7_000, 1, 2),
+            new PublisherLanguageRevenueDto("ja", "VND", 0, 0, 0)
         });
     }
 

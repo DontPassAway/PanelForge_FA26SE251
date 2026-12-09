@@ -160,6 +160,27 @@ public class ManualScriptLineTests
     }
 
     [Fact]
+    public async Task Create_ReplayWithSceneOfAnotherChapter_IsNotFound_AndDoesNotReturnTheLine()
+    {
+        // TASK-63: nhánh gửi lại clientLineId cũng phải kiểm Scene thuộc chapterId trên route
+        var other = Chapter.Create(_series.Id, 2).InProduction();
+        var otherScene = Scene.Create(other.Id, 1);
+        _db.Chapters.Add(other);
+        _db.Scenes.Add(otherScene);
+        await _db.SaveChangesAsync();
+        var clientLineId = Guid.NewGuid();
+        var handler = new CreateScriptLineCommandHandler(_db, _auth.Object);
+        (await handler.Handle(new CreateScriptLineCommand(other.Id, otherScene.Id, _writer, "Bí mật chương 2", null, null, null,
+            ClientLineId: clientLineId), default)).IsSuccess.Should().BeTrue();
+
+        var replay = await handler.Handle(new CreateScriptLineCommand(_chapter.Id, otherScene.Id, _writer, "x", null, null, null,
+            ClientLineId: clientLineId), default);
+
+        replay.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        replay.Value.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Update_ReplacesContent_AndKeepsOldTextInPreviousRevision()
     {
         var created = await Create("Bản đầu");

@@ -86,6 +86,19 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                    v => Enum.Parse<AiImageLevel>(v))
                .IsRequired();
 
+        builder.Property(s => s.ColorMode)
+               .HasColumnName("color_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<SeriesColorMode>(v))
+               .HasDefaultValue(SeriesColorMode.Monochrome)
+               .IsRequired();
+
+        builder.Property(s => s.ColorFirstPageCount)
+               .HasColumnName("color_first_page_count")
+               .HasColumnType("integer");
+
         builder.Property(s => s.AiReviewMode)
                .HasColumnName("ai_review_mode")
                .HasColumnType("varchar(20)")

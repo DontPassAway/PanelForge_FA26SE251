@@ -80,6 +80,22 @@ internal sealed class AiUsageRecordConfiguration : IEntityTypeConfiguration<AiUs
                .HasColumnType("timestamptz")
                .IsRequired();
 
+        builder.Property(r => r.CredentialId)
+               .HasColumnName("credential_id")
+               .HasColumnType("uuid");
+        builder.Property(r => r.Capability)
+               .HasColumnName("capability")
+               .HasColumnType("varchar(20)")
+               .HasConversion<string>();
+        builder.Property(r => r.IsFallback)
+               .HasColumnName("is_fallback")
+               .HasDefaultValue(false)
+               .IsRequired();
+        // Đếm lần dùng API dự phòng trong 24 giờ cho màn Tuyến và System Health (plan 24)
+        builder.HasIndex(r => new { r.Capability, r.OccurredAtUtc })
+               .HasDatabaseName("ix_ai_usage_records_fallback")
+               .HasFilter("is_fallback");
+
         // Báo cáo UC-15 lọc theo workspace + khoảng thời gian
         builder.HasIndex(r => new { r.WorkspaceId, r.OccurredAtUtc })
                .HasDatabaseName("ix_ai_usage_records_workspace_occurred");

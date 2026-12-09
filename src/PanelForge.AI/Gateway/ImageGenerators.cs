@@ -8,17 +8,13 @@ using PanelForge.AI.Contracts;
 
 namespace PanelForge.AI.Gateway;
 
-/// <summary>Cấu hình sinh ảnh (section "ImageGen"). Token Cloudflare đặt qua user-secrets/biến môi trường, không đưa vào appsettings.json.</summary>
+/// <summary>Cấu hình sinh ảnh (section "ImageGen"). Key đi theo từng request từ Backend, không nằm ở đây.</summary>
 public sealed class ImageGenOptions
 {
     public const string SectionName = "ImageGen";
 
     public string GeminiBaseUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta/models/";
-    public string CloudflareBaseUrl { get; set; } = "https://api.cloudflare.com/client/v4/accounts/";
-    public string? CloudflareAccountId { get; set; }
-    public string? CloudflareApiToken { get; set; }
-    /// <summary>Số bước khử nhiễu cho model Cloudflare (FLUX schnell tối đa 8).</summary>
-    public int CloudflareSteps { get; set; } = 4;
+    public string OpenAiBaseUrl { get; set; } = "https://api.openai.com/v1/";
     public int TimeoutSeconds { get; set; } = 90;
 }
 
@@ -35,7 +31,7 @@ public sealed class ImageGeneratorFactory(IHttpClientFactory http, IOptions<Imag
     public IImageGenerator? Create(string provider) => provider switch
     {
         ImageProviders.Gemini => new GeminiImageGenerator(http.CreateClient(HttpClientName), options.Value),
-        ImageProviders.Cloudflare => new CloudflareImageGenerator(http.CreateClient(HttpClientName), options.Value),
+        ImageProviders.OpenAi => new OpenAiImageGenerator(http.CreateClient(HttpClientName), options.Value),
         _ => null
     };
 }
@@ -49,6 +45,10 @@ internal static class ImageGen
         new(true, Convert.ToBase64String(bytes), mime, false, promptTokens, outTokens, started, DateTime.UtcNow, null, null);
 
     /// <summary>Không retry: mỗi ảnh tốn quota. 429/5xx báo người dùng thử lại sau.</summary>
+    /// <summary>401/403 tách riêng để Backend chuyển sang API dự phòng và báo Admin (plan 24).</summary>
+    public static string HttpCode(HttpStatusCode status) =>
+        (int)status is 401 or 403 ? "PROVIDER_AUTH_FAILED" : "PROVIDER_ERROR";
+
     public static string HttpError(HttpStatusCode status) => (int)status switch
     {
         401 or 403 => "Key không hợp lệ hoặc không có quyền dùng model ảnh này.",
@@ -75,6 +75,7 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
             {
                 ImageReference.InputLabel => "Ảnh đầu vào cần biến đổi theo yêu cầu bên dưới. Giữ bố cục và nét của ảnh này.",
                 ImageReference.PreviousPanelLabel => "Ảnh panel liền trước: giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
+                ImageReference.ParentDraftLabel => "Bản nháp trước của chính panel này: giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
                 _ => $"Ảnh tham chiếu nhân vật: {r.Label}. Giữ đúng khuôn mặt, tóc, trang phục."
             } });
             parts.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = r.MimeType, ["data"] = r.Base64 } });
@@ -93,7 +94,7 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
         };
         msg.Headers.Add("x-goog-api-key", req.ApiKey);
         using var res = await http.SendAsync(msg, ct);
-        if (!res.IsSuccessStatusCode) return ImageGen.Fail(started, "PROVIDER_ERROR", ImageGen.HttpError(res.StatusCode));
+        if (!res.IsSuccessStatusCode) return ImageGen.Fail(started, ImageGen.HttpCode(res.StatusCode), ImageGen.HttpError(res.StatusCode));
 
         var json = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct));
         long? inTok = json?["usageMetadata"]?["promptTokenCount"]?.GetValue<long>();
@@ -118,93 +119,81 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
 }
 
 /// <summary>
-/// Cloudflare Workers AI text-to-image (vd. @cf/black-forest-labs/flux-1-schnell). Không nhận ảnh tham chiếu: chỉ dùng prompt
-/// (ArtistAgent đã chèn mô tả ngoại hình từ Bible vào prompt). FLUX trả JSON {result:{image}}, SDXL trả thẳng byte ảnh.
+/// OpenAI Images API (model gpt-image-*). Không có ảnh tham chiếu: POST images/generations (JSON). Có ảnh tham chiếu (character sheet,
+/// ảnh đầu vào, panel trước): POST images/edits (multipart, trường image[] lặp lại), mô tả từng ảnh nằm trong prompt.
+/// Model gpt-image luôn trả base64 (data[0].b64_json). Bị chặn kiểm duyệt (mã lỗi moderation/content policy) → SafetyBlocked, không retry.
 /// </summary>
-public sealed class CloudflareImageGenerator(HttpClient http, ImageGenOptions options) : IImageGenerator
+public sealed class OpenAiImageGenerator(HttpClient http, ImageGenOptions options) : IImageGenerator
 {
     public async Task<ImageGenResponse> GenerateAsync(ImageGenRequest req, CancellationToken ct)
     {
         var started = DateTime.UtcNow;
-        // Credential Admin cấu hình (đi theo request) ưu tiên hơn cấu hình tĩnh của AI service
-        var perRequest = !string.IsNullOrWhiteSpace(req.ApiKey) && !string.IsNullOrWhiteSpace(req.AccountId);
-        var accountId = perRequest ? req.AccountId!.Trim() : options.CloudflareAccountId;
-        var token = perRequest ? req.ApiKey!.Trim() : options.CloudflareApiToken;
-        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(token))
-            return ImageGen.Fail(started, "AI_UNAVAILABLE", "Chưa cấu hình ImageGen:CloudflareAccountId / CloudflareApiToken cho AI service.");
-
-        var runUrl = $"{options.CloudflareBaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(accountId)}/ai/run";
-        // Model đối tác (vd. pruna/z-image-turbo, không có tiền tố @): endpoint chung, model nằm trong body, số bước để mặc định của model.
-        // Model @cf/vendor/name: model nằm trên URL (giữ dấu '/', chỉ escape từng đoạn).
-        using var msg = IsThirdParty(req.Model)
-            ? new HttpRequestMessage(HttpMethod.Post, runUrl)
+        var baseUrl = options.OpenAiBaseUrl.TrimEnd('/');
+        using var msg = req.References.Count == 0
+            ? new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/images/generations")
             {
-                Content = JsonContent.Create(new { model = req.Model.Trim(), input = new { prompt = req.Prompt, output_format = "png" } })
+                Content = JsonContent.Create(new { model = req.Model.Trim(), prompt = req.Prompt, n = 1 })
             }
-            : new HttpRequestMessage(HttpMethod.Post, $"{runUrl}/{string.Join('/', req.Model.Split('/').Select(Uri.EscapeDataString))}")
-            {
-                Content = JsonContent.Create<object>(req.Seed is { } seed && ImageProviders.SupportsSeed(req.Provider, req.Model)
-                    ? new { prompt = req.Prompt, steps = Math.Clamp(options.CloudflareSteps, 1, 8), seed }
-                    : new { prompt = req.Prompt, steps = Math.Clamp(options.CloudflareSteps, 1, 8) })
-            };
-        msg.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            : new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/images/edits") { Content = EditForm(req) };
+        msg.Headers.Authorization = new AuthenticationHeaderValue("Bearer", req.ApiKey!.Trim());
         using var res = await http.SendAsync(msg, ct);
-
-        var mime = res.Content.Headers.ContentType?.MediaType ?? "";
-        if (res.IsSuccessStatusCode && mime.StartsWith("image/"))
-            return ImageGen.Ok(started, await res.Content.ReadAsByteArrayAsync(ct), mime);
 
         var text = await res.Content.ReadAsStringAsync(ct);
         JsonNode? json = null;
         try { json = JsonNode.Parse(text); } catch (JsonException) { }
-        if (res.IsSuccessStatusCode && json?["result"]?["image"]?.GetValue<string>() is { Length: > 0 } image)
-        {
-            // Model đối tác trả presigned URL; FLUX trả base64
-            if (Uri.TryCreate(image, UriKind.Absolute, out var url))
-                return await DownloadAsync(started, url, ct);
-            var bytes = Convert.FromBase64String(image);
-            return ImageGen.Ok(started, bytes, SniffMime(bytes));
-        }
-        if (res.IsSuccessStatusCode && json?["state"]?.GetValue<string>() is { } state && state != "Completed")
-            return ImageGen.Fail(started, "PROVIDER_ERROR", $"Cloudflare chưa trả ảnh (trạng thái {state}). Thử lại sau.");
 
-        var error = json?["errors"]?[0]?["message"]?.GetValue<string>() ?? "";
-        // Bộ lọc của Cloudflare chặn cả prompt lẫn ẢNH vừa sinh; ảnh bị chặn nhầm thì sinh lại (seed khác) thường qua, không cần sửa prompt.
-        // Giữ nguyên câu gốc của Cloudflare trong ngoặc để còn biết bị chặn ở đâu.
-        var promptSide = error.Contains("prompt", StringComparison.OrdinalIgnoreCase) || error.Contains("input", StringComparison.OrdinalIgnoreCase);
-        return error.Contains("NSFW", StringComparison.OrdinalIgnoreCase) || error.Contains("safety", StringComparison.OrdinalIgnoreCase)
-            ? ImageGen.Fail(started, "SAFETY_BLOCKED", (promptSide
-                    ? "Cloudflare chặn nội dung prompt. Sửa prompt rồi sinh lại."
-                    : "Bộ lọc an toàn của Cloudflare chặn ảnh vừa sinh (có thể chặn nhầm). Bấm sinh lại để thử lần khác.")
-                + $" ({error.Trim()})", safety: true)
-            : ImageGen.Fail(started, "PROVIDER_ERROR", res.IsSuccessStatusCode
-                ? "Cloudflare không trả ảnh."
-                : ImageGen.HttpError(res.StatusCode));
-    }
-
-    /// <summary>Model Cloudflare chính chủ có tiền tố @cf/ (hoặc @hf/); model đối tác dạng vendor/name.</summary>
-    public static bool IsThirdParty(string model) => !model.TrimStart().StartsWith('@');
-
-    private const long MaxDownloadBytes = 25 * 1024 * 1024;
-
-    /// <summary>Tải ảnh từ presigned URL Cloudflare trả về: chỉ https, không gửi token, giới hạn dung lượng.</summary>
-    private async Task<ImageGenResponse> DownloadAsync(DateTime started, Uri url, CancellationToken ct)
-    {
-        if (url.Scheme != Uri.UriSchemeHttps)
-            return ImageGen.Fail(started, "PROVIDER_ERROR", "Cloudflare trả link ảnh không hợp lệ.");
-
-        using var res = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!res.IsSuccessStatusCode)
-            return ImageGen.Fail(started, "PROVIDER_ERROR", $"Không tải được ảnh từ Cloudflare (HTTP {(int)res.StatusCode}).");
-        if (res.Content.Headers.ContentLength > MaxDownloadBytes)
-            return ImageGen.Fail(started, "PROVIDER_ERROR", "Ảnh Cloudflare trả về quá lớn.");
+        {
+            var code = json?["error"]?["code"]?.GetValue<string>() ?? "";
+            return code.Contains("moderation", StringComparison.OrdinalIgnoreCase) || code.Contains("content_policy", StringComparison.OrdinalIgnoreCase)
+                ? ImageGen.Fail(started, "SAFETY_BLOCKED", $"OpenAI chặn yêu cầu theo chính sách nội dung ({code}). Sửa prompt rồi sinh lại.", safety: true)
+                : ImageGen.Fail(started, ImageGen.HttpCode(res.StatusCode), ImageGen.HttpError(res.StatusCode));
+        }
 
-        var bytes = await res.Content.ReadAsByteArrayAsync(ct);
-        if (bytes.LongLength > MaxDownloadBytes)
-            return ImageGen.Fail(started, "PROVIDER_ERROR", "Ảnh Cloudflare trả về quá lớn.");
-        var mime = res.Content.Headers.ContentType?.MediaType is { } m && m.StartsWith("image/") ? m : SniffMime(bytes);
-        return ImageGen.Ok(started, bytes, mime);
+        long? inTok = json?["usage"]?["input_tokens"]?.GetValue<long>();
+        long? outTok = json?["usage"]?["output_tokens"]?.GetValue<long>();
+        if (json?["data"] is not JsonArray { Count: > 0 } data || data[0]?["b64_json"]?.GetValue<string>() is not { Length: > 0 } b64)
+            return ImageGen.Fail(started, "NO_IMAGE", "OpenAI không trả ảnh. Model có phải model sinh ảnh (gpt-image-*) không?");
+        var bytes = Convert.FromBase64String(b64);
+        return ImageGen.Ok(started, bytes, SniffMime(bytes), inTok, outTok);
     }
+
+    private static MultipartFormDataContent EditForm(ImageGenRequest req)
+    {
+        var form = new MultipartFormDataContent
+        {
+            { new StringContent(req.Model.Trim()), "model" },
+            { new StringContent(EditPrompt(req)), "prompt" }
+        };
+        for (var i = 0; i < req.References.Count; i++)
+        {
+            var r = req.References[i];
+            var file = new ByteArrayContent(Convert.FromBase64String(r.Base64));
+            file.Headers.ContentType = new MediaTypeHeaderValue(r.MimeType);
+            form.Add(file, "image[]", $"ref{i + 1}{Extension(r.MimeType)}");
+        }
+        return form;
+    }
+
+    /// <summary>Images API không gắn chú thích cho từng ảnh như Gemini: liệt kê vai trò của từng ảnh theo thứ tự gửi.</summary>
+    private static string EditPrompt(ImageGenRequest req)
+    {
+        var lines = req.References.Select((r, i) => $"Ảnh {i + 1}: " + r.Label switch
+        {
+            ImageReference.InputLabel => "ảnh đầu vào cần biến đổi theo yêu cầu bên dưới; giữ bố cục và nét của ảnh này.",
+            ImageReference.PreviousPanelLabel => "panel liền trước; giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
+            ImageReference.ParentDraftLabel => "bản nháp trước của chính panel này; giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
+            _ => $"ảnh tham chiếu nhân vật {r.Label}; giữ đúng khuôn mặt, tóc, trang phục."
+        });
+        return string.Join('\n', lines) + "\n\n" + req.Prompt;
+    }
+
+    private static string Extension(string mime) => mime switch
+    {
+        "image/jpeg" => ".jpg",
+        "image/webp" => ".webp",
+        _ => ".png"
+    };
 
     private static string SniffMime(byte[] bytes) => bytes switch
     {
@@ -213,4 +202,3 @@ public sealed class CloudflareImageGenerator(HttpClient http, ImageGenOptions op
         _ => "image/jpeg"
     };
 }
-

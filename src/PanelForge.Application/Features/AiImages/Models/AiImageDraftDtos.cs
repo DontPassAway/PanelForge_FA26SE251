@@ -102,7 +102,12 @@ public sealed record AiImageDraftFreshness(string? InputStageName, int? InputVer
 public sealed record UseAiImageDraftRequest(bool AcceptOutdatedContent = false);
 
 /// <summary>DiscardOldest: đồng ý bỏ bản chờ duyệt cũ nhất khi panel đã đủ 3 nháp (TASK-425.30).</summary>
-public sealed record RegenerateAiImageDraftRequest(string? Instruction = null, bool DiscardOldest = false);
+/// <summary>
+/// Body "Sinh lại". <c>EditedPrompt</c>: phần prompt sửa tay (như tạo nháp). <c>UseParentAsReference</c>: gửi ảnh nháp gốc làm tham chiếu
+/// (Plan 19 §6.8, chỉ nháp panel đã có ảnh; nhà cung cấp không nhận ảnh đầu vào thì bỏ qua). Hai trường không áp cho nháp Model Sheet.
+/// </summary>
+public sealed record RegenerateAiImageDraftRequest(string? Instruction = null, bool DiscardOldest = false, string? EditedPrompt = null,
+    bool UseParentAsReference = false);
 
 /// <summary>Body tạo nháp Model Sheet cho mục Bible (Plan 19 AIIMG-02). Instruction = mô tả thêm của Editor (góc nhìn, trang phục...).</summary>
 public sealed record CreateBibleAiImageDraftRequest(string? Instruction = null, Guid? ParentDraftId = null);

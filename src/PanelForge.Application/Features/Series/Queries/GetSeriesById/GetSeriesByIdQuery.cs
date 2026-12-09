@@ -51,9 +51,7 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             ))
             .ToList();
 
-        var aiConfig = await _dbContext.WorkspaceAiConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, cancellationToken);
-        var imageKey = await AiCredentials.ImageKeyPolicyAsync(_dbContext, aiConfig, cancellationToken);
+        var imageKey = await AiRoutes.PrimaryPolicyAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken);
 
         var detail = new SeriesDetailDto(
             Id: series.Id,
@@ -88,9 +86,12 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             DefaultSplitMode: series.DefaultSplitMode,
             AiImageKeyDataUse: imageKey.DataUse,
             AiImageKeyLogRetentionDays: imageKey.LogRetentionDays,
+            AiImageDisabledByAdmin: await AiRoutes.IsDisabledAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken),
             AiImageProvider: series.AiImageProvider,
             AiImageModel: series.AiImageModel,
-            AiImageFallbackModel: series.AiImageFallbackModel
+            AiImageFallbackModel: series.AiImageFallbackModel,
+            ColorMode: series.ColorMode,
+            ColorFirstPageCount: series.ColorFirstPageCount
         );
 
         return Result<SeriesDetailDto>.Success(detail);

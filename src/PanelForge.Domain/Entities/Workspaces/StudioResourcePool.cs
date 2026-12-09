@@ -17,6 +17,12 @@ public class StudioResourcePool : BaseEntity
     public long StorageBytes { get; private set; }
     public long Tokens { get; private set; }
 
+    /// <summary>
+    /// Số Studio chủ kho được tạo (OPS-43) = số lớn nhất trong các gói mở Studio đã mua/nhận.
+    /// null = không giới hạn: kho có trước OPS-43 giữ cách cũ.
+    /// </summary>
+    public int? MaxStudios { get; private set; }
+
     private StudioResourcePool() { }
 
     public static StudioResourcePool Create(Guid ownerId, long storageBytes, long tokens)
@@ -33,6 +39,24 @@ public class StudioResourcePool : BaseEntity
         ArgumentOutOfRangeException.ThrowIfNegative(tokens);
         StorageBytes += storageBytes;
         Tokens += tokens;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>
+    /// Mua/nhận gói mở Studio: lấy số Studio của gói cao nhất, không cộng dồn. Lần mua mở quyền tạo Studio
+    /// đặt giới hạn đầu tiên; kho không giới hạn (có trước OPS-43) giữ nguyên.
+    /// </summary>
+    public void ApplyPlanStudioLimit(int maxStudios, bool opensStudio)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxStudios, 1);
+        var next = MaxStudios switch
+        {
+            null when opensStudio => maxStudios,
+            null => (int?)null,
+            { } current => Math.Max(current, maxStudios),
+        };
+        if (next == MaxStudios) return;
+        MaxStudios = next;
         UpdatedAt = DateTime.UtcNow;
     }
 

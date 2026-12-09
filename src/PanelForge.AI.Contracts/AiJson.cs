@@ -27,17 +27,11 @@ public static class AiProtocol
 
     public const string ServiceKeyHeader = "X-Service-Key";
     public const string ProviderGemini = "Gemini";
-    /// <summary>Cloudflare Workers AI: văn bản qua endpoint OpenAI-compatible, cần thêm AccountId.</summary>
-    public const string ProviderCloudflare = "Cloudflare";
     public const string ProviderOpenAi = "OpenAI";
 
-    /// <summary>Provider văn bản/vision được hỗ trợ và đủ thông tin xác thực (Cloudflare cần cả AccountId).</summary>
-    public static bool CredentialsOk(string? provider, string? apiKey, string? accountId) => provider switch
-    {
-        ProviderGemini or ProviderOpenAi => !string.IsNullOrWhiteSpace(apiKey),
-        ProviderCloudflare => !string.IsNullOrWhiteSpace(apiKey) && !string.IsNullOrWhiteSpace(accountId),
-        _ => false
-    };
+    /// <summary>Provider được hỗ trợ (Gemini, OpenAI) và có API key.</summary>
+    public static bool CredentialsOk(string? provider, string? apiKey, string? accountId) =>
+        provider is ProviderGemini or ProviderOpenAi && !string.IsNullOrWhiteSpace(apiKey);
 
     public const string AgentSupervisor = "Supervisor";
     public const string AgentWriter = "Writer";

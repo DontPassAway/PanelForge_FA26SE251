@@ -54,6 +54,12 @@ public class WorkspaceUsageTests
 
         var memberId = Guid.NewGuid();
         var member = WorkspaceMember.Create(id, memberId, PanelForge.Domain.Enums.WorkspaceRole.Writer);
+        // TASK-63: người chỉ mới được mời (chưa đồng ý) không bị đếm phiên
+        var inviteeId = Guid.NewGuid();
+        var invitee = WorkspaceMember.Create(id, inviteeId, PanelForge.Domain.Enums.WorkspaceRole.Writer,
+            PanelForge.Domain.Enums.WorkspaceMemberStatus.Pending);
+        var inviteeToken = PanelForge.Domain.Entities.Identity.RefreshToken.Create(
+            inviteeId, "hash-4", DateTime.UtcNow.AddHours(1), Guid.NewGuid(), deviceName: "Firefox (Linux)");
 
         var token1 = PanelForge.Domain.Entities.Identity.RefreshToken.Create(
             memberId, "hash-1", DateTime.UtcNow.AddHours(1), Guid.NewGuid(), deviceName: "Chrome (Windows)");
@@ -67,9 +73,9 @@ public class WorkspaceUsageTests
         db.Setup(d => d.TranslationUsageEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<TranslationUsageEntry>()));
         db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
         db.Setup(d => d.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
-        db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember> { member }));
+        db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember> { member, invitee }));
         db.Setup(d => d.RefreshTokens).Returns(DbSetMockHelper.CreateDbSetMock(
-            new List<PanelForge.Domain.Entities.Identity.RefreshToken> { token1, token2, idleToken }));
+            new List<PanelForge.Domain.Entities.Identity.RefreshToken> { token1, token2, idleToken, inviteeToken }));
 
         var handler = new GetWorkspaceUsageQueryHandler(db.Object);
         var result = await handler.Handle(new GetWorkspaceUsageQuery(id), CancellationToken.None);

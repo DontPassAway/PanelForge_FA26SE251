@@ -26,7 +26,9 @@ public sealed record SeriesDto(
     bool AllowSoloCreatorReview = false,
     WorkspaceRole? CurrentUserRole = null,
     AiImageLevel AiImageLevel = AiImageLevel.Off,
-    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview
+    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
+    SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
+    int? ColorFirstPageCount = null
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -72,14 +74,20 @@ public sealed record SeriesDetailDto(
     /// <summary>TASK-425.33: loại gói và số ngày lưu log của khoá sinh ảnh Studio đang dùng, hiện cạnh công tắc AI của Series.</summary>
     AiKeyDataUse AiImageKeyDataUse = AiKeyDataUse.Unknown,
     int? AiImageKeyLogRetentionDays = null,
+    /// <summary>Plan 24: Administrator đã tắt sinh ảnh AI cho mọi Studio. Giao diện khoá công tắc AI ảnh của Series.</summary>
+    bool AiImageDisabledByAdmin = false,
     /// <summary>TASK-425.34: model ảnh đã ghim cho Series (ghim ở ảnh AI đầu tiên); null = chưa ghim.</summary>
     string? AiImageProvider = null,
     string? AiImageModel = null,
-    string? AiImageFallbackModel = null
+    string? AiImageFallbackModel = null,
+    /// <summary>TASK-53: kiểu màu của Series; số trang màu đầu mỗi chương khi là ColorFirstPages.</summary>
+    SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
+    int? ColorFirstPageCount = null
 );
 
+/// <param name="OriginalLanguage">Bỏ trống = 'vi'. Mọi giá trị khác 'vi' bị từ chối (Q49c).</param>
 public sealed record UpdateSeriesLanguagesRequest(
-    string OriginalLanguage,
+    string? OriginalLanguage,
     IReadOnlyList<string> ReleaseLanguages
 );
 
@@ -91,7 +99,9 @@ public sealed record CreateSeriesRequest(
     string? Genre = null,
     string? StoryArc = null,
     Guid? PipelineTemplateId = null,
-    AiImageLevel AiImageLevel = AiImageLevel.Off
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null
 );
 
 public sealed record UpdateSeriesRequest(
@@ -110,5 +120,8 @@ public sealed record UpdateSeriesRequest(
     /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt (HoldForReview | PassWithMark); null = giữ nguyên.</summary>
     AiReviewMode? AiReviewMode = null,
     /// <summary>TASK-425.34: true = bỏ ghim model ảnh; ảnh AI kế tiếp ghim theo model hiện tại của Studio (phong cách có thể đổi).</summary>
-    bool ResetAiImageModelPin = false
+    bool ResetAiImageModelPin = false,
+    /// <summary>TASK-36: kiểu màu mới; null = giữ nguyên. ColorFirstPages cần ColorFirstPageCount 1..100.</summary>
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null
 );

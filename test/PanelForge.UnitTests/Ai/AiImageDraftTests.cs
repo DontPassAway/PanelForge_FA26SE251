@@ -6,7 +6,9 @@ using PanelForge.AI.Gateway;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Commands.CheckAiImageDraftConsistency;
 using PanelForge.Application.Features.AiImages.Commands.CleanupAiImageDraftFiles;
+using PanelForge.Application.Features.Consistency.Models;
 using PanelForge.Application.Features.AiImages.Commands.ExpireStaleAiImageDrafts;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
@@ -58,9 +60,6 @@ public sealed class AiImageDraftTests
     {
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
-        var runId = await h.RunMockAsync(AiWorkflowType.Artist);
-        var prompt = await h.SuggestionAsync(runId, AiSuggestionKind.ImagePrompt);
-        (await h.ReviewAsync(prompt.Id, AiSuggestionStatus.Accepted, AiHarness.Artist, chapterVersion: 2)).IsSuccess.Should().BeTrue();
 
         h.AiClient.Setup(c => c.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
             .Returns((ImageGenRequest r, CancellationToken ct) => new MockImageGenerator().GenerateAsync(r, ct));
@@ -69,8 +68,11 @@ public sealed class AiImageDraftTests
         var pencil = pipeline.Stages.Single(s => s.Slug == "pencil");
         pencil.SetAiImage(tool, false);
         h.Db.PipelineDefinitions.Add(pipeline);
+        // Plan 19 §6.8: ảnh panel chỉ sinh sau Gate 1
+        h.Db.Entry(await h.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId)).Property(x => x.Status).CurrentValue =
+            ChapterStatus.InProduction;
         await h.Db.SaveChangesAsync();
-        // Q45: nháp của Editor gắn vào bước vẽ bật cuối; Artist giữ ô (trang × bước đó) chỉ còn dùng cho tải ảnh gốc
+        // Q45: nháp của Editor gắn vào bước vẽ bật cuối; ô Artist chỉ phục vụ các kiểm thử artwork, không cấp quyền tải ảnh AI.
         var target = (await AiImageDraftRules.EditorTargetStageAsync(h.Db, AiDemoSeeder.SeriesId, default))!;
         var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, target.Id, AiHarness.Artist, WorkspaceRole.Artist,
             AiHarness.Producer, "Vẽ trang", null);
@@ -95,6 +97,28 @@ public sealed class AiImageDraftTests
         Guid? user = null) =>
         new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
             .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user ?? AiHarness.Editor), default);
+
+    [Fact]
+    public async Task Create_BeforeGate1_IsChapterNotStarted_ProgressShowsScriptStatus()
+    {
+        var c = await SetupAsync();
+        var chapter = await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
+        c.H.Db.Entry(chapter).Property(x => x.Status).CurrentValue = ChapterStatus.PreProduction;
+        c.H.Db.Entry(chapter).Property(x => x.ScriptStatus).CurrentValue = ScriptStatus.InReview;
+        await c.H.Db.SaveChangesAsync();
+
+        var created = await CreateAsync(c);
+
+        created.ErrorCode.Should().Be(ResultErrorCodes.AiChapterNotStarted, "ảnh panel chỉ sinh sau Gate 1 (Plan 19 §6.8)");
+        created.ErrorDetails.Should().BeEquivalentTo(new { chapterStatus = "PreProduction", scriptStatus = "InReview" });
+        (await c.H.Db.AiImageDrafts.CountAsync()).Should().Be(0);
+
+        var progress = await new GetSeriesAiProgressQueryHandler(c.H.Db, c.H.Auth)
+            .Handle(new GetSeriesAiProgressQuery(AiDemoSeeder.SeriesId, AiHarness.Producer), default);
+        var row = progress.Value!.Single(r => r.ChapterId == AiDemoSeeder.ChapterId);
+        row.ScriptStatus.Should().Be(ScriptStatus.InReview);
+        row.Status.Should().Be(ChapterStatus.PreProduction);
+    }
 
     [Fact]
     public async Task Create_QueuesWithoutCallingAi_WorkerMakesDraft_UseAddsAiSourcedVersion()
@@ -127,6 +151,27 @@ public sealed class AiImageDraftTests
         used.Value.VersionNumber.Should().Be(1);
         (await c.H.Db.AiImageDrafts.SingleAsync()).Status.Should().Be(AiImageDraftStatus.Used);
         (await UseAsync(c, draft.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "nháp chỉ dùng một lần");
+    }
+
+    [Fact]
+    public async Task AdminTurnsImageOff_QueuedDraftFails_NewRequestIsAiDisabled_WithoutCallingAi()
+    {
+        var c = await SetupAsync();
+        (await CreateAsync(c)).IsSuccess.Should().BeTrue();
+        var route = await c.H.Db.AiRoutes.SingleAsync(r => r.Capability == PanelForge.Domain.Enums.AiCapability.Image);
+        route.SetEnabled(false, null, DateTime.UtcNow);
+        await c.H.Db.SaveChangesAsync();
+
+        await ProcessAsync(c);
+        var queued = await c.H.Db.AiImageDrafts.SingleAsync();
+        queued.Status.Should().Be(AiImageDraftStatus.Failed);
+        queued.ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+
+        var again = await CreateAsync(c);
+
+        again.ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+        again.ErrorMessage.Should().Contain("tắt sinh ảnh");
+        c.H.AiClient.Verify(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -500,9 +545,10 @@ public sealed class AiImageDraftTests
         return created.Value!.Id;
     }
 
-    private static Task<Result<PanelForge.Application.Features.Assets.Models.AssetDownloadDto>> DownloadAsync(Ctx c, Guid draftId) =>
-        new DownloadAiImageDraftCommandHandler(c.H.Db, c.Storage.Object)
-            .Handle(new DownloadAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, AiHarness.Artist), default);
+    private static Task<Result<PanelForge.Application.Features.Assets.Models.AssetDownloadDto>> DownloadAsync(
+        Ctx c, Guid draftId, Guid? user = null) =>
+        new DownloadAiImageDraftCommandHandler(c.H.Db, c.Storage.Object, c.H.Auth)
+            .Handle(new DownloadAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user ?? AiHarness.Editor), default);
 
     /// <summary>File của Artist: PNG khác ảnh AI (đã sửa trong phần mềm vẽ).</summary>
     private static byte[] ArtistPng(int seed)
@@ -520,7 +566,7 @@ public sealed class AiImageDraftTests
                 AssetRules.ComputeSha256(content), null, c.Panel.Id, decline), default);
 
     [Fact]
-    public async Task Download_IsRecorded_NextUploadCarriesAiLineage_ButIsNotUneditedAi()
+    public async Task Download_ArtistIsForbidden_EditorSucceedsAndIsRecorded()
     {
         var c = await SetupAsync();
         var draftId = await ReadyDraftAsync(c);
@@ -532,33 +578,21 @@ public sealed class AiImageDraftTests
         preview.Value!.ContentType.Should().Be("image/webp", "xem trên web chỉ là bản xem");
         (await c.H.Db.AiImageDraftDownloads.CountAsync()).Should().Be(0, "xem không phải tải ảnh gốc");
 
-        var download = await DownloadAsync(c, draftId);
+        var artistDownload = await DownloadAsync(c, draftId, AiHarness.Artist);
+        artistDownload.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        artistDownload.ErrorMessage.Should().Be("Chỉ Editor của Series tải được ảnh AI (Q45).");
+        (await c.H.Db.AiImageDraftDownloads.CountAsync()).Should().Be(0);
+
+        var download = await DownloadAsync(c, draftId, AiHarness.Editor);
         download.IsSuccess.Should().BeTrue(download.ErrorMessage);
         download.Value!.ContentType.Should().Be("image/png");
-
-        var uploaded = await UploadAsync(c, ArtistPng(1));
-
-        uploaded.IsSuccess.Should().BeTrue(uploaded.ErrorMessage);
-        uploaded.Value!.AiDownloadDraftIds.Should().Equal(draftId);
-        uploaded.Value.HasAiLineage.Should().BeTrue();
-        uploaded.Value.SourceAiImageDraftId.Should().BeNull("không phải ảnh AI dùng nguyên");
-        (await c.H.Db.AiImageDraftDownloads.SingleAsync()).ConsumedByAssetReferenceId.Should().Be(uploaded.Value.Id);
-        (await AiImageProvenanceRules.HasAiArtworkAsync(c.H.Db, c.StageId, [c.Panel.PageId], default)).Should().BeTrue("luật 2");
-        (await AiImageProvenanceRules.PageFlagsAsync(c.H.Db, [c.Panel.PageId], default))[c.Panel.PageId].HasUneditedAi
-            .Should().BeFalse("bản tải lên là bản Artist đã sửa");
-
-        var next = await UploadAsync(c, ArtistPng(2));
-        next.Value!.AiDownloadDraftIds.Should().BeEmpty("lượt tải chỉ ghi vào lần tải lên kế tiếp");
-
-        var restored = await new RestoreArtworkVersionCommandHandler(c.H.Db, new Mock<IPageRepository>().Object)
-            .Handle(new RestoreArtworkVersionCommand(AiDemoSeeder.ChapterId, uploaded.Value.Id, AiHarness.Artist), default);
-        restored.IsSuccess.Should().BeTrue(restored.ErrorMessage);
-        restored.Value!.AiDownloadDraftIds.Should().Equal(draftId);
-        restored.Value.HasAiLineage.Should().BeTrue("khôi phục vK lấy đúng dòng AI của vK");
+        var recorded = await c.H.Db.AiImageDraftDownloads.SingleAsync();
+        recorded.UserId.Should().Be(AiHarness.Editor);
+        recorded.DraftId.Should().Be(draftId);
     }
 
     [Fact]
-    public async Task DeclineDownloadedAi_KeepsOnlyTheMark_NoAiLineage()
+    public async Task EditorDownload_DoesNotBecomeArtistUploadLineage()
     {
         var c = await SetupAsync();
         var draftId = await ReadyDraftAsync(c);
@@ -567,8 +601,8 @@ public sealed class AiImageDraftTests
         var uploaded = await UploadAsync(c, ArtistPng(1), decline: true);
 
         uploaded.IsSuccess.Should().BeTrue(uploaded.ErrorMessage);
-        uploaded.Value!.AiDownloadDeclined.Should().BeTrue();
-        uploaded.Value.AiDownloadDraftIds.Should().Equal(new[] { draftId }, "dấu nhỏ \"từng tải AI\" cho Editor kiểm");
+        uploaded.Value!.AiDownloadDeclined.Should().BeFalse("Artist không có lượt tải AI nào để từ chối");
+        uploaded.Value.AiDownloadDraftIds.Should().BeEmpty("lượt tải của Editor không được gán cho lần tải lên của Artist");
         uploaded.Value.HasAiLineage.Should().BeFalse();
         (await AiImageProvenanceRules.HasAiArtworkAsync(c.H.Db, c.StageId, [c.Panel.PageId], default)).Should().BeFalse();
     }
@@ -674,16 +708,18 @@ public sealed class AiImageDraftTests
         c.Storage.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // ── TASK-425.34: ghim model theo Series, model dự phòng, giữ seed khi sinh lại ──
+    // ── TASK-425.34: ghim model theo Series, model dự phòng ──
 
     /// <summary>Studio dùng API ảnh Admin khai báo (model chính + dự phòng), key giải mã được.</summary>
     private static async Task<PanelForge.Domain.Entities.Ai.AiProviderCredential> UseImageCredentialAsync(Ctx c, string provider,
         string model, string? fallback)
     {
         var cred = PanelForge.Domain.Entities.Ai.AiProviderCredential.Create("Ảnh", provider,
-            provider == ImageProviders.Cloudflare ? "acc-1" : null, "enc", "text-model", model, fallback);
+            null, "enc", "text-model", model, fallback);
         c.H.Db.AiProviderCredentials.Add(cred);
-        (await c.H.Db.WorkspaceAiConfigs.SingleAsync()).UseImageProviderCredential(cred.Id);
+        c.H.Db.AiRoutes.RemoveRange(c.H.Db.AiRoutes.Where(r => r.Capability == PanelForge.Domain.Enums.AiCapability.Image));
+        c.H.Db.AiRoutes.Add(PanelForge.Domain.Entities.Ai.AiRoute.Create(
+            PanelForge.Domain.Enums.AiCapability.Image, cred.Id, null, null, DateTime.UtcNow));
         await c.H.Db.SaveChangesAsync();
         c.H.KeyProtector.Setup(p => p.Unprotect(It.IsAny<string>())).Returns("image-key");
         return cred;
@@ -735,7 +771,7 @@ public sealed class AiImageDraftTests
         (await c.H.Db.AiImageDrafts.OrderBy(d => d.CreatedAt).LastAsync()).ErrorCode.Should().Be("SAFETY_BLOCKED");
 
         // Ghim của nhà cung cấp khác → chặn, Producer phải bỏ ghim; bỏ ghim thì theo model hiện tại
-        series.PinAiImageModel(ImageProviders.Cloudflare, "@cf/x/y", null);
+        series.PinAiImageModel(ImageProviders.OpenAi, "gpt-image-2", null);
         await c.H.Db.SaveChangesAsync();
         (await CreateAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         series.ClearAiImageModelPin();
@@ -759,55 +795,12 @@ public sealed class AiImageDraftTests
         typeof(PanelForge.Application.Common.ITransactionalCommand).IsAssignableFrom(typeof(UseAiImageDraftCommand)).Should().BeTrue();
 
     [Fact]
-    public void ModelNames_FloatingAliasRejected_SeedOnlyForModelsThatTakeIt()
+    public void ModelNames_FloatingAliasRejected()
     {
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", "gemini-flash-image-latest").Should().Contain("latest");
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", "img-a", "img-a").Should().NotBeNull("dự phòng phải khác model chính");
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", null, "img-b").Should().NotBeNull("cần model chính");
         PanelForge.Application.Features.AiConfig.Common.AiCredentials.Validate("A", "Gemini", null, "t", "img-a", "img-b").Should().BeNull();
-        ImageProviders.SupportsSeed(ImageProviders.Cloudflare, "@cf/stabilityai/stable-diffusion-xl-base-1.0").Should().BeTrue();
-        ImageProviders.SupportsSeed(ImageProviders.Cloudflare, "@cf/black-forest-labs/flux-1-schnell").Should().BeFalse();
-        ImageProviders.SupportsSeed(ImageProviders.Gemini, "gemini-2.5-flash-image").Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task RegenerateWithSameModel_KeepsSeed_NewModelGetsNewSeed_ModelWithoutSeedStoresNone()
-    {
-        var c = await SetupAsync();
-        const string sdxl = "@cf/stabilityai/stable-diffusion-xl-base-1.0";
-        var cred = await UseImageCredentialAsync(c, ImageProviders.Cloudflare, sdxl, null);
-        var sentSeeds = new List<int?>();
-        c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
-            .Returns((ImageGenRequest r, CancellationToken ct) => { sentSeeds.Add(r.Seed); return new MockImageGenerator().GenerateAsync(r, ct); });
-        // Bỏ ngay bản sinh lại để không chạm giới hạn 3 nháp mỗi panel
-        async Task<Result<AiImageDraftDto>> Regenerate(Guid parentId)
-        {
-            var r = await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false,
-                    "thêm mưa", ParentDraftId: parentId), default);
-            (await c.H.Db.AiImageDrafts.SingleAsync(d => d.Id == r.Value!.Id)).Discard(AiHarness.Editor);
-            await c.H.Db.SaveChangesAsync();
-            return r;
-        }
-
-        var first = (await CreateAsync(c)).Value!;
-        first.Seed.Should().NotBeNull();
-        await ProcessAsync(c);
-        sentSeeds.Should().Equal(first.Seed);
-
-        (await Regenerate(first.Id)).Value!.Seed.Should().Be(first.Seed, "sinh lại cùng model giữ seed");
-
-        var series = await c.H.Db.Series.SingleAsync(s => s.Id == AiDemoSeeder.SeriesId);
-        series.ClearAiImageModelPin();
-        cred.Update("Ảnh", "acc-1", null, "text-model", "@cf/bytedance/stable-diffusion-xl-lightning", true);
-        await c.H.Db.SaveChangesAsync();
-        var other = (await Regenerate(first.Id)).Value!;
-        other.Model.Should().Be("@cf/bytedance/stable-diffusion-xl-lightning");
-        other.Seed.Should().NotBeNull().And.NotBe(first.Seed, "seed chỉ có nghĩa trong cùng một model");
-
-        cred.Update("Ảnh", "acc-1", null, "text-model", "@cf/black-forest-labs/flux-1-schnell", true);
-        await c.H.Db.SaveChangesAsync();
-        (await Regenerate(first.Id)).Value!.Seed.Should().BeNull("FLUX schnell không nhận seed");
     }
 
     // ── TASK-425.35: "Tải cả trang" = gói ZIP nháp của các panel đã chọn, mỗi ảnh ghi như "Tải PNG gốc" ──
@@ -819,19 +812,20 @@ public sealed class AiImageDraftTests
         var otherPanel = await c.H.Db.Panels.Where(p => p.PageId == c.Panel.PageId && p.Id != c.Panel.Id)
             .OrderBy(p => p.ReadingOrder).FirstAsync();
         var second = (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, otherPanel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, null),
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, otherPanel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, "trời mưa"),
             default)).Value!.Id;
-        Task<Result<PanelForge.Application.Features.Assets.Models.AssetDownloadDto>> Pack(params Guid[] ids) =>
+        Task<Result<PanelForge.Application.Features.Assets.Models.AssetDownloadDto>> Pack(Guid user, params Guid[] ids) =>
             new PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage.DownloadAiImageDraftPageCommandHandler(
-                c.H.Db, c.Storage.Object).Handle(new PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage
-                .DownloadAiImageDraftPageCommand(AiDemoSeeder.SeriesId, c.Panel.PageId, ids, AiHarness.Artist), default);
+                c.H.Db, c.Storage.Object, c.H.Auth).Handle(new PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage
+                .DownloadAiImageDraftPageCommand(AiDemoSeeder.SeriesId, c.Panel.PageId, ids, user), default);
 
-        var queued = await Pack(first, second);
+        (await Pack(AiHarness.Artist, first)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var queued = await Pack(AiHarness.Editor, first, second);
         queued.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "nháp thứ hai còn đang chờ sinh");
         (await c.H.Db.AiImageDraftDownloads.CountAsync()).Should().Be(0, "tất cả hoặc không");
 
         await ProcessAsync(c);
-        var zip = await Pack(first, second);
+        var zip = await Pack(AiHarness.Editor, first, second);
 
         zip.IsSuccess.Should().BeTrue(zip.ErrorMessage);
         zip.Value!.ContentType.Should().Be("application/zip");
@@ -840,7 +834,7 @@ public sealed class AiImageDraftTests
         (await c.H.Db.AiImageDraftDownloads.Select(d => d.DraftId).ToListAsync()).Should().BeEquivalentTo([first, second]);
 
         var uploaded = await UploadAsync(c, ArtistPng(1));
-        uploaded.Value!.AiDownloadDraftIds.Should().Equal(new[] { first }, "tải lên panel đầu mang nguồn AI của nháp panel đó");
+        uploaded.Value!.AiDownloadDraftIds.Should().BeEmpty("lượt tải của Editor không được gán cho lần tải lên của Artist");
     }
 
     // ── Q45 / Plan 19 §2.6: Producer duyệt ảnh AI theo trang (bốn mắt BR-06), cổng duyệt chương ──
@@ -1145,5 +1139,130 @@ public sealed class AiImageDraftTests
         var anDraft = await Create(an.Id, AiHarness.Editor);
         await ProcessAsync(c);
         (await Use(anDraft.Value!.Id, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    // ── Plan 19 §6.8 (TASK-55.3): prompt đọc kịch bản + Bible như bàn Artist, sinh lại từ ảnh nháp, kiểm Vision nháp ──
+
+    [Fact]
+    public async Task PanelWithoutImagePrompt_PromptReadsScriptAndBibleLikeArtistDesk()
+    {
+        var c = await SetupAsync();
+        // Series AI không chạy Artist Agent: không có ImagePrompt, panel chỉ có kịch bản đã chốt
+        c.H.Db.ContentRevisions.RemoveRange(await c.H.Db.ContentRevisions.Where(r => r.Kind == ContentRevisionKind.ImagePrompt).ToListAsync());
+        foreach (var old in await c.H.Db.ScriptLines.Where(l => l.PanelId == c.Panel.Id).ToListAsync()) old.AssignToPanel(null);
+        var an = await c.H.Db.BibleEntries.SingleAsync(e => e.Name == "An");
+        var lan = await c.H.Db.BibleEntries.SingleAsync(e => e.Name == "Bà Lan");
+        var action = ScriptLine.Create(AiDemoSeeder.SceneId, 901, stageDirection: "Cô đẩy cửa tiệm bước vào.", kind: ScriptLineKind.Action);
+        var talk = ScriptLine.Create(AiDemoSeeder.SceneId, 902, dialogueText: "Đồng hồ ngừng rồi.", kind: ScriptLineKind.Dialogue, speakerLabel: "An");
+        var sfx = ScriptLine.Create(AiDemoSeeder.SceneId, 903, dialogueText: "TÍCH TẮC", kind: ScriptLineKind.Sfx);
+        foreach (var l in new[] { action, talk, sfx }) l.AssignToPanel(c.Panel.Id);
+        c.H.Db.ScriptLines.AddRange(action, talk, sfx);
+        c.H.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(action.Id, lan.Id, "Cô"));
+        await c.H.Db.SaveChangesAsync();
+        c.H.Db.ChangeTracker.Clear();
+
+        var created = await CreateAsync(c);
+
+        created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+        var draft = await c.H.Db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == created.Value!.Id);
+        draft.Prompt.Should().Contain("Panel script").And.Contain("- Action: Cô đẩy cửa tiệm bước vào.")
+            .And.Contain("- An says: Đồng hồ ngừng rồi.").And.Contain("Character An:");
+        draft.Prompt.Should().NotContain("TÍCH TẮC", "hiệu ứng âm thanh là chữ, không đưa vào ảnh");
+        draft.Prompt.Should().Contain("No text, letters, speech balloons", "lời thoại chỉ là ngữ cảnh, ràng buộc khoá vẫn cấm chữ");
+        System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson).Should()
+            .Equal([an.Id, lan.Id], "người nói và mục được bôi đen, nhân vật xếp theo tên");
+        var panel = await c.H.Db.Panels.AsNoTracking().SingleAsync(p => p.Id == c.Panel.Id);
+        (await AiImageDraftRules.CurrentContentFingerprintAsync(c.H.Db, panel, AiDemoSeeder.ChapterId, false, default))
+            .Should().Be(draft.ContentFingerprint, "dấu vân tay tính cùng cách lúc tạo nháp");
+
+        // Sửa kịch bản panel sau khi sinh → nháp bị đánh dấu nội dung cũ
+        var line = await c.H.Db.ScriptLines.SingleAsync(l => l.Id == talk.Id);
+        c.H.Db.Entry(line).Property(l => l.Text).CurrentValue = "Đồng hồ chạy lại rồi.";
+        await c.H.Db.SaveChangesAsync();
+        (await AiImageDraftRules.CurrentContentFingerprintAsync(c.H.Db, panel, AiDemoSeeder.ChapterId, false, default))
+            .Should().NotBe(draft.ContentFingerprint);
+    }
+
+    [Fact]
+    public async Task Regenerate_FromParentImage_SendsParentAsReference_OnlyWhenParentHasImage()
+    {
+        var c = await SetupAsync();
+        await UseImageCredentialAsync(c, ImageProviders.Gemini, "img-a-001", null);
+        var requests = new List<ImageGenRequest>();
+        c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((ImageGenRequest r, CancellationToken ct) => { requests.Add(r); return new MockImageGenerator().GenerateAsync(r, ct); });
+        var parentId = await ReadyDraftAsync(c);
+        Task<Result<AiImageDraftDto>> Regenerate(Guid parent, bool useParent, string? edited = null) =>
+            new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
+                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false,
+                    "đổi sang ban ngày", parent, EditedPrompt: edited, UseParentAsReference: useParent), default);
+
+        var child = await Regenerate(parentId, useParent: true);
+
+        child.IsSuccess.Should().BeTrue(child.ErrorMessage);
+        child.Value!.PromptTemplate.Should().Contain(AiImageDraftRules.ParentImageSuffix);
+        child.Value.Prompt.Should().Contain(AiImageDraftRules.ParentImageLine);
+        (await ProcessAsync(c)).Should().BeTrue();
+        var sent = requests.Last();
+        sent.References.Select(r => r.Label).Should().Contain(ImageReference.ParentDraftLabel);
+        sent.References.Count.Should().BeLessThanOrEqualTo(ImageGenRequest.MaxReferences);
+
+        // Sinh lại thường (không chọn ảnh gốc) không gửi ảnh nháp; prompt sửa tay vẫn được giữ
+        var plain = await Regenerate(child.Value.Id, useParent: false, edited: "Task: vẽ An dưới nắng sớm.");
+        plain.Value!.PromptTemplate.Should().NotContain(AiImageDraftRules.ParentImageSuffix).And.EndWith("+edited");
+        await ProcessAsync(c);
+        requests.Last().References.Select(r => r.Label).Should().NotContain(ImageReference.ParentDraftLabel);
+
+        // Nháp gốc lỗi (không có ảnh) thì không chọn được "từ ảnh này" (giới hạn nháp/panel đã đầy nên đánh dấu lỗi tại chỗ)
+        var failed = await c.H.Db.AiImageDrafts.SingleAsync(d => d.Id == plain.Value.Id);
+        c.H.Db.Entry(failed).Property(d => d.Status).CurrentValue = AiImageDraftStatus.Failed;
+        c.H.Db.Entry(failed).Property(d => d.AssetId).CurrentValue = null;
+        await c.H.Db.SaveChangesAsync();
+        (await Regenerate(failed.Id, useParent: true)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task CheckDraftConsistency_EditorOnly_AdvisoryWithoutFindings()
+    {
+        var c = await SetupAsync();
+        var vision = new Mock<IImageConsistencyService>();
+        Task<Result<ImageConsistencyResultDto>> Check(Guid draftId, Guid user) =>
+            new CheckAiImageDraftConsistencyCommandHandler(c.H.Db, c.H.Auth, vision.Object, c.Storage.Object)
+                .Handle(new CheckAiImageDraftConsistencyCommand(AiDemoSeeder.SeriesId, draftId, user), default);
+
+        var queued = (await CreateAsync(c)).Value!.Id;
+        (await Check(queued, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "chưa có ảnh để kiểm");
+        await ProcessAsync(c);
+        c.Storage.Setup(s => s.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(MockImageGenerator.Png1x1));
+        (await Check(queued, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await Check(queued, AiHarness.Producer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+
+        // Nháp so với đúng mục Bible đã gửi lúc sinh; mục chưa có Model Sheet thì "chưa kiểm được", không gọi AI
+        var an = await c.H.Db.BibleEntries.SingleAsync(e => e.Name == "An");
+        var draft = await c.H.Db.AiImageDrafts.SingleAsync(d => d.Id == queued);
+        c.H.Db.Entry(draft).Property(d => d.ReferenceEntryIdsJson).CurrentValue = $"[\"{an.Id}\"]";
+        c.H.Db.Entry(draft).Property(d => d.BibleRevisionIdsJson).CurrentValue = "[]";
+        c.H.Db.Entry(an).Property(e => e.ReferenceImageUrl).CurrentValue = null;
+        await c.H.Db.SaveChangesAsync();
+        var noSheet = await Check(queued, AiHarness.Editor);
+        noSheet.Value!.Skipped.Should().BeTrue();
+        vision.Verify(v => v.CompareImagesAsync(It.IsAny<ImageConsistencyInput>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        c.H.Db.Entry(an).Property(e => e.ReferenceImageUrl).CurrentValue =
+            "data:image/png;base64," + Convert.ToBase64String(MockImageGenerator.Png1x1);
+        await c.H.Db.SaveChangesAsync();
+        vision.Setup(v => v.CompareImagesAsync(It.IsAny<ImageConsistencyInput>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ImageConsistencyInput i, CancellationToken _) => new ImageConsistencyResultDto(i.PanelId, i.CharacterId, i.CharacterName,
+                i.CharacterVersion, 0.6m, 0.75m, false, "Tóc khác sheet.", []));
+
+        var checkedDraft = await Check(queued, AiHarness.Editor);
+
+        checkedDraft.IsSuccess.Should().BeTrue(checkedDraft.ErrorMessage);
+        (checkedDraft.Value!.Passed, checkedDraft.Value.CharacterName).Should().Be((false, "An"));
+        vision.Verify(v => v.CompareImagesAsync(It.Is<ImageConsistencyInput>(i => !i.RecordFinding && i.CharacterId == an.Id
+            && i.RevisionRef == $"ai-draft:{queued}"), It.IsAny<CancellationToken>()), Times.Once);
+        (await c.H.Db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == queued)).Status.Should().Be(AiImageDraftStatus.Ready,
+            "chỉ cảnh báo, không đổi trạng thái nháp");
     }
 }

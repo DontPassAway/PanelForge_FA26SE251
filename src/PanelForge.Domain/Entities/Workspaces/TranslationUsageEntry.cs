@@ -25,14 +25,18 @@ public sealed class TranslationUsageEntry
     public int LatencyMs { get; private set; }
     public DateTime? CompletedAtUtc { get; private set; }
     public TranslationUsageStatus Status { get; private set; }
+    /// <summary>API trong tuyến Dịch đã nhận lần thử này (plan 24).</summary>
+    public Guid? CredentialId { get; private init; }
+    public bool IsFallback { get; private init; }
 
     private TranslationUsageEntry() { }
 
     public static TranslationUsageEntry Reserve(Guid workspaceId, Guid requestId, int attempt, Guid seriesId,
-        Guid chapterId, TranslationProvider provider, QuotaResourceType meter, long units, DateTime now, DateTime expiresAt) => new()
+        Guid chapterId, TranslationProvider provider, QuotaResourceType meter, long units, DateTime now, DateTime expiresAt,
+        Guid? credentialId = null, bool isFallback = false) => new()
     {
         WorkspaceId = workspaceId, RequestId = requestId, Attempt = attempt, SeriesId = seriesId, ChapterId = chapterId,
-        Provider = provider, Meter = meter, ReservedUnits = units, PeriodStartUtc = TranslationPeriod.Start(now),
+        Provider = provider, CredentialId = credentialId, IsFallback = isFallback, Meter = meter, ReservedUnits = units, PeriodStartUtc = TranslationPeriod.Start(now),
         ReservedAtUtc = now, ExpiresAtUtc = expiresAt
     };
 

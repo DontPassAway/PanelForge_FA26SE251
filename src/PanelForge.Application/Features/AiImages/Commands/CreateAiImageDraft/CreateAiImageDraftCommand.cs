@@ -33,7 +33,7 @@ namespace PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 public sealed record CreateAiImageDraftCommand(
     Guid SeriesId, Guid PanelId, Guid UserId, AiImageDraftPurpose Purpose, bool BackgroundOnly, string? Instruction,
     Guid? ParentDraftId = null, string? EditedPrompt = null, bool UsePreviousPanel = false, bool DryRun = false,
-    bool DiscardOldest = false)
+    bool DiscardOldest = false, bool UseParentAsReference = false)
     : IRequest<Result<AiImageDraftDto>>;
 
 public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiImageDraftCommand, Result<AiImageDraftDto>>
@@ -83,6 +83,12 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         if (panel is null || page is null || chapter is null) return Fail("Panel không thuộc Series này.", ResultErrorCodes.NotFound);
         if (!chapter.IsContentEditable)
             return Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc).", ResultErrorCodes.Conflict);
+        // Plan 19 §6.8: ảnh panel đọc kịch bản đã chốt, nên chỉ sinh sau Gate 1 như luồng thường (Artist chỉ vẽ khi chương InProduction).
+        if (chapter.Status == ChapterStatus.PreProduction)
+            return Result<AiImageDraftDto>.Failure(
+                "Chương chưa bắt đầu sản xuất: kịch bản cần được duyệt và Producer chốt Gate 1 trước khi sinh ảnh.",
+                ResultErrorCodes.AiChapterNotStarted,
+                new { chapterStatus = chapter.Status.ToString(), scriptStatus = chapter.ScriptStatus.ToString() });
         if ((await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct)).State != AiChapterSubmissionState.Editing)
             return Fail(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
 
@@ -93,6 +99,9 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             if (parent is null || parent.PanelId != panel.Id) return Fail("Nháp gốc không thuộc panel này.", ResultErrorCodes.NotFound);
             if (!parent.IsFinished) return Fail("Nháp gốc còn đang chạy, chờ xong rồi sinh lại.", ResultErrorCodes.Conflict);
         }
+        // Plan 19 §6.8: sinh lại từ ảnh nháp gốc (giữ bố cục, chỉ đổi theo yêu cầu).
+        if (cmd.UseParentAsReference && parent?.AssetId is null)
+            return Fail("Chỉ dùng được ảnh nháp gốc làm tham chiếu khi nháp gốc đã có ảnh.", ResultErrorCodes.Validation);
         var purpose = parent?.Purpose ?? cmd.Purpose;
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();
 
@@ -129,14 +138,17 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         const AiImageDraftRules.ImageMedium medium = AiImageDraftRules.ImageMedium.Finished;
         var editable = edited ? editedPrompt!
             : AiImageDraftRules.BuildEditable(tool, backgroundOnly, _settings.ThumbnailStylePrefix, scene.Scene, characters, instruction,
-                previous is not null, medium);
+                previous is not null, medium, scene.Script);
+        if (cmd.UseParentAsReference && !editable.Contains(AiImageDraftRules.ParentImageLine, StringComparison.Ordinal))
+            editable = editable + Environment.NewLine + AiImageDraftRules.ParentImageLine;
         var prompt = AiImageDraftRules.Compose(editable, AiImageDraftRules.LockedConstraints(tool, backgroundOnly, characters.Count > 0, medium));
-        var template = AiImageDraftRules.Template(tool, medium) + (edited ? "+edited" : "");
+        var template = AiImageDraftRules.Template(tool, medium) + (cmd.UseParentAsReference ? AiImageDraftRules.ParentImageSuffix : "")
+            + (edited ? "+edited" : "");
         var bibleIds = characters.Where(c => c.RevisionId is not null).Select(c => c.RevisionId!.Value).Distinct().ToList();
-        AiImageDraft NewDraft(string provider, string model, int? seed = null) => AiImageDraft.Create(series.WorkspaceId, series.Id, chapter.Id, page.Id, panel.Id,
+        AiImageDraft NewDraft(string provider, string model) => AiImageDraft.Create(series.WorkspaceId, series.Id, chapter.Id, page.Id, panel.Id,
             purpose == AiImageDraftPurpose.Draft ? stage.Id : null, tool, purpose, backgroundOnly, cmd.UserId, instruction,
             prompt, template, JsonSerializer.Serialize(bibleIds), JsonSerializer.Serialize(characters.Select(c => c.EntryId)),
-            null, parent?.Id, provider, model, previous?.Id, AiImageDraftRules.ContentFingerprint(scene, characters), seed);
+            null, parent?.Id, provider, model, previous?.Id, AiImageDraftRules.ContentFingerprint(scene, characters));
         // TASK-425.32: từ cấm phía mình (mẫu "theo phong cách hoạ sĩ X" + danh sách của Studio) ở yêu cầu thêm và prompt sửa tay,
         // kiểm trước khi xếp hàng: bị chặn thì không tạo nháp, không trừ quota, không tự thử lại. Xem trước cũng báo luôn.
         // ponytail: từ cấm thêm sau khi nháp đã vào hàng đợi không chặn nháp đó; kiểm lại trong worker nếu cần
@@ -162,8 +174,9 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}, đang chờ {pendingInWorkspace}).",
                 ResultErrorCodes.AiQuotaExceeded);
         // TASK-425.34: model theo API ảnh của Studio / model ghim của Series (worker chọn lại lúc chạy, có thể sang model dự phòng)
-        var chosen = AiImageModels.Choose(_settings, config,
-            await AiCredentials.ResolveImageAsync(_db, _keyProtector, config, _settings.GeminiModel, ct), series);
+        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
+        if (!route.IsSuccess) return Fail(route.ErrorMessage!, route.ErrorCode!);
+        var chosen = AiImageModels.Choose(route.Value!, series);
         if (!chosen.IsSuccess) return Fail(chosen.ErrorMessage!, chosen.ErrorCode!);
         var (provider, model) = (chosen.Value!.Provider, chosen.Value.Model);
 
@@ -206,14 +219,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             }
         }
 
-        // TASK-425.34: "Sinh lại kèm yêu cầu" cùng model giữ seed của nháp gốc (seed chỉ có nghĩa trong một model);
-        // model không nhận seed thì không lưu
-        int? seed = !ImageProviders.SupportsSeed(provider, model) ? null
-            // Nháp gốc lỗi (vd. bộ lọc an toàn chặn ảnh) thì đổi seed: giữ seed cũ dễ ra lại đúng ảnh bị chặn
-            : parent is { Seed: { } kept, Status: AiImageDraftStatus.Ready or AiImageDraftStatus.Used or AiImageDraftStatus.Discarded }
-              && parent.Provider == provider && parent.Model == model ? kept
-            : Random.Shared.Next(1, int.MaxValue);
-        var draft = NewDraft(provider, model, seed);
+        var draft = NewDraft(provider, model);
         draft.CreatedBy = cmd.UserId.ToString();
         _db.AiImageDrafts.Add(draft);
         await _db.SaveChangesAsync(ct);

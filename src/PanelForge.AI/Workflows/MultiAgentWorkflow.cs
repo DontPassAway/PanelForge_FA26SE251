@@ -47,13 +47,15 @@ public sealed class MultiAgentWorkflow
         var ctx = await _backend.GetContextAsync(job.RunId, ct);
         var keys = new KeyMaps(ctx);
         var runner = new AgentRunner(chat, _options, job.Model, job.Provider);
-        var steps = new StepWriter(_backend, job, _logger);
+        var routed = chat as FallbackChatClient;
+        var steps = new StepWriter(_backend, job, _logger, routed);
 
-        // Gemini: kiểm tra model còn khả dụng trước khi tốn lượt gọi; lỗi → step thất bại rõ ràng
+        // Gemini: kiểm tra model còn khả dụng trước khi tốn lượt gọi; key bị từ chối/không kết nối mà có API dự phòng thì đi dự phòng
         if (job.Provider == AiProtocol.ProviderGemini)
         {
             var probe = await _factory.ProbeGeminiModelAsync(job, ct);
-            if (probe is { } p)
+            if (probe is { } p
+                && !(p.Code is "PROVIDER_AUTH_FAILED" or "PROVIDER_UNAVAILABLE" && routed?.TrySwitchToFallback(p.Code == "PROVIDER_AUTH_FAILED") == true))
             {
                 await steps.ReportFailureAsync(AiProtocol.AgentSupervisor, 0, null, p.Code, p.Message, SupervisorAgent.Prompt, ct);
                 return;
@@ -195,22 +197,31 @@ public sealed class MultiAgentWorkflow
         private readonly ILogger _logger;
         private int _next = 1;
 
-        public StepWriter(BackendClient backend, AiRunJob job, ILogger logger)
+        private readonly FallbackChatClient? _routed;
+
+        public StepWriter(BackendClient backend, AiRunJob job, ILogger logger, FallbackChatClient? routed = null)
         {
             _backend = backend;
             _job = job;
             _logger = logger;
+            _routed = routed;
         }
+
+        // Bước ghi theo API đã trả lời, để Backend tính token và đánh dấu dự phòng đúng API (plan 24)
+        private (string Provider, string Model, bool Fallback) Active =>
+            _routed is null ? (_job.Provider, _job.Model, false) : (_routed.ActiveProvider, _routed.ActiveModel, _routed.UsedFallback);
 
         public int LastIndex => _next - 1;
 
         public async Task<AgentStepAck?> ReportAsync<T>(
             string agent, int round, int? parentIndex, AgentCall<T> call, string inputJson, PromptInfo prompt, CancellationToken ct)
         {
+            var (provider, model, fallback) = Active;
             var report = new AgentStepReport(
-                _next, agent, round, parentIndex, call.Succeeded, _job.Provider, _job.Model, prompt.Version, prompt.Ref,
+                _next, agent, round, parentIndex, call.Succeeded, provider, model, prompt.Version, prompt.Ref,
                 call.ParametersJson, inputJson, call.OutputJson, call.StartedAtUtc, call.CompletedAtUtc,
-                call.PromptTokens, call.CompletionTokens, call.RepairAttempts, call.ErrorCode, call.ErrorMessage);
+                call.PromptTokens, call.CompletionTokens, call.RepairAttempts, call.ErrorCode, call.ErrorMessage, fallback,
+                _routed?.PrimaryAuthFailed ?? false);
             _next++;
             return await SendAsync(report, call.Succeeded, ct);
         }
@@ -219,9 +230,11 @@ public sealed class MultiAgentWorkflow
             string agent, int round, int? parentIndex, string code, string message, PromptInfo prompt, CancellationToken ct)
         {
             var now = DateTime.UtcNow;
+            var (provider, model, fallback) = Active;
             var report = new AgentStepReport(
-                _next, agent, round, parentIndex, false, _job.Provider, _job.Model, prompt.Version, prompt.Ref,
-                "{}", "{}", null, now, now, null, null, 0, code, message);
+                _next, agent, round, parentIndex, false, provider, model, prompt.Version, prompt.Ref,
+                "{}", "{}", null, now, now, null, null, 0, code, message, fallback,
+                _routed?.PrimaryAuthFailed ?? false);
             _next++;
             await SendAsync(report, false, ct);
         }

@@ -32,6 +32,7 @@ public sealed class TranslationContextTests
         _db.Series.Add(_series);
         _db.SeriesBibles.Add(bible);
         _db.SaveChanges();
+        TranslationRouteFixture.Seed(_db);
         new UpsertBibleGlossaryTermCommandHandler(_db)
             .Handle(new UpsertBibleGlossaryTermCommand(_series.Id, village.Id, "en", "Leaf Village"), default)
             .GetAwaiter().GetResult();
@@ -43,20 +44,18 @@ public sealed class TranslationContextTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _provider.SetupGet(p => p.Provider).Returns(TranslationProvider.OpenAI);
-        _provider.SetupGet(p => p.Meter).Returns(QuotaResourceType.TranslationTokens);
-        _provider.SetupGet(p => p.IsEnabled).Returns(true);
         _provider.Setup(p => p.ReserveUnits(It.IsAny<TranslationBatch>(), It.IsAny<long>())).Returns(500);
-        _provider.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>()))
-            .Callback((TranslationBatch batch, CancellationToken _) => _sent = batch)
+        _provider.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
+            .Callback((TranslationBatch batch, TranslationEndpoint _, CancellationToken _) => _sent = batch)
             .ReturnsAsync(new TranslationProviderResult(TranslationProviderOutcome.Success,
                 [_line with { Text = "Lam, back to Leaf Village!" }], Tokens: 40));
     }
 
     private Task Translate(bool useBible, params string[] pageContext) =>
-        new TranslationOrchestrator(_db, _ledger.Object, [_provider.Object]).TranslateAsync(
+        new TranslationOrchestrator(_db, _ledger.Object, [_provider.Object], TranslationRouteFixture.Protector()).TranslateAsync(
             new TranslateBatchRequest(Guid.NewGuid(), _series.Id, Guid.NewGuid(), Guid.NewGuid(),
                 new TranslationBatch("vi", "en", [_line], PageContext: pageContext)),
-            new TranslationSettings(TranslationStrategy.Ai, TranslationProvider.OpenAI, UseBibleContext: useBible),
+            new TranslationSettings(TranslationStrategy.Ai, UseBibleContext: useBible),
             default);
 
     [Fact]

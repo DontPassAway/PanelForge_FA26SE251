@@ -102,7 +102,8 @@ public sealed record AiSuggestionDto(
     /// <summary>Người gọi API có thể Accept/Reject/RequestChanges ngay lúc này (đúng vai trò + đề xuất còn Pending).</summary>
     bool CanDecide,
     /// <summary>Vai trò của người gọi được Accept loại đề xuất này (còn Pending). Phân công và trạng thái khoá vẫn do lúc Accept kiểm.</summary>
-    bool CanAccept);
+    bool CanAccept,
+    bool IsFallbackUsed = false);   // plan 24: lượt AI do API dự phòng trả lời
 
 public sealed record ContentRevisionDto(
     Guid Id,

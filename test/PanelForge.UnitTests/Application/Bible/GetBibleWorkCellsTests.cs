@@ -169,6 +169,25 @@ public class GetBibleWorkCellsTests
     }
 
     [Fact]
+    public async Task DesignQueue_ReturnsWaitingChapterDue_MatchingWorkCell()
+    {
+        var due = new DateOnly(2027, 1, 15);
+        _ch1.UpdateDetails(_ch1.Title, due);
+        await _db.SaveChangesAsync();
+
+        var queue = (await new GetBibleDesignQueueQueryHandler(_db)
+            .Handle(new GetBibleDesignQueueQuery(_series.Id), default)).Value!;
+        var cells = await Cells(_producerId);
+
+        var gokuQueue = queue.Single(q => q.EntryId == _goku.Id);
+        gokuQueue.EarliestWaitingDueDate.Should().Be(due, "Q-c: Editor thấy hạn chương đang chờ khi giao người vẽ");
+        gokuQueue.EarliestWaitingDueDate.Should()
+            .Be(cells.Single(c => c.EntryId == _goku.Id).EarliestWaitingDueDate);
+        queue.Single(q => q.EntryId == _staff.Id).EarliestWaitingDueDate.Should()
+            .BeNull("chưa chương nào chờ mục này");
+    }
+
+    [Fact]
     public async Task MyWork_ReturnsStudioWithOnlyBibleWork_AndMatchesSeriesCells()
     {
         var handler = new GetMyWorkQueryHandler(_db);

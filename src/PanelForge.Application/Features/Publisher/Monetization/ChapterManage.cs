@@ -95,7 +95,7 @@ public static class ChapterManageReader
             .Where(c => c.Id == chapterId)
             .Select(c => new
             {
-                c.Id, c.SeriesId, c.ChapterNumber, c.Title, c.Series.OriginalLanguage, c.Status, c.IsHandedOff,
+                c.Id, c.SeriesId, c.ChapterNumber, c.Title, c.Series.OriginalLanguage, c.Series.ReleaseLanguages, c.Status, c.IsHandedOff,
                 IsPublished = c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now
             })
             .FirstOrDefaultAsync(ct);
@@ -116,7 +116,11 @@ public static class ChapterManageReader
 
         var pageCount = orderedPages.Count;
         var originalLanguage = ContentLanguages.Normalize(chapter.OriginalLanguage) ?? ContentLanguages.Original;
-        var languages = ContentLanguages.All.Select(lang =>
+        // Chỉ ngôn ngữ Series phát hành: ấn bản 'ja' cũ bị ẩn ở migration DropJapaneseReleaseLanguage vẫn ẩn tới khi Series chọn lại.
+        var chapterLanguages = ContentLanguages.All
+            .Where(lang => lang == originalLanguage || chapter.ReleaseLanguages.Contains(lang))
+            .ToList();
+        var languages = chapterLanguages.Select(lang =>
         {
             var ed = editions.FirstOrDefault(e => e.LanguageCode == lang);
             var translated = ed is not null && ed.Status != EditionStatus.Draft ? pageCount : 0;
@@ -153,7 +157,7 @@ public static class ChapterManageReader
 
         var pages = orderedPages.Select(p => new ManagedPageDto(
             p.Id, p.PageNumber,
-            ContentLanguages.All.ToDictionary(
+            chapterLanguages.ToDictionary(
                 lang => lang,
                 lang => withArtwork.Contains(p.Id) ? PreviewImageUrl(chapterId, p.Id, lang) : null))).ToList();
 

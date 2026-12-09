@@ -12,12 +12,6 @@ public class WorkspaceAiConfig : BaseEntity
     public Guid WorkspaceId { get; private set; }
     /// <summary>xmin: hai lần giữ chỗ/ghi token cùng lúc không ghi đè nhau (OPS-03).</summary>
     public uint RowVersion { get; private set; }
-    public string Provider { get; private set; } = "Google Gemini";
-    public string? ApiKeyEncrypted { get; private set; }
-    /// <summary>API do Admin khai báo trong bảng ai_provider_credentials. Có giá trị thì thay cho Provider/ApiKeyEncrypted ở trên.</summary>
-    public Guid? ProviderCredentialId { get; private set; }
-    /// <summary>API riêng cho sinh ảnh (dùng ImageModel của credential đó). null = sinh ảnh theo API chữ/cấu hình hệ thống như trước.</summary>
-    public Guid? ImageProviderCredentialId { get; private set; }
     public bool IsEnabled { get; private set; } = true;
     public long MonthlyTokenQuota { get; private set; } = 1_000_000;
     public long UsedTokensCurrentMonth { get; private set; } = 0;
@@ -60,17 +54,6 @@ public class WorkspaceAiConfig : BaseEntity
 
     public static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(1);
     /// <summary>
-    /// Model mặc định phải gồm model văn bản và ảnh mà AI service đang chạy, nếu không mọi lượt chạy bị chặn.
-    /// Dòng 3.x đứng đầu: key của project Google mới bị từ chối dòng 2.5 ("no longer available to new users");
-    /// giữ 2.5 cho key cũ vẫn còn quyền dùng.
-    /// </summary>
-    public static readonly IReadOnlyList<string> DefaultAllowedModels =
-        ["gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-image"];
-    public const string DefaultAllowedModelsJson =
-        "[\"gemini-3.8-flash\",\"gemini-3.1-pro-preview\",\"gemini-2.5-flash\",\"gemini-2.5-pro\",\"gemini-2.5-flash-image\"]";
-
-    public string AllowedModelsJson { get; private set; } = DefaultAllowedModelsJson;
-    /// <summary>
     /// Từ cấm phía mình cho prompt sinh ảnh (TASK-425.32, KE_HOACH mục 11, 14): tên hoạ sĩ... do Producer đặt. Kiểm ở yêu cầu thêm và
     /// prompt sửa tay trước khi xếp hàng gọi nhà cung cấp; là hàng rào tối thiểu, kèm cam kết sử dụng của Studio.
     /// </summary>
@@ -81,48 +64,21 @@ public class WorkspaceAiConfig : BaseEntity
 
     private WorkspaceAiConfig() { }
 
-    public static WorkspaceAiConfig Create(
-        Guid workspaceId,
-        string provider = "Google Gemini",
-        string? apiKey = null,
-        long monthlyTokenQuota = 1_000_000,
-        string? allowedModelsJson = null)
+    /// <summary>API dùng theo tuyến nền tảng (bảng ai_routes, spec Q50); Studio chỉ giữ công tắc và hạn mức.</summary>
+    public static WorkspaceAiConfig Create(Guid workspaceId, long monthlyTokenQuota = 1_000_000) => new()
     {
-        return new WorkspaceAiConfig
-        {
-            WorkspaceId = workspaceId,
-            Provider = string.IsNullOrWhiteSpace(provider) ? "Google Gemini" : provider.Trim(),
-            ApiKeyEncrypted = apiKey?.Trim(),
-            IsEnabled = true,
-            MonthlyTokenQuota = Math.Max(0, monthlyTokenQuota),
-            UsedTokensCurrentMonth = 0,
-            AllowedModelsJson = string.IsNullOrWhiteSpace(allowedModelsJson)
-                ? DefaultAllowedModelsJson
-                : allowedModelsJson.Trim(),
-            LastResetAt = DateTime.UtcNow,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
-        };
-    }
+        WorkspaceId = workspaceId,
+        IsEnabled = true,
+        MonthlyTokenQuota = Math.Max(0, monthlyTokenQuota),
+        LastResetAt = DateTime.UtcNow,
+        CreatedAt = DateTime.UtcNow,
+        UpdatedAt = DateTime.UtcNow
+    };
 
-    public void UpdateSettings(
-        string provider,
-        string? apiKey,
-        bool isEnabled,
-        long monthlyTokenQuota,
-        string allowedModelsJson)
+    public void UpdateSettings(bool isEnabled, long monthlyTokenQuota)
     {
-        Provider = string.IsNullOrWhiteSpace(provider) ? Provider : provider.Trim();
-        if (!string.IsNullOrWhiteSpace(apiKey))
-        {
-            ApiKeyEncrypted = apiKey.Trim();
-        }
         IsEnabled = isEnabled;
         MonthlyTokenQuota = Math.Max(0, monthlyTokenQuota);
-        if (!string.IsNullOrWhiteSpace(allowedModelsJson))
-        {
-            AllowedModelsJson = allowedModelsJson.Trim();
-        }
         UpdatedAt = DateTime.UtcNow;
     }
 
@@ -130,19 +86,6 @@ public class WorkspaceAiConfig : BaseEntity
     {
         ImageBlockedTerms = terms.Select(t => t.Trim()).Where(t => t.Length > 0)
             .DistinctBy(t => t.ToLowerInvariant()).ToList();
-        UpdatedAt = DateTime.UtcNow;
-    }
-
-    /// <summary>null = chưa chọn API (TASK-350: không còn key riêng theo Studio).</summary>
-    public void UseProviderCredential(Guid? credentialId)
-    {
-        ProviderCredentialId = credentialId;
-        UpdatedAt = DateTime.UtcNow;
-    }
-
-    public void UseImageProviderCredential(Guid? credentialId)
-    {
-        ImageProviderCredentialId = credentialId;
         UpdatedAt = DateTime.UtcNow;
     }
 

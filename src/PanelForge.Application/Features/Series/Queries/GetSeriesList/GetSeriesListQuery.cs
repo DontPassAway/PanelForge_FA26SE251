@@ -85,7 +85,9 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                         .Select(sm => (WorkspaceRole?)sm.Role)
                         .FirstOrDefault() ?? (isOwnerOrProducer ? WorkspaceRole.Producer : (WorkspaceRole?)null),
                 s.AiImageLevel,
-                s.AiReviewMode
+                s.AiReviewMode,
+                s.ColorMode,
+                s.ColorFirstPageCount
             ))
             .ToListAsync(cancellationToken);
 

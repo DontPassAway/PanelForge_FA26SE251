@@ -1,60 +1,65 @@
-using System.Text.Json;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.AiAgents.Commands.RunThumbnail;
-using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.AiConfig.Common;
-using PanelForge.Domain.Entities.Workspaces;
 using SeriesEntity = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.Application.Features.AiImages.Common;
 
-/// <summary>
-/// Model ảnh thực sự dùng cho một Series. <paramref name="Pinned"/> = lấy từ ghim của Series (không ghim lại).
-/// <paramref name="FallbackModel"/> chỉ có khi dùng API Admin khai báo: cùng nhà cung cấp, cùng key với model chính.
-/// </summary>
-public sealed record AiImageModelChoice(string Provider, string Model, string? FallbackModel, bool UseCredential, bool Pinned);
+/// <summary>Một lần thử sinh ảnh: API trong tuyến Ảnh và model trên API đó.</summary>
+public sealed record AiImageAttempt(ResolvedAiCredential Credential, string Model, bool IsFallbackApi)
+{
+    public string Provider => Credential.Provider;
+}
 
 /// <summary>
-/// Một nơi chọn model sinh ảnh cho mọi đường gọi (nháp AI, worker, thumbnail), TASK-425.34 (KE_HOACH mục 10, rủi ro "phong cách trôi"
-/// mục 18): API ảnh của Studio → model + dự phòng; Series đã ghim thì dùng model ghim nếu cùng nhà cung cấp, khác nhà cung cấp thì
-/// chặn để Producer chủ động bỏ ghim (đổi model là đổi phong cách). Không giải mã key ở đây; key lấy từ <see cref="ResolvedAiCredential"/>.
+/// Thứ tự thử model ảnh cho một Series. <paramref name="Pinned"/> = lấy từ ghim của Series (không ghim lại).
+/// Lần thử đầu là API chính, model chính.
+/// </summary>
+public sealed record AiImageModelChoice(IReadOnlyList<AiImageAttempt> Attempts, bool Pinned)
+{
+    public string Provider => Attempts[0].Provider;
+    public string Model => Attempts[0].Model;
+}
+
+/// <summary>
+/// Một nơi chọn model sinh ảnh cho mọi đường gọi (nháp AI, worker), TASK-425.34 và plan 24 (Q3):
+/// API chính → model chính, model dự phòng cùng API → API dự phòng (chỉ khi Series chưa ghim model).
+/// Series đã ghim thì chỉ dùng model ghim trên API chính cùng nhà cung cấp; khác nhà cung cấp thì chặn để Producer chủ động bỏ ghim
+/// (đổi model là đổi phong cách).
 /// </summary>
 public static class AiImageModels
 {
-    /// <summary>Lỗi đáng thử model dự phòng. Không gồm SAFETY_BLOCKED (gửi prompt bị chặn sang model khác = lách bộ lọc) và
-    /// AI_UNAVAILABLE (AI service hỏng, model khác cũng hỏng theo).</summary>
-    public static bool ShouldFallBack(ImageGenResponse r) =>
-        !r.Succeeded && !r.SafetyBlocked && r.ErrorCode is "PROVIDER_ERROR" or "NO_IMAGE" or "INVALID_OUTPUT";
+    /// <summary>
+    /// Lỗi đáng thử lần kế tiếp. Không gồm SAFETY_BLOCKED (gửi prompt bị chặn sang model khác = lách bộ lọc).
+    /// Sang API khác thì nhận thêm AI_UNAVAILABLE (không gọi được nhà cung cấp của API chính).
+    /// </summary>
+    public static bool ShouldTryNext(ImageGenResponse r, AiImageAttempt current, AiImageAttempt next) =>
+        !r.Succeeded && !r.SafetyBlocked
+        && (r.ErrorCode is "PROVIDER_ERROR" or "NO_IMAGE" or "INVALID_OUTPUT"
+            || (r.ErrorCode is ResultErrorCodes.AiUnavailable or AiAlerts.AuthFailedCode
+                && next.Credential.CredentialId != current.Credential.CredentialId));
 
-    public static Result<AiImageModelChoice> Choose(AiAgentSettings settings, WorkspaceAiConfig config, ResolvedAiCredential cred,
-        SeriesEntity series)
+    public static Result<AiImageModelChoice> Choose(ResolvedAiRoute route, SeriesEntity series)
     {
-        var (provider, model) = ThumbnailRules.ResolveProvider(settings);
-        if (provider is null)
-            return Result<AiImageModelChoice>.Failure($"AiService:ImageProvider '{settings.ImageProvider}' không được hỗ trợ (Gemini | Cloudflare).",
-                ResultErrorCodes.AiDisabled);
-        if (config.ImageProviderCredentialId is not null && (cred.ImageModel is null || string.IsNullOrEmpty(cred.ApiKey)))
-            return Result<AiImageModelChoice>.Failure(
-                "API sinh ảnh của Studio đang tắt, đã xoá hoặc chưa có model ảnh. Admin hãy kiểm tra mục Cấu hình AI.", ResultErrorCodes.AiUnavailable);
-        var useCred = cred.FromCredential && cred.ImageModel is not null;
-        string? fallback = null;
-        if (useCred) (provider, model, fallback) = (cred.Provider, cred.ImageModel!, cred.ImageFallbackModel);
-
-        var pinned = series.AiImageModel is not null;
-        if (pinned)
+        var primary = route.Primary;
+        if (series.AiImageModel is not null)
         {
-            if (series.AiImageProvider != provider)
+            if (series.AiImageProvider != primary.Provider)
                 return Result<AiImageModelChoice>.Failure(
-                    $"Series đang ghim model ảnh {series.AiImageModel} ({series.AiImageProvider}) nhưng API ảnh của Studio đã chuyển sang {provider}. "
+                    $"Series đang ghim model ảnh {series.AiImageModel} ({series.AiImageProvider}) nhưng API ảnh của nền tảng đã chuyển sang {primary.Provider}. "
                     + "Producer hãy bỏ ghim model trong cài đặt Series (ảnh mới sẽ theo phong cách của model mới).", ResultErrorCodes.Conflict);
-            (model, fallback) = (series.AiImageModel!, useCred ? series.AiImageFallbackModel : null);
+            return Result<AiImageModelChoice>.Success(new AiImageModelChoice(
+                Models(primary, series.AiImageModel, series.AiImageFallbackModel), Pinned: true));
         }
 
-        var allowed = JsonSerializer.Deserialize<List<string>>(config.AllowedModelsJson) ?? [];
-        if (!useCred && !allowed.Contains(model, StringComparer.OrdinalIgnoreCase))
-            return Result<AiImageModelChoice>.Failure($"Model ảnh '{model}' chưa nằm trong danh sách model được phép của Workspace.",
-                ResultErrorCodes.Validation);
-        return Result<AiImageModelChoice>.Success(new AiImageModelChoice(provider, model, fallback, useCred, pinned));
+        var attempts = Models(primary, primary.ImageModel!, primary.ImageFallbackModel);
+        if (route.Fallback is { } fallback)
+            attempts.AddRange(Models(fallback, fallback.ImageModel!, fallback.ImageFallbackModel));
+        return Result<AiImageModelChoice>.Success(new AiImageModelChoice(attempts, Pinned: false));
     }
+
+    private static List<AiImageAttempt> Models(ResolvedAiCredential cred, string model, string? fallbackModel) =>
+        fallbackModel is null || fallbackModel == model
+            ? [new(cred, model, cred.IsRouteFallback)]
+            : [new(cred, model, cred.IsRouteFallback), new(cred, fallbackModel, cred.IsRouteFallback)];
 }

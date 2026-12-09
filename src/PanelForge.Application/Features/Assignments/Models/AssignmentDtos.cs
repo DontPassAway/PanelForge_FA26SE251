@@ -13,8 +13,8 @@ public sealed record ProductionStageAssignmentRequest(
     Guid PipelineStageId, Guid AssigneeId, int PageFrom, int PageTo, DateTime? DueDate = null);
 
 /// <param name="ExpectedSubmittedVersionId">
-/// Q26 (tùy chọn): id bản kịch bản đã nộp mà Producer đang xem. Khác bản nộp hiện tại của chương → 409
-/// <c>SCRIPT_VERSION_OUTDATED</c>, không đóng băng/giao việc gì. Bỏ trống (client cũ) thì giữ hành vi cũ.
+/// Q26: ID bản kịch bản đã nộp mà Producer đang xem. Thiếu ID trả về 400. Khác bản nộp hiện tại
+/// trả về 409 <c>SCRIPT_VERSION_OUTDATED</c> trước khi đóng băng kịch bản hoặc giao việc.
 /// </param>
 /// <param name="StageAssignments">
 /// ASG-09: giao theo từng công đoạn (mode Theo trang / Theo công đoạn / Kết hợp đều quy về danh sách này).

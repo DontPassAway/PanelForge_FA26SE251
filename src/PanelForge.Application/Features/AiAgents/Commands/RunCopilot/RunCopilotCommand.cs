@@ -186,7 +186,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         }
 
         var request = new CopilotRequest(cmd.Task, p.Provider, p.Model, apiKey,
-            new CopilotLine(line?.Id ?? element!.ElementId, speakerId, original, line?.StageDirection, neighbors, line?.SpeakerLabel), bible, maxChars, instruction?.Trim(), AccountId: p.AccountId);
+            new CopilotLine(line?.Id ?? element!.ElementId, speakerId, original, line?.StageDirection, neighbors, line?.SpeakerLabel), bible, maxChars, instruction?.Trim(), AccountId: p.AccountId, Fallback: p.Fallback);
         CopilotResponse response;
         try
         {
@@ -238,7 +238,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
 
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 
     /// <summary>Người nói: mục Nhân vật gắn với dòng, không có thì khớp tên người nói với Bible của Series.</summary>

@@ -13,7 +13,7 @@ internal sealed class NotificationSignalInterceptor : DbTransactionInterceptor
         DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
     {
         if (eventData.Context is PanelForgeDbContext db)
-            await db.FlushNotificationSignalsAsync(cancellationToken);
+            await db.FlushNotificationSignalsAsync();
     }
 
     public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)

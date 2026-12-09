@@ -223,14 +223,10 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var availability = await _usageService.CheckAvailabilityAsync(input.WorkspaceId, cancellationToken);
         if (!availability.IsAvailable)
             throw new InvalidOperationException(availability.Message ?? "AI không khả dụng cho Workspace này.");
-        var config = await _db.WorkspaceAiConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.WorkspaceId == input.WorkspaceId, cancellationToken);
-        var cred = config is null ? null
-            : await AiCredentials.ResolveAsync(_db, _keyProtector, config, _aiSettings.GeminiModel, cancellationToken);
-        var (provider, model) = (cred?.Provider ?? AiProtocol.ProviderGemini, cred?.TextModel ?? _aiSettings.GeminiModel);
-        var apiKey = cred?.ApiKey;
-        if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Workspace chưa có API key Gemini hợp lệ (Admin cần nhập/nhập lại key).");
+        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Text, cancellationToken);
+        if (!route.IsSuccess)
+            throw new InvalidOperationException(route.ErrorMessage);
+        var primary = route.Value!.Primary;
 
         // OPS-24: một lần so ảnh là một lượt gọi AI của Studio (giới hạn tháng/phút)
         var started = await _usageService.TryStartRequestAsync(input.WorkspaceId, 0, cancellationToken);
@@ -244,16 +240,21 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             BibleEntryCategory.Prop => $"Đạo cụ: {input.CharacterName}",
             _ => input.CharacterName
         };
-        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(provider, model, apiKey, subject,
+        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(primary.Provider, primary.TextModel, primary.ApiKey, subject,
             new ImageReference("character-sheet", input.CharacterSheetMimeType, Convert.ToBase64String(input.CharacterSheetBytes)),
-            new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: cred?.AccountId), cancellationToken);
+            new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: primary.AccountId,
+            Fallback: route.Value.Fallback?.TextEndpoint()), cancellationToken);
+        var answered = route.Value.Answered(response.IsFallbackUsed);
 
+        if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
+            await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, cancellationToken);
         var durationMs = (int)(response.CompletedAtUtc - response.StartedAtUtc).TotalMilliseconds;
         await _usageService.RecordAsync(new AiUsageEntry(input.WorkspaceId, feature,
             response.Succeeded ? AiUsageStatus.Succeeded
                 : response.ErrorCode is "AI_UNAVAILABLE" or "PROVIDER_UNAVAILABLE" ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
-            Model: model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
-            ErrorMessage: response.ErrorMessage, DurationMs: durationMs, UserId: input.UserId, Provider: provider), cancellationToken);
+            Model: response.Model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
+            ErrorMessage: response.ErrorMessage, DurationMs: durationMs, UserId: input.UserId, Provider: answered.Provider,
+            CredentialId: answered.CredentialId, Capability: AiCapability.Text, IsFallback: answered.IsRouteFallback), cancellationToken);
 
         // TASK-408: AI đọc được ảnh nhưng không có gì để so → "chưa kiểm được", không tạo hay mở lại finding lệch
         if (response.Succeeded && !response.Comparable)
@@ -269,7 +270,9 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var deviations = response.Deviations.Select(d => new ImageConsistencyDeviationDto(d.Aspect, d.Description, d.RegionHint)).ToList();
         var summaryReason = string.IsNullOrWhiteSpace(response.SummaryReason) ? "Khớp với tạo hình nhân vật." : response.SummaryReason;
         var passed = score >= threshold;
-        var findingId = await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken);
+        var findingId = input.RecordFinding
+            ? await SyncFindingsAsync(input, passed, score, threshold, deviations, summaryReason, cancellationToken)
+            : null;
 
         return new ImageConsistencyResultDto(
             PanelId: input.PanelId,

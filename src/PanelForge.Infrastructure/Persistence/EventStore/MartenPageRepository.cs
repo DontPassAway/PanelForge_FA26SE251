@@ -130,6 +130,7 @@ public sealed class MartenPageRepository : IPageRepository
         // Giữ Version khớp stream sau khi lưu để lần SaveAsync tiếp theo của cùng instance không tự xung đột
         page.SetVersion(Math.Max(page.Version, 0) + appended);
         page.ClearUncommittedEvents();
+        await _dbContext.RecordChapterChangesAsync([page.ChapterId]);
     }
 
     private static async Task AppendAndSaveAsync(IDocumentSession session, Page page, CancellationToken ct)

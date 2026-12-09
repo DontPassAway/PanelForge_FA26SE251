@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
+using PanelForge.Application.Features.AiImages.Commands.CheckAiImageDraftConsistency;
+using PanelForge.Application.Features.Consistency.Models;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
@@ -251,7 +253,7 @@ public sealed class AiImageDraftsController : ControllerBase
 
     /// <summary>
     /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/download — "Tải PNG gốc": trả file gốc và ghi lượt tải; lần tải lên artwork kế tiếp
-    /// của người này ở cùng trang và bước mang nguồn AI (trừ khi khai báo declineDownloadedAi). Chỉ mức "Nháp theo bước", người giữ đúng bước.
+    /// của người này ở cùng trang và bước mang nguồn AI (trừ khi khai báo declineDownloadedAi). Chỉ Editor của Series, ở mức "Nháp theo bước".
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/download")]
     [RequireWorkspaceRole]
@@ -264,7 +266,7 @@ public sealed class AiImageDraftsController : ControllerBase
 
     /// <summary>
     /// POST /api/series/{seriesId}/pages/{pageId}/ai-image-drafts/download — "Tải cả trang" (TASK-425.35): ZIP ảnh gốc của các nháp đã chọn
-    /// (mỗi panel một nháp, cùng trang). Mỗi ảnh ghi nhận như "Tải PNG gốc"; một nháp không tải được → lỗi kèm details.draftId, không ghi gì.
+    /// (mỗi panel một nháp, cùng trang), chỉ dành cho Editor của Series. Mỗi ảnh ghi nhận như "Tải PNG gốc"; một nháp không tải được → lỗi kèm details.draftId, không ghi gì.
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/pages/{pageId:guid}/ai-image-drafts/download")]
     [RequireWorkspaceRole]
@@ -360,8 +362,23 @@ public sealed class AiImageDraftsController : ControllerBase
             return sheet.IsSuccess ? Accepted(sheet.Value) : ToError(sheet);
         }
         var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value.PanelId!.Value, CurrentUserId,
-            parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, DiscardOldest: body?.DiscardOldest ?? false), ct);
+            parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, EditedPrompt: body?.EditedPrompt,
+            DiscardOldest: body?.DiscardOldest ?? false, UseParentAsReference: body?.UseParentAsReference ?? false), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/check-consistency — Vision so ảnh nháp panel với Model Sheet của các mục
+    /// Bible đã dùng để sinh (Plan 19 §6.8). Chỉ cảnh báo: không lưu finding, không chặn "Dùng". Chỉ Editor của Series.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/check-consistency")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ImageConsistencyResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> CheckConsistency([FromRoute] Guid seriesId, [FromRoute] Guid draftId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new CheckAiImageDraftConsistencyCommand(seriesId, draftId, CurrentUserId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     private IActionResult ToError<T>(Result<T> result)
@@ -371,11 +388,12 @@ public sealed class AiImageDraftsController : ControllerBase
         {
             ResultErrorCodes.NotFound => NotFound(body),
             ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
-                or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted => Conflict(body),
+                or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted
+                or ResultErrorCodes.AiChapterNotStarted => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),
-            ResultErrorCodes.AiUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
+            ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
             _ => BadRequest(body)
         };
     }

@@ -3,7 +3,12 @@ namespace PanelForge.Application.Common;
 /// <summary>
 /// Generic result wrapper — thay thế việc throw exception cho business errors.
 /// </summary>
-public sealed class Result<T>
+public interface IOperationResult
+{
+    bool IsSuccess { get; }
+}
+
+public sealed class Result<T> : IOperationResult
 {
     public bool IsSuccess { get; }
     public T? Value { get; }
@@ -63,12 +68,21 @@ public static class ResultErrorCodes
     public const string AiUnavailable = "AI_UNAVAILABLE";
     /// <summary>Không xác thực được với cổng thanh toán (Google Play chưa cấu hình / không phản hồi) → HTTP 503, client thử lại sau.</summary>
     public const string PaymentProviderUnavailable = "PAYMENT_PROVIDER_UNAVAILABLE";
+    /// <summary>Admin chưa đặt tuyến cho loại việc AI này (plan 24) → HTTP 503.</summary>
+    public const string AiNotConfigured = "AI_NOT_CONFIGURED";
+    /// <summary>API chính và API dự phòng của tuyến đều lỗi (plan 24) → HTTP 503.</summary>
+    public const string AiProvidersUnavailable = "AI_PROVIDERS_UNAVAILABLE";
     public const string AiInvalidOutput = "AI_INVALID_OUTPUT";
     public const string AiDisabled = "AI_DISABLED";
     /// <summary>Chương ảnh AI đã nộp, ảnh bị khoá tới khi Editor bấm "Chỉnh sửa" → HTTP 409.</summary>
     public const string AiChapterSubmitted = "AI_CHAPTER_SUBMITTED";
     /// <summary>Chương ảnh AI chưa nộp (hoặc đã rút về) nên Producer chưa duyệt được → HTTP 409.</summary>
     public const string AiChapterNotSubmitted = "AI_CHAPTER_NOT_SUBMITTED";
+    /// <summary>
+    /// Chương chưa qua Gate 1 (kịch bản chưa chốt, Producer chưa bắt đầu sản xuất) nên chưa sinh ảnh panel được → HTTP 409;
+    /// ErrorDetails có <c>chapterStatus</c>, <c>scriptStatus</c> (Plan 19 §6.8).
+    /// </summary>
+    public const string AiChapterNotStarted = "AI_CHAPTER_NOT_STARTED";
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
     /// <summary>
     /// Panel đã đủ nháp AI chờ duyệt ở bước này (TASK-425.30) → HTTP 409; ErrorDetails có <c>discardDraftIds</c> = (các) bản cũ nhất sẽ bị bỏ
@@ -83,6 +97,8 @@ public static class ResultErrorCodes
     public const string FileTooLarge = "FILE_TOO_LARGE";
     /// <summary>D12: kho tài nguyên của Producer không đủ để chia cho Studio (tạo mới / tăng hạn mức) → HTTP 409.</summary>
     public const string InsufficientStudioResources = "INSUFFICIENT_STUDIO_RESOURCES";
+    /// <summary>OPS-43: đã tạo đủ số Studio của gói mở Studio cao nhất đã có → HTTP 409.</summary>
+    public const string StudioLimitReached = "STUDIO_LIMIT_REACHED";
 
     /// <summary>Không gửi được email chứa mã OTP (SMTP chưa cấu hình / lỗi) → HTTP 503, người dùng thử lại sau.</summary>
     public const string EmailDeliveryFailed = "EMAIL_DELIVERY_FAILED";

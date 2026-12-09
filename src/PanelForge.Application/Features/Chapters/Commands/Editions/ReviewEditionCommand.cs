@@ -68,16 +68,21 @@ public sealed class ReviewEditionCommandHandler
 
         if (cmd.Action == ReviewEditionAction.Approve)
         {
-            foreach (var pageId in pageIds)
+            var submittedReviews = pageIds.Select(pageId => existingReviews.GetValueOrDefault(pageId))
+                .OfType<PageTranslationReview>()
+                .Where(review => review.Status == PageTranslationStatus.Submitted)
+                .ToList();
+            foreach (var review in submittedReviews)
             {
-                if (!existingReviews.TryGetValue(pageId, out var review))
-                    continue; // Luồng cũ Approve không đánh Approved trang chưa từng nộp/chưa qua Gate 2 (để nguyên trạng thái)
-
-                if (review.Status == PageTranslationStatus.Submitted)
-                {
-                    review.Review(PageTranslationStatus.Approved, cmd.UserId, "Editor approved whole edition");
-                }
+                if (review.SubmittedLayerFingerprint is not { } fingerprint) continue;
+                var page = await _pages.GetAsync(review.PageId, ct);
+                if (page is null || EditionWorkGuard.TranslationLayerFingerprint(page, normLang) != fingerprint)
+                    return Result<ChapterEditionDto>.Failure(
+                        "Một lớp dịch đã thay đổi sau lần nộp. Cần nộp lại trang trước khi duyệt ấn bản.", ResultErrorCodes.Conflict);
             }
+
+            foreach (var review in submittedReviews)
+                review.Review(PageTranslationStatus.Approved, cmd.UserId, "Editor approved whole edition");
 
             // Chỉ gọi edition.ReviewApprove() (lên EditorApproved) khi 100% trang Approved;
             // còn trang chưa duyệt thì chỉ duyệt các trang Submitted, ấn bản giữ InReview.

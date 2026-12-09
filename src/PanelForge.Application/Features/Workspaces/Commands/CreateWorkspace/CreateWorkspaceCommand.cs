@@ -52,16 +52,25 @@ public sealed class CreateWorkspaceCommandHandler : IRequestHandler<CreateWorksp
             .FirstOrDefaultAsync(p => p.OwnerId == owner.Id && !p.IsDeleted, cancellationToken);
         if (pool is not null)
         {
-            storageQuota = command.StorageQuotaBytes ?? policy.StorageQuotaBytes;
-            tokenQuota = command.TokenQuota ?? policy.MonthlyTokenQuota;
-            if (storageQuota <= 0 || tokenQuota <= 0)
+            var owned = await StudioResourceLedger.OwnedStudiosAsync(_dbContext, owner.Id, cancellationToken);
+            // OPS-43: số Studio theo gói mở Studio cao nhất đã có; kho trước OPS-43 (null) không giới hạn.
+            if (pool.MaxStudios is { } maxStudios && owned.Count >= maxStudios)
+                return Result<WorkspaceDto>.Failure(
+                    $"Gói hiện tại cho tạo tối đa {maxStudios} Studio và bạn đã tạo đủ. Nâng gói mở Studio để tạo thêm.",
+                    ResultErrorCodes.StudioLimitReached);
+            var storageLeft = Math.Max(0, pool.StorageBytes - owned.Sum(s => s.StorageQuotaBytes));
+            var tokensLeft = Math.Max(0, pool.Tokens - owned.Sum(s => s.TokenQuota));
+
+            // Client không gửi phần chia: lấy chính sách mặc định nhưng không vượt kho còn lại,
+            // để kho nhỏ (gói Miễn phí 1 GB / 200.000 token) vẫn tạo được Studio đầu tiên.
+            storageQuota = command.StorageQuotaBytes ?? Math.Min(policy.StorageQuotaBytes, storageLeft);
+            tokenQuota = command.TokenQuota ?? Math.Min(policy.MonthlyTokenQuota, tokensLeft);
+            if ((command.StorageQuotaBytes is not null && storageQuota <= 0)
+                || (command.TokenQuota is not null && tokenQuota <= 0))
                 return Result<WorkspaceDto>.Failure(
                     "Dung lượng và token AI chia cho Studio mới phải lớn hơn 0.", ResultErrorCodes.Validation);
 
-            var owned = await StudioResourceLedger.OwnedStudiosAsync(_dbContext, owner.Id, cancellationToken);
-            var storageLeft = Math.Max(0, pool.StorageBytes - owned.Sum(s => s.StorageQuotaBytes));
-            var tokensLeft = Math.Max(0, pool.Tokens - owned.Sum(s => s.TokenQuota));
-            if (storageQuota > storageLeft || tokenQuota > tokensLeft)
+            if (storageQuota <= 0 || tokenQuota <= 0 || storageQuota > storageLeft || tokenQuota > tokensLeft)
                 return Result<WorkspaceDto>.Failure(
                     $"Kho tài nguyên không đủ để tạo Studio: còn {StudioResourceLedger.FormatBytes(storageLeft)} và " +
                     $"{tokensLeft:N0} token. Giảm phần chia, thu bớt từ Studio khác hoặc mua thêm.",
@@ -83,12 +92,12 @@ public sealed class CreateWorkspaceCommandHandler : IRequestHandler<CreateWorksp
 
         _dbContext.StudioWorkspaces.Add(workspace);
         _dbContext.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, owner.Id, WorkspaceRole.Producer));
-        // TASK-355: Studio mới có sẵn cấu hình AI mặc định → dùng ngay API mặc định Admin đã đặt
+        // Studio mới có sẵn cấu hình AI; API do tuyến hệ thống Admin đặt quyết định
         var aiConfig = WorkspaceAiConfig.Create(workspace.Id, monthlyTokenQuota: policy.MonthlyTokenQuota);
         aiConfig.SetMonthlyImageQuota(policy.MonthlyImageQuota);
         aiConfig.SetRequestLimits(policy.MonthlyRequestQuota, policy.RequestsPerMinute);
         if (!policy.AiEnabledByDefault)
-            aiConfig.UpdateSettings(aiConfig.Provider, null, false, policy.MonthlyTokenQuota, string.Empty);
+            aiConfig.UpdateSettings(false, policy.MonthlyTokenQuota);
         if (pool is not null)
             aiConfig.UsePrepaidTokenBudget(tokenQuota);
         _dbContext.WorkspaceAiConfigs.Add(aiConfig);

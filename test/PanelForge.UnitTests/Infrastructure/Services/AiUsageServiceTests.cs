@@ -27,11 +27,10 @@ public class AiUsageServiceTests
         _service = new AiUsageService(_db, currentUser);
     }
 
-    private async Task<WorkspaceAiConfig> AddConfigAsync(long quota, bool enabled = true, string? apiKey = "encrypted-key")
+    private async Task<WorkspaceAiConfig> AddConfigAsync(long quota, bool enabled = true)
     {
-        var config = WorkspaceAiConfig.Create(_workspaceId, "OpenAI", apiKey, quota);
-        if (apiKey is not null) config.UseProviderCredential(Guid.NewGuid()); // TASK-350: chỉ API dùng chung mới tính là có key
-        config.UpdateSettings("OpenAI", null, enabled, quota, "[\"gpt-4o\"]");
+        var config = WorkspaceAiConfig.Create(_workspaceId, quota);
+        config.UpdateSettings(enabled, quota);
         _db.WorkspaceAiConfigs.Add(config);
         await _db.SaveChangesAsync();
         return config;
@@ -62,7 +61,7 @@ public class AiUsageServiceTests
         (await _service.CheckAvailabilityAsync(_workspaceId)).IsAvailable.Should().BeTrue();
 
         var record = await _service.RecordAsync(new AiUsageEntry(
-            _workspaceId, "ConsistencyCheck", AiUsageStatus.Succeeded, "gpt-4o", 60, 40, 0.0012m));
+            _workspaceId, "ConsistencyCheck", AiUsageStatus.Succeeded, "gpt-4o", 60, 40, 0.0012m, Provider: "OpenAI"));
 
         record.TotalTokens.Should().Be(100);
         record.UserId.Should().Be(_userId);

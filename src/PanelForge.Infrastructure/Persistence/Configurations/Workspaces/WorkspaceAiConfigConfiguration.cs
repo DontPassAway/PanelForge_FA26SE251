@@ -28,31 +28,6 @@ internal sealed class WorkspaceAiConfigConfiguration : IEntityTypeConfiguration<
                .IsUnique()
                .HasDatabaseName("ix_workspace_ai_configs_workspace_id");
 
-        builder.Property(c => c.Provider)
-               .HasColumnName("provider")
-               .HasColumnType("varchar(100)")
-               .IsRequired();
-
-        builder.Property(c => c.ApiKeyEncrypted)
-               .HasColumnName("api_key_encrypted")
-               .HasColumnType("text");
-
-        builder.Property(c => c.ProviderCredentialId)
-               .HasColumnName("provider_credential_id")
-               .HasColumnType("uuid");
-        builder.HasOne<PanelForge.Domain.Entities.Ai.AiProviderCredential>()
-               .WithMany()
-               .HasForeignKey(c => c.ProviderCredentialId)
-               .OnDelete(DeleteBehavior.Restrict);
-
-        builder.Property(c => c.ImageProviderCredentialId)
-               .HasColumnName("image_provider_credential_id")
-               .HasColumnType("uuid");
-        builder.HasOne<PanelForge.Domain.Entities.Ai.AiProviderCredential>()
-               .WithMany()
-               .HasForeignKey(c => c.ImageProviderCredentialId)
-               .OnDelete(DeleteBehavior.Restrict);
-
         builder.Property(c => c.IsEnabled)
                .HasColumnName("is_enabled")
                .HasColumnType("boolean")
@@ -113,12 +88,6 @@ internal sealed class WorkspaceAiConfigConfiguration : IEntityTypeConfiguration<
         builder.Property(c => c.RequestsInRateWindow)
                .HasColumnName("requests_in_rate_window")
                .HasDefaultValue(0)
-               .IsRequired();
-
-        builder.Property(c => c.AllowedModelsJson)
-               .HasColumnName("allowed_models_json")
-               .HasColumnType("jsonb")
-               .HasDefaultValueSql("'[]'::jsonb")
                .IsRequired();
 
         builder.Property(c => c.ImageBlockedTerms)

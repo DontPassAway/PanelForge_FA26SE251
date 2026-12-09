@@ -55,21 +55,6 @@ public sealed class SeriesController : ControllerBase
     }
 
     public sealed record SaveTranslationConfigRequest(TranslationSettings Settings, uint? ExpectedVersion);
-    public sealed record TranslationProbeRequest(TranslationProvider Provider);
-
-    [HttpPost("api/series/{seriesId:guid}/translation-config/test")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [EnableRateLimiting("translation-probe")]
-    public async Task<IActionResult> TestTranslationProvider(
-        Guid seriesId, TranslationProbeRequest request, [FromServices] TranslationProviderAvailability availability,
-        [FromServices] TranslationProviderHealthCheck health, CancellationToken ct)
-    {
-        var series = await _mediator.Send(new GetSeriesTranslationSettingsQuery(seriesId), ct);
-        if (!series.IsSuccess) return NotFound(new { message = series.ErrorMessage });
-        if (!(await availability.ListAsync(ct)).Any(p => p.Provider == request.Provider && p.Available))
-            return BadRequest(new { message = "Nhà cung cấp dịch chưa khả dụng." });
-        return Ok(await health.CheckAsync(request.Provider, ct, includeDisabled: true));
-    }
 
     [HttpPut("api/series/{seriesId:guid}/translation-config")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
@@ -117,7 +102,9 @@ public sealed class SeriesController : ControllerBase
             Genre: body.Genre,
             StoryArc: body.StoryArc,
             PipelineTemplateId: body.PipelineTemplateId,
-            AiImageLevel: body.AiImageLevel
+            AiImageLevel: body.AiImageLevel,
+            ColorMode: body.ColorMode,
+            ColorFirstPageCount: body.ColorFirstPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -203,7 +190,9 @@ public sealed class SeriesController : ControllerBase
             AllowSoloCreatorReview: body.AllowSoloCreatorReview,
             AiImageLevel: body.AiImageLevel,
             AiReviewMode: body.AiReviewMode,
-            ResetAiImageModelPin: body.ResetAiImageModelPin
+            ResetAiImageModelPin: body.ResetAiImageModelPin,
+            ColorMode: body.ColorMode,
+            ColorFirstPageCount: body.ColorFirstPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -211,6 +200,8 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Conflict)
+                return Conflict(new { error = result.ErrorMessage });
 
             return BadRequest(new { error = result.ErrorMessage });
         }
@@ -245,9 +236,11 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorCode == ResultErrorCodes.Forbidden)
                 return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Conflict)
+                return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode });
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
-            return BadRequest(new { error = result.ErrorMessage });
+            return BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
         }
 
         return Ok(result.Value);

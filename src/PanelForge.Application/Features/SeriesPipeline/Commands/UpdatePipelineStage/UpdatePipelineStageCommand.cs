@@ -77,6 +77,15 @@ public sealed class UpdatePipelineStageCommandHandler : IRequestHandler<UpdatePi
 
         if (cmd.IsEnabled == false) pipeline.MoveGateOffDisabledStage(stage);
 
+        // TASK-36: công đoạn Color và kiểu màu của Series là một quyết định; tắt Color = không màu, bật lại khi đang
+        // không màu = có màu (vài trang đầu thì giữ nguyên).
+        if (cmd.IsEnabled is { } colorOn && string.Equals(stage.Slug, "color", StringComparison.OrdinalIgnoreCase)
+            && await _dbContext.Series.FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct) is { } series)
+        {
+            if (!colorOn) series.SetColorMode(SeriesColorMode.Monochrome);
+            else if (series.ColorMode == SeriesColorMode.Monochrome) series.SetColorMode(SeriesColorMode.FullColor);
+        }
+
         // Luật 3: bật/tắt bước hoặc đổi công cụ phải giữ chuỗi AI hợp lệ
         if (AiImageStageRules.ChainError(pipeline.Stages) is { } chainError)
             return Result<SeriesPipelineDto>.Failure(chainError, ResultErrorCodes.Validation);

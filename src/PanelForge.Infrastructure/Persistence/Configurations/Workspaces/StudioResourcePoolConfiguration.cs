@@ -25,6 +25,7 @@ internal sealed class StudioResourcePoolConfiguration : IEntityTypeConfiguration
 
         builder.Property(p => p.StorageBytes).HasColumnName("storage_bytes").HasColumnType("bigint").IsRequired();
         builder.Property(p => p.Tokens).HasColumnName("tokens").HasColumnType("bigint").IsRequired();
+        builder.Property(p => p.MaxStudios).HasColumnName("max_studios").HasColumnType("integer");
 
         builder.Property(p => p.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
         builder.Property(p => p.UpdatedAt).HasColumnName("updated_at").HasColumnType("timestamptz");

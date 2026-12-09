@@ -70,6 +70,11 @@ public sealed class ReviewPageTranslationCommandHandler
             if (pageAgg is null)
                 return Result<PageTranslationReviewDto>.Failure($"Không tìm thấy dữ liệu trang {cmd.PageId}.", ResultErrorCodes.NotFound);
 
+            var fingerprint = EditionWorkGuard.TranslationLayerFingerprint(pageAgg, normLang);
+            if (review.SubmittedLayerFingerprint is { } submitted && submitted != fingerprint)
+                return Result<PageTranslationReviewDto>.Failure(
+                    "Lớp dịch đã thay đổi sau lần nộp. Cần rút và nộp lại trang trước khi duyệt.", ResultErrorCodes.Conflict);
+
             var dialoguePages = await EditionWorkGuard.PagesWithScriptDialogueAsync(_db, cmd.ChapterId, ct);
             var validation = EditionWorkGuard.ValidatePageSubmission(pageAgg, normLang, chapter.Series.ReadingDirection,
                 page.PageNumber, dialoguePages.Contains(page.Id), await SfxGloss.ZonesAsync(_db, page.Id, ct));
@@ -80,7 +85,7 @@ public sealed class ReviewPageTranslationCommandHandler
 
             try
             {
-                review.Review(PageTranslationStatus.Approved, cmd.UserId, cmd.Note);
+                review.Review(PageTranslationStatus.Approved, cmd.UserId, cmd.Note, fingerprint);
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {

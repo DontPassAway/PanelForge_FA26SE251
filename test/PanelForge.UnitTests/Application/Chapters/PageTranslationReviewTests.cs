@@ -92,11 +92,13 @@ public class PageTranslationReviewTests
         _page1 = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
         _page1.AddElement("SPEECH_BALLOON", 50, 50, 200, 100, 1, _producerId, content: "Xin chào");
         _page1.BranchTranslationLayer("en", _producerId);
+        _page1.SetVersion(4);
         _db.Pages.Add(_page1);
 
         _page2 = Page.CreateNew(_chapter.Id, 2, default, 1200, 1800, 300);
         _page2.AddElement("SPEECH_BALLOON", 60, 60, 200, 100, 1, _producerId, content: "Tạm biệt");
         _page2.BranchTranslationLayer("en", _producerId);
+        _page2.SetVersion(4);
         _db.Pages.Add(_page2);
 
         // Pipeline stage
@@ -111,6 +113,10 @@ public class PageTranslationReviewTests
 
         _pages.Setup(p => p.GetAsync(_page1.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_page1);
         _pages.Setup(p => p.GetAsync(_page2.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_page2);
+        _pages.Setup(p => p.GetStreamVersionAsync(_page1.Id, It.IsAny<CancellationToken>())).ReturnsAsync(4);
+        _pages.Setup(p => p.GetStreamVersionAsync(_page2.Id, It.IsAny<CancellationToken>())).ReturnsAsync(4);
+        _pages.Setup(p => p.GetAtVersionAsync(_page1.Id, 4, It.IsAny<CancellationToken>())).ReturnsAsync(_page1);
+        _pages.Setup(p => p.GetAtVersionAsync(_page2.Id, 4, It.IsAny<CancellationToken>())).ReturnsAsync(_page2);
         _pages.Setup(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
         // Tạo ấn bản EN đã mở và giao cho _lettererId
@@ -196,8 +202,9 @@ public class PageTranslationReviewTests
         var second = _page1.Elements.Values.Single(e => e.ElementId != first.ElementId);
         var target = _page1.ActiveTranslationLayer("en").Single();
         var config = SeriesTranslationConfig.Create(_series.Id);
-        config.Update(new(TranslationStrategy.Ai, TranslationProvider.Gemini, TranslationProvider.Azure, AutoFallback: true));
+        config.Update(new(TranslationStrategy.Ai));
         _db.Add(config);
+        TranslationRouteFixture.Seed(_db);
         await _db.SaveChangesAsync();
 
         var attempts = new List<TranslationReservation>();
@@ -211,11 +218,11 @@ public class PageTranslationReviewTests
         ledger.Setup(l => l.CompleteAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<TranslationUsageStatus>(),
             It.IsAny<long>(), It.IsAny<long>(), It.IsAny<int>(), CancellationToken.None)).ReturnsAsync(true);
 
-        var gemini = Provider(TranslationProvider.Gemini, QuotaResourceType.TranslationTokens, new(TranslationProviderOutcome.RateLimited));
-        var azure = Provider(TranslationProvider.Azure, QuotaResourceType.TranslationCharacters, new(TranslationProviderOutcome.Success,
-            [new(second.ElementId, "Where is the ticket?"), new(first.ElementId, "Hello.")]));
+        var gemini = Provider(TranslationProvider.Gemini, new(TranslationProviderOutcome.RateLimited));
+        var openAi = Provider(TranslationProvider.OpenAI, new(TranslationProviderOutcome.Success,
+            [new(second.ElementId, "Where is the ticket?"), new(first.ElementId, "Hello.")], Tokens: 40));
         var tokens = new TranslationSuggestionTokens(new EphemeralDataProtectionProvider());
-        var translator = new TranslationOrchestrator(_db, ledger.Object, [gemini.Object, azure.Object]);
+        var translator = new TranslationOrchestrator(_db, ledger.Object, [gemini.Object, openAi.Object], TranslationRouteFixture.Protector());
         var handler = new AutoTranslateCommandHandler(_db, _pages.Object, translator, tokens);
         var cmd = new AutoTranslateCommand(_chapter.Id, "en", _page1.Id, Guid.NewGuid(), [first.ElementId, second.ElementId], _lettererId);
 
@@ -227,10 +234,11 @@ public class PageTranslationReviewTests
 
         var result = await handler.Handle(cmd, default);
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.Provider.Should().Be(TranslationProvider.Azure);
+        result.Value!.Provider.Should().Be(TranslationProvider.OpenAI);
         result.Value.IsFallbackUsed.Should().BeTrue();
         result.Value.Elements.Select(e => e.ElementId).Should().Equal(first.ElementId, second.ElementId);
-        attempts.Select(r => r.Meter).Should().Equal(QuotaResourceType.TranslationTokens, QuotaResourceType.TranslationCharacters);
+        attempts.Select(r => (r.Meter, r.IsFallback)).Should()
+            .Equal((QuotaResourceType.TranslationTokens, false), (QuotaResourceType.TranslationTokens, true));
         _pages.Verify(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
         target.Content.Should().BeNull();
 
@@ -246,7 +254,7 @@ public class PageTranslationReviewTests
         var accepted = await writer.Handle(accept, default);
         accepted.IsSuccess.Should().BeTrue(accepted.ErrorMessage);
         accepted.Value!.Text.Should().Be("Hello.");
-        accepted.Value.ProviderUsed.Should().Be(TranslationProvider.Azure);
+        accepted.Value.ProviderUsed.Should().Be(TranslationProvider.OpenAI);
         accepted.Value.IsFallbackUsed.Should().BeTrue();
         accepted.Value.IsHumanEdited.Should().BeFalse();
         _page1.ActiveTranslationLayer("en").Should().ContainSingle();
@@ -256,16 +264,13 @@ public class PageTranslationReviewTests
         _pages.Verify(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    private static Mock<ITranslationProvider> Provider(
-        TranslationProvider id, QuotaResourceType meter, TranslationProviderResult result)
+    private static Mock<ITranslationProvider> Provider(TranslationProvider id, TranslationProviderResult result)
     {
         var provider = new Mock<ITranslationProvider>();
-        provider.SetupGet(p => p.IsEnabled).Returns(true);
         provider.SetupGet(p => p.Provider).Returns(id);
-        provider.SetupGet(p => p.Meter).Returns(meter);
-        provider.Setup(p => p.ReserveUnits(It.IsAny<TranslationBatch>(), It.IsAny<long>()))
-            .Returns((TranslationBatch _, long characters) => meter == QuotaResourceType.TranslationTokens ? 500L : characters);
-        provider.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
+        provider.Setup(p => p.ReserveUnits(It.IsAny<TranslationBatch>(), It.IsAny<long>())).Returns(500L);
+        provider.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
         return provider;
     }
 
@@ -274,22 +279,18 @@ public class PageTranslationReviewTests
     {
         var adminId = Guid.NewGuid();
         var publisherId = Guid.NewGuid();
-        var gemini = Provider(TranslationProvider.Gemini, QuotaResourceType.TranslationTokens, new(TranslationProviderOutcome.RateLimited));
-        var azure = Provider(TranslationProvider.Azure, QuotaResourceType.TranslationCharacters, new(TranslationProviderOutcome.Success));
-        gemini.SetupGet(p => p.IsConfigured).Returns(true);
-        azure.SetupGet(p => p.IsConfigured).Returns(true);
-        azure.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((TranslationBatch batch, CancellationToken _) => new TranslationProviderResult(
+        var gemini = Provider(TranslationProvider.Gemini, new(TranslationProviderOutcome.RateLimited));
+        var openAi = Provider(TranslationProvider.OpenAI, new(TranslationProviderOutcome.Success));
+        openAi.Setup(p => p.TranslateAsync(It.IsAny<TranslationBatch>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((TranslationBatch batch, TranslationEndpoint _, CancellationToken _) => new TranslationProviderResult(
                 TranslationProviderOutcome.Success,
-                batch.Elements.Select(e => e with { Text = e.Text == "Xin chào" ? "Hello." : "Goodbye." }).ToArray()));
-        ITranslationProvider[] providers = [gemini.Object, azure.Object];
-        var availability = new TranslationProviderAvailability(_db, providers);
-        foreach (var provider in providers)
-            (await availability.SetEnabledAsync(provider.Provider, true, default)).Value!.Available.Should().BeTrue();
+                batch.Elements.Select(e => e with { Text = e.Text == "Xin chào" ? "Hello." : "Goodbye." }).ToArray(), Tokens: 40));
+        ITranslationProvider[] providers = [gemini.Object, openAi.Object];
+        TranslationRouteFixture.Seed(_db);
 
         var allocation = await new UpdateWorkspaceResourcesCommandHandler(_db, new WorkspaceDefaultsSettings()).Handle(
             new(_series.WorkspaceId, adminId, null, null, null, null, "Translation QA",
-                MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 500), default);
+                MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 5_000), default);
         allocation.IsSuccess.Should().BeTrue(allocation.ErrorMessage);
 
         // Start with an unopened EN edition. Pencil is approved and original lettering is submitted on both pages.
@@ -299,14 +300,13 @@ public class PageTranslationReviewTests
         var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
             .Handle(new(_chapter.Id, "en", _lettererId, _producerId), default);
         opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
-        var settings = await new UpdateSeriesTranslationSettingsHandler(_db, availability).Handle(new(_series.Id,
-            new(TranslationStrategy.Ai, TranslationProvider.Gemini, TranslationProvider.Azure, AutoFallback: true),
-            null), default);
+        var settings = await new UpdateSeriesTranslationSettingsHandler(_db).Handle(new(_series.Id,
+            new(TranslationStrategy.Ai), null), default);
         settings.IsSuccess.Should().BeTrue(settings.ErrorMessage);
 
         var tokens = new TranslationSuggestionTokens(new EphemeralDataProtectionProvider());
         var ledger = new TranslationUsageLedger(_db, new InMemoryUnitOfWork(), TimeProvider.System);
-        var orchestrator = new TranslationOrchestrator(_db, ledger, providers, availability);
+        var orchestrator = new TranslationOrchestrator(_db, ledger, providers, TranslationRouteFixture.Protector());
         var suggestion = new AutoTranslateCommandHandler(_db, _pages.Object, orchestrator, tokens);
         var write = new UpsertTranslationElementCommandHandler(_db, _pages.Object, tokens);
         var submit = new SubmitPageTranslationCommandHandler(_db, _pages.Object);
@@ -319,7 +319,7 @@ public class PageTranslationReviewTests
             var batch = await suggestion.Handle(new(_chapter.Id, "en", page.Id, Guid.NewGuid(),
                 [source.ElementId], _lettererId), default);
             batch.IsSuccess.Should().BeTrue(batch.ErrorMessage);
-            batch.Value!.Provider.Should().Be(TranslationProvider.Azure);
+            batch.Value!.Provider.Should().Be(TranslationProvider.OpenAI);
             batch.Value.IsFallbackUsed.Should().BeTrue();
             target.Content.Should().BeNull();
             var proposed = batch.Value.Elements.Single();
@@ -348,8 +348,8 @@ public class PageTranslationReviewTests
         var entries = _db.TranslationUsageEntries.ToArray();
         entries.Where(e => e.Provider == TranslationProvider.Gemini).Should().HaveCount(2)
             .And.OnlyContain(e => e.Status == TranslationUsageStatus.Failed && e.ChargedUnits == 0);
-        entries.Where(e => e.Provider == TranslationProvider.Azure).Should().HaveCount(2)
-            .And.OnlyContain(e => e.Status == TranslationUsageStatus.Settled && e.ChargedUnits > 0);
+        entries.Where(e => e.Provider == TranslationProvider.OpenAI).Should().HaveCount(2)
+            .And.OnlyContain(e => e.Status == TranslationUsageStatus.Settled && e.ChargedUnits > 0 && e.IsFallback);
         _page1.Elements.Values.Single().Content.Should().Be("Xin chào");
 
         MarkPageGate2Approved(_page1.Id);
@@ -523,6 +523,9 @@ public class PageTranslationReviewTests
             new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default);
 
         result.IsSuccess.Should().BeTrue();
+        var review = _db.PageTranslationReviews.Single(r => r.PageId == _page1.Id);
+        review.SubmittedPageStreamVersion.Should().Be(4);
+        review.SubmittedLayerFingerprint.Should().HaveLength(64);
     }
 
     [Fact]
@@ -631,6 +634,40 @@ public class PageTranslationReviewTests
         result.Value.ReviewedByUserId.Should().Be(_editorId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Review_RejectsLayerChangedAfterSubmit_ButAllowsOriginalChange(bool reviewWholeEdition)
+    {
+        SetPageTranslation(_page1, "Hello");
+        SetPageTranslation(_page2, "Goodbye");
+        var submit = new SubmitPageTranslationCommandHandler(_db, _pages.Object);
+        (await submit.Handle(new SubmitPageTranslationCommand(_chapter.Id, "en", _page1.Id, _lettererId), default))
+            .IsSuccess.Should().BeTrue();
+        (await submit.Handle(new SubmitPageTranslationCommand(_chapter.Id, "en", _page2.Id, _lettererId), default))
+            .IsSuccess.Should().BeTrue();
+        var sourceBalloonId = _page1.Elements.Keys.First();
+        _page1.UpdateElementText(sourceBalloonId, "Nguồn đã đổi", _producerId, null, null, "Nguồn đã đổi");
+        SetPageTranslation(_page2, "See you tomorrow");
+
+        if (reviewWholeEdition)
+        {
+            var result = await new ReviewEditionCommandHandler(_db, _pages.Object).Handle(
+                new ReviewEditionCommand(_chapter.Id, "en", _editorId, ReviewEditionAction.Approve), default);
+            result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            _db.PageTranslationReviews.Should().OnlyContain(review => review.Status == PageTranslationStatus.Submitted);
+        }
+
+        var reviewPage = new ReviewPageTranslationCommandHandler(_db, _pages.Object);
+        var changedSource = await reviewPage.Handle(
+            new ReviewPageTranslationCommand(_chapter.Id, "en", _page1.Id, _editorId, PageTranslationReviewAction.Approve), default);
+        changedSource.IsSuccess.Should().BeTrue(changedSource.ErrorMessage);
+        var changedTranslation = await reviewPage.Handle(
+            new ReviewPageTranslationCommand(_chapter.Id, "en", _page2.Id, _editorId, PageTranslationReviewAction.Approve), default);
+        changedTranslation.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        _edition.Status.Should().Be(EditionStatus.InReview);
+    }
+
     [Fact]
     public async Task RecallPage_WhenSubmitted_ReturnsInProgress_200()
     {
@@ -713,8 +750,10 @@ public class PageTranslationReviewTests
         result.ErrorMessage.Should().Contain("chưa được duyệt");
     }
 
-    [Fact]
-    public async Task ApproveEdition_When100PercentPagesApprovedAndChapterApproved_ReturnsSuccess_200()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApproveEdition_OnlySnapshotsTheApprovedTranslation(bool layerChanged)
     {
         _chapter.Approve();
         _db.SaveChanges();
@@ -734,10 +773,18 @@ public class PageTranslationReviewTests
             new ReviewPageTranslationCommand(_chapter.Id, "en", _page2.Id, _editorId, PageTranslationReviewAction.Approve), default);
 
         _db.SaveChanges();
+        if (layerChanged) SetPageTranslation(_page1, "Changed after approval");
 
         var handler = new ApproveEditionCommandHandler(_db, _pages.Object);
         var result = await handler.Handle(new ApproveEditionCommand(_chapter.Id, "en", _producerId), default);
 
+        if (layerChanged)
+        {
+            result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            _db.ChapterSnapshots.Should().BeEmpty();
+            _edition.Status.Should().Be(EditionStatus.EditorApproved);
+            return;
+        }
         result.IsSuccess.Should().BeTrue();
         result.Value.Status.Should().Be(EditionStatus.Approved);
         result.Value.CurrentSnapshotId.Should().NotBeNull();

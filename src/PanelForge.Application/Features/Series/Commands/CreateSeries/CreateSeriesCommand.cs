@@ -25,7 +25,9 @@ public sealed record CreateSeriesCommand(
     string? Genre = null,
     string? StoryArc = null,
     Guid? PipelineTemplateId = null,
-    AiImageLevel AiImageLevel = AiImageLevel.Off
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null
 ) : IRequest<Result<SeriesDto>>;
 
 /// <summary>
@@ -96,6 +98,10 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             }
 
             series.SetAiImageLevel(command.AiImageLevel);
+            // TASK-53: không gửi kiểu màu thì giữ hành vi cũ theo định dạng (Manga đen trắng, còn lại có màu)
+            series.SetColorMode(
+                command.ColorMode ?? (formatUpper.Contains("MANGA") ? SeriesColorMode.Monochrome : SeriesColorMode.FullColor),
+                command.ColorFirstPageCount);
             series.CreatedBy = command.UserId.ToString();
         }
         catch (ArgumentException ex)
@@ -120,7 +126,7 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
         }
 
         var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template,
-            _aiSettings?.DisabledImageTools);
+            _aiSettings?.DisabledImageTools, colorEnabled: series.ColorMode != SeriesColorMode.Monochrome);
 
         series.SetPipelineDefinition(pipeline.Id);
         _dbContext.PipelineDefinitions.Add(pipeline);
@@ -155,7 +161,9 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             IsCompleted: series.IsCompleted,
             OriginalLanguage: series.OriginalLanguage,
             ReleaseLanguages: series.ReleaseLanguages,
-            AiImageLevel: series.AiImageLevel
+            AiImageLevel: series.AiImageLevel,
+            ColorMode: series.ColorMode,
+            ColorFirstPageCount: series.ColorFirstPageCount
         ));
     }
 }

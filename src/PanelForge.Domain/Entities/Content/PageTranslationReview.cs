@@ -18,6 +18,8 @@ public class PageTranslationReview : BaseEntity
 
     public Guid? SubmittedByUserId { get; private set; }
     public DateTime? SubmittedAt { get; private set; }
+    public long? SubmittedPageStreamVersion { get; private set; }
+    public string? SubmittedLayerFingerprint { get; private set; }
     public Guid? ReviewedByUserId { get; private set; }
     public DateTime? ReviewedAt { get; private set; }
     public string? ReviewNote { get; private set; }
@@ -80,7 +82,7 @@ public class PageTranslationReview : BaseEntity
         }
     }
 
-    public void Submit(Guid userId)
+    public void Submit(Guid userId, string? layerFingerprint = null, long? pageStreamVersion = null)
     {
         if (Status == PageTranslationStatus.Submitted)
             throw new InvalidOperationException("Trang này đã được nộp và đang chờ thẩm định.");
@@ -90,6 +92,8 @@ public class PageTranslationReview : BaseEntity
         Status = PageTranslationStatus.Submitted;
         SubmittedByUserId = userId;
         SubmittedAt = DateTime.UtcNow;
+        SubmittedPageStreamVersion = pageStreamVersion;
+        SubmittedLayerFingerprint = layerFingerprint;
         UpdatedAt = DateTime.UtcNow;
     }
 
@@ -102,7 +106,8 @@ public class PageTranslationReview : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    public void Review(PageTranslationStatus newStatus, Guid reviewerUserId, string? note = null)
+    public void Review(PageTranslationStatus newStatus, Guid reviewerUserId, string? note = null,
+        string? legacyLayerFingerprint = null)
     {
         if (Status != PageTranslationStatus.Submitted)
             throw new InvalidOperationException($"Chỉ thẩm định được khi trang ở trạng thái Submitted (hiện tại: {Status}).");
@@ -114,6 +119,8 @@ public class PageTranslationReview : BaseEntity
             throw new ArgumentException("Yêu cầu sửa bản dịch bắt buộc phải có nhận xét.", nameof(note));
 
         Status = newStatus;
+        if (newStatus == PageTranslationStatus.Approved)
+            SubmittedLayerFingerprint ??= legacyLayerFingerprint;
         ReviewedByUserId = reviewerUserId;
         ReviewedAt = DateTime.UtcNow;
         ReviewNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();

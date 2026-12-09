@@ -105,4 +105,59 @@ public class WorkspaceSessionTests
         token.IsRevoked.Should().BeTrue();
         db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    // TASK-63: mời một email bất kỳ chỉ tạo dòng Pending, không được mở quyền xem/thu hồi phiên của người đó.
+    [Theory]
+    [InlineData(WorkspaceMemberStatus.Pending)]
+    [InlineData(WorkspaceMemberStatus.Rejected)]
+    public async Task GetActiveSessions_ExcludesMembersWhoHaveNotJoined(WorkspaceMemberStatus status)
+    {
+        var workspaceId = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Test Studio", Guid.NewGuid(), 1000);
+        typeof(StudioWorkspace).GetProperty("Id")!.SetValue(workspace, workspaceId);
+
+        var inviteeId = Guid.NewGuid();
+        var invitee = User.Create("victim@example.com", "Victim", "hash", role: SystemRole.User);
+        typeof(User).GetProperty("Id")!.SetValue(invitee, inviteeId);
+        var member = WorkspaceMember.Create(workspaceId, inviteeId, WorkspaceRole.Artist, status);
+        typeof(WorkspaceMember).GetProperty("User")!.SetValue(member, invitee);
+
+        var token = RefreshToken.Create(inviteeId, "hash-v", DateTime.UtcNow.AddHours(2), Guid.NewGuid(), ipAddress: "10.0.0.9");
+
+        var db = new Mock<IPanelForgeDbContext>();
+        db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
+        db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember> { member }));
+        db.Setup(d => d.RefreshTokens).Returns(DbSetMockHelper.CreateDbSetMock(new List<RefreshToken> { token }));
+
+        var handler = new GetWorkspaceActiveSessionsQueryHandler(db.Object);
+        var result = await handler.Handle(new GetWorkspaceActiveSessionsQuery(workspaceId, Guid.NewGuid()), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(WorkspaceMemberStatus.Pending)]
+    [InlineData(WorkspaceMemberStatus.Rejected)]
+    public async Task RevokeSession_OfMemberWhoHasNotJoined_IsForbidden(WorkspaceMemberStatus status)
+    {
+        var workspaceId = Guid.NewGuid();
+        var inviteeId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+
+        var member = WorkspaceMember.Create(workspaceId, inviteeId, WorkspaceRole.Writer, status);
+        var token = RefreshToken.Create(inviteeId, "hash-token", DateTime.UtcNow.AddHours(2), sessionId);
+
+        var db = new Mock<IPanelForgeDbContext>();
+        db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember> { member }));
+        db.Setup(d => d.RefreshTokens).Returns(DbSetMockHelper.CreateDbSetMock(new List<RefreshToken> { token }));
+
+        var handler = new RevokeWorkspaceSessionCommandHandler(db.Object);
+        var result = await handler.Handle(new RevokeWorkspaceSessionCommand(workspaceId, sessionId, Guid.NewGuid()), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        token.IsRevoked.Should().BeFalse();
+        db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
 }

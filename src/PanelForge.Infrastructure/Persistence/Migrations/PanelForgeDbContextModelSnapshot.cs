@@ -563,18 +563,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(200)")
                         .HasColumnName("image_model");
 
-                    b.Property<bool>("IsDefaultImage")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_default_image");
-
-                    b.Property<bool>("IsDefaultText")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_default_text");
-
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -614,17 +602,50 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("IsDefaultImage")
-                        .IsUnique()
-                        .HasDatabaseName("ux_ai_provider_credentials_default_image")
-                        .HasFilter("is_default_image AND NOT is_deleted");
-
-                    b.HasIndex("IsDefaultText")
-                        .IsUnique()
-                        .HasDatabaseName("ux_ai_provider_credentials_default_text")
-                        .HasFilter("is_default_text AND NOT is_deleted");
-
                     b.ToTable("ai_provider_credentials", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiRoute", b =>
+                {
+                    b.Property<string>("Capability")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("capability");
+
+                    b.Property<Guid?>("ChangedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by_user_id");
+
+                    b.Property<Guid?>("FallbackCredentialId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("fallback_credential_id");
+
+                    b.Property<bool>("IsEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_enabled");
+
+                    b.Property<Guid>("PrimaryCredentialId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("primary_credential_id");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Capability");
+
+                    b.HasIndex("FallbackCredentialId");
+
+                    b.HasIndex("PrimaryCredentialId");
+
+                    b.ToTable("ai_routes", (string)null);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiSuggestion", b =>
@@ -808,6 +829,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("Capability")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("capability");
+
                     b.Property<long>("CompletionTokens")
                         .HasColumnType("bigint")
                         .HasColumnName("completion_tokens");
@@ -824,6 +849,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("created_by");
 
+                    b.Property<Guid?>("CredentialId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("credential_id");
+
                     b.Property<int?>("DurationMs")
                         .HasColumnType("integer")
                         .HasColumnName("duration_ms");
@@ -836,6 +865,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("varchar(100)")
                         .HasColumnName("feature");
+
+                    b.Property<bool>("IsFallback")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_fallback");
 
                     b.Property<string>("Model")
                         .HasColumnType("varchar(100)")
@@ -883,6 +918,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("UserId")
                         .HasDatabaseName("ix_ai_usage_records_user_id");
+
+                    b.HasIndex("Capability", "OccurredAtUtc")
+                        .HasDatabaseName("ix_ai_usage_records_fallback")
+                        .HasFilter("is_fallback");
 
                     b.HasIndex("WorkspaceId", "OccurredAtUtc")
                         .HasDatabaseName("ix_ai_usage_records_workspace_occurred");
@@ -3623,6 +3662,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("submitted_by_user_id");
 
+                    b.Property<string>("SubmittedLayerFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("submitted_layer_fingerprint");
+
+                    b.Property<long?>("SubmittedPageStreamVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("submitted_page_stream_version");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("updated_at");
@@ -4382,6 +4430,17 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(64)")
                         .HasColumnName("banner_image_sha256");
 
+                    b.Property<int?>("ColorFirstPageCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("color_first_page_count");
+
+                    b.Property<string>("ColorMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("Monochrome")
+                        .HasColumnName("color_mode");
+
                     b.Property<string>("CoverImageSha256")
                         .HasColumnType("varchar(64)")
                         .HasColumnName("cover_image_sha256");
@@ -4704,25 +4763,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");
 
-                    b.Property<bool>("AutoFallback")
-                        .HasColumnType("boolean")
-                        .HasColumnName("auto_fallback");
-
                     b.Property<bool>("EnforceBalloonFit")
                         .HasColumnType("boolean")
                         .HasColumnName("enforce_balloon_fit");
-
-                    b.Property<int?>("FallbackProvider")
-                        .HasColumnType("integer")
-                        .HasColumnName("fallback_provider");
-
-                    b.Property<int?>("PrimaryProvider")
-                        .HasColumnType("integer")
-                        .HasColumnName("primary_provider");
-
-                    b.Property<int>("Retries")
-                        .HasColumnType("integer")
-                        .HasColumnName("retries");
 
                     b.Property<uint>("RowVersion")
                         .IsConcurrencyToken()
@@ -4733,10 +4776,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<int>("Strategy")
                         .HasColumnType("integer")
                         .HasColumnName("strategy");
-
-                    b.Property<int>("TimeoutSeconds")
-                        .HasColumnType("integer")
-                        .HasColumnName("timeout_seconds");
 
                     b.Property<bool>("UseBibleContext")
                         .HasColumnType("boolean")
@@ -5890,6 +5929,15 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_highlighted");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<int?>("MaxStudios")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_studios");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("varchar(80)")
@@ -5924,7 +5972,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.ToTable("studio_plans", null, t =>
                         {
-                            t.HasCheckConstraint("ck_studio_plans_price_positive", "price_vnd > 0");
+                            t.HasCheckConstraint("ck_studio_plans_max_studios", "(kind = 'OpenStudio' AND max_studios BETWEEN 1 AND 100) OR (kind = 'TopUp' AND max_studios IS NULL)");
+
+                            t.HasCheckConstraint("ck_studio_plans_price_valid", "price_vnd > 0 OR (price_vnd = 0 AND kind = 'OpenStudio')");
 
                             t.HasCheckConstraint("ck_studio_plans_resources_non_negative", "storage_bytes >= 0 AND ai_tokens >= 0");
                         });
@@ -8221,6 +8271,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_deleted");
 
+                    b.Property<int?>("MaxStudios")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_studios");
+
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid")
                         .HasColumnName("owner_id");
@@ -8376,9 +8430,19 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("completed_at_utc");
 
+                    b.Property<Guid?>("CredentialId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("credential_id");
+
                     b.Property<DateTime>("ExpiresAtUtc")
                         .HasColumnType("timestamptz")
                         .HasColumnName("expires_at_utc");
+
+                    b.Property<bool>("IsFallback")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_fallback");
 
                     b.Property<int>("LatencyMs")
                         .HasColumnType("integer")
@@ -8496,17 +8560,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<string>("AllowedModelsJson")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("allowed_models_json")
-                        .HasDefaultValueSql("'[]'::jsonb");
-
-                    b.Property<string>("ApiKeyEncrypted")
-                        .HasColumnType("text")
-                        .HasColumnName("api_key_encrypted");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("created_at");
@@ -8539,10 +8592,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("ImageDay")
                         .HasColumnType("timestamptz")
                         .HasColumnName("image_day");
-
-                    b.Property<Guid?>("ImageProviderCredentialId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("image_provider_credential_id");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
@@ -8587,15 +8636,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<long?>("MonthlyTranslationTokenQuota")
                         .HasColumnType("bigint")
                         .HasColumnName("monthly_translation_token_quota");
-
-                    b.Property<string>("Provider")
-                        .IsRequired()
-                        .HasColumnType("varchar(100)")
-                        .HasColumnName("provider");
-
-                    b.Property<Guid?>("ProviderCredentialId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("provider_credential_id");
 
                     b.Property<DateTime?>("RateWindowStartedAt")
                         .HasColumnType("timestamptz")
@@ -8656,10 +8696,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnName("workspace_id");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("ImageProviderCredentialId");
-
-                    b.HasIndex("ProviderCredentialId");
 
                     b.HasIndex("WorkspaceId")
                         .IsUnique()
@@ -8823,6 +8859,20 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("UsageRecordId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiRoute", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Ai.AiProviderCredential", null)
+                        .WithMany()
+                        .HasForeignKey("FallbackCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PanelForge.Domain.Entities.Ai.AiProviderCredential", null)
+                        .WithMany()
+                        .HasForeignKey("PrimaryCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Ai.AiSuggestion", b =>
@@ -10075,16 +10125,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.WorkspaceAiConfig", b =>
                 {
-                    b.HasOne("PanelForge.Domain.Entities.Ai.AiProviderCredential", null)
-                        .WithMany()
-                        .HasForeignKey("ImageProviderCredentialId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("PanelForge.Domain.Entities.Ai.AiProviderCredential", null)
-                        .WithMany()
-                        .HasForeignKey("ProviderCredentialId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("PanelForge.Domain.Entities.Workspaces.StudioWorkspace", "Workspace")
                         .WithOne()
                         .HasForeignKey("PanelForge.Domain.Entities.Workspaces.WorkspaceAiConfig", "WorkspaceId")

@@ -58,7 +58,8 @@ public static class TaskGridAutomation
         var stageById = stages.ToDictionary(s => s.Id);
         var cells = chapterTasks.Where(t => t.Status == StageTaskStatus.Unassigned && t.PageId is not null
                 && stageById.TryGetValue(t.PipelineStageId, out var stage) && stage.IsEnabled
-                && StageDependencies.DirectPrerequisites(stage, stages).Any(p => approvedStageIds.Contains(p.Id))
+                && StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(t.PageId, stages, chapterTasks))
+                    .Any(p => approvedStageIds.Contains(p.Id))
                 && (approvedPages.Contains(t.PageId) || approvedPages.Contains(null))
                 && TaskGridRules.PrerequisitesApproved(t, stages, chapterTasks))
             .ToList();
@@ -128,7 +129,7 @@ public static class TaskGridAutomation
                 }
 
                 // Người làm trang này ở công đoạn tiền đề (Active, đủ vai trò giữ stage)
-                var pageOwner = StageDependencies.DirectPrerequisites(stage, stages)
+                var pageOwner = StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(cell.PageId, stages, chapterTasks))
                     .SelectMany(p => chapterTasks.Where(t => t.PipelineStageId == p.Id && t.PageId == cell.PageId))
                     .Where(t => t.LotId is { } lid && chapterLots.ContainsKey(lid))
                     .Select(t => (Guid?)chapterLots[t.LotId!.Value])

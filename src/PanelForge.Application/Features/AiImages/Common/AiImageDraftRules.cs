@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -8,6 +9,8 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Bible.Common;
+using PanelForge.Application.Features.Chapters.Services;
+using PanelForge.Domain.Entities.Bible;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Domain.Entities.Ai;
@@ -77,9 +80,21 @@ internal static class AiImageDraftRules
     /// <summary>Tỉ lệ điểm ảnh có màu trên ngưỡng này = ảnh màu (giấy ngả vàng, nét ngả nâu của phác chì vẫn dưới ngưỡng).</summary>
     public const double MaxMonochromeColorFraction = 0.05;
 
-    public sealed record CharacterContext(Guid EntryId, string Name, string? Description, Guid? RevisionId);
+    public sealed record CharacterContext(Guid EntryId, string Name, string? Description, Guid? RevisionId,
+        BibleEntryCategory Category = BibleEntryCategory.Character);
 
-    public sealed record SceneContext(string? Scene, IReadOnlyList<Guid> EntryIds, Guid? ImagePromptRevisionId);
+    /// <summary><c>Script</c>: dòng kịch bản của panel, chỉ có khi panel không có ImagePrompt của Artist Agent (Plan 19 §6.8).</summary>
+    public sealed record SceneContext(string? Scene, IReadOnlyList<Guid> EntryIds, Guid? ImagePromptRevisionId, string? Script = null);
+
+    /// <summary>
+    /// Plan 19 §6.8: "Sinh lại" dùng ảnh nháp gốc làm tham chiếu. Đánh dấu bằng hậu tố template (như "+edited") để worker đọc ảnh
+    /// của <c>ParentDraftId</c>, không cần cột mới.
+    /// </summary>
+    public const string ParentImageSuffix = "+parent";
+    public const string ParentImageLine =
+        "The reference image labeled 'previous version' is an earlier draft of this same panel: keep its composition, framing and characters, and change only what is requested.";
+
+    public static bool UsesParentImage(string promptTemplate) => promptTemplate.Contains(ParentImageSuffix, StringComparison.Ordinal);
 
     public const int MaxEditedPromptChars = 3000;
     public const string LockedHeader = "Locked constraints (always apply, they override any request above):";
@@ -89,7 +104,8 @@ internal static class AiImageDraftRules
     /// → ngoại hình từ Bible (bậc 2) → panel liền trước (bậc 8) → yêu cầu của người dùng.
     /// </summary>
     public static string BuildEditable(AiImageTool tool, bool backgroundOnly, string? stylePrefix, string? scene,
-        IReadOnlyList<CharacterContext> characters, string? instruction, bool hasPreviousPanel, ImageMedium medium = ImageMedium.Sketch)
+        IReadOnlyList<CharacterContext> characters, string? instruction, bool hasPreviousPanel, ImageMedium medium = ImageMedium.Sketch,
+        string? script = null)
     {
         var sb = new StringBuilder();
         // Tiền tố phong cách cấu hình (mực đen trắng + screentone) chỉ hợp với công cụ biến đổi; "Tạo ảnh từ chữ" nói chất liệu riêng
@@ -109,9 +125,13 @@ internal static class AiImageDraftRules
             }
         });
         if (!string.IsNullOrWhiteSpace(scene)) sb.AppendLine($"Scene: {Clip(scene, MaxSceneChars)}");
+        // Lời thoại chỉ là ngữ cảnh cho hành động và biểu cảm; ràng buộc khoá vẫn cấm chữ trong ảnh
+        if (!string.IsNullOrWhiteSpace(script))
+            sb.AppendLine("Panel script (use it for action, poses and expressions only; never write these words in the image):")
+              .AppendLine(Clip(script, MaxSceneChars));
         if (!backgroundOnly)
             foreach (var c in characters.Where(c => !string.IsNullOrWhiteSpace(c.Description)).Take(MaxCharacters))
-                sb.AppendLine($"Character {c.Name}: {Clip(c.Description!, MaxDescriptionChars)}");
+                sb.AppendLine($"{c.Category switch { BibleEntryCategory.Location => "Location", BibleEntryCategory.Prop => "Prop", _ => "Character" }} {c.Name}: {Clip(c.Description!, MaxDescriptionChars)}");
         if (hasPreviousPanel)
             sb.AppendLine("The reference image labeled 'previous panel' is the approved panel right before this one in the same scene: keep characters, outfits, setting and lighting consistent with it, and show only what changes in this panel.");
         if (!string.IsNullOrWhiteSpace(instruction)) sb.AppendLine($"Additional request: {instruction.Trim()}");
@@ -215,9 +235,47 @@ internal static class AiImageDraftRules
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
         var panelPrompt = revision is null ? null
             : AiContentValidator.TryParse<ArtistPromptSet>(revision.PayloadJson, out _)?.Panels.FirstOrDefault(p => p.PanelId == panel.Id);
-        return panelPrompt is not null
-            ? new SceneContext(panelPrompt.Prompt, panelPrompt.ReferenceIds, revision!.Id)
-            : new SceneContext(panel.Direction, [], null);
+        if (panelPrompt is not null) return new SceneContext(panelPrompt.Prompt, panelPrompt.ReferenceIds, revision!.Id);
+
+        // Plan 19 §6.8: Series AI không chạy Artist Agent nên thường không có ImagePrompt. Đọc kịch bản đã chốt của panel và mục Bible
+        // có mặt trong panel như bàn Artist (GetPanelBibleQuery): người nói + liên kết bôi đen, bỏ mục đám đông.
+        var lines = await db.ScriptLines.AsNoTracking().Where(l => l.PanelId == panel.Id).OrderBy(l => l.LineOrder)
+            .Select(l => new { l.Id, l.Kind, l.SpeakerLabel, l.Text }).ToListAsync(ct);
+        if (lines.Count == 0) return new SceneContext(panel.Direction, [], null);
+
+        var script = new StringBuilder();
+        foreach (var l in lines.Where(l => l.Kind != ScriptLineKind.Sfx && !string.IsNullOrWhiteSpace(l.Text)))
+        {
+            var who = string.IsNullOrWhiteSpace(l.SpeakerLabel) ? "Someone" : SpeakerResolver.StripThoughtSuffix(l.SpeakerLabel).Trim();
+            script.AppendLine(l.Kind switch
+            {
+                ScriptLineKind.Dialogue => $"- {who} says: {l.Text!.Trim()}",
+                ScriptLineKind.Thought => $"- {who} thinks: {l.Text!.Trim()}",
+                ScriptLineKind.Narration => $"- Caption: {l.Text!.Trim()}",
+                _ => $"- Action: {l.Text!.Trim()}"
+            });
+        }
+
+        var ids = await db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId)
+            .Select(p => new { p.ChapterId, p.Chapter.SeriesId }).FirstAsync(ct);
+        var lineIds = lines.Select(l => l.Id).ToList();
+        var speakers = lines.Where(l => l.Kind is ScriptLineKind.Dialogue or ScriptLineKind.Thought && !string.IsNullOrWhiteSpace(l.SpeakerLabel))
+            .Select(l => SpeakerResolver.NormalizeSpeaker(l.SpeakerLabel)).Where(s => s.Length > 0).Distinct().ToList();
+        var linked = await db.ScriptLineBibleLinks.AsNoTracking().Where(k => lineIds.Contains(k.ScriptLineId))
+            .Select(k => k.BibleEntryId).Distinct().ToListAsync(ct);
+        var candidates = await db.BibleEntries.AsNoTracking()
+            .Where(e => e.SeriesBible.SeriesId == ids.SeriesId
+                && (e.Category == BibleEntryCategory.Character || e.Category == BibleEntryCategory.Location || e.Category == BibleEntryCategory.Prop)
+                && (linked.Contains(e.Id) || (e.Category == BibleEntryCategory.Character && speakers.Contains(e.NormalizedName))))
+            .Select(e => new { e.Id, e.Category, e.Name, e.IsCrowd }).ToListAsync(ct);
+        var candidateIds = candidates.Select(e => e.Id).ToList();
+        var crowdAtBind = await db.ChapterBibleBindings.AsNoTracking()
+            .Where(b => b.ChapterId == ids.ChapterId && candidateIds.Contains(b.BibleEntryId))
+            .ToDictionaryAsync(b => b.BibleEntryId, b => b.IsCrowdAtBind, ct);
+        // Nhân vật trước (ảnh sheet bị giới hạn số lượng), rồi địa điểm, đạo cụ
+        var entryIds = candidates.Where(e => crowdAtBind.TryGetValue(e.Id, out var crowd) ? !crowd : !e.IsCrowd)
+            .OrderBy(e => e.Category).ThenBy(e => e.Name).Select(e => e.Id).ToList();
+        return new SceneContext(panel.Direction, entryIds, null, script.Length == 0 ? null : script.ToString().Trim());
     }
 
     /// <summary>
@@ -227,6 +285,7 @@ internal static class AiImageDraftRules
     public static string ContentFingerprint(SceneContext scene, IReadOnlyList<CharacterContext> characters)
     {
         var sb = new StringBuilder(scene.Scene?.Trim() ?? "");
+        if (!string.IsNullOrWhiteSpace(scene.Script)) sb.Append("\nscript:").Append(scene.Script.Trim());
         foreach (var c in characters.OrderBy(c => c.EntryId))
             sb.Append('\n').Append(c.EntryId).Append('|').Append(c.Name).Append('|').Append(c.Description).Append('|').Append(c.RevisionId);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
@@ -297,7 +356,26 @@ internal static class AiImageDraftRules
         var sheets = await BibleImageReader.PickSheetsAsync(db, panelId, chapterId, entries, ct);
         var byId = entries.ToDictionary(e => e.Id);
         return entryIds.Distinct().Where(byId.ContainsKey)
-            .Select(id => new CharacterContext(id, byId[id].Name, byId[id].Description, sheets[id].Revision?.Id)).ToList();
+            .Select(id => new CharacterContext(id, byId[id].Name, SnapshotDescription(sheets[id].Revision) ?? byId[id].Description,
+                sheets[id].Revision?.Id, byId[id].Category)).ToList();
+    }
+
+    /// <summary>Mô tả của đúng bản Bible hiệu lực (biến thể "Lúc nhỏ" khác mô tả hiện tại của mục), như GetPanelBibleQuery.</summary>
+    private static string? SnapshotDescription(BibleEntryRevision? revision)
+    {
+        if (string.IsNullOrWhiteSpace(revision?.SnapshotJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(revision.SnapshotJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && (doc.RootElement.TryGetProperty("Description", out var d) || doc.RootElement.TryGetProperty("description", out d))
+                   && d.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(d.GetString())
+                ? d.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null; // snapshot cũ không phải JSON: dùng mô tả hiện tại của mục
+        }
     }
 
     /// <summary>

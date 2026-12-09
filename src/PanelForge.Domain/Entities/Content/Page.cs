@@ -323,7 +323,7 @@ public sealed class Page : AggregateRoot
             RaiseEvent(new TranslationElementUpsertedEvent(
                 Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, Guid.NewGuid(), e.ElementId, e.ElementType, e.ZIndex,
                 e.X, e.Y, e.Width, e.Height, e.Rotation, string.IsNullOrWhiteSpace(legacy) ? null : legacy.Trim(),
-                e.Style, e.PanelId, e.ScriptLineId, e.RenderedText ?? e.Content, null, userId));
+                e.Style?.ForLanguage(lang), e.PanelId, e.ScriptLineId, e.RenderedText ?? e.Content, null, userId));
         }
         return sources.Count;
     }
@@ -403,7 +403,8 @@ public sealed class Page : AggregateRoot
         if (newGloss is { Length: > MaxGlossLength })
             throw new ArgumentException($"Chú thích SFX tối đa {MaxGlossLength} ký tự.", nameof(gloss));
         if (newGloss is null) newGlossX = newGlossY = null;
-        var newStyle = style?.Validated(lang);
+        // Kiểu chép từ bóng gốc có thể dùng font không viết được ngôn ngữ dịch (vd. Mali cho ja): đổi sang font viết được.
+        var newStyle = style?.ForLanguage(lang).Validated(lang);
         var effectiveProvider = providerUsed ?? current?.ProviderUsed;
         var effectiveFallback = isFallbackUsed ?? current?.IsFallbackUsed;
         var humanEdited = isHumanEdited ?? (newText == current?.Content ? current?.IsHumanEdited : true);

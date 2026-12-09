@@ -67,7 +67,8 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
                     IsPriorityRework: latestRev.ReviewStatus == BibleRevisionStatus.ReworkRequired,
                     PanelUsages: stage.PanelUsages,
                     AssignedArtistUserId: entry.AssignedArtistFor(latestRev),
-                    AssignmentDueDate: entry.AssignedArtistFor(latestRev) is null ? null : entry.AssignmentDueDateFor(latestRev)
+                    AssignmentDueDate: entry.AssignedArtistFor(latestRev) is null ? null : entry.AssignmentDueDateFor(latestRev),
+                    EarliestWaitingDueDate: stage.EarliestWaitingDueDate
                 ));
             }
         }

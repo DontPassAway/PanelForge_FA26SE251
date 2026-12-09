@@ -95,9 +95,12 @@ app.MapPost("/copilot/{task}", async (string task, CopilotRequest req, HttpConte
             || string.IsNullOrWhiteSpace(req.Translation.TargetLanguage))))
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request Copilot không hợp lệ."), statusCode: 400);
 
-    var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId));
+    using var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId,
+        Fallback: req.Fallback));
     var agent = new PanelForge.AI.Agents.CopilotAgent(new PanelForge.AI.Agents.AgentRunner(chat, options, req.Model, req.Provider));
-    return Results.Json(await agent.RunAsync(req, ct), AiJson.Options);
+    var result = await agent.RunAsync(req, ct);
+    return Results.Json(result with { Provider = chat.ActiveProvider, Model = chat.ActiveModel, IsFallbackUsed = chat.UsedFallback, PrimaryAuthFailed = chat.PrimaryAuthFailed },
+        AiJson.Options);
 });
 
 // Sinh MỘT ảnh (sync). Backend đã guard quyền/assignment/BR-12/quota ảnh và giới hạn job/Series; ở đây chỉ kiểm khoá + request.
@@ -107,7 +110,7 @@ app.MapPost("/images/generate", async (ImageGenRequest req, HttpContext http, Im
     if (!KeyOk(http)) return Results.Json(new AiRunAck(false, "UNAUTHORIZED", "Khoá dịch vụ không hợp lệ."), statusCode: 401);
     if (req.SchemaVersion != AiProtocol.SchemaVersion || string.IsNullOrWhiteSpace(req.Model)
         || string.IsNullOrWhiteSpace(req.Prompt) || req.Prompt.Length > ImageGenRequest.MaxPromptChars || req.References.Count > ImageGenRequest.MaxReferences
-        || (req.Provider == ImageProviders.Gemini && string.IsNullOrWhiteSpace(req.ApiKey))
+        || string.IsNullOrWhiteSpace(req.ApiKey)
         || factory.Create(req.Provider) is not { } generator)
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request sinh ảnh không hợp lệ."), statusCode: 400);
 
@@ -137,8 +140,11 @@ app.MapPost("/vision/compare", async (VisionCompareRequest req, HttpContext http
         || req.Artwork is null || string.IsNullOrEmpty(req.Artwork.Base64))
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request vision không hợp lệ."), statusCode: 400);
 
-    var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId));
-    return Results.Json(await new PanelForge.AI.Agents.VisionAgent(chat).RunAsync(req, ct), AiJson.Options);
+    using var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId,
+        Fallback: req.Fallback));
+    var result = await new PanelForge.AI.Agents.VisionAgent(chat).RunAsync(req, ct);
+    return Results.Json(result with { Model = chat.ActiveModel, Provider = chat.ActiveProvider, IsFallbackUsed = chat.UsedFallback, PrimaryAuthFailed = chat.PrimaryAuthFailed },
+        AiJson.Options);
 });
 
 // Health riêng của AI (tách khỏi health của Backend chính)

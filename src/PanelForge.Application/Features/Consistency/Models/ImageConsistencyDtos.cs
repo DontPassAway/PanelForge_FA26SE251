@@ -56,5 +56,7 @@ public sealed record ImageConsistencyInput(
     // Kiểm bản artwork mới nhất của Panel (không chỉ định bản cụ thể): lỗi ảnh của các bản cũ hơn được đóng lại
     bool IsLatestArtwork = true,
     // Loại mục Bible được so (nhân vật / địa điểm / đạo cụ): báo cho Vision tiêu chí chấm và đặt lời cho finding
-    PanelForge.Domain.Enums.BibleEntryCategory Category = PanelForge.Domain.Enums.BibleEntryCategory.Character
+    PanelForge.Domain.Enums.BibleEntryCategory Category = PanelForge.Domain.Enums.BibleEntryCategory.Character,
+    // false = chỉ chấm, không tạo/đóng finding (ảnh nháp AI chưa phải ảnh của panel, Plan 19 §6.8)
+    bool RecordFinding = true
 );

@@ -14,26 +14,35 @@ public sealed record TranslationBatch(
 /// <summary>Một tên/thuật ngữ gốc và cách viết bắt buộc ở ngôn ngữ đích.</summary>
 public sealed record TranslationTerm(string Source, string Target);
 
-public enum TranslationProviderOutcome { Success, RateLimited, TransientFailure, Unavailable, InvalidOutput }
+/// <summary><c>AuthRejected</c>: nhà cung cấp từ chối key (401/403), chuyển sang API dự phòng và báo Admin.</summary>
+public enum TranslationProviderOutcome { Success, RateLimited, TransientFailure, Unavailable, InvalidOutput, AuthRejected }
 
 public sealed record TranslationProviderResult(
     TranslationProviderOutcome Outcome, IReadOnlyList<TranslationText>? Elements = null, long Tokens = 0);
 
+/// <summary>API trong tuyến Dịch (plan 24). Key đã giải mã, chỉ giữ trong bộ nhớ cho lượt dịch.</summary>
+public sealed record TranslationEndpoint(Guid CredentialId, string ApiKey, string Model)
+{
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append($"CredentialId = {CredentialId}, Model = {Model}, ApiKey = ***");
+        return true;
+    }
+}
+
+/// <summary>Cách gọi một loại API dịch (Gemini, OpenAI). Key và model đến từ tuyến Dịch mỗi lần gọi; tính quota theo token.</summary>
 public interface ITranslationProvider
 {
     TranslationProvider Provider { get; }
-    QuotaResourceType Meter { get; }
-    bool IsEnabled { get; }
-    bool HasSecret => IsEnabled;
-    bool IsConfigured => IsEnabled;
     long ReserveUnits(TranslationBatch batch, long characters);
-    Task<TranslationProviderResult> TranslateAsync(TranslationBatch batch, CancellationToken ct);
+    Task<TranslationProviderResult> TranslateAsync(TranslationBatch batch, TranslationEndpoint endpoint, CancellationToken ct);
 
-    /// <summary>Plan 14 §3.5: chỉ provider LLM gợi ý được SFX; dịch máy theo từ cho kết quả vô nghĩa với từ tượng thanh.</summary>
-    bool SupportsSfxHints => false;
-    long ReserveSfxUnits(SfxHintRequest request) => 0;
-    Task<SfxHintProviderResult> SuggestSfxAsync(SfxHintRequest request, CancellationToken ct) =>
-        Task.FromResult(new SfxHintProviderResult(TranslationProviderOutcome.Unavailable));
+    /// <summary>TASK-56.1: provider không dịch được cặp này thì bị bỏ qua trước khi giữ quota.</summary>
+    bool IsLanguagePairUnsupported(string sourceLanguage, string targetLanguage) => false;
+
+    /// <summary>Plan 14 §3.5: gợi ý SFX qua cùng API dịch.</summary>
+    long ReserveSfxUnits(SfxHintRequest request);
+    Task<SfxHintProviderResult> SuggestSfxAsync(SfxHintRequest request, TranslationEndpoint endpoint, CancellationToken ct);
 }
 
 /// <param name="ActionContext">Dòng mô tả hành động của khung chứa SFX (kịch bản), nếu có.</param>
@@ -77,4 +86,5 @@ public static class TranslationErrors
     public const string Unavailable = "TRANSLATION_PROVIDER_UNAVAILABLE";
     public const string InvalidOutput = "TRANSLATION_INVALID_OUTPUT";
     public const string SourceUnavailable = "TRANSLATION_SOURCE_UNAVAILABLE";
+    public const string LanguagePairUnsupported = "TRANSLATION_LANGUAGE_PAIR_UNSUPPORTED";
 }

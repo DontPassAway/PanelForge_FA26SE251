@@ -31,20 +31,31 @@ public sealed class ChatClientFactory
         _httpFactory = httpFactory;
     }
 
-    public IChatClient Create(AiRunJob job)
+    /// <summary>API chính của job, kèm API dự phòng nếu Backend gửi và khoá hợp lệ (plan 24).</summary>
+    public FallbackChatClient Create(AiRunJob job)
     {
+        var primary = new AiEndpoint(job.Provider, job.Model, job.ApiKey, job.AccountId);
         if (!AiProtocol.CredentialsOk(job.Provider, job.ApiKey, job.AccountId))
             throw new InvalidOperationException("Provider không hỗ trợ hoặc thiếu API key/AccountId.");
 
-        var client = new OpenAIClient(
-            new ApiKeyCredential(job.ApiKey!),
-            new OpenAIClientOptions { Endpoint = EndpointFor(job) });
-        return new LlmGateway(client.GetChatClient(job.Model).AsIChatClient(), ResilienceFor(job.ApiKey!));
+        var fallback = job.Fallback is { } f && AiProtocol.CredentialsOk(f.Provider, f.ApiKey, f.AccountId) ? f : null;
+        // Có dự phòng thì API chính không thử lại: lỗi tạm thời chuyển sang dự phòng ngay.
+        return new FallbackChatClient(primary, Gateway(primary, retry: fallback is null), fallback,
+            fallback is null ? null : Gateway(fallback, retry: true));
     }
 
-    public Uri EndpointFor(AiRunJob job) => job.Provider switch
+    private LlmGateway Gateway(AiEndpoint endpoint, bool retry)
     {
-        AiProtocol.ProviderCloudflare => new Uri($"{_options.CloudflareBaseUrl.TrimEnd('/')}/{Uri.EscapeDataString(job.AccountId!.Trim())}/ai/v1/"),
+        var client = new OpenAIClient(
+            new ApiKeyCredential(endpoint.ApiKey!),
+            new OpenAIClientOptions { Endpoint = EndpointFor(endpoint.Provider, endpoint.AccountId) });
+        return new LlmGateway(client.GetChatClient(endpoint.Model).AsIChatClient(), ResilienceFor(endpoint.ApiKey!), retry);
+    }
+
+    public Uri EndpointFor(AiRunJob job) => EndpointFor(job.Provider, job.AccountId);
+
+    public Uri EndpointFor(string provider, string? accountId) => provider switch
+    {
         AiProtocol.ProviderOpenAi => new Uri("https://api.openai.com/v1/"),
         _ => new Uri(_options.GeminiOpenAiEndpoint)
     };

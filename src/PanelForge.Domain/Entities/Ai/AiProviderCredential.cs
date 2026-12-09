@@ -4,31 +4,26 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Domain.Entities.Ai;
 
 /// <summary>
-/// Một API AI do Administrator khai báo (Gemini hoặc Cloudflare Workers AI). Nhiều Workspace có thể dùng chung một credential
+/// Một API AI do Administrator khai báo (Gemini hoặc OpenAI). Nhiều Workspace có thể dùng chung một credential
 /// qua <see cref="Workspaces.WorkspaceAiConfig.ProviderCredentialId"/>. Key luôn lưu dạng đã mã hoá (IAiKeyProtector).
 /// </summary>
 public class AiProviderCredential : BaseEntity
 {
     public const string Gemini = "Gemini";
-    public const string Cloudflare = "Cloudflare";
     public const string OpenAi = "OpenAI";
 
     public string Name { get; private set; } = default!;
     public string ProviderType { get; private set; } = default!;
-    /// <summary>Chỉ Cloudflare dùng (Account ID trên dash.cloudflare.com).</summary>
+    /// <summary>Không còn dùng từ khi bỏ Cloudflare (plan 24); giữ cột cho bản ghi cũ.</summary>
     public string? AccountId { get; private set; }
     public string ApiKeyEncrypted { get; private set; } = default!;
-    /// <summary>Model văn bản/vision, vd. gemini-3.8-flash hoặc @cf/meta/llama-3.3-70b-instruct-fp8-fast.</summary>
+    /// <summary>Model văn bản/vision, vd. gemini-3.8-flash hoặc gpt-5-mini.</summary>
     public string TextModel { get; private set; } = default!;
-    /// <summary>Model sinh ảnh (tuỳ chọn), vd. @cf/black-forest-labs/flux-1-schnell. Null = dùng cấu hình ảnh mặc định của hệ thống.</summary>
+    /// <summary>Model sinh ảnh (tuỳ chọn), vd. gemini-2.5-flash-image hoặc gpt-image-2. Null = dùng cấu hình ảnh mặc định của hệ thống.</summary>
     public string? ImageModel { get; private set; }
     /// <summary>Model ảnh dự phòng cùng nhà cung cấp, đã thử ở Đợt 0; chạy khi model chính lỗi (TASK-425.34). Null = không có.</summary>
     public string? ImageFallbackModel { get; private set; }
     public bool IsEnabled { get; private set; } = true;
-    /// <summary>TASK-355: API chữ dùng cho Studio chưa tự chọn API. Tối đa một credential (unique index lọc).</summary>
-    public bool IsDefaultText { get; private set; }
-    /// <summary>TASK-355: API ảnh dùng cho Studio chưa tự chọn API ảnh. Tối đa một credential.</summary>
-    public bool IsDefaultImage { get; private set; }
     /// <summary>Loại gói Admin khai báo: nhà cung cấp có dùng dữ liệu để huấn luyện không (TASK-425.33).</summary>
     public AiKeyDataUse DataUse { get; private set; }
     /// <summary>Số ngày nhà cung cấp lưu log yêu cầu (Admin khai báo theo điều khoản gói); null = chưa rõ.</summary>
@@ -36,10 +31,8 @@ public class AiProviderCredential : BaseEntity
 
     private AiProviderCredential() { }
 
-    public void SetDefaultText(bool value) { IsDefaultText = value; UpdatedAt = DateTime.UtcNow; }
-    public void SetDefaultImage(bool value) { IsDefaultImage = value; UpdatedAt = DateTime.UtcNow; }
-
-    public static bool IsKnownProvider(string? p) => p is Gemini or Cloudflare or OpenAi;
+    /// <summary>Nền tảng chỉ dùng hai nhà cung cấp: Gemini (tuyến chính) và OpenAI (dự phòng). Bản ghi Cloudflare cũ không còn được chọn.</summary>
+    public static bool IsKnownProvider(string? p) => p is Gemini or OpenAi;
 
     public static AiProviderCredential Create(string name, string providerType, string? accountId, string apiKeyEncrypted,
         string textModel, string? imageModel, string? imageFallbackModel = null) => new()

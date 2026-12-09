@@ -15,7 +15,7 @@ namespace PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraft
 
 /// <summary>
 /// "Tải PNG gốc" (KE_HOACH_AI_SINH_ANH mục 7, TASK-425.27): trả file gốc của nháp và ghi lượt tải, để lần tải lên kế tiếp của chính
-/// người này ở (trang, bước) mang nguồn AI. Cùng điều kiện với "Dùng": mức "Nháp theo bước", nháp để nộp, người đang giữ đúng bước.
+/// người này ở (trang, bước) mang nguồn AI. Chỉ Editor của Series được tải ở mức "Nháp theo bước"; ảnh tham khảo không được tải file gốc.
 /// Xem ảnh trên web chỉ qua bản xem (GetAiImageDraftImageQuery), không ghi gì.
 /// </summary>
 public sealed record DownloadAiImageDraftCommand(Guid SeriesId, Guid DraftId, Guid UserId) : IRequest<Result<AssetDownloadDto>>;
@@ -24,16 +24,18 @@ public sealed class DownloadAiImageDraftCommandHandler : IRequestHandler<Downloa
 {
     private readonly IPanelForgeDbContext _db;
     private readonly IAssetStorage _storage;
+    private readonly IWorkspaceAuthorizationService _auth;
 
-    public DownloadAiImageDraftCommandHandler(IPanelForgeDbContext db, IAssetStorage storage)
+    public DownloadAiImageDraftCommandHandler(IPanelForgeDbContext db, IAssetStorage storage, IWorkspaceAuthorizationService auth)
     {
         _db = db;
         _storage = storage;
+        _auth = auth;
     }
 
     public async Task<Result<AssetDownloadDto>> Handle(DownloadAiImageDraftCommand cmd, CancellationToken ct)
     {
-        var loaded = await LoadAsync(_db, _storage, cmd.SeriesId, cmd.DraftId, cmd.UserId, ct);
+        var loaded = await LoadAsync(_db, _storage, _auth, cmd.SeriesId, cmd.DraftId, cmd.UserId, ct);
         if (!loaded.IsSuccess) return AiRunHelpers.Fail<AssetDownloadDto>(loaded.ErrorMessage!, loaded.ErrorCode!);
         var file = loaded.Value!;
 
@@ -48,8 +50,8 @@ public sealed class DownloadAiImageDraftCommandHandler : IRequestHandler<Downloa
     internal sealed record DraftFile(AiImageDraft Draft, byte[] Bytes, string ContentType, string FileName);
 
     /// <summary>Kiểm điều kiện tải và đọc file gốc của một nháp; dùng chung cho tải một nháp và tải cả trang (TASK-425.35).</summary>
-    internal static async Task<Result<DraftFile>> LoadAsync(IPanelForgeDbContext db, IAssetStorage storage, Guid seriesId, Guid draftId,
-        Guid userId, CancellationToken ct)
+    internal static async Task<Result<DraftFile>> LoadAsync(IPanelForgeDbContext db, IAssetStorage storage,
+        IWorkspaceAuthorizationService auth, Guid seriesId, Guid draftId, Guid userId, CancellationToken ct)
     {
         static Result<DraftFile> Fail(string message, string code) => AiRunHelpers.Fail<DraftFile>(message, code);
         var draft = await db.AiImageDrafts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == draftId && d.SeriesId == seriesId, ct);
@@ -64,8 +66,9 @@ public sealed class DownloadAiImageDraftCommandHandler : IRequestHandler<Downloa
             return Fail(level == AiImageLevel.SuggestOnly
                 ? "Series đang ở mức \"Chỉ gợi ý\": ảnh AI chỉ để xem, không tải ảnh gốc."
                 : "AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.Forbidden);
-        if (await ThumbnailRules.HeldStageAsync(db, userId, at.Chapter, at.Page, at.Panel, stageId, ct) is null)
-            return Fail("Chỉ người đang giữ bước của nháp này mới tải ảnh gốc được.", ResultErrorCodes.Forbidden);
+        var seriesRole = await auth.GetSeriesMemberRoleAsync(userId, draft.SeriesId, ct);
+        if (seriesRole != WorkspaceRole.Editor)
+            return Fail("Chỉ Editor của Series tải được ảnh AI (Q45).", ResultErrorCodes.Forbidden);
         // Luật 3: Lên nét / Tô phẳng chỉ dựa trên bản đã duyệt hiện hành của bước trước
         if (draft.InputAssetReferenceId is not null)
         {
