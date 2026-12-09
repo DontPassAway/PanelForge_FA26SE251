@@ -201,9 +201,9 @@ public class EmailService : IEmailService
     {
         var values = new Dictionary<string, string>
         {
-            ["name"] = recipientName,
-            ["studio"] = workspaceName,
-            ["role"] = role
+            ["name"] = SanitizeInlineText(recipientName),
+            ["studio"] = SanitizeInlineText(workspaceName),
+            ["role"] = SanitizeInlineText(role)
         };
         if (inviteOtp is not null)
         {
@@ -233,6 +233,14 @@ public class EmailService : IEmailService
             .FirstOrDefaultAsync(ct);
 
         var (subject, body) = EmailTemplateCatalog.Render(definition, saved ?? definition.Default, values);
-        return await SendTypedAsync(toEmail, subject, body, mailType, ct);
+        return await SendTypedAsync(toEmail, SanitizeInlineText(subject), body, mailType, ct);
+    }
+
+    /// <summary>Loại bỏ CR/LF và ký tự điều khiển khỏi tiêu đề/giá trị một dòng để chống header injection.</summary>
+    private static string SanitizeInlineText(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        var chars = value.Where(c => !char.IsControl(c)).ToArray();
+        return new string(chars).Trim();
     }
 }

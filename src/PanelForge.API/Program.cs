@@ -294,7 +294,11 @@ using (var scope = app.Services.CreateScope())
     // Seed:Demo=true bật dữ liệu mẫu ở bản test trên server (chạy Staging); bản chính thức không bật.
     if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Seed:Demo"))
     {
-        await DevUserSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<IPasswordHasher>());
+        var adminSeedPassword = app.Configuration["Seed:AdminPassword"];
+        await DevUserSeeder.SeedAsync(
+            db,
+            scope.ServiceProvider.GetRequiredService<IPasswordHasher>(),
+            adminSeedPassword);
         var paymentSeeded = await PaymentDemoSeeder.SeedAsync(db);
         if (paymentSeeded)
             app.Logger.LogInformation("PaymentDemoSeeder: đã seed KomaForge Studio và giao dịch VietQR mẫu.");
@@ -312,17 +316,26 @@ using (var scope = app.Services.CreateScope())
         app.Logger.LogInformation("StudioPlanCatalogSeeder: đã thêm {Count} gói Studio mặc định.", studioPlans);
 }
 
-app.UseSwagger();
-app.UseSwaggerUI(options =>
+var swaggerEnabled = app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled");
+if (swaggerEnabled)
 {
-    options.SwaggerEndpoint("/swagger/v1/swagger.json", "PanelForge API v1");
-    options.RoutePrefix = "swagger";
-});
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "PanelForge API v1");
+        options.RoutePrefix = "swagger";
+    });
+}
 
-//app.UseHttpsRedirection();
-
-// Nhận diện HTTPS/IP thực từ reverse proxy (Nginx, Traefik, Cloudflare, ALB)
+// Nhận diện HTTPS/IP thực từ reverse proxy (Nginx, Traefik, Cloudflare, ALB) trước HSTS/HTTPS redirect.
 app.UseForwardedHeaders();
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    if (!app.Configuration.GetValue<bool>("HttpSecurity:DisableHttpsRedirection"))
+        app.UseHttpsRedirection();
+}
 
 // [THÊM MỚI] 2. Kích hoạt middleware CORS (Phải đặt TRƯỚC UseAuthentication)
 app.UseMiddleware<HubOriginMiddleware>();
@@ -332,7 +345,7 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/", () => Results.Redirect("/swagger"));
+app.MapGet("/", () => swaggerEnabled ? Results.Redirect("/swagger") : Results.Ok(new { status = "ok" }));
 app.MapControllers();
 app.MapPanelForgeHubs();
 

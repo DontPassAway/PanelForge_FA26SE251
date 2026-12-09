@@ -32,7 +32,13 @@ public sealed class RegisterCommandHandler : IRequestHandler<RegisterCommand, Re
         var email = AuthSecrets.NormalizeEmail(command.Email);
 
         if (await _dbContext.Users.AnyAsync(u => u.Email == email, cancellationToken))
-            return Result<AuthResponse>.Failure("Email đã được đăng ký trong hệ thống.");
+        {
+            // Không lộ email đã đăng ký (anti email enumeration).
+            return Result<AuthResponse>.Success(new AuthResponse
+            {
+                Message = "Nếu email chưa được đăng ký, mã PIN xác thực đã được gửi tới hộp thư của bạn."
+            });
+        }
 
         var user = User.Create(
             email: email,
@@ -41,7 +47,7 @@ public sealed class RegisterCommandHandler : IRequestHandler<RegisterCommand, Re
             phoneNumber: command.PhoneNumber);
 
         var otp = AuthSecrets.NewEmailOtp();
-        user.SetEmailVerificationToken(otp, DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
+        user.SetEmailVerificationToken(AuthSecrets.HashOtp(otp), DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
 
         // Gửi mã trước khi lưu: SMTP lỗi thì không tạo tài khoản, người dùng đăng ký lại được ngay
         // (nếu lưu trước, email đã bị chiếm mà người dùng không nhận được mã).

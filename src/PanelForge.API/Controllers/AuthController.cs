@@ -97,7 +97,7 @@ public class AuthController : ControllerBase
         if (GetCurrentUserId() is { } userId)
             await _mediator.Send(new LogoutCommand(
                 userId, request?.RefreshToken ?? Request.Cookies[AuthCookies.Refresh], GetCurrentSessionId()), cancellationToken);
-        AuthCookies.Clear(Response);
+        AuthCookies.Clear(Response, Request);
         return Ok(new { message = "Đăng xuất thành công." });
     }
 
@@ -122,7 +122,7 @@ public class AuthController : ControllerBase
 
         var result = await _mediator.Send(new RefreshTokenCommand(refreshToken ?? string.Empty, ipAddress, userAgent), cancellationToken);
         if (!result.IsSuccess)
-            AuthCookies.Clear(Response);
+            AuthCookies.Clear(Response, Request);
         return result.IsSuccess ? AuthOk(result.Value!) : ToError(result);
     }
 

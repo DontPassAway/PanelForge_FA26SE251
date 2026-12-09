@@ -7,9 +7,9 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Infrastructure.Persistence.Seeders;
 
 /// <summary>
-/// Seed tài khoản dùng chung cho team khi chạy local (CHỈ gọi ở môi trường Development).
+/// Seed tài khoản dùng chung cho team khi chạy local (CHỈ gọi ở môi trường Development hoặc Seed:Demo=true).
 /// Idempotent theo email: tài khoản đã tồn tại thì bỏ qua, không ghi đè.
-/// Mọi tài khoản có mật khẩu <see cref="DefaultPassword"/>, email đã xác thực, 2FA tắt.
+/// Tài khoản thường dùng <see cref="DefaultPassword"/>; tài khoản Admin chỉ được seed khi truyền <c>adminPassword</c> từ cấu hình/biến môi trường.
 /// </summary>
 public static class DevUserSeeder
 {
@@ -39,16 +39,25 @@ public static class DevUserSeeder
         new(Guid.Parse("78780b6e-314f-4cdd-b813-2cbf24da0697"), "nguyentotrungkien.game@gmail.com", "Nguyen To Trung Kien", "0974867471"),
     ];
 
-    public static async Task SeedAsync(PanelForgeDbContext dbContext, IPasswordHasher passwordHasher, CancellationToken ct = default)
+    public static async Task SeedAsync(
+        PanelForgeDbContext dbContext,
+        IPasswordHasher passwordHasher,
+        string? adminPassword = null,
+        CancellationToken ct = default)
     {
         var existingEmails = await dbContext.Users.Select(u => u.Email).ToListAsync(ct);
-        var missing = Users.Where(s => !existingEmails.Contains(s.Email)).ToList();
+        var hasAdminPassword = !string.IsNullOrWhiteSpace(adminPassword);
+        var missing = Users
+            .Where(s => !existingEmails.Contains(s.Email) && (s.Role != SystemRole.Admin || hasAdminPassword))
+            .ToList();
         if (missing.Count == 0) return;
 
-        var passwordHash = passwordHasher.HashPassword(DefaultPassword);
+        var defaultPasswordHash = passwordHasher.HashPassword(DefaultPassword);
+        var adminPasswordHash = hasAdminPassword ? passwordHasher.HashPassword(adminPassword!) : null;
 
         foreach (var s in missing)
         {
+            var passwordHash = s.Role == SystemRole.Admin ? adminPasswordHash! : defaultPasswordHash;
             var user = User.Create(s.Email, s.FullName, passwordHash, s.FirebaseUid, s.PhoneNumber, s.AvatarUrl, s.Role);
             // Giữ Id cố định để dữ liệu test/Postman của team dùng chung được.
             typeof(BaseEntity).GetProperty(nameof(BaseEntity.Id))!.SetValue(user, s.Id);

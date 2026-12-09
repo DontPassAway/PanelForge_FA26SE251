@@ -86,16 +86,17 @@ public class AuthCommandHandlerTests
     // ══════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Register_WhenEmailAlreadyExists_ShouldFail()
+    public async Task Register_WhenEmailAlreadyExists_ShouldReturnGenericSuccessWithoutCreatingDuplicate()
     {
-        SetupUsers(new List<User> { User.Create("test@example.com", "Existing User", "hashed_pwd") });
+        var users = new List<User> { User.Create("test@example.com", "Existing User", "hashed_pwd") };
+        SetupUsers(users);
 
         var result = await Register().Handle(
             new RegisterCommand("test@example.com", "Password123!", "New User", null), CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().BeNull(); // → 400
-        result.ErrorMessage.Should().Be("Email đã được đăng ký trong hệ thống.");
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.User.Should().BeNull();
+        users.Should().HaveCount(1);
     }
 
     [Fact]
@@ -406,7 +407,8 @@ public class AuthCommandHandlerTests
         var result = await new ResetPasswordCommandHandler(_dbContextMock.Object, _passwordHasherMock.Object)
             .Handle(new ResetPasswordCommand("user@example.com", "999999", "NewSecret123!"), CancellationToken.None);
 
-        result.ErrorMessage.Should().StartWith("Mã xác thực đặt lại mật khẩu không chính xác.");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
     }
 
     [Fact]
@@ -419,7 +421,8 @@ public class AuthCommandHandlerTests
         var result = await new ResetPasswordCommandHandler(_dbContextMock.Object, _passwordHasherMock.Object)
             .Handle(new ResetPasswordCommand("user@example.com", "123456", "NewSecret123!"), CancellationToken.None);
 
-        result.ErrorMessage.Should().Contain("đã hết hạn");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -452,7 +455,8 @@ public class AuthCommandHandlerTests
         var result = await new VerifyEmailCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
             .Handle(new VerifyEmailCommand("user@example.com", "654321"), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -466,8 +470,8 @@ public class AuthCommandHandlerTests
         var result = await new VerifyEmailCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
             .Handle(new VerifyEmailCommand("user@example.com", "bat-ky"), CancellationToken.None);
 
-        result.Value!.Token.Should().BeNull();
-        result.Value.RefreshToken.Should().BeNull();
+        result.IsSuccess.Should().BeFalse();
+        result.Value.Should().BeNull();
     }
 
     [Fact]
@@ -591,7 +595,7 @@ public class AuthCommandHandlerTests
     }
 
     [Fact]
-    public async Task ResendVerification_WhenAlreadyConfirmed_ShouldFail()
+    public async Task ResendVerification_WhenAlreadyConfirmed_ShouldReturnSuccessWithoutLeaking()
     {
         var user = User.Create("user@example.com", "User", "hash");
         user.ConfirmEmail();
@@ -600,7 +604,10 @@ public class AuthCommandHandlerTests
         var result = await new ResendVerificationEmailCommandHandler(_dbContextMock.Object, _emailServiceMock.Object)
             .Handle(new ResendVerificationEmailCommand("user@example.com"), CancellationToken.None);
 
-        result.ErrorMessage.Should().Be("Tài khoản email này đã được xác thực trước đó.");
+        result.IsSuccess.Should().BeTrue();
+        _emailServiceMock.Verify(
+            e => e.SendEmailVerificationAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     // ══════════════════════════════════════════════════════════════════════════

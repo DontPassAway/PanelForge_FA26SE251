@@ -142,7 +142,7 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
         var items = await query
             .OrderByDescending(t => t.CreatedAt)
             .ThenByDescending(t => t.Id)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(t => new WorkspacePaymentItemDto(
                 t.Id,

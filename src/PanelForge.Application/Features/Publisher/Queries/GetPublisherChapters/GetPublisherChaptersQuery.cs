@@ -88,7 +88,7 @@ public sealed class GetPublisherChaptersQueryHandler
         var rawItems = await baseQuery
             .OrderByDescending(c => c.Status == ChapterStatus.ChapterApproved)
             .ThenByDescending(c => c.UpdatedAt ?? c.CreatedAt)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(c => new
             {

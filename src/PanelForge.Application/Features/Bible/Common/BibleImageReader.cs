@@ -14,6 +14,8 @@ namespace PanelForge.Application.Features.Bible.Common;
 /// </summary>
 public static class BibleImageReader
 {
+    // Giới hạn kích thước data URL (~5 MB nhị phân ≈ ~6.8 MB base64) để tránh tràn RAM khi giải mã.
+    public const int MaxDataUrlLength = 7_000_000;
     /// <summary>
     /// Bản hiệu lực của từng mục tại MỘT panel (BR-15, BIB-11, Q23): bản riêng của Panel (hồi tưởng) → bản Chapter đang gắn →
     /// bản đã khoá mới nhất; ảnh là concept của bản đó, chưa có thì ảnh cấp mục. Kiểm ảnh và sinh ảnh cùng gọi hàm này nên
@@ -51,7 +53,10 @@ public static class BibleImageReader
         url = url.Trim();
 
         if (url.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
+        {
+            if (url.Length > MaxDataUrlLength) return null;
             return url.IndexOf(',') is var i and >= 0 ? TryDecode(url[(i + 1)..]) : null;
+        }
 
         var (inStore, sha) = UploadBibleReferenceImageCommandHandler.ParseStoreUrl(seriesId, url);
         if (inStore)

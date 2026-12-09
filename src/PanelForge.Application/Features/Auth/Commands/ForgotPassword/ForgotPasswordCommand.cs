@@ -32,7 +32,7 @@ public sealed class ForgotPasswordCommandHandler : IRequestHandler<ForgotPasswor
             return Result<bool>.Success(true);
 
         var otp = AuthSecrets.NewEmailOtp();
-        user.SetPasswordResetToken(otp, DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
+        user.SetPasswordResetToken(AuthSecrets.HashOtp(otp), DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _emailService.SendPasswordResetEmailAsync(user.Email, otp, user.FullName, AuthSecrets.OtpLifetime, cancellationToken);

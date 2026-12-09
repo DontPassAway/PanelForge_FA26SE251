@@ -54,7 +54,7 @@ public sealed class GetPageHistoryQueryHandler : IRequestHandler<GetPageHistoryQ
             all.Add((i + 1, events[i], Describe(events[i], types)));
         }
 
-        var items = all.OrderByDescending(x => x.Version).Skip((pageNumber - 1) * pageSize).Take(pageSize).ToList();
+        var items = all.OrderByDescending(x => x.Version).Skip(PaginationGuard.SafeSkip(pageNumber, pageSize)).Take(pageSize).ToList();
         var userIds = items.Where(x => x.D.Actor.HasValue).Select(x => x.D.Actor!.Value).Distinct().ToList();
         var names = await _db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);

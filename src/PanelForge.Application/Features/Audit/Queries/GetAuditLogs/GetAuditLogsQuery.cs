@@ -52,7 +52,7 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
 
         var items = await query
             .OrderByDescending(a => a.TimestampUtc)
-            .Skip((page - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(page, pageSize))
             .Take(pageSize)
             .Select(request.HideContent ? AuditLogFiltering.ToAdminDto : AuditLogFiltering.ToDto)
             .ToListAsync(cancellationToken);

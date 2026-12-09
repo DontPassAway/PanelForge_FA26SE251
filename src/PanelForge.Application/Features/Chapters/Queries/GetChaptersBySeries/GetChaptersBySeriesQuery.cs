@@ -40,7 +40,7 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
 
         var items = await baseQuery
             .OrderBy(c => c.ChapterNumber)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(c => new ChapterDto(
                 c.Id,
