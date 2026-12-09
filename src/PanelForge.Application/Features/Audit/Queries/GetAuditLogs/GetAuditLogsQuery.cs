@@ -25,7 +25,8 @@ public sealed record GetAuditLogsQuery(
     string? EntityId = null,
     DateTime? From = null,
     DateTime? To = null,
-    bool HideContent = false
+    bool HideContent = false,
+    bool HideSystemLogs = false
 ) : IRequest<Result<AuditLogsPagedResponse>>;
 
 public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery, Result<AuditLogsPagedResponse>>

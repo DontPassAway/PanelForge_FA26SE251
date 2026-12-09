@@ -344,5 +344,14 @@ public class StudioResourcePoolTests
         platform.Summary.TotalRevenueVnd.Should().Be(170_000m);
         platform.Summary.TotalUnlockRevenueVnd.Should().Be(0m);
         platform.Summary.PaidTransactionsCount.Should().Be(2);
+        var handler = new GetWorkspacePaymentsQueryHandler(_db);
+        var range = new GetWorkspacePaymentsQuery(null, PageIndex: 2, PageSize: 1, From: DateTime.UtcNow.AddDays(-1), To: DateTime.UtcNow.AddDays(1));
+        var second = (await handler.Handle(range, default)).Value!;
+        second.Transactions.Items.Should().ContainSingle();
+        second.Summary.PackageSales!.Sum(x => x.RevenueVnd).Should().Be(170_000m);
+        var extra = (await handler.Handle(range with { PackageType = "StudioResources" }, default)).Value!;
+        extra.Summary.TotalRevenueVnd.Should().Be(70_000m);
+        (await handler.Handle(range with { PackageType = "ChapterUnlock" }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(range with { To = range.From }, default)).IsSuccess.Should().BeFalse();
     }
 }

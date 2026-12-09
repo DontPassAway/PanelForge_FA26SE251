@@ -265,9 +265,9 @@ public class AdminController : ControllerBase
 
     [HttpGet("system-stats")]
     [ProducesResponseType(typeof(SystemStatsDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetSystemStats(CancellationToken cancellationToken)
+    public async Task<IActionResult> GetSystemStats(CancellationToken cancellationToken, [FromQuery] DateOnly? start = null, [FromQuery] DateOnly? end = null)
     {
-        var result = await _mediator.Send(new GetSystemStatsQuery(), cancellationToken);
+        var result = await _mediator.Send(new GetSystemStatsQuery(start, end), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -328,10 +328,11 @@ public class AdminController : ControllerBase
         [FromQuery] DateTime? to,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 30,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] bool hideSystemLogs = false)
     {
         var query = new GetAuditLogsQuery(workspaceId, action, page, pageSize, userId, userEmail, entityName, entityId, from, to,
-            HideContent: true);
+            HideContent: true, HideSystemLogs: hideSystemLogs);
         var result = await _mediator.Send(query, cancellationToken);
         if (!result.IsSuccess)
             return BadRequest(new { message = result.ErrorMessage });
@@ -355,9 +356,10 @@ public class AdminController : ControllerBase
         [FromQuery] string? entityId,
         [FromQuery] DateTime? from,
         [FromQuery] DateTime? to,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] bool hideSystemLogs = false)
     {
-        var filter = new GetAuditLogsQuery(workspaceId, action, 1, 1, userId, userEmail, entityName, entityId, from, to);
+        var filter = new GetAuditLogsQuery(workspaceId, action, 1, 1, userId, userEmail, entityName, entityId, from, to, HideContent: true, HideSystemLogs: hideSystemLogs);
         var result = await _mediator.Send(new ExportAuditLogsQuery(filter), cancellationToken);
         return ToCsvFile(result);
     }
