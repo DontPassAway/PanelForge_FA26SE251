@@ -12,7 +12,8 @@ public sealed record AdminUserListItemDto(
     bool IsActive,
     bool IsEmailConfirmed,
     bool TwoFactorEnabled,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? CurrentPlanName = null);
 
 public sealed record AdminUserListResponse(
     int Total,
