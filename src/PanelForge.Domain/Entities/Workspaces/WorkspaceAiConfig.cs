@@ -12,8 +12,6 @@ public class WorkspaceAiConfig : BaseEntity
     public Guid WorkspaceId { get; private set; }
     /// <summary>xmin: hai lần giữ chỗ/ghi token cùng lúc không ghi đè nhau (OPS-03).</summary>
     public uint RowVersion { get; private set; }
-    /// <summary>Không còn đọc: Studio không có công tắc AI riêng từ 2026-12-09. Giữ cột, không xoá dữ liệu.</summary>
-    public bool IsEnabled { get; private set; } = true;
     public long MonthlyTokenQuota { get; private set; } = 1_000_000;
     public long UsedTokensCurrentMonth { get; private set; } = 0;
 
@@ -69,7 +67,6 @@ public class WorkspaceAiConfig : BaseEntity
     public static WorkspaceAiConfig Create(Guid workspaceId, long monthlyTokenQuota = 1_000_000) => new()
     {
         WorkspaceId = workspaceId,
-        IsEnabled = true,
         MonthlyTokenQuota = Math.Max(0, monthlyTokenQuota),
         LastResetAt = DateTime.UtcNow,
         CreatedAt = DateTime.UtcNow,

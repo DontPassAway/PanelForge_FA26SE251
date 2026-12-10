@@ -2098,10 +2098,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");
 
-                    b.Property<string>("SplitMode")
-                        .HasColumnType("varchar(20)")
-                        .HasColumnName("split_mode");
-
                     b.Property<string>("SplitPlanJson")
                         .HasColumnType("jsonb")
                         .HasColumnName("split_plan");
@@ -7316,12 +7312,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<bool>("AiEnabledByDefault")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("ai_enabled_by_default");
-
                     b.Property<Guid>("ChangedByUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("changed_by_user_id");
@@ -7768,12 +7758,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
-
-                    b.Property<bool>("IsEnabled")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("is_enabled");
 
                     b.Property<bool>("IsPrepaidTokenBudget")
                         .HasColumnType("boolean")

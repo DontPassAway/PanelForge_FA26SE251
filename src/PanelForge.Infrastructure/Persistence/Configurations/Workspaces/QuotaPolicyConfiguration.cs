@@ -28,7 +28,6 @@ internal sealed class QuotaPolicyConfiguration : IEntityTypeConfiguration<QuotaP
             .HasDefaultValue(QuotaPolicy.DefaultMonthlyRequestQuota).IsRequired();
         builder.Property(p => p.RequestsPerMinute).HasColumnName("requests_per_minute")
             .HasDefaultValue(QuotaPolicy.DefaultRequestsPerMinute).IsRequired();
-        builder.Property(p => p.AiEnabledByDefault).HasColumnName("ai_enabled_by_default").HasDefaultValue(true).IsRequired();
         builder.Property(p => p.WarningThresholdPercent).HasColumnName("warning_threshold_percent")
             .HasDefaultValue(QuotaPolicy.DefaultWarningThresholdPercent).IsRequired();
         builder.Property(p => p.ChangedByUserId).HasColumnName("changed_by_user_id").HasColumnType("uuid").IsRequired();

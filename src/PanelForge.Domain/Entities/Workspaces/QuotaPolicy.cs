@@ -14,8 +14,6 @@ public class QuotaPolicy : BaseEntity
     /// <summary>OPS-24: số lượt gọi AI mỗi tháng và mỗi phút cấp cho Studio mới.</summary>
     public long MonthlyRequestQuota { get; private set; } = DefaultMonthlyRequestQuota;
     public int RequestsPerMinute { get; private set; } = DefaultRequestsPerMinute;
-    /// <summary>Studio mới có bật AI sẵn hay không.</summary>
-    public bool AiEnabledByDefault { get; private set; } = true;
     /// <summary>Ngưỡng "Gần hết" (%) ở màn Tài nguyên của Admin, 1..99.</summary>
     public int WarningThresholdPercent { get; private set; } = DefaultWarningThresholdPercent;
     public Guid ChangedByUserId { get; private set; }
@@ -31,7 +29,7 @@ public class QuotaPolicy : BaseEntity
     /// </summary>
     public static QuotaPolicy Create(
         long storageQuotaBytes, long monthlyTokenQuota, long monthlyImageQuota, Guid changedByUserId,
-        bool aiEnabledByDefault = true, int warningThresholdPercent = DefaultWarningThresholdPercent,
+        int warningThresholdPercent = DefaultWarningThresholdPercent,
         long monthlyRequestQuota = DefaultMonthlyRequestQuota, int requestsPerMinute = DefaultRequestsPerMinute)
     {
         if (warningThresholdPercent is < 1 or > 99)
@@ -50,7 +48,6 @@ public class QuotaPolicy : BaseEntity
             MonthlyImageQuota = monthlyImageQuota,
             MonthlyRequestQuota = monthlyRequestQuota,
             RequestsPerMinute = requestsPerMinute,
-            AiEnabledByDefault = aiEnabledByDefault,
             WarningThresholdPercent = warningThresholdPercent,
             ChangedByUserId = changedByUserId
         };
