@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -327,7 +328,7 @@ public class StudioResourcePoolTests
     }
 
     [Fact]
-    public async Task PublisherRevenue_IncludesStudioPackageAndResourceSales()
+    public async Task OnlyPlatformLedger_IncludesStudioPackageAndResourceSales()
     {
         await BuyPackage();
         await new SetStudioResourcePriceCommandHandler(_db).Handle(new SetStudioResourcePriceCommand(_admin.Id, 20_000, 50_000), default);
@@ -336,8 +337,21 @@ public class StudioResourcePoolTests
 
         var summary = (await new GetPublisherRevenueQueryHandler(_db).Handle(new GetPublisherRevenueQuery(), default)).Value!.Summary;
 
-        summary.StudioPackageRevenueVnd.Should().Be(100_000m);
-        summary.StudioResourcesRevenueVnd.Should().Be(70_000m);
-        summary.TotalRevenueVnd.Should().Be(170_000m);
+        summary.StudioPackageRevenueVnd.Should().Be(0m);
+        summary.StudioResourcesRevenueVnd.Should().Be(0m);
+        summary.TotalRevenueVnd.Should().Be(0m);
+        var platform = (await new GetWorkspacePaymentsQueryHandler(_db).Handle(new(null), default)).Value!;
+        platform.Summary.TotalRevenueVnd.Should().Be(170_000m);
+        platform.Summary.TotalUnlockRevenueVnd.Should().Be(0m);
+        platform.Summary.PaidTransactionsCount.Should().Be(2);
+        var handler = new GetWorkspacePaymentsQueryHandler(_db);
+        var range = new GetWorkspacePaymentsQuery(null, PageIndex: 2, PageSize: 1, From: DateTime.UtcNow.AddDays(-1), To: DateTime.UtcNow.AddDays(1));
+        var second = (await handler.Handle(range, default)).Value!;
+        second.Transactions.Items.Should().ContainSingle();
+        second.Summary.PackageSales!.Sum(x => x.RevenueVnd).Should().Be(170_000m);
+        var extra = (await handler.Handle(range with { PackageType = "StudioResources" }, default)).Value!;
+        extra.Summary.TotalRevenueVnd.Should().Be(70_000m);
+        (await handler.Handle(range with { PackageType = "ChapterUnlock" }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(range with { To = range.From }, default)).IsSuccess.Should().BeFalse();
     }
 }

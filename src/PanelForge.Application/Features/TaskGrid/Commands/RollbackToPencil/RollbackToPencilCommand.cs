@@ -1,3 +1,6 @@
+using PanelForge.Domain.Entities.Audit;
+using PanelForge.Application.Features.SeriesMembers.Common;
+using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -12,10 +15,11 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.TaskGrid.Commands.RollbackToPencil;
 
 /// <summary>
-/// BR-27.1 Self-Rollback (Module 2 mục 3): Artist giữ ô Pencil đã xong của một trang tự lùi về sửa Pencil, khi trang chưa vào
-/// duyệt (không ô hạ nguồn nào đang UnderReview hoặc đã được Editor duyệt). Pencil về ReworkRequired; ô nhánh tranh của chính
-/// người đó chưa nộp quay về chờ; ô còn lại của nhánh tranh bị gắn cờ đầu vào lỗi thời như khi Producer mở lại. Nhánh chữ không
-/// bị chặn (vị trí bóng thoại độc lập), chỉ được nhắc kiểm tra lại bóng thoại.
+/// BR-27.1 mở lại Pencil đã duyệt của một trang, khi trang chưa vào duyệt ở công đoạn sau (không ô hạ nguồn nào đang UnderReview
+/// hoặc đã được Editor duyệt). TASK-74.1 (chốt 2026-12-09): Pencil là cổng duyệt nên Pencil đã duyệt chỉ Editor hoặc Producer mở
+/// lại, bắt buộc lý do, ghi audit và báo Artist giữ ô; Artist chỉ rút bài khi Pencil còn chờ duyệt (WithdrawStageTask).
+/// Pencil về ReworkRequired; ô nhánh tranh chưa nộp của chính Artist đó quay về chờ; ô còn lại của nhánh tranh bị gắn cờ đầu vào
+/// lỗi thời như khi Producer mở lại. Nhánh chữ không bị chặn (vị trí bóng thoại độc lập), chỉ được nhắc kiểm tra lại bóng thoại.
 /// </summary>
 public sealed record RollbackToPencilCommand(Guid ChapterId, Guid TaskId, Guid UserId, string Reason)
     : IRequest<Result<ReopenStageTaskResultDto>>, ITransactionalCommand;
@@ -55,17 +59,19 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
             || TaskGridRules.IsLaterArtStage(stage, stages))
             return Fail("Chỉ quay lại được công đoạn vẽ đầu tiên (Pencil) của một trang.", ResultErrorCodes.Conflict);
 
+        var actor = await ReopenerRoleAsync(chapter.SeriesId, cmd.UserId, ct);
+        if (actor is null) return Fail(ArtistMessage, ResultErrorCodes.Forbidden);
+
         var lots = await _db.StageTaskLots.AsNoTracking().Where(l => l.ChapterId == chapter.Id)
             .ToDictionaryAsync(l => l.Id, l => l.AssigneeUserId, ct);
         Guid? HolderOf(StageTask t) => t.LotId is { } id && lots.TryGetValue(id, out var u) ? u : null;
-        if (HolderOf(pencil) != cmd.UserId)
-            return Fail("Chỉ Artist giữ ô Pencil của trang mới quay lại sửa được.", ResultErrorCodes.Forbidden);
+        var artistId = HolderOf(pencil);
 
         var downstream = TaskGridRules.Downstream(pencil, stages, chapterTasks);
         var stageById = stages.ToDictionary(s => s.Id);
         if (downstream.Any(t => t.Status == StageTaskStatus.UnderReview
                                 || (t.Status == StageTaskStatus.Approved && stageById[t.PipelineStageId].IsApprovalGate)))
-            return Fail("Trang đã vào duyệt (Gate 2); nhờ Editor trả bài hoặc Producer mở lại thay vì tự quay lại.", ResultErrorCodes.Conflict);
+            return Fail("Trang đã vào duyệt ở công đoạn sau (Gate 2); trả bài hoặc mở lại đúng công đoạn đó thay vì mở lại Pencil.", ResultErrorCodes.Conflict);
 
         var reason = cmd.Reason.Trim();
         try { pencil.Reopen(reason); }
@@ -74,17 +80,17 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
 
         var outdated = new List<Guid>();
         var letterers = new HashSet<Guid>();
-        var message = $"{stage.Name} trang này được Artist mở lại để sửa: {reason}";
+        var message = $"{stage.Name} trang này được {actor} mở lại để sửa: {reason}";
         foreach (var cell in downstream)
         {
             if (IsLettering(stageById[cell.PipelineStageId]))
             {
-                if (HolderOf(cell) is { } letterer && letterer != cmd.UserId) letterers.Add(letterer);
+                if (HolderOf(cell) is { } letterer && letterer != artistId) letterers.Add(letterer);
                 continue;
             }
 
             cell.ClearReady();
-            if (HolderOf(cell) == cmd.UserId && !cell.IsInputOutdated
+            if (artistId is not null && HolderOf(cell) == artistId && !cell.IsInputOutdated
                 && cell.Status is StageTaskStatus.Assigned or StageTaskStatus.InProgress or StageTaskStatus.ReworkRequired)
                 cell.ReturnToWaiting();
             else
@@ -97,8 +103,19 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
         }
 
         foreach (var group in chapterTasks.Where(t => outdated.Contains(t.Id))
-                     .GroupBy(t => HolderOf(t)).Where(g => g.Key is { } u && u != cmd.UserId))
+                     .GroupBy(t => HolderOf(t)).Where(g => g.Key is { } u && u != artistId))
             _db.Notifications.Add(TaskGridNotifications.InputOutdated(group.Key!.Value, chapter.Id, group.Count(), message));
+        if (artistId is { } artist)
+            _db.Notifications.Add(TaskGridNotifications.ChangesRequested(artist, chapter.Id, stage.Name, message));
+        var pageNumber = await _db.Pages.AsNoTracking().Where(p => p.Id == pencil.PageId).Select(p => (int?)p.PageNumber).FirstOrDefaultAsync(ct);
+        _db.AuditLogs.Add(AuditLog.Create(
+            action: "PENCIL_REOPENED",
+            entityName: nameof(StageTask),
+            entityId: pencil.Id.ToString(),
+            workspaceId: await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct),
+            userId: cmd.UserId,
+            changesJson: JsonSerializer.Serialize(new { ChapterId = chapter.Id, PageNumber = pageNumber, By = actor, ArtistId = artistId }),
+            details: reason));
         // BR-27.1: trang đã đặt chữ thì nhắc người làm chữ kiểm tra lại vị trí bóng thoại sau khi Pencil đổi
         foreach (var letterer in letterers)
             _db.Notifications.Add(Notification.Create(letterer, NotificationType.AssignmentUpdated,
@@ -112,7 +129,18 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
         await _db.SaveChangesAsync(ct);
 
         return Result<ReopenStageTaskResultDto>.Success(new(
-            (await TaskGridRules.WithSummaryAsync(_db, [StageTaskDto.From(pencil, cmd.UserId, isStartable: false)], ct))[0], outdated));
+            (await TaskGridRules.WithSummaryAsync(_db, [StageTaskDto.From(pencil, artistId, isStartable: false)], ct))[0], outdated));
+    }
+
+    public const string ArtistMessage =
+        "Pencil đã được Editor duyệt nên chỉ Editor hoặc Producer mở lại được. Pencil còn chờ duyệt thì bạn rút bài để sửa.";
+
+    /// <summary>"Producer" hoặc "Editor" nếu người gọi được mở lại Pencil đã duyệt; null nếu không.</summary>
+    private async Task<string?> ReopenerRoleAsync(Guid seriesId, Guid userId, CancellationToken ct)
+    {
+        if ((await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_db, seriesId, ct)).Contains(userId)) return "Producer";
+        var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
+        return await SeriesRoles.RoleOfAsync(_db, workspaceId, seriesId, userId, ct) == WorkspaceRole.Editor ? "Editor" : null;
     }
 
     private static bool IsLettering(PipelineStage s) =>

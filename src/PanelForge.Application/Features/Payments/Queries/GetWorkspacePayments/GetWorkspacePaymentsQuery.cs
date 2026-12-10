@@ -3,19 +3,27 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Models;
+using PanelForge.Application.Features.Payments.Common;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 
-/// <summary>Giao dịch VietQR/Ví của một Studio; <c>WorkspaceId = null</c> là toàn nền tảng (gồm đơn nạp Ví không thuộc Studio, Q13).</summary>
+/// <summary>
+/// Studio chỉ xem đơn mở khóa. WorkspaceId null dành cho gói Studio và tài nguyên.
+/// <c>ViewerUserId</c> có giá trị khi người xem không phải Admin: phải là Producer/Owner hoặc Publisher của Studio (Q52).
+/// </summary>
 public sealed record GetWorkspacePaymentsQuery(
     Guid? WorkspaceId,
     string? Status = null,
     Guid? SeriesId = null,
     string? Search = null,
     int PageIndex = 1,
-    int PageSize = 20
+    int PageSize = 20,
+    Guid? ViewerUserId = null,
+    string? PackageType = null,
+    DateTime? From = null,
+    DateTime? To = null
 ) : IRequest<Result<WorkspacePaymentsResponseDto>>;
 
 public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorkspacePaymentsQuery, Result<WorkspacePaymentsResponseDto>>
@@ -26,35 +34,82 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
 
     public async Task<Result<WorkspacePaymentsResponseDto>> Handle(GetWorkspacePaymentsQuery q, CancellationToken ct)
     {
+        if (q.ViewerUserId is { } viewerId
+            && (q.WorkspaceId is not { } viewWorkspaceId || !await StudioBank.CanViewAsync(_db, viewWorkspaceId, viewerId, ct)))
+            return Result<WorkspacePaymentsResponseDto>.Failure(
+                "Chỉ Producer hoặc Publisher của Studio xem được giao dịch của Studio.", ResultErrorCodes.Forbidden);
+
         var pageIndex = Math.Max(1, q.PageIndex);
         var pageSize = Math.Clamp(q.PageSize, 1, 100);
 
-        // 1. KPI Summary (Q13 / BR-32 / AUD-BE-07): tách tiền nạp ví (Topup) khỏi doanh thu mở khóa (ChapterUnlock).
-        var scoped = _db.PaymentTransactions
-            .Where(t => !t.IsDeleted && (q.WorkspaceId == null || t.WorkspaceId == q.WorkspaceId));
+        var scoped = _db.PaymentTransactions.Where(t => !t.IsDeleted);
+        scoped = q.WorkspaceId is { } studioId
+            ? scoped.Where(t => t.WorkspaceId == studioId && t.Type == PaymentTransactionType.ChapterUnlock)
+            : scoped.Where(t => t.Type == PaymentTransactionType.StudioPackage || t.Type == PaymentTransactionType.StudioResources);
 
-        var totalUnlockRevenue = await scoped
-            .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock)
+        List<PackageSalesBucket>? sales = null;
+        if (q.WorkspaceId is null)
+        {
+            if (q.From >= q.To)
+                return Result<WorkspacePaymentsResponseDto>.Failure("Khoảng ngày không hợp lệ.");
+            if (!string.IsNullOrEmpty(q.PackageType))
+            {
+                if (q.PackageType is not ("StudioPackage" or "StudioResources"))
+                    return Result<WorkspacePaymentsResponseDto>.Failure("Loại gói không hợp lệ.");
+                var type = Enum.Parse<PaymentTransactionType>(q.PackageType);
+                scoped = scoped.Where(t => t.Type == type);
+            }
+            if (q.From is { } start) scoped = scoped.Where(t => (t.ConfirmedAt ?? t.CreatedAt) >= start);
+            if (q.To is { } to) scoped = scoped.Where(t => (t.ConfirmedAt ?? t.CreatedAt) < to);
+            if (q.From.HasValue && q.To.HasValue && (q.To.Value - q.From.Value).TotalDays <= 366)
+            {
+                var buckets = await (from tx in scoped
+                    join plan in _db.StudioPlans on tx.StudioPlanId equals (Guid?)plan.Id into plans
+                    from plan in plans.DefaultIfEmpty()
+                    group tx by new { Day = (tx.ConfirmedAt ?? tx.CreatedAt).Date, tx.Type, tx.Status, Plan = plan == null ? null : plan.Name } into g
+                    orderby g.Key.Day
+                    select new { g.Key.Day, g.Key.Type, g.Key.Status, g.Key.Plan, Orders = g.Count(), Amount = g.Sum(t => t.AmountVnd) }).ToListAsync(ct);
+                sales = buckets.Select(b => new PackageSalesBucket(DateOnly.FromDateTime(b.Day), b.Type.ToString(),
+                    b.Status.ToString(), b.Plan, b.Orders, b.Status == PaymentTransactionStatus.Approved ? b.Amount : 0m)).ToList();
+            }
+        }
+
+        var revenue = await scoped.Where(t => t.Status == PaymentTransactionStatus.Approved)
             .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
-
-        var totalTopups = await scoped
-            .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.Topup)
-            .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
-
         var pendingCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending, ct);
 
-        var totalUnlocked = await _db.ChapterEntitlements
-            .CountAsync(e => !e.IsDeleted && (q.WorkspaceId == null || e.WorkspaceId == q.WorkspaceId), ct);
+        var studioAccountRevenue = await scoped
+            .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock && t.PaidToStudio)
+            .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
+
+        var pendingStudioCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending && t.PaidToStudio, ct);
+
+        var byLanguage = (await scoped
+                .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock)
+                .GroupBy(t => t.Language)
+                .Select(g => new { Language = g.Key, Amount = g.Sum(t => t.AmountVnd), Count = g.Count() })
+                .ToListAsync(ct))
+            .GroupBy(r => ContentLanguages.Normalize(r.Language) ?? ContentLanguages.Original)
+            .Select(g => new PaymentLanguageRevenueDto(g.Key, g.Sum(r => r.Amount), g.Sum(r => r.Count)))
+            .OrderByDescending(r => r.RevenueVnd)
+            .ToList();
+
+        var totalUnlocked = q.WorkspaceId == null ? 0 : await _db.ChapterEntitlements
+            .CountAsync(e => !e.IsDeleted && e.WorkspaceId == q.WorkspaceId, ct);
 
         var paidTxCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Approved, ct);
 
         var summary = new WorkspacePaymentsSummaryDto(
-            TotalRevenueVnd: totalUnlockRevenue,
+            TotalRevenueVnd: revenue,
             PendingCount: pendingCount,
             TotalUnlockedChapters: totalUnlocked,
             PaidTransactionsCount: paidTxCount,
-            TotalTopupsVnd: totalTopups,
-            TotalUnlockRevenueVnd: totalUnlockRevenue
+            TotalTopupsVnd: 0m,
+            TotalUnlockRevenueVnd: q.WorkspaceId == null ? 0m : revenue,
+            StudioAccountRevenueVnd: studioAccountRevenue,
+            PendingStudioCount: pendingStudioCount,
+            ByLanguage: byLanguage,
+            PackageSales: sales
         );
 
         // 2. Query danh sách giao dịch
@@ -86,7 +141,8 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
 
         var items = await query
             .OrderByDescending(t => t.CreatedAt)
-            .Skip((pageIndex - 1) * pageSize)
+            .ThenByDescending(t => t.Id)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(t => new WorkspacePaymentItemDto(
                 t.Id,
@@ -107,7 +163,8 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
                 t.ConfirmedAt,
                 t.ConfirmedByUser != null ? t.ConfirmedByUser.FullName
                     : t.Status == PaymentTransactionStatus.Approved ? "SePay (tự động)" : null,
-                t.RejectionReason
+                t.RejectionReason,
+                t.PaidToStudio
             ))
             .ToListAsync(ct);
 

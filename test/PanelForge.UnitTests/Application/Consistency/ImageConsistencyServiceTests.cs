@@ -258,6 +258,26 @@ public class ImageConsistencyServiceTests
         bytes.Should().BeNull();
     }
 
+    [Fact]
+    public async Task BibleImageReader_ReadsAssetOfSameStudio_ButNotOfAnotherStudio()
+    {
+        var fixture = new TestFixture(Reply(0.9m));
+        var own = Asset.Create(fixture.WorkspaceId, new string('d', 64), 10, "image/png");
+        var foreign = Asset.Create(Guid.NewGuid(), new string('e', 64), 10, "image/png");
+        fixture.Db.Assets.AddRange(own, foreign);
+        fixture.Db.SaveChanges();
+        fixture.StorageMock.Setup(s => s.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(new byte[] { 0x89, 0x50 }));
+
+        var ownBytes = await BibleImageReader.ReadAsync(fixture.Db, fixture.StorageMock.Object, fixture.SeriesId,
+            $"/api/assets/{own.Id}/download", default);
+        var foreignBytes = await BibleImageReader.ReadAsync(fixture.Db, fixture.StorageMock.Object, fixture.SeriesId,
+            $"/api/assets/{foreign.Id}/download", default);
+
+        ownBytes.Should().NotBeNull();
+        foreignBytes.Should().BeNull();
+    }
+
     private const string Sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     private void ReplyWith(TestFixture f, decimal score) =>

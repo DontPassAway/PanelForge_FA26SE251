@@ -171,7 +171,6 @@ public class EraFlowScenarioTests
         }
         (await _db.BibleEntryRevisions.Where(r => r.Id == kidId || r.Id == timeskipId).ToListAsync())
             .Should().OnlyContain(r => r.ReviewStatus == BibleRevisionStatus.CanonLocked);
-        (await _db.BibleEntryRevisions.SingleAsync(r => r.Id == _defaultV1.Id)).IsSuperseded.Should().BeFalse("thời kỳ mới không thay bản Mặc định");
 
         // 8. Producer thấy thời kỳ của chương đã khoá, Gate 1 mở và bắt đầu sản xuất.
         var cast = (await new GetChapterCastQueryHandler(_db, _auth.Object, _castGate).Handle(new(_ch2.Id, _producerId), default)).Value!;

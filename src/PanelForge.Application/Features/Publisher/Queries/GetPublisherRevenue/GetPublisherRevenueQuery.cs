@@ -49,12 +49,7 @@ public sealed record PublisherRevenueDto(
     IReadOnlyList<PublisherLanguageRevenueDto>? ByLanguage = null);
 
 /// <summary>
-/// Publisher quản lý doanh thu theo bộ truyện trên toàn hệ thống (lọc theo Studio / tên truyện).
-/// Chỉ tính giao dịch mở khóa chương trả phí (nạp Ví và gói VIP không gắn với bộ truyện).
-/// Tổng doanh thu cộng thêm doanh thu nền tảng: gói VIP, gói Mở Studio (D11) và tài nguyên Studio mua thêm (D12).
-/// Hai loại Studio không gắn Workspace nên chỉ có khi không lọc theo Studio hay tên truyện.
-/// GAP-06: <see cref="Language"/> chỉ tính doanh thu / mở khóa / lượt đọc của ấn bản ngôn ngữ đó; doanh thu nền tảng
-/// (VIP, nạp Ví, gói Studio) không gắn ngôn ngữ nên bằng 0 khi lọc theo ngôn ngữ.
+/// Doanh thu mở khóa ấn bản theo bộ truyện trong các Studio của Publisher, có thể lọc theo ngôn ngữ.
 /// </summary>
 public sealed record GetPublisherRevenueQuery(
     Guid? WorkspaceId = null,
@@ -146,58 +141,12 @@ public sealed class GetPublisherRevenueQueryHandler : IRequestHandler<GetPublish
         .ThenBy(r => r.SeriesTitle)
         .ToList();
 
-        decimal vipRevenue = 0m;
-        decimal topupRevenue = 0m;
-        decimal studioPackageRevenue = 0m;
-        decimal studioResourcesRevenue = 0m;
-        int nonSeriesPendingCount = 0;
-
-        if (string.IsNullOrWhiteSpace(q.Search) && language is null)
-        {
-            var globalTxQuery = _db.PaymentTransactions.AsNoTracking()
-                .Where(t => !t.IsDeleted && (t.SeriesId == null || !ids.Contains(t.SeriesId.Value)));
-            // IMP-0.4: Publisher theo Studio không thấy doanh thu nền tảng (VIP, nạp Ví) không gắn Studio.
-            if (q.ScopeWorkspaceIds is { } txScope)
-            {
-                globalTxQuery = globalTxQuery.Where(t => t.WorkspaceId != null && txScope.Contains(t.WorkspaceId.Value));
-            }
-            if (q.WorkspaceId.HasValue)
-            {
-                globalTxQuery = globalTxQuery.Where(t => t.WorkspaceId == q.WorkspaceId.Value);
-            }
-
-            var globalTx = await globalTxQuery
-                .GroupBy(t => new { t.Type, t.Status })
-                .Select(g => new { g.Key.Type, g.Key.Status, Count = g.Count(), Amount = g.Sum(t => t.AmountVnd) })
-                .ToListAsync(ct);
-
-            vipRevenue = globalTx
-                .Where(t => t.Type == PaymentTransactionType.VipSubscription && t.Status == PaymentTransactionStatus.Approved)
-                .Sum(t => t.Amount);
-            topupRevenue = globalTx
-                .Where(t => t.Type == PaymentTransactionType.Topup && t.Status == PaymentTransactionStatus.Approved)
-                .Sum(t => t.Amount);
-            studioPackageRevenue = globalTx
-                .Where(t => t.Type == PaymentTransactionType.StudioPackage && t.Status == PaymentTransactionStatus.Approved)
-                .Sum(t => t.Amount);
-            studioResourcesRevenue = globalTx
-                .Where(t => t.Type == PaymentTransactionType.StudioResources && t.Status == PaymentTransactionStatus.Approved)
-                .Sum(t => t.Amount);
-            nonSeriesPendingCount = globalTx
-                .Where(t => t.Status == PaymentTransactionStatus.Pending)
-                .Sum(t => t.Count);
-        }
-
         var chapterRevenueTotal = rows.Sum(r => r.ChapterRevenueVnd);
         var summary = new PublisherRevenueSummaryDto(
-            chapterRevenueTotal + vipRevenue + studioPackageRevenue + studioResourcesRevenue,
             chapterRevenueTotal,
-            rows.Sum(r => r.PendingCount) + nonSeriesPendingCount,
-            rows.Sum(r => r.TotalViews),
-            vipRevenue,
-            topupRevenue,
-            studioPackageRevenue,
-            studioResourcesRevenue);
+            chapterRevenueTotal,
+            rows.Sum(r => r.PendingCount),
+            rows.Sum(r => r.TotalViews));
 
         var byLanguage = ContentLanguages.All
             .Where(l => language is null || l == language)

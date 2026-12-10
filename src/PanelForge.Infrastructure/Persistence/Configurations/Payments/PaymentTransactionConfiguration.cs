@@ -51,6 +51,12 @@ internal sealed class PaymentTransactionConfiguration : IEntityTypeConfiguration
                .IsUnique()
                .HasDatabaseName("ix_payment_transactions_order_code");
 
+        builder.Property(t => t.PaidToStudio)
+               .HasColumnName("paid_to_studio")
+               .HasColumnType("boolean")
+               .HasDefaultValue(false)
+               .IsRequired();
+
         builder.Property(t => t.ProviderReference)
                .HasColumnName("provider_reference")
                .HasColumnType("varchar(64)");

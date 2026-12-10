@@ -35,7 +35,7 @@ public sealed class GetSecurityActivitiesQueryHandler(IPanelForgeDbContext db)
         var total = await query.CountAsync(ct);
         var rows = await query
             .OrderByDescending(a => a.TimestampUtc).ThenByDescending(a => a.Id)
-            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Skip(PaginationGuard.SafeSkip(page, pageSize)).Take(pageSize)
             .Select(a => new { a.Id, a.TimestampUtc, a.Action, a.ChangesJson, a.IpAddress, a.UserId })
             .ToListAsync(ct);
 

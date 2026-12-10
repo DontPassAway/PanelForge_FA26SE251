@@ -26,7 +26,10 @@ internal static class BibleNotifications
             .FirstOrDefaultAsync(ct);
 
         var artistIds = new HashSet<Guid>();
-        if (workspaceId.HasValue && db.SeriesMembers is not null && db.WorkspaceMembers is not null)
+        // Q-a: mục đã giao người vẽ thì thời kỳ mới (chưa có người riêng) là việc của người đó; Artist khác không nộp được (403).
+        if (entry.AssignedArtistUserId is { } assignee)
+            artistIds.Add(assignee);
+        else if (workspaceId.HasValue && db.SeriesMembers is not null && db.WorkspaceMembers is not null)
         {
             foreach (var id in await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Artist, ct))
                 artistIds.Add(id);

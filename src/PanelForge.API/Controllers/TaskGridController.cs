@@ -171,9 +171,9 @@ public sealed class TaskGridController : ControllerBase
     public async Task<IActionResult> Reopen(Guid chapterId, Guid taskId, [FromBody] ReopenStageTaskRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new ReopenStageTaskCommand(chapterId, taskId, CurrentUserId, body.Reason, body.PanelIds, body.Items), ct));
 
-    /// <summary>POST /tasks/{taskId}/rollback-to-pencil — Artist giữ ô Pencil tự quay lại sửa khi trang chưa vào duyệt (BR-27.1).</summary>
+    /// <summary>POST /tasks/{taskId}/rollback-to-pencil — Editor/Producer mở lại Pencil đã duyệt khi trang chưa vào duyệt ở công đoạn sau (BR-27.1, TASK-74.1).</summary>
     [HttpPost("tasks/{taskId:guid}/rollback-to-pencil")]
-    [RequireWorkspaceRole(WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(ReopenStageTaskResultDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> RollbackToPencil(Guid chapterId, Guid taskId, [FromBody] ReopenStageTaskRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new RollbackToPencilCommand(chapterId, taskId, CurrentUserId, body.Reason), ct));

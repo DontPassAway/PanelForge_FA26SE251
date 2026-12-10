@@ -42,8 +42,20 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, Result<A
         var email = AuthSecrets.NormalizeEmail(command.Email);
         var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
 
-        if (user is null || !user.IsActive || string.IsNullOrEmpty(user.PasswordHash)
-            || !_passwordHasher.VerifyPassword(command.Password, user.PasswordHash))
+        if (user is not null && user.IsActive
+            && await SecurityAudit.IsLoginBlockedAsync(_dbContext, user.Id, cancellationToken))
+        {
+            return Result<AuthResponse>.Failure(InvalidCredentials, ResultErrorCodes.Unauthorized);
+        }
+
+        // Luôn chạy VerifyPassword (kể cả khi user null) để tránh chênh lệch thời gian lộ email tồn tại.
+        const string dummyBcryptHash = "$2a$11$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+        var hashToVerify = user is { IsActive: true } && !string.IsNullOrEmpty(user.PasswordHash)
+            ? user.PasswordHash
+            : dummyBcryptHash;
+        var passwordValid = _passwordHasher.VerifyPassword(command.Password, hashToVerify);
+
+        if (user is null || !user.IsActive || string.IsNullOrEmpty(user.PasswordHash) || !passwordValid)
         {
             // Chỉ chủ tài khoản xem được; phản hồi vẫn giống hệt trường hợp email không tồn tại.
             if (user is { IsActive: true })

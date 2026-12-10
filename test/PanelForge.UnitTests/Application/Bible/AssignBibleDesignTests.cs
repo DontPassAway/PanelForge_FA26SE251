@@ -4,6 +4,7 @@ using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Bible.Commands.AssignBibleDesign;
+using PanelForge.Application.Features.Bible.Commands.StartBibleDesign;
 using PanelForge.Application.Features.Bible.Commands.SubmitBibleConcept;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Features.Bible.Queries.GetBibleDesignQueue;
@@ -136,6 +137,67 @@ public class AssignBibleDesignTests
         var v2 = _goku.AddRevision("kid v2", "{}", "h-kid-2", authorId: _writerId, stageName: "Nhí");
 
         v2.AssignedArtistUserId.Should().Be(_artistA.Id);
+    }
+
+    [Fact]
+    public async Task PersonalQueue_FollowsInheritanceWithoutDuplicatingEntryOrEra()
+    {
+        var handler = new GetBibleDesignQueueQueryHandler(_db);
+        await Assign(
+            new BibleDesignAssignmentItem(_goku.Id, null, _artistA.Id, null),
+            new BibleDesignAssignmentItem(_goku.Id, _gokuAdult.Id, _artistB.Id, null));
+        var newEra = _goku.AddRevision("new era", "{}", "h-new", authorId: _writerId, stageName: "Cao tuổi");
+        await _db.SaveChangesAsync();
+
+        var mine = await handler.Handle(new(_series.Id, IncludeCompleted: true, AssignedTo: _artistA.Id), default);
+        mine.Value!.Select(row => row.RevisionId).Should().BeEquivalentTo(new Guid?[] { _gokuKid.Id, newEra.Id });
+        mine.Value!.Should().OnlyContain(row => row.InheritsAssignment);
+
+        await Assign(new BibleDesignAssignmentItem(_goku.Id, null, _artistB.Id, null));
+        (await handler.Handle(new(_series.Id, AssignedTo: _artistA.Id), default)).Value.Should().BeEmpty();
+        var reassigned = await handler.Handle(new(_series.Id, AssignedTo: _artistB.Id), default);
+        reassigned.Value!.Select(row => row.RevisionId)
+            .Should().BeEquivalentTo(new Guid?[] { _gokuKid.Id, _gokuAdult.Id, newEra.Id });
+        (await handler.Handle(new(_series.Id, AssignedTo: _editorId), default)).ErrorCode
+            .Should().Be(ResultErrorCodes.Forbidden);
+    }
+
+    [Fact]
+    public async Task StartDesign_IsLimitedToAssigneeAndDoesNotChangeCanonStatus()
+    {
+        await Assign(new BibleDesignAssignmentItem(_goku.Id, null, _artistA.Id, null));
+        var start = new StartBibleDesignCommandHandler(_db);
+        var command = new StartBibleDesignCommand(_series.Id, _goku.Id, _gokuKid.Id, _artistA.Id);
+        (await start.Handle(command with { EntryId = _term.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        (await start.Handle(command with { ArtistId = _editorId }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await start.Handle(command with { ArtistId = _artistB.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await start.Handle(command, default)).IsSuccess.Should().BeTrue();
+        (await start.Handle(command, default)).IsSuccess.Should().BeTrue();
+        _db.BibleRevisionEvents.Count(e => e.Type == BibleRevisionEventType.DesignStarted && e.BibleEntryRevisionId == _gokuKid.Id)
+            .Should().Be(1);
+
+        await Assign(new BibleDesignAssignmentItem(_goku.Id, null, _artistA.Id, new DateOnly(2026, 12, 20)));
+        var queue = new GetBibleDesignQueueQueryHandler(_db);
+        var query = new GetBibleDesignQueueQuery(_series.Id, IncludeCompleted: true, AssignedTo: _artistA.Id);
+        var started = (await queue.Handle(query, default)).Value!.Single(row => row.RevisionId == _gokuKid.Id);
+        started.ProductionStarted.Should().BeTrue();
+        started.Status.Should().Be(BibleRevisionStatus.Draft);
+        _gokuKid.HasReviewHistory.Should().BeFalse();
+
+        await Submit(_artistA.Id, _gokuKid.Id);
+        var submitted = (await queue.Handle(query, default)).Value!.Single(row => row.RevisionId == _gokuKid.Id);
+        submitted.Status.Should().Be(BibleRevisionStatus.ConceptSubmitted);
+        _gokuKid.RequestRework(_editorId, "Cập nhật tạo hình");
+        await _db.SaveChangesAsync();
+        (await queue.Handle(query, default)).Value!.Single(row => row.RevisionId == _gokuKid.Id)
+            .Status.Should().Be(BibleRevisionStatus.ReworkRequired);
+
+        await Submit(_artistA.Id, _gokuKid.Id);
+        _gokuKid.ConfirmCanon(_editorId, _gokuKid.CurrentConceptEventId!.Value);
+        await _db.SaveChangesAsync();
+        var completed = (await queue.Handle(query, default)).Value!.Single(row => row.RevisionId == _gokuKid.Id);
+        completed.Status.Should().Be(BibleRevisionStatus.CanonLocked);
+        completed.HasLockedCanon.Should().BeTrue();
     }
 
     [Fact]

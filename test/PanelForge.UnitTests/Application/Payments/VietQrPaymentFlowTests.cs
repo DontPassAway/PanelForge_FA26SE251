@@ -146,7 +146,7 @@ public class VietQrPaymentFlowTests
     }
 
     [Fact]
-    public async Task ApprovingChapterUnlockOrder_GrantsEntitlement()
+    public async Task AdminCannotGrantChapterEntitlement()
     {
         var order = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
         var tx = await _db.PaymentTransactions.SingleAsync(t => t.OrderCode == order.Value!.OrderId);
@@ -154,9 +154,9 @@ public class VietQrPaymentFlowTests
         var approved = await new ApprovePaymentCommandHandler(_db)
             .Handle(new ApprovePaymentCommand(_studio.Id, tx.Id, _producerId), default);
 
-        approved.IsSuccess.Should().BeTrue();
+        approved.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await _db.ChapterEntitlements.AnyAsync(e => e.UserId == _readerId && e.ChapterId == _paidChapter.Id))
-            .Should().BeTrue();
+            .Should().BeFalse();
     }
 
     [Fact]
@@ -185,15 +185,19 @@ public class VietQrPaymentFlowTests
         var topupOrder = await new CreateTopupCommandHandler(_db, new DefaultBankSettings())
             .Handle(new CreateTopupCommand(reader.Id, new TopupRequest(AmountVnd: 100000, SeriesId: _series.Id)), default);
         var topupTx = await _db.PaymentTransactions.SingleAsync(t => t.OrderCode == topupOrder.Value!.OrderId);
-        await new ApprovePaymentCommandHandler(_db)
+        var manual = await new ApprovePaymentCommandHandler(_db)
             .Handle(new ApprovePaymentCommand(null, topupTx.Id, _producerId), default);
+        manual.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        topupTx.Approve(null, DateTime.UtcNow);
+        await PanelForge.Application.Features.Payments.Common.PaymentFulfillment.GrantAsync(_db, topupTx, Guid.Empty, default);
+        await _db.SaveChangesAsync();
 
         var queryHandler = new PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments.GetWorkspacePaymentsQueryHandler(_db);
         var afterTopup = (await queryHandler.Handle(new(_studio.Id), default)).Value!;
         var platform = (await queryHandler.Handle(new((Guid?)null), default)).Value!;
 
         afterTopup.Summary.TotalTopupsVnd.Should().Be(0m, "Q13: tiền nạp Ví thuộc nền tảng, không thuộc Studio");
-        platform.Summary.TotalTopupsVnd.Should().Be(100000m);
+        platform.Summary.TotalTopupsVnd.Should().Be(0m);
         afterTopup.Summary.TotalUnlockRevenueVnd.Should().Be(0m);
         afterTopup.Summary.TotalRevenueVnd.Should().Be(0m, "nạp ví không phải doanh thu mở khóa (AUD-BE-07)");
 
@@ -206,6 +210,10 @@ public class VietQrPaymentFlowTests
         afterUnlock.Summary.TotalTopupsVnd.Should().Be(0m);
         afterUnlock.Summary.TotalUnlockRevenueVnd.Should().Be(15000m);
         afterUnlock.Summary.TotalRevenueVnd.Should().Be(15000m);
+        var admin = (await queryHandler.Handle(new(null), default)).Value!;
+        admin.Summary.TotalRevenueVnd.Should().Be(0m);
+        admin.Summary.TotalUnlockedChapters.Should().Be(0);
+        admin.Summary.ByLanguage.Should().BeEmpty();
     }
 
     // ─── AUD-BE-10: mã đơn, ngôn ngữ, giá kỳ vọng, phạm vi duyệt ────────────

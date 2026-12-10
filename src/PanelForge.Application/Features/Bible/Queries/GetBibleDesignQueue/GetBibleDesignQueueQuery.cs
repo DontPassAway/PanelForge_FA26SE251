@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Bible.Queries.GetBibleDesignQueue;
@@ -12,7 +13,8 @@ namespace PanelForge.Application.Features.Bible.Queries.GetBibleDesignQueue;
 /// V2.5: Lấy hàng đợi việc thiết kế Bible (Pending Concept Art / Rework) cho Artist.
 /// Trả về từng giai đoạn của mục Bible (Nhân vật, Bối cảnh, Đạo cụ...) đang ở trạng thái Draft, ReworkRequired hoặc ConceptSubmitted.
 /// </summary>
-public sealed record GetBibleDesignQueueQuery(Guid SeriesId) : IRequest<Result<IReadOnlyList<BibleDesignQueueItemDto>>>;
+public sealed record GetBibleDesignQueueQuery(Guid SeriesId, bool IncludeCompleted = false, Guid? AssignedTo = null)
+    : IRequest<Result<IReadOnlyList<BibleDesignQueueItemDto>>>;
 
 public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDesignQueueQuery, Result<IReadOnlyList<BibleDesignQueueItemDto>>>
 {
@@ -32,7 +34,12 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
         if (!bibleExists)
             return Result<IReadOnlyList<BibleDesignQueueItemDto>>.Failure("Series Bible không tồn tại.", ResultErrorCodes.NotFound);
 
-        var items = await BibleDesignItems.LoadAsync(_dbContext, [query.SeriesId], includeStubs: false, ct);
+        if (query.AssignedTo is { } userId && !await _dbContext.SeriesMembers.AsNoTracking().AnyAsync(
+                m => m.SeriesId == query.SeriesId && m.UserId == userId && m.Role == WorkspaceRole.Artist && !m.IsDeleted, ct))
+            return Result<IReadOnlyList<BibleDesignQueueItemDto>>.Failure("Chỉ Artist của Series có thể xem việc vẽ của mình.", ResultErrorCodes.Forbidden);
+
+        var items = await BibleDesignItems.LoadAsync(_dbContext, [query.SeriesId], includeStubs: false, ct,
+            includeProductionEvents: query.IncludeCompleted || query.AssignedTo.HasValue);
         var queue = new List<BibleDesignQueueItemDto>();
 
         foreach (var item in items)
@@ -40,12 +47,16 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
         {
             var latestRev = stage.Revision!;
             var entry = item.Entry;
+            var assignee = entry.AssignedArtistFor(latestRev);
+            if (query.AssignedTo is { } assignedTo && assignee != assignedTo)
+                continue;
 
             // Draft (chưa nộp Concept), ReworkRequired (cần vẽ lại), hoặc ConceptSubmitted chưa khoá
             // (cho phép Artist xem lại hoặc nộp lại nếu gửi nhầm). Bàn vẽ TASK-41.3 dựa vào tập này.
             if (latestRev.ReviewStatus == BibleRevisionStatus.Draft ||
                 latestRev.ReviewStatus == BibleRevisionStatus.ReworkRequired ||
-                (latestRev.ReviewStatus == BibleRevisionStatus.ConceptSubmitted && !latestRev.IsLocked))
+                (latestRev.ReviewStatus == BibleRevisionStatus.ConceptSubmitted && !latestRev.IsLocked) ||
+                (query.IncludeCompleted && latestRev.IsLocked))
             {
                 queue.Add(new BibleDesignQueueItemDto(
                     EntryId: entry.Id,
@@ -66,23 +77,32 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
                     WaitingChapterNumbers: stage.WaitingChapterNumbers,
                     IsPriorityRework: latestRev.ReviewStatus == BibleRevisionStatus.ReworkRequired,
                     PanelUsages: stage.PanelUsages,
-                    AssignedArtistUserId: entry.AssignedArtistFor(latestRev),
-                    AssignmentDueDate: entry.AssignedArtistFor(latestRev) is null ? null : entry.AssignmentDueDateFor(latestRev),
-                    EarliestWaitingDueDate: stage.EarliestWaitingDueDate
+                    AssignedArtistUserId: assignee,
+                    AssignmentDueDate: assignee is null ? null : entry.AssignmentDueDateFor(latestRev),
+                    EarliestWaitingDueDate: stage.EarliestWaitingDueDate,
+                    AssignedByUserId: assignee is null ? null :
+                        latestRev.AssignedArtistUserId.HasValue ? latestRev.AssignedById : entry.AssignedById,
+                    InheritsAssignment: assignee.HasValue && !latestRev.AssignedArtistUserId.HasValue,
+                    HasLockedCanon: entry.Revisions.Any(rev => rev.IsLocked &&
+                        BibleNameNormalizer.Normalize(rev.StageName) == BibleNameNormalizer.Normalize(latestRev.StageName)),
+                    ProductionStarted: assignee is { } artist && latestRev.HasStartedDesign(artist,
+                        latestRev.AssignedArtistUserId.HasValue ? latestRev.AssignedAt : entry.AssignedAt)
                 ));
             }
         }
 
-        var assigneeIds = queue.Where(q => q.AssignedArtistUserId.HasValue)
-            .Select(q => q.AssignedArtistUserId!.Value).Distinct().ToList();
-        if (assigneeIds.Count > 0)
+        var userIds = queue.SelectMany(q => new[] { q.AssignedArtistUserId, q.AssignedByUserId })
+            .OfType<Guid>().Distinct().ToList();
+        if (userIds.Count > 0)
         {
             var names = await _dbContext.Users.AsNoTracking()
-                .Where(u => assigneeIds.Contains(u.Id))
+                .Where(u => userIds.Contains(u.Id))
                 .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
-            queue = queue.Select(q => q.AssignedArtistUserId is { } id && names.TryGetValue(id, out var name)
-                ? q with { AssignedArtistName = name }
-                : q).ToList();
+            queue = queue.Select(q => q with
+            {
+                AssignedArtistName = q.AssignedArtistUserId is { } artistId ? names.GetValueOrDefault(artistId) : null,
+                AssignedByName = q.AssignedByUserId is { } editorId ? names.GetValueOrDefault(editorId) : null
+            }).ToList();
         }
 
         // Ưu tiên ReworkRequired lên trước, sau đó tới Draft, rồi tới ConceptSubmitted

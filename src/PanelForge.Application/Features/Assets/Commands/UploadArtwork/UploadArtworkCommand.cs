@@ -64,6 +64,8 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         var contentType = AssetRules.DetectImageContentType(cmd.Content);
         if (contentType is null)
             return Fail("Chỉ nhận ảnh PNG, JPEG hoặc WebP.");
+        if (AssetRules.ExceedsPixelLimit(cmd.Content))
+            return Fail(AssetRules.ImageTooLargeMessage);
 
         // BR-04: hash client chỉ để tham khảo, server tính lại và từ chối nếu lệch
         var hash = AssetRules.ComputeSha256(cmd.Content);

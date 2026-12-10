@@ -100,7 +100,7 @@ public class SeriesRoleGateFilterTests
     [InlineData(nameof(BibleController.CreateBibleEntry))]
     [InlineData(nameof(BibleController.AddBibleEntryRevision))]
     [InlineData(nameof(BibleController.CreateBibleVariant))]
-    [InlineData(nameof(BibleController.SupersedeBibleEntryRevision))]
+    [InlineData(nameof(BibleController.SetDefaultStage))]
     [InlineData(nameof(BibleController.DefineBibleEntry))]
     [InlineData(nameof(BibleController.SetBibleEntryCrowd))]
     [InlineData(nameof(BibleController.ConfirmBibleEntryRevision))]

@@ -49,6 +49,10 @@ internal static class SecurityAudit
     /// <summary>AuditLog không xoá được (BR-18) nên mỗi tài khoản chỉ ghi tối đa chừng này lần sai mật khẩu mỗi giờ.</summary>
     public const int MaxLoginFailuresPerHour = 20;
 
+    /// <summary>Quá số lần sai mật khẩu này trong <see cref="PasswordLockoutWindow"/> thì tạm khoá đăng nhập theo tài khoản.</summary>
+    public const int MaxPasswordFailures = 10;
+    public static readonly TimeSpan PasswordLockoutWindow = TimeSpan.FromMinutes(15);
+
     /// <summary>Quá số lần sai mã 2FA này trong <see cref="TwoFactorWindow"/> thì từ chối mọi mã: chặn dò mã từ nhiều IP.</summary>
     public const int MaxTwoFactorFailures = 10;
     public static readonly TimeSpan TwoFactorWindow = TimeSpan.FromMinutes(15);
@@ -84,6 +88,9 @@ internal static class SecurityAudit
         if (await CountSinceAsync(db, user.Id, LoginFailed, TimeSpan.FromHours(1), ct) >= MaxLoginFailuresPerHour) return;
         db.AuditLogs.Add(Event(LoginFailed, user, "Đăng nhập thất bại.", ipAddress, userAgent, LoginMethod.Password, reason));
     }
+
+    public static async Task<bool> IsLoginBlockedAsync(IPanelForgeDbContext db, Guid userId, CancellationToken ct)
+        => await CountSinceAsync(db, userId, LoginFailed, PasswordLockoutWindow, ct) >= MaxPasswordFailures;
 
     public static async Task<bool> IsTwoFactorBlockedAsync(IPanelForgeDbContext db, Guid userId, CancellationToken ct)
         => await CountSinceAsync(db, userId, TwoFactorFailed, TwoFactorWindow, ct) >= MaxTwoFactorFailures;

@@ -125,7 +125,7 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
         var rows = await query
             .OrderByDescending(s => s.Chapters.Where(c => c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now).Max(c => c.PublishedAt))
             .ThenBy(s => s.Title)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(s => new
             {

@@ -70,7 +70,7 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
 
         var rows = await scoped
             .OrderByDescending(n => n.CreatedAt)
-            .Skip((pageIndex - 1) * pageSize).Take(pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize)).Take(pageSize)
             .ToListAsync(ct);
 
         var completed = await CompletedAsync(q.UserId, rows, ct);

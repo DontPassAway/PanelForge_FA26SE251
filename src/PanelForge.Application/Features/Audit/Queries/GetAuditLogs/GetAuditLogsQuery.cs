@@ -25,7 +25,8 @@ public sealed record GetAuditLogsQuery(
     string? EntityId = null,
     DateTime? From = null,
     DateTime? To = null,
-    bool HideContent = false
+    bool HideContent = false,
+    bool HideSystemLogs = false
 ) : IRequest<Result<AuditLogsPagedResponse>>;
 
 public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery, Result<AuditLogsPagedResponse>>
@@ -51,7 +52,7 @@ public sealed class GetAuditLogsQueryHandler : IRequestHandler<GetAuditLogsQuery
 
         var items = await query
             .OrderByDescending(a => a.TimestampUtc)
-            .Skip((page - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(page, pageSize))
             .Take(pageSize)
             .Select(request.HideContent ? AuditLogFiltering.ToAdminDto : AuditLogFiltering.ToDto)
             .ToListAsync(cancellationToken);

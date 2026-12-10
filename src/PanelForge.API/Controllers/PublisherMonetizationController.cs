@@ -29,7 +29,7 @@ public sealed class PublisherMonetizationController : ControllerBase
 
     /// <summary>GET /api/publisher/series/{seriesId}/insights?language=vi|en|ja|all — dashboard BR-32 (Publisher &amp; Admin chỉ đọc).</summary>
     [HttpGet("series/{seriesId:guid}/insights")]
-    [Authorize(Roles = "Publisher,Admin")]
+    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(SeriesInsightsDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetInsights([FromRoute] Guid seriesId, [FromQuery] string? language, CancellationToken ct)
         => ToResult(await _mediator.Send(new GetSeriesInsightsQuery(seriesId, language), ct));

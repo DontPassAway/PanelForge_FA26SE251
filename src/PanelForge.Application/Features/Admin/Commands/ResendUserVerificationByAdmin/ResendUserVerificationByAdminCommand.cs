@@ -40,7 +40,7 @@ public sealed class ResendUserVerificationByAdminCommandHandler
             return Result<AdminUserStatusDto>.Failure("Tài khoản đang bị khóa. Mở khóa trước khi gửi mã xác thực.");
 
         var otp = AuthSecrets.NewEmailOtp();
-        user.SetEmailVerificationToken(otp, DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
+        user.SetEmailVerificationToken(AuthSecrets.HashOtp(otp), DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
 
         var sent = await _emailService.SendEmailVerificationAsync(user.Email, otp, user.FullName, AuthSecrets.OtpLifetime, ct);
 

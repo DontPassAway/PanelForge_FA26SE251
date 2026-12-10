@@ -1,5 +1,6 @@
 using PanelForge.Domain.Entities.Identity;
 using FluentAssertions;
+using PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
 using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -1112,6 +1113,23 @@ public class TaskGridHandlerTests
         (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue("dòng của phân cảnh khác không chặn trang này");
     }
 
+    /// <summary>Nộp Pencil: hai khung cùng trang trùng thứ tự đọc thì chặn (thứ tự đọc phải là 1..N không lặp).</summary>
+    [Fact]
+    public async Task Submit_Pencil_RejectsDuplicateReadingOrderOnPage()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        var second = Panel.Create(f.Pages[0].Id, 2, 1, "{\"x\":0,\"y\":0.5,\"width\":10,\"height\":10}");
+        f.Panels.Add(second);
+        var pencil = f.Cell(f.Pencil, 0);
+        await f.Start(pencil, f.ArtistId);
+
+        (await f.Submit(f.ArtistId, pencil)).ErrorMessage.Should().Contain("trùng thứ tự đọc");
+
+        second.UpdateReadingOrder(2);
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+    }
+
     /// <summary>BR-31: Artist tự đặt chữ thì công đoạn Lettering là lớp chữ vector, không bắt tải ảnh như Pencil/Ink.</summary>
     [Fact]
     public async Task Submit_ArtistLetteringCell_DoesNotRequireArtwork_BR31()
@@ -1699,18 +1717,18 @@ public class TaskGridHandlerTests
             DateTime.UtcNow.AddDays(RequestStageTaskChangesCommandHandler.DefaultReworkDays), TimeSpan.FromMinutes(1));
     }
 
-    // ---- BR-27.1 Self-Rollback Ink → Pencil ----
+    // ---- BR-27.1 mở lại Pencil đã duyệt (TASK-74.1: chỉ Editor/Producer) ----
 
     private static Task<Result<ReopenStageTaskResultDto>> Rollback(Fixture f, StageTask cell, Guid userId, string reason = "Sai phối cảnh") =>
         new RollbackToPencilCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(new(f.Chapter.Id, cell.Id, userId, reason), default);
 
     [Fact]
-    public async Task RollbackToPencil_ArtistReopensOwnPencil_InkWaitsAgain_LetteringKeepsWorking_LettererIsReminded()
+    public async Task RollbackToPencil_EditorReopensApprovedPencil_InkWaitsAgain_LetteringKeepsWorking_ArtistAndLettererNotified()
     {
         var f = new Fixture();
         var (pencil, ink, lettering) = await PencilDoneInkAndLetteringStarted(f);
 
-        var result = await Rollback(f, pencil, f.ArtistId);
+        var result = await Rollback(f, pencil, f.EditorId);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         pencil.Status.Should().Be(StageTaskStatus.ReworkRequired);
@@ -1719,6 +1737,9 @@ public class TaskGridHandlerTests
         lettering.Status.Should().Be(StageTaskStatus.InProgress, "vị trí bóng thoại độc lập, nhánh chữ không bị chặn");
         lettering.IsInputOutdated.Should().BeFalse();
         f.Notifications.Should().Contain(n => n.UserId == f.LettererId && n.Title == "Kiểm tra lại vị trí bóng thoại");
+        f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Message.Contains("Editor mở lại") && n.Message.Contains("Sai phối cảnh"));
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "PENCIL_REOPENED" && a.EntityId == pencil.Id.ToString() && a.UserId == f.EditorId
+                                                && a.Details == "Sai phối cảnh");
 
         (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeFalse("Pencil chưa nộp lại");
         (await f.Start(pencil, f.ArtistId)).IsSuccess.Should().BeTrue();
@@ -1727,15 +1748,24 @@ public class TaskGridHandlerTests
     }
 
     [Fact]
-    public async Task RollbackToPencil_OnlyPencilHolder_OnlyFirstStage_AndNeedsReason()
+    public async Task RollbackToPencil_OnlyEditorOrProducer_OnlyFirstStage_AndNeedsReason()
     {
         var f = new Fixture();
         var (pencil, ink, _) = await PencilDoneInkAndLetteringStarted(f);
 
+        var artist = await Rollback(f, pencil, f.ArtistId);
+        artist.ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "Pencil đã duyệt: Artist không tự mở lại, chỉ rút bài khi còn chờ duyệt");
+        artist.ErrorMessage.Should().Be(RollbackToPencilCommandHandler.ArtistMessage);
         (await Rollback(f, pencil, f.LettererId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await Rollback(f, ink, f.ArtistId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        (await Rollback(f, pencil, f.ArtistId, " ")).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Rollback(f, ink, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Rollback(f, pencil, f.EditorId, " ")).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         pencil.Status.Should().Be(StageTaskStatus.Approved);
+        f.AuditLogs.Should().NotContain(a => a.Action == "PENCIL_REOPENED");
+
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        (await Rollback(f, pencil, f.ProducerId)).IsSuccess.Should().BeTrue();
+        pencil.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Message.Contains("Producer mở lại"));
     }
 
     [Fact]
@@ -1751,7 +1781,7 @@ public class TaskGridHandlerTests
         var color = f.Cell(f.Color, 0);
         color.OpenReview(f.EditorId);
 
-        (await Rollback(f, f.Cell(f.Pencil, 0), f.ArtistId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Rollback(f, f.Cell(f.Pencil, 0), f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         f.Cell(f.Pencil, 0).Status.Should().Be(StageTaskStatus.Approved);
     }
 
@@ -1769,7 +1799,7 @@ public class TaskGridHandlerTests
         page.AddElement("SPEECH_BALLOON", 10, 10, 100, 60, 1, f.LettererId, content: "Hi", panelId: panel.Id);
         f.PageRepo.Setup(r => r.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
 
-        (await Rollback(f, pencil, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await Rollback(f, pencil, f.EditorId)).IsSuccess.Should().BeTrue();
         panel.BalloonCheckRequestedAt.Should().NotBeNull();
         f.Panels.Single(p => p.PageId == f.Pages[1].Id).BalloonCheckRequestedAt.Should().BeNull("trang khác không đổi");
 
@@ -1935,6 +1965,8 @@ public class TaskGridHandlerTests
         f.Notifications.Where(n => n.Type == NotificationType.AssignmentUpdated).Select(n => n.UserId)
             .Should().BeEquivalentTo([f.ArtistId, f.LettererId]);
         f.Notifications.Should().Contain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentChangesRequested);
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "STAGE_TASK_REOPENED" && a.EntityId == pencil.Id.ToString()
+                                                && a.UserId == f.ProducerId && a.Details == "Sai bố cục");
 
         await f.Start(pencil, f.ArtistId);
         await f.Submit(f.ArtistId, pencil);
@@ -1977,6 +2009,11 @@ public class TaskGridHandlerTests
         (await Deny(f.ArtistId)).Should().BeNull("Ink vẫn vẽ được lên trang");
         (await WorkScopeGuard.DenyAsync(f.Db.Object, f.ArtistId, page, null, default, layout: true))?.Message
             .Should().Contain("Bố cục khung", "Ink không được đổi khung Pencil đã duyệt");
+        var inkPanel = f.Panels.Single(p => p.PageId == page);
+        // DbSet giả không chạy Include: gắn sẵn điều hướng Page như EF nạp
+        typeof(Panel).GetProperty(nameof(Panel.Page))!.SetValue(inkPanel, f.Pages[0]);
+        (await new AssignPanelScriptLinesCommandHandler(f.Db.Object).Handle(new(inkPanel.Id, [], f.ArtistId), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.ScriptFrozen, "sau Gate 1 dòng kịch bản đã gắn khung theo kịch bản (TASK-74.1)");
         await f.Submit(f.ArtistId, ink);
         var color = f.Cell(f.Color, 0);
         if (color.Status != StageTaskStatus.Unassigned)

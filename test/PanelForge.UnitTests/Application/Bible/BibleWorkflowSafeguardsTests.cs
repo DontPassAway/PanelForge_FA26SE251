@@ -5,7 +5,6 @@ using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Bible.Commands.AddBibleEntryRevision;
-using PanelForge.Application.Features.Bible.Commands.CancelReplacementRevision;
 using PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.EndorseBibleRevision;
 using PanelForge.Application.Features.Bible.Commands.ReviewBibleEntryRevision;
@@ -199,52 +198,7 @@ public class BibleWorkflowSafeguardsTests
     }
 
     [Fact]
-    public async Task CancelReplacementRevision_CancelsUnlockedDraftSupersede_AndRejectsNonSupersedeOrLocked()
-    {
-        var (db, seriesId, _, bible) = CreateContextWithSeries();
-        var userId = Guid.NewGuid();
-        var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-CAN", "Rei", "Original");
-        var v1Locked = entry.AddRevision("v1", "{}", "h1", authorId: userId, isInitialVersion: true);
-        v1Locked.SubmitConcept(Guid.NewGuid(), "https://assets.local/v1.png", null);
-        v1Locked.Lock(userId);
-
-        var v2SupersedeLocked = entry.AddRevision("v2 locked", "{}", "h2l", authorId: userId, supersedesRevisionId: v1Locked.Id);
-        v2SupersedeLocked.SubmitConcept(Guid.NewGuid(), "https://assets.local/v2.png", null);
-        v2SupersedeLocked.Lock(userId);
-
-        var v3SupersedeDraft = entry.AddRevision("v3 draft", "{}", "h3", authorId: userId, supersedesRevisionId: v2SupersedeLocked.Id);
-        db.BibleEntries.Add(entry);
-        db.BibleEntryRevisions.AddRange(v1Locked, v2SupersedeLocked, v3SupersedeDraft);
-        await db.SaveChangesAsync();
-
-        var handler = new CancelReplacementRevisionCommandHandler(db);
-
-        // Cannot cancel non-supersede revision
-        var nonSupersedeFail = await handler.Handle(
-            new CancelReplacementRevisionCommand(seriesId, null, v1Locked.Id, userId),
-            CancellationToken.None);
-        nonSupersedeFail.IsSuccess.Should().BeFalse();
-        nonSupersedeFail.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        nonSupersedeFail.ErrorMessage.Should().Contain("supersedes_revision_id");
-
-        // Cannot cancel locked supersede revision
-        var lockedFail = await handler.Handle(
-            new CancelReplacementRevisionCommand(seriesId, null, v2SupersedeLocked.Id, userId),
-            CancellationToken.None);
-        lockedFail.IsSuccess.Should().BeFalse();
-        lockedFail.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-
-        // Cancel unlocked supersede draft successfully
-        var canceled = await handler.Handle(
-            new CancelReplacementRevisionCommand(seriesId, null, v3SupersedeDraft.Id, userId),
-            CancellationToken.None);
-        canceled.IsSuccess.Should().BeTrue();
-        v3SupersedeDraft.IsDeleted.Should().BeTrue();
-        v2SupersedeLocked.ReviewStatus.Should().Be(BibleRevisionStatus.CanonLocked);
-    }
-
-    [Fact]
-    public async Task InheritanceResolver_OrdersByDecimalChapterNumber_AndStopsSupersedeChainAtDraft()
+    public async Task InheritanceResolver_OrdersByDecimalChapterNumber_AndCopiesClosestPrecedingBinding()
     {
         var (db, seriesId, _, bible) = CreateContextWithSeries();
         var artistId = Guid.NewGuid();
@@ -255,12 +209,11 @@ public class BibleWorkflowSafeguardsTests
         v1.SubmitConcept(artistId, "https://assets.local/1.png", null);
         v1.Lock(editorId);
 
-        var v2 = entry.AddRevision("v2", "{}", "h2", authorId: artistId, supersedesRevisionId: v1.Id);
+        var v2 = entry.AddRevision("v2", "{}", "h2", authorId: artistId);
         v2.SubmitConcept(artistId, "https://assets.local/2.png", null);
         v2.Lock(editorId);
-        v1.MarkSuperseded(editorId, v2.VersionNumber, "Replaced by v2");
 
-        var v3Draft = entry.AddRevision("v3 draft", "{}", "h3", authorId: artistId, supersedesRevisionId: v2.Id);
+        var v3Draft = entry.AddRevision("v3 draft", "{}", "h3", authorId: artistId);
 
         var ch10 = Chapter.Create(seriesId, 1.0m, "Ch 1");
         var ch15 = Chapter.Create(seriesId, 1.5m, "Ch 1.5 Interlude");
@@ -278,9 +231,9 @@ public class BibleWorkflowSafeguardsTests
         var resolver = new ChapterCastInheritanceResolver(db);
         await resolver.ResolveInheritedAsync(seriesId, 1.0m);
 
-        b15.BoundRevisionId.Should().Be(v2.Id);
-        b20.BoundRevisionId.Should().Be(v2.Id);
-        b20.BoundRevisionId.Should().NotBe(v3Draft.Id);
+        // Q53: không còn chuỗi thay thế; chương sau giữ đúng bản của chương gần nhất phía trước.
+        b15.BoundRevisionId.Should().Be(v1.Id);
+        b20.BoundRevisionId.Should().Be(v1.Id);
     }
 
     [Fact]

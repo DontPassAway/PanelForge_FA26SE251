@@ -261,7 +261,7 @@ public class ConsistencyCheckTests
             .Handle(new(f.Chapter.SeriesId, f.Mira.Id, draft.Id, f.UserId), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("1 chương");
+        result.ErrorMessage.Should().Contain("chương 1");
         (await f.Db.BibleEntryRevisions.AnyAsync(r => r.Id == draft.Id)).Should().BeTrue();
     }
 

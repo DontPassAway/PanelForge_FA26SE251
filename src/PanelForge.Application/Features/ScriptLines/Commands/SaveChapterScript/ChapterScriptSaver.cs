@@ -47,6 +47,10 @@ internal static class ChapterScriptSaver
         string? message,
         CancellationToken ct)
     {
+        // Xếp hàng với Gate 1 (StartChapterProduction cũng khoá chương) và với lần lưu khác của cùng chương:
+        // không khoá thì bản lưu kiểm quyền trước lúc chốt vẫn ghi đè kịch bản sau khi đã Frozen,
+        // và hai lần lưu cùng expectedRevisionId đụng unique index phiên bản thành 500 thay vì 409.
+        await db.LockChapterAsync(chapterId, ct);
         var authorized = await ScriptLineRules.AuthorizeAsync(db, auth, userId, chapterId, null, ct);
         if (!authorized.IsSuccess)
             throw new ScriptSaveAbortException(authorized.ErrorMessage!, authorized.ErrorCode);

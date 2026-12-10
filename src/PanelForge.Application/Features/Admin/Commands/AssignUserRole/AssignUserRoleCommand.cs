@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Admin.Common;
 using PanelForge.Application.Features.Admin.Models;
+using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
 
@@ -14,7 +15,7 @@ namespace PanelForge.Application.Features.Admin.Commands.AssignUserRole;
 /// nghĩa là cấp quyền tạo Studio (CanCreateStudio = true, BR-22); SystemRole vẫn là User.
 /// </summary>
 public sealed record AssignUserRoleCommand(Guid UserId, string? NewRole)
-    : IRequest<Result<AssignUserRoleResponse>>;
+    : IRequest<Result<AssignUserRoleResponse>>, ITransactionalCommand;
 
 public sealed class AssignUserRoleCommandHandler
     : IRequestHandler<AssignUserRoleCommand, Result<AssignUserRoleResponse>>
@@ -68,6 +69,10 @@ public sealed class AssignUserRoleCommandHandler
                 user.RevokeStudioCreation();
             }
 
+            // Vai hệ thống nằm trong JWT tới khi hết hạn: thu hồi phiên để vai cũ (nhất là Admin) không còn dùng được.
+            if (user.Role != parsedSystemRole)
+                await RefreshTokenRevocation.RevokeAllAsync(
+                    _dbContext, user.Id, cancellationToken, reason: $"đổi vai hệ thống {user.Role} → {parsedSystemRole}");
 
             user.AssignSystemRole(parsedSystemRole);
             if (parsedSystemRole == SystemRole.User)

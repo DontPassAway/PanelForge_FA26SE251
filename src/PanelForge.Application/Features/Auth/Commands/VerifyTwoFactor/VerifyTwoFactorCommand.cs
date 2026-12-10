@@ -61,8 +61,17 @@ public sealed class VerifyTwoFactorCommandHandler : IRequestHandler<VerifyTwoFac
         if (string.IsNullOrEmpty(user.TwoFactorSecret))
             return Result<AuthResponse>.Failure("Chưa khởi tạo khóa bảo mật 2FA. Vui lòng gọi enable-2fa trước.");
 
+        if (await SecurityAudit.IsTwoFactorBlockedAsync(_dbContext, user.Id, cancellationToken))
+            return Unauthorized("Nhập sai mã xác thực quá nhiều lần. Vui lòng thử lại sau 15 phút.");
+
         if (_totpService.MatchTimeStep(user.TwoFactorSecret, command.Code) is not { } step)
+        {
+            _dbContext.AuditLogs.Add(SecurityAudit.Event(
+                SecurityAudit.TwoFactorFailed, user, "Kích hoạt 2FA thất bại: sai mã xác thực 2 lớp.", command.IpAddress, command.UserAgent,
+                LoginMethod.TwoFactor, LoginFailureReason.InvalidTwoFactorCode));
+            await _dbContext.SaveChangesAsync(cancellationToken);
             return Unauthorized("Mã xác thực 2FA không chính xác.");
+        }
         if (!user.TryConsumeTwoFactorStep(step))
             return Unauthorized(CodeAlreadyUsed);
 

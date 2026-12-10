@@ -24,7 +24,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         var texts = elements.Where(e => !string.IsNullOrWhiteSpace(e.Text)).OrderBy(e => e.ZIndex).ToList();
         if (texts.Count == 0) return page;
 
-        using var bitmap = SKBitmap.Decode(page.Content)
+        using var bitmap = (SkiaDecodeGuard.WithinLimit(page.Content) ? SKBitmap.Decode(page.Content) : null)
                            ?? throw new InvalidOperationException($"Ảnh trang {page.PageNumber} hỏng hoặc không đọc được.");
         using (var canvas = new SKCanvas(bitmap))
         {
@@ -55,7 +55,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
 
             if (panel.Content is { } content)
             {
-                using var image = SKImage.FromEncodedData(content);
+                using var image = SkiaDecodeGuard.WithinLimit(content) ? SKImage.FromEncodedData(content) : null;
                 if (image is not null)
                 {
                     // "contain": giữ tỉ lệ, căn giữa trong hộp khung (FE containRect)

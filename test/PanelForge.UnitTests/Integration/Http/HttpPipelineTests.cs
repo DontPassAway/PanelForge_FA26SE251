@@ -110,4 +110,27 @@ public class HttpPipelineTests(PanelForgeApiFactory factory) : IClassFixture<Pan
         (await ownerResponse.Content.ReadAsStringAsync()).Should().Contain("Studio HTTP");
         outsiderResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
+
+    [Theory]
+    [InlineData("/api/catalog/series")]
+    [InlineData("/api/catalog/studio-plans")]
+    [InlineData("/api/languages")]
+    public async Task PublicCatalog_IsReadable_ByGuest_EvenWithStaleSessionCookie(string url)
+    {
+        // Khách vừa hết phiên vẫn mang cookie cũ: JWT hỏng không được biến trang công khai thành 401 (BR-24).
+        var stale = new HttpRequestMessage(HttpMethod.Get, url);
+        stale.Headers.Add("Cookie", "pf_access=expired.or.revoked.token");
+
+        (await factory.CreateClient().GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await factory.CreateClient(new() { HandleCookies = false }).SendAsync(stale)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("/api/wallet/me")]
+    [InlineData("/api/users/me/library")]
+    [InlineData("/api/workspaces")]
+    public async Task ReaderPrivateEndpoint_WithoutCredentials_Returns401(string url)
+    {
+        (await factory.CreateClient().GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
 }

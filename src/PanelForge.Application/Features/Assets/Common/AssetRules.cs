@@ -38,6 +38,77 @@ internal static class AssetRules
         return null;
     }
 
+    /// <summary>Trần số điểm ảnh khi giải nén (100 MP ≈ 400 MB RGBA), cùng mức với bộ tách khung.</summary>
+    public const long MaxImagePixels = 100_000_000;
+
+    public const string ImageTooLargeMessage = "Ảnh quá lớn (tối đa 100 megapixel).";
+
+    /// <summary>
+    /// Header khai kích thước không hợp lệ hoặc vượt <see cref="MaxImagePixels"/>: file vài MB vẫn có thể khai 40000×40000
+    /// điểm ảnh và làm cạn RAM khi decode. Header không đọc được thì không chặn ở đây; mọi chỗ giải nén (SkiaDecodeGuard)
+    /// vẫn kiểm lại kích thước trước khi decode.
+    /// </summary>
+    public static bool ExceedsPixelLimit(byte[] content) =>
+        TryReadImageSize(content) is { } size
+        && (size.Width <= 0 || size.Height <= 0 || (long)size.Width * size.Height > MaxImagePixels);
+
+    /// <summary>Đọc rộng × cao từ header PNG / JPEG / WebP mà không giải nén; null nếu không đọc được.</summary>
+    public static (int Width, int Height)? TryReadImageSize(byte[] c)
+    {
+        switch (DetectImageContentType(c))
+        {
+            case "image/png":
+                // IHDR luôn là chunk đầu: rộng/cao big-endian ở byte 16..23.
+                if (c.Length < 24 || c[12] != 'I' || c[13] != 'H' || c[14] != 'D' || c[15] != 'R') return null;
+                return (ReadInt32BigEndian(c, 16), ReadInt32BigEndian(c, 20));
+            case "image/jpeg":
+                return ReadJpegSize(c);
+            case "image/webp":
+                return ReadWebpSize(c);
+            default:
+                return null;
+        }
+    }
+
+    private static (int, int)? ReadJpegSize(byte[] c)
+    {
+        var i = 2;
+        while (i + 3 < c.Length)
+        {
+            if (c[i] != 0xFF) return null;
+            var marker = c[i + 1];
+            if (marker == 0xFF) { i++; continue; }
+            if (marker is 0xD8 or 0x01 or (>= 0xD0 and <= 0xD7)) { i += 2; continue; }
+            var length = (c[i + 2] << 8) | c[i + 3];
+            if (length < 2) return null;
+            // SOF0..SOF15 trừ DHT (C4), JPG (C8), DAC (CC): cao ở +5, rộng ở +7.
+            if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)
+            {
+                if (i + 8 >= c.Length) return null;
+                return ((c[i + 7] << 8) | c[i + 8], (c[i + 5] << 8) | c[i + 6]);
+            }
+            i += 2 + length;
+        }
+        return null;
+    }
+
+    private static (int, int)? ReadWebpSize(byte[] c)
+    {
+        if (c.Length < 30) return null;
+        var chunk = System.Text.Encoding.ASCII.GetString(c, 12, 4);
+        return chunk switch
+        {
+            "VP8 " => (((c[27] << 8) | c[26]) & 0x3FFF, ((c[29] << 8) | c[28]) & 0x3FFF),
+            "VP8L" => (1 + (((c[22] & 0x3F) << 8) | c[21]),
+                       1 + (((c[24] & 0x0F) << 10) | (c[23] << 2) | ((c[22] & 0xC0) >> 6))),
+            "VP8X" => (1 + (c[24] | (c[25] << 8) | (c[26] << 16)), 1 + (c[27] | (c[28] << 8) | (c[29] << 16))),
+            _ => null,
+        };
+    }
+
+    private static int ReadInt32BigEndian(byte[] c, int offset) =>
+        System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(c.AsSpan(offset, 4));
+
     /// <summary>Chỉ giữ phần tên file (bỏ đường dẫn, ký tự điều khiển), tối đa 255 ký tự; rỗng thì dùng "artwork".</summary>
     public static string SanitizeFileName(string? name)
     {

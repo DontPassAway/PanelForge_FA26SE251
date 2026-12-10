@@ -48,7 +48,7 @@ public sealed class GetEmailDeliveryLogsQueryHandler(IPanelForgeDbContext db)
         var total = await query.CountAsync(ct);
         var items = await query
             .OrderByDescending(l => l.CreatedAt)
-            .Skip((page - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(page, pageSize))
             .Take(pageSize)
             .Select(l => new EmailDeliveryLogDto(
                 l.Id, l.CreatedAt, l.ToEmail, l.MailType, l.Subject, l.Succeeded,

@@ -26,31 +26,22 @@ public class PlatformBankAccountTests
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
 
     [Fact]
-    public void WorkspacePaymentsController_EnforcesAdminOnlyWrites_AndPublisherAdminRead()
+    public void WorkspacePaymentsController_LeavesStudioScopeToHandlers_Q52()
     {
-        // Class-level [Authorize] without Roles so BR-32 read endpoint can allow Admin while writes are Publisher-only
-        var controllerAttr = typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>();
-        controllerAttr.Should().NotBeNull();
-        controllerAttr!.Roles.Should().BeNull();
-
-        // BR-32 read-only payments list: Publisher and Admin
-        var getPaymentsAttr = typeof(WorkspacePaymentsController)
-            .GetMethod(nameof(WorkspacePaymentsController.GetWorkspacePayments))!
-            .GetCustomAttribute<AuthorizeAttribute>();
-        getPaymentsAttr.Should().NotBeNull();
-        getPaymentsAttr!.Roles.Should().Be("Publisher,Admin");
-
-        // Q44: VietQR approve / reject move to Admin (platform-level, not a studio role)
-        foreach (var methodName in new[]
+        // Q52: một người có thể là Publisher ở Studio này và Producer ở Studio khác, nên quyền theo Studio
+        // (Producer/Owner cấu hình và đối soát, Publisher chỉ xem) kiểm tra trong handler, không theo vai toàn cục.
+        var type = typeof(WorkspacePaymentsController);
+        type.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
+        type.GetCustomAttribute<PanelForge.API.Common.Attributes.RequireStudioPublisherAttribute>().Should().BeNull();
+        foreach (var method in new[]
         {
+            nameof(WorkspacePaymentsController.GetWorkspacePayments),
             nameof(WorkspacePaymentsController.ApprovePayment),
             nameof(WorkspacePaymentsController.RejectPayment),
+            nameof(WorkspacePaymentsController.GetBankAccount),
+            nameof(WorkspacePaymentsController.UpdateBankAccount),
         })
-        {
-            var attr = typeof(WorkspacePaymentsController).GetMethod(methodName)!.GetCustomAttribute<AuthorizeAttribute>();
-            attr.Should().NotBeNull($"{methodName} must declare [Authorize(Roles = \"Admin\")]");
-            attr!.Roles.Should().Be("Admin");
-        }
+            type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>().Should().BeNull($"{method} không gắn vai toàn cục");
     }
 
     [Fact]
@@ -71,14 +62,14 @@ public class PlatformBankAccountTests
     }
 
     [Fact]
-    public void PublisherControllers_EnforcePublisherOnlyMonetization_AndAdminBr32DashboardReads()
+    public void PublisherControllers_EnforcePublisherOnlyMonetization_AndDashboardReads()
     {
-        // PublisherMonetizationController: class-level [Authorize], insights allows Publisher,Admin (BR-32),
+        // PublisherMonetizationController: class-level [Authorize], insights allows Publisher (BR-32),
         // SetEditionMonetization / GetManage / GetPageImage are Publisher-only (BR-33)
         typeof(PublisherMonetizationController).GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
         typeof(PublisherMonetizationController)
             .GetMethod(nameof(PublisherMonetizationController.GetInsights))!
-            .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+            .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         foreach (var methodName in new[]
         {
             nameof(PublisherMonetizationController.SetEditionMonetization),
@@ -90,7 +81,7 @@ public class PlatformBankAccountTests
                 .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         }
 
-        // PublisherController: revenue & workspaces allow Publisher,Admin (BR-32); chapters/series are Publisher-only
+        // PublisherController: revenue & workspaces allow Publisher (BR-32); chapters/series are Publisher-only
         typeof(PublisherController).GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().BeNull();
         foreach (var readMethod in new[]
         {
@@ -99,7 +90,7 @@ public class PlatformBankAccountTests
         })
         {
             typeof(PublisherController).GetMethod(readMethod)!
-                .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher,Admin");
+                .GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Publisher");
         }
         foreach (var pubOnlyMethod in new[]
         {
