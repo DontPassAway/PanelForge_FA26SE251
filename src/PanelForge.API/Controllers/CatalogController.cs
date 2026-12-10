@@ -7,6 +7,7 @@ using PanelForge.API.Common;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Models;
 using PanelForge.Application.Features.Catalog;
+using PanelForge.Application.Features.Catalog.Rankings;
 using PanelForge.Application.Features.Readership;
 using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.StudioPlans.Queries.GetStudioPlans;
@@ -101,7 +102,9 @@ public class CatalogController : ControllerBase
     /// 204 kể cả khi lượt bị gộp vì đọc lại trong 30 phút; 403 nếu chương trả phí chưa mở khóa; 404 nếu chưa phát hành.
     /// </summary>
     [HttpPost("chapters/{chapterId:guid}/views")]
+    [EnableRateLimiting(ChapterViewRateLimit.Policy)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RecordChapterView(
@@ -172,6 +175,110 @@ public class CatalogController : ControllerBase
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         return File(result.Value!.Content, result.Value.ContentType);
     }
+
+    // ─── Bảng xếp hạng (TASK-35) — chỉ tính từ lượt đọc thật trong chapter_views ───────────────────────────────
+
+    /// <summary>
+    /// GET /api/catalog/rankings — bảng xếp hạng phân trang. <c>rankingType</c> = series (mặc định) | chapter;
+    /// <c>period</c> = day | week (mặc định) | month | all; <c>metric</c> = views; <c>genre</c> (hoặc <c>genreId</c>) lọc trước khi xếp hạng.
+    /// 400 VALIDATION_FAILED khi tham số sai, 400 METRIC_UNSUPPORTED khi hỏi likes/follows/ratings.
+    /// </summary>
+    [HttpGet("rankings")]
+    [ProducesResponseType(typeof(RankingPageDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetRankings(
+        [FromQuery] string? rankingType,
+        [FromQuery] string? period,
+        [FromQuery] string? metric,
+        [FromQuery] string? genre,
+        [FromQuery] string? genreId,
+        [FromQuery] int? pageIndex,
+        [FromQuery] int? page,
+        [FromQuery] int pageSize = RankingLimits.DefaultPageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(new GetCatalogRankingsQuery(
+            rankingType, period, metric, genre ?? genreId, pageIndex ?? page ?? 1, pageSize), cancellationToken);
+        return Ranking(result);
+    }
+
+    /// <summary>GET /api/catalog/rankings/top — Top N (mặc định 3, tối đa 10) bằng đúng logic/giá trị của danh sách (trang 1).</summary>
+    [HttpGet("rankings/top")]
+    [ProducesResponseType(typeof(RankingPageDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetRankingTop(
+        [FromQuery] string? rankingType,
+        [FromQuery] string? period,
+        [FromQuery] string? metric,
+        [FromQuery] string? genre,
+        [FromQuery] string? genreId,
+        [FromQuery] int limit = RankingLimits.DefaultTopLimit,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(new GetCatalogRankingsQuery(
+            rankingType, period, metric, genre ?? genreId, 1, limit, RankingLimits.MaxTopLimit, "limit"), cancellationToken);
+        return Ranking(result);
+    }
+
+    /// <summary>GET /api/catalog/rankings/overview — số liệu tổng của toàn phạm vi lọc (không phải của trang hiện tại).</summary>
+    [HttpGet("rankings/overview")]
+    [ProducesResponseType(typeof(RankingOverviewDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetRankingOverview(
+        [FromQuery] string? period, [FromQuery] string? metric, [FromQuery] string? genre, [FromQuery] string? genreId,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(new GetCatalogRankingOverviewQuery(period, metric, genre ?? genreId), cancellationToken);
+        return Ranking(result);
+    }
+
+    /// <summary>GET /api/catalog/rankings/trending — Series tăng lượt đọc mạnh nhất: 7 ngày gần nhất so với 7 ngày trước đó.</summary>
+    [HttpGet("rankings/trending")]
+    [ProducesResponseType(typeof(TrendingResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetTrending(
+        [FromQuery] string? genre, [FromQuery] string? genreId,
+        [FromQuery] int limit = RankingLimits.DefaultTrendingLimit,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(new GetTrendingSeriesQuery(limit, genre ?? genreId), cancellationToken);
+        return Ranking(result);
+    }
+
+    /// <summary>GET /api/catalog/rankings/capabilities — metric/kỳ được hỗ trợ, múi giờ, giới hạn, mốc bắt đầu có lịch sử.</summary>
+    [HttpGet("rankings/capabilities")]
+    [ProducesResponseType(typeof(RankingCapabilitiesDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetRankingCapabilities(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetRankingCapabilitiesQuery(), cancellationToken);
+        return Ranking(result);
+    }
+
+    /// <summary>GET /api/catalog/recently-released — mỗi Series một dòng với chương công khai mới nhất, mới nhất trước.</summary>
+    [HttpGet("recently-released")]
+    [ProducesResponseType(typeof(IReadOnlyList<RecentlyReleasedSeriesDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetRecentlyReleased(
+        [FromQuery] string? genre, [FromQuery] string? genreId,
+        [FromQuery] int limit = RankingLimits.DefaultListLimit,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(new GetRecentlyReleasedQuery(limit, genre ?? genreId), cancellationToken);
+        return Ranking(result);
+    }
+
+    /// <summary>GET /api/catalog/genres — thể loại đang có Series công khai, kèm số Series.</summary>
+    [HttpGet("genres")]
+    [ProducesResponseType(typeof(IReadOnlyList<CatalogGenreDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetGenres(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetCatalogGenresQuery(), cancellationToken);
+        return Ranking(result);
+    }
+
+    /// <summary>Lỗi tham số → 400 với cùng dạng <c>{ error, code }</c> như GET /series.</summary>
+    private IActionResult Ranking<T>(Result<T> result) =>
+        result.IsSuccess ? Ok(result.Value) : BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
 
     /// <summary>Chương khóa → 403 (CHAPTER_LOCKED); ấn bản chưa phát hành → 404 (EDITION_NOT_PUBLISHED); còn lại 404.</summary>
     private IActionResult Failure(string? errorCode, string? message) =>
