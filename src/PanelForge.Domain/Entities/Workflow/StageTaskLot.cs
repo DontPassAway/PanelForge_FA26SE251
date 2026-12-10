@@ -4,8 +4,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Domain.Entities.Workflow;
 
 /// <summary>
-/// Lô giao việc của lưới V3: một người nhận một tập ô cùng công đoạn trong một chương, dùng chung brief và hạn.
-/// Tách bảng riêng khỏi Assignment trong lúc mô hình cũ còn chạy song song, để code cũ không hiểu nhầm lô là việc cả chương.
+/// Lô giao việc của lưới: một người nhận một tập ô cùng công đoạn trong một chương, dùng chung brief và hạn.
 /// </summary>
 public class StageTaskLot : BaseEntity
 {

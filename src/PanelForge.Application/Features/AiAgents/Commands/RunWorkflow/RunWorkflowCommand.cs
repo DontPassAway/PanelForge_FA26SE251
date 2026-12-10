@@ -104,7 +104,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
             brief = AiRunHelpers.AppendFeedback(brief, feedback, MaxBriefLength);
         }
 
-        // Assignment, stage/khoá chương, và context cần có — cùng bộ luật với API availability
+        // Ô lưới được giao, stage/khoá chương, và context cần có — cùng bộ luật với API availability
         var facts = await AiWorkflowFacts.LoadAsync(_db, _auth, cmd.UserId, workspaceId.Value, chapter, ct);
         // AI tắt xử lý ở nhánh provider bên dưới (Mock/Gemini có thông điệp + ghi usage riêng)
         var missing = facts.Evaluate(type, cmd.AppendScript).Where(m => m.Code != "AI_DISABLED").ToList();

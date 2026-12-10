@@ -64,7 +64,6 @@ public sealed record SubmissionPanelDto(Guid Id, Guid PageId, int PanelNumber, i
 
 public sealed record ChangeRequestDto(
     Guid Id,
-    Guid AssignmentId,
     Guid ChapterId,
     Guid ResponsibleUserId,
     Guid CreatedByUserId,
@@ -89,7 +88,7 @@ public sealed record ChangeRequestDto(
     public Guid? GroupId { get; init; }
     public ChangeRequestLayer Layer { get; init; }
     public ChangeRequestReason Reason { get; init; }
-    /// <summary>Ô lưới nhận yêu cầu; <c>AssignmentId</c> mang cùng id này vì client vẫn gom yêu cầu theo tên trường cũ.</summary>
+    /// <summary>Ô lưới (công đoạn × trang) nhận yêu cầu.</summary>
     public Guid? StageTaskId { get; init; }
     public string? ObjectionReason { get; init; }
     public DateTime? ObjectedAt { get; init; }
@@ -98,7 +97,7 @@ public sealed record ChangeRequestDto(
     public string? KeepReason { get; init; }
 
     public static ChangeRequestDto From(ChangeRequest c) => new(
-        c.Id, c.WorkItemId, c.ChapterId, c.ResponsibleUserId, c.CreatedByUserId, c.Description,
+        c.Id, c.ChapterId, c.ResponsibleUserId, c.CreatedByUserId, c.Description,
         c.RegionJson, c.DueDate, c.Status, c.ResolutionNote, c.ResolvedAt, c.ReviewerComment, c.ClosedByUserId,
         c.ClosedAt, c.CreatedAt, c.UpdatedAt, c.AssetReferenceId, c.PanelId, c.ScriptLineId, c.QuotedText)
         {

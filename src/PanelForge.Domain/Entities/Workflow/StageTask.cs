@@ -119,7 +119,7 @@ public class StageTask : BaseEntity
     /// Nộp ô đang làm, hoặc nộp bản mới khi ô còn Submitted (BR-27, chốt 2026-12-03): bản mới thay bản đang chờ, người gọi
     /// chuyển lần nộp cũ sang Superseded. Editor đã mở duyệt (UnderReview) thì không nộp chồng được.
     /// </summary>
-    /// <param name="submissionId">Lần nộp lưu lịch sử; null khi chưa nối bảng Submission (lát cắt sau).</param>
+    /// <param name="submissionId">Lần nộp (<see cref="StageTaskSubmission"/>) vừa tạo cho lần nộp này.</param>
     /// <param name="isApprovalGate">Công đoạn có cổng duyệt; không có thì nộp là tự duyệt.</param>
     public void Submit(Guid? submissionId, bool isApprovalGate)
     {

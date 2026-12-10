@@ -5,7 +5,7 @@ namespace PanelForge.Domain.Entities.Content;
 
 /// <summary>
 /// D12 / BR-37: góp ý theo dòng trên kịch bản của một chương (Editor / Producer), không đổi trạng thái kịch bản và không
-/// đi qua Assignment. Writer đọc rồi tự quyết định sửa (Fixed) hoặc giữ nguyên (Kept); tác giả có thể rút góp ý (Withdraw).
+/// đi qua lưới giao việc. Writer đọc rồi tự quyết định sửa (Fixed) hoặc giữ nguyên (Kept); tác giả có thể rút góp ý (Withdraw).
 /// </summary>
 public class ScriptComment : BaseEntity
 {
