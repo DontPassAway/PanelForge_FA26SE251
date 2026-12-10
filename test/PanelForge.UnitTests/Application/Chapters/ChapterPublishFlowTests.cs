@@ -223,8 +223,8 @@ public class ChapterPublishFlowTests
     [Fact]
     public async Task Approve_WhenChangeRequestStillOpen_ShouldConflict()
     {
-        _db.ChangeRequests.Add(ChangeRequest.Create(
-            Guid.NewGuid(), _chapter.Id, null, Guid.NewGuid(), _producerId, "Sửa lại nét vẽ"));
+        _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(
+            Guid.NewGuid(), _chapter.Id, Guid.NewGuid(), _producerId, "Sửa lại nét vẽ"));
         await _db.SaveChangesAsync();
 
         (await Approve()).ErrorCode.Should().Be(ResultErrorCodes.Conflict);

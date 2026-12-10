@@ -82,11 +82,9 @@ public sealed class StartChapterProductionTests
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         result.Value!.Chapter.ScriptStatus.Should().Be(ScriptStatus.Frozen);
         result.Value.Chapter.Status.Should().Be(ChapterStatus.InProduction);
-        result.Value.Assignments.Should().BeEmpty();
         // Gate 1 (2026-12-09): chỉ chuyển trạng thái và sinh ô; Producer giao trên Lưới V3 sau đó.
         f.Db.StageTasks.Should().HaveCount(8).And.OnlyContain(t => t.Status == StageTaskStatus.Unassigned);
         f.Db.StageTaskLots.Should().BeEmpty();
-        f.Db.Assignments.Should().BeEmpty();
         f.Chapter.SplitPlanJson.Should().BeNull();
         f.Db.AuditLogs.Should().ContainSingle(a => a.Action == "START_CHAPTER_PRODUCTION");
         f.UnitOfWork.ExecutionCount.Should().Be(1);

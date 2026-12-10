@@ -27,7 +27,6 @@ public sealed class DeletePipelineStageCommandHandler : IRequestHandler<DeletePi
         // Không xóa stage đang có Page/Panel nằm ở đó hoặc có ô lưới
         var inUse = await _dbContext.Pages.AnyAsync(p => p.CurrentStageId == cmd.StageId, ct)
                  || await _dbContext.Panels.AnyAsync(p => p.CurrentStageId == cmd.StageId, ct)
-                 || await _dbContext.StageProgresses.AnyAsync(s => s.PipelineStageId == cmd.StageId, ct)
                  || await _dbContext.StageTasks.AnyAsync(t => t.PipelineStageId == cmd.StageId, ct); // FK Restrict: tắt stage thay vì xoá
         if (inUse)
         {

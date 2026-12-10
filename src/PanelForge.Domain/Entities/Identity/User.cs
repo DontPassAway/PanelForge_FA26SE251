@@ -56,7 +56,6 @@ public class User : BaseEntity
 
     public ICollection<StudioWorkspace> OwnedWorkspaces { get; private set; } = [];
     public ICollection<WorkspaceMember> WorkspaceMemberships { get; private set; } = [];
-    public ICollection<Assignment> AssignedTasks { get; private set; } = [];
 
     private User() { }
 

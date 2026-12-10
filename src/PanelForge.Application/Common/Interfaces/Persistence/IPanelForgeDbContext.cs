@@ -66,13 +66,10 @@ public interface IPanelForgeDbContext
     DbSet<PipelineDefinition> PipelineDefinitions { get; }
     DbSet<PipelineStage> PipelineStages { get; }
     DbSet<StageTransition> StageTransitions { get; }
-    DbSet<Assignment> Assignments { get; }
-    DbSet<StageProgress> StageProgresses { get; }
     DbSet<StageTask> StageTasks { get; }
     DbSet<StageTaskLot> StageTaskLots { get; }
     DbSet<StageTaskSubmission> StageTaskSubmissions { get; }
     DbSet<Notification> Notifications { get; }
-    DbSet<Submission> Submissions { get; }
     DbSet<ChangeRequest> ChangeRequests { get; }
     DbSet<ConsistencyFinding> ConsistencyFindings { get; }
     DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks { get; }

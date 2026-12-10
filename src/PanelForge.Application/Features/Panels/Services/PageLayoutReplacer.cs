@@ -77,12 +77,6 @@ public sealed class PageLayoutReplacer
             foreach (var (line, oldPanelId) in scriptLines)
                 line.AssignToPanel(replacements[oldPanelId]);
 
-            var stageProgresses = await _db.StageProgresses
-                .Where(s => s.PanelId.HasValue && oldPanelIds.Contains(s.PanelId.Value))
-                .ToListAsync(ct);
-            foreach (var progress in stageProgresses)
-                progress.ReassignPanel(replacements[progress.PanelId!.Value]);
-
             var changeRequests = await _db.ChangeRequests
                 .Where(r => r.PanelId.HasValue && oldPanelIds.Contains(r.PanelId.Value))
                 .ToListAsync(ct);

@@ -55,11 +55,9 @@ public sealed partial class PanelForgeDbContext
                 ChapterEdition edition => edition.ChapterId,
                 PageTranslationReview translation => translation.ChapterId,
                 EditionBalloonChangeRequest correction => correction.ChapterId,
-                Assignment assignment => assignment.ChapterId,
                 StageTask task => task.ChapterId,
                 StageTaskLot lot => lot.ChapterId,
                 StageTaskSubmission submission => submission.ChapterId,
-                Submission submission => submission.ChapterId,
                 ChangeRequest change => change.ChapterId,
                 ChapterReview review => review.ChapterId,
                 PreviewLink link => link.ChapterId,
@@ -88,7 +86,7 @@ public sealed partial class PanelForgeDbContext
                 case AiImageDraftDownload download:
                     pageIds.Add(download.PageId);
                     break;
-                case StageProgress or PanelBibleVariant:
+                case PanelBibleVariant:
                     if (entry.Property("PanelId").CurrentValue is Guid currentPanelId)
                         panelIds.Add(currentPanelId);
                     if (entry.Property("PanelId").OriginalValue is Guid originalPanelId)

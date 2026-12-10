@@ -37,7 +37,6 @@ using PanelForge.Application.Features.TaskGrid.Queries.GetStageTaskSubmissions;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyTaskLots;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
 using PanelForge.Application.Features.TaskGrid.Queries.GetTaskGridReviewQueue;
-using PanelForge.Application.Features.TaskGrid.Commands.MigrateAssignmentsToGrid;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -77,7 +76,6 @@ public class TaskGridHandlerTests
         public readonly Mock<IPanelForgeDbContext> Db = new();
         public readonly Mock<IPageRepository> PageRepo = new();
         public readonly List<ScriptVersion> ScriptVersions = [];
-        public readonly List<Assignment> Assignments = [];
         public readonly List<WorkspaceAutomationSettings> AutomationSettings = [];
         public Guid WorkspaceId => _workspaceId;
         private readonly Guid _workspaceId;
@@ -156,8 +154,6 @@ public class TaskGridHandlerTests
             Db.Setup(d => d.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(ScriptLines));
             Db.Setup(d => d.AssetReferences).Returns(DbSetMockHelper.CreateDbSetMock(Artwork));
             Db.Setup(d => d.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(AiDrafts));
-            Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(Assignments));
-            Db.Setup(d => d.StageProgresses).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageProgress>()));
             Db.Setup(d => d.ChangeRequests).Returns(DbSetMockHelper.CreateDbSetMock(ChangeRequests));
             Db.Setup(d => d.ConsistencyFindings).Returns(DbSetMockHelper.CreateDbSetMock(new List<ConsistencyFinding>()));
             Db.Setup(d => d.AiSuggestions).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiSuggestion>()));
@@ -2197,49 +2193,6 @@ public class TaskGridHandlerTests
             .Should().BeNull("Review chưa có ô được giao nên tắt được");
     }
 
-    // ─── Lát cắt 4: Clean Cutover ─────────────────────────────────────────────
-
-    private static Assignment Legacy(Fixture f, WorkflowEntityType type, Guid target, PipelineStage stage, Guid user, WorkspaceRole role) =>
-        Assignment.Create(f.Chapter.SeriesId, f.Chapter.Id, type, target, stage.Id, user, role, "việc cũ");
-
-    private static Task<Result<MigrateAssignmentsResultDto>> Migrate(Fixture f)
-    {
-        var sender = new Mock<MediatR.ISender>();
-        sender.Setup(s => s.Send(It.IsAny<GenerateStageTasksCommand>(), It.IsAny<CancellationToken>()))
-            .Returns((GenerateStageTasksCommand c, CancellationToken ct) => new GenerateStageTasksCommandHandler(f.Db.Object).Handle(c, ct));
-        return new MigrateAssignmentsToGridCommandHandler(f.Db.Object, sender.Object)
-            .Handle(new MigrateAssignmentsToGridCommand(f.Chapter.SeriesId, f.ProducerId), default);
-    }
-
-    [Fact]
-    public async Task MigrateAssignments_MapsLegacyWorkToLots_SkipsDisabledStage_AndBlocksNewLegacyAssignments()
-    {
-        var f = new Fixture();
-        var pencil = Legacy(f, WorkflowEntityType.Page, f.Pages[0].Id, f.Pencil, f.ArtistId, WorkspaceRole.Artist);
-        pencil.StartWork();
-        pencil.SubmitForReview();
-        var lettering = Legacy(f, WorkflowEntityType.Chapter, f.Chapter.Id, f.Lettering, f.LettererId, WorkspaceRole.Letterer);
-        var review = Legacy(f, WorkflowEntityType.Chapter, f.Chapter.Id, f.Review, f.EditorId, WorkspaceRole.Editor);
-        var ink = Legacy(f, WorkflowEntityType.Page, f.Pages[0].Id, f.Ink, f.ArtistId, WorkspaceRole.Artist);
-        f.Assignments.AddRange([pencil, lettering, review, ink]);
-        f.Ink.SetEnabled(false);
-
-        var result = await Migrate(f);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.Migrated.Should().Be(3);
-        result.Value.CellsAssigned.Should().Be(4, "Pencil trang 1 + Lettering 2 trang + Review");
-        result.Value.Skipped.Should().ContainSingle(s => s.AssignmentId == ink.Id);
-        f.Cell(f.Pencil, 0).Status.Should().Be(StageTaskStatus.InProgress, "Submitted V2 về InProgress để nộp lại có ảnh chụp");
-        f.Cell(f.Pencil, 1).Status.Should().Be(StageTaskStatus.Unassigned);
-        f.Cell(f.Lettering, 0).LotId.Should().NotBeNull().And.Be(f.Cell(f.Lettering, 1).LotId, "việc cả chương phủ mọi trang trong một lô");
-        f.Tasks.Single(t => t.PipelineStageId == f.Review.Id).Status.Should().Be(StageTaskStatus.Assigned);
-        f.Assignments.Should().ContainSingle().Which.Should().Be(ink, "việc đã chuyển bị xoá mềm, việc bỏ qua giữ nguyên");
-        pencil.CancelReason.Should().Be(MigrateAssignmentsToGridCommandHandler.CancelReason);
-
-        (await Migrate(f)).Value!.Migrated.Should().Be(0, "gọi lại an toàn");
-    }
-
     [Fact]
     public async Task MyTaskLots_ListsCallerLotsWithStartableCells()
     {
@@ -2378,7 +2331,7 @@ public class TaskGridHandlerTests
         color.Status.Should().Be(StageTaskStatus.ReworkRequired);
         f.ChangeRequests.Should().HaveCount(2);
         f.ChangeRequests.Select(c => c.PanelId).Should().BeEquivalentTo(new Guid?[] { left.Id, right.Id });
-        f.ChangeRequests.Should().OnlyContain(c => c.StageTaskId == color.Id && c.AssignmentId == null && c.ResponsibleUserId == f.ArtistId);
+        f.ChangeRequests.Should().OnlyContain(c => c.StageTaskId == color.Id && c.ResponsibleUserId == f.ArtistId);
         left.BalloonCheckRequestedAt.Should().NotBeNull("khung có bóng thoại");
         right.BalloonCheckRequestedAt.Should().BeNull("khung không có bóng thì không có gì để kiểm");
 

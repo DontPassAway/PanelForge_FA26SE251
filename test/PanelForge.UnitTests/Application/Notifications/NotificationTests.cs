@@ -175,7 +175,9 @@ public class NotificationTests
         StageTask Cell(Guid chapterId, Guid lotId, StageTaskStatus status)
         {
             var t = StageTask.Create(Guid.NewGuid(), chapterId, Guid.NewGuid(), Guid.NewGuid());
-            t.RestoreFromLegacy(lotId, status, null);
+            t.AssignTo(lotId, prerequisitesApproved: true);
+            t.Start(prerequisitesApproved: true);
+            if (status == StageTaskStatus.Approved) t.Submit(null, isApprovalGate: false);
             return t;
         }
         _db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTaskLot> { lotDone, lotOpen }));

@@ -280,7 +280,7 @@ public sealed class GetChapterReadinessQueryHandler
         var pageProgressPercent = pageIds.Count > 0 ? (int)Math.Round(100.0 * completedPages / pageIds.Count) : 0;
 
         // Panel progress: Panel đã duyệt ở stage cuối. Ô lưới là việc cấp trang (PageId null = cả chương), nên Panel tính là
-        // duyệt khi ô của trang nó ở stage cuối đã Approved. Chương chưa có lưới đọc StageProgress của luồng V2 cũ.
+        // duyệt khi ô của trang nó ở stage cuối đã Approved. Chương chưa có lưới: 0.
         var finalStageId = enabledStages.LastOrDefault()?.Id;
         var approvedPanels = 0;
         if (finalStageId.HasValue && stageTasks.Count > 0 && panelCount > 0)
@@ -292,19 +292,6 @@ public sealed class GetChapterReadinessQueryHandler
                 ? pageIds
                 : finalApproved.Select(t => t.PageId!.Value).ToList();
             approvedPanels = await _db.Panels.AsNoTracking().CountAsync(p => approvedPageIds.Contains(p.PageId), ct);
-        }
-        else if (finalStageId.HasValue && panelCount > 0)
-        {
-            var panelIds = await _db.Panels.AsNoTracking()
-                .Where(p => pageIds.Contains(p.PageId))
-                .Select(p => p.Id)
-                .ToListAsync(ct);
-            approvedPanels = await _db.StageProgresses.AsNoTracking()
-                .CountAsync(sp =>
-                    sp.PanelId.HasValue &&
-                    panelIds.Contains(sp.PanelId.Value) &&
-                    sp.PipelineStageId == finalStageId.Value &&
-                    sp.Status == StageProgressStatus.Approved, ct);
         }
         var panelProgressPercent = panelCount > 0 ? (int)Math.Round(100.0 * approvedPanels / panelCount) : 0;
 
