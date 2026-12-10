@@ -1107,6 +1107,14 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
+    [HttpGet("resources/summary")]
+    [ProducesResponseType(typeof(AdminResourceSummaryDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetResourceSummary(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetAdminResourceSummaryQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
     /// <summary>
     /// PUT /api/admin/workspaces/{id}/resources — chỉnh cấp phát một Studio (OPS-23); null = giữ, 0 = không giới hạn.
     /// Bắt buộc lý do; Nhật ký hệ thống ghi giá trị cũ, mới và lý do.

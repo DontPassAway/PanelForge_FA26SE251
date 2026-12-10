@@ -41,6 +41,36 @@ public class QuotaGovernanceTests
     }
 
     [Fact]
+    public async Task AdminResourceSummary_CountsEachPoolOnce_AndOnlyLiveStudioStorage()
+    {
+        var (db, _, owner, firstStudio, _) = await SeedAsync();
+        await using var _db = db;
+        var otherOwner = User.Create("pool@test.com", "Pool owner");
+        var secondStudio = StudioWorkspace.Create("Studio B", owner.Id, 5 * Gb);
+        var deletedStudio = StudioWorkspace.Create("Deleted", owner.Id, 5 * Gb);
+        firstStudio.UpdateUsedStorage(2 * Gb);
+        secondStudio.UpdateUsedStorage(3 * Gb);
+        deletedStudio.UpdateUsedStorage(Gb);
+        deletedStudio.IsDeleted = true;
+
+        var shared = StudioResourcePool.Create(owner.Id, 10 * Gb, 100);
+        shared.SettleTokens(0, 120);
+        var withoutStudio = StudioResourcePool.Create(otherOwner.Id, 5 * Gb, 200);
+        withoutStudio.TryReserveTokens(40).Should().BeTrue();
+        var deletedPool = StudioResourcePool.Create(Guid.NewGuid(), Gb, 99);
+        deletedPool.IsDeleted = true;
+        db.Users.Add(otherOwner);
+        db.StudioWorkspaces.AddRange(secondStudio, deletedStudio);
+        db.StudioResourcePools.AddRange(shared, withoutStudio, deletedPool);
+        await db.SaveChangesAsync();
+
+        var result = await new GetAdminResourceSummaryQueryHandler(db)
+            .Handle(new GetAdminResourceSummaryQuery(), CancellationToken.None);
+
+        result.Value.Should().Be(new AdminResourceSummaryDto(5 * Gb, 15 * Gb, 300, 160, 160));
+    }
+
+    [Fact]
     public async Task GetQuotaPolicy_WithoutSavedPolicy_FallsBackToSettings_OPS20()
     {
         await using var db = InMemoryDb.Create();
