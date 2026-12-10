@@ -43,7 +43,7 @@ public class VariantScopedBibleVersioningTests
     [Fact]
     public async Task AddBibleEntryRevision_WhenNewVariantCreated_StartsAtVersion1()
     {
-        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object);
+        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var command = new AddBibleEntryRevisionCommand(
             _seriesId,
             _characterEntry.Id,
@@ -70,7 +70,7 @@ public class VariantScopedBibleVersioningTests
     [Fact]
     public async Task AddBibleEntryRevision_WhenDuplicateStageName_ReturnsConflict()
     {
-        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object);
+        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var command = new AddBibleEntryRevisionCommand(
             _seriesId,
             _characterEntry.Id,
@@ -90,42 +90,6 @@ public class VariantScopedBibleVersioningTests
     }
 
     [Fact]
-    public async Task AddBibleEntryRevision_WhenSuperseding_IncrementsVersionNumberOnlyForSameStage()
-    {
-        // 1. Tạo biến thể "Lúc nhỏ" (v1)
-        var kidV1 = _characterEntry.AddRevision("v1", "{\"appearance\":\"Luc nho\"}", "hash-kid-v1", isInitialVersion: true, stageName: "Lúc nhỏ");
-
-        // Khóa Canon cho bản "Mặc định" v1
-        _defaultV1.Lock(_editorId);
-
-        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object);
-
-        // 2. Supersede bản "Mặc định" v1 -> Phải ra "Mặc định" v2
-        var supersedeDefaultCmd = new AddBibleEntryRevisionCommand(
-            _seriesId,
-            _characterEntry.Id,
-            _writerId,
-            Summary: "Thay thế bản mặc định",
-            Name: "Akira",
-            Description: "Ao khoac moi",
-            StageName: "Mặc định",
-            SupersedesRevisionId: _defaultV1.Id,
-            SupersedeReason: "Cập nhật tạo hình mới",
-            ExpectedVersionNumber: 1
-        );
-
-        var defaultResult = await handler.Handle(supersedeDefaultCmd, CancellationToken.None);
-
-        defaultResult.IsSuccess.Should().BeTrue(defaultResult.ErrorMessage);
-        defaultResult.Value!.StageName.Should().Be("Mặc định");
-        defaultResult.Value.VersionNumber.Should().Be(2);
-
-        // Biến thể "Lúc nhỏ" vẫn giữ nguyên v1
-        kidV1.VersionNumber.Should().Be(1);
-        kidV1.StageName.Should().Be("Lúc nhỏ");
-    }
-
-    [Fact]
     public async Task SubmitConcept_AfterReworkRequired_IncrementsCurrentConceptVersionNumberWithoutChangingRevisionIdOrVersionNumber()
     {
         // Nộp lần 1 (ConceptVersionNumber = 1)
@@ -139,7 +103,7 @@ public class VariantScopedBibleVersioningTests
         _defaultV1.ReviewStatus.Should().Be(BibleRevisionStatus.ReworkRequired);
 
         // Artist nộp lại sau ReworkRequired
-        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object);
+        var handler = new SubmitBibleConceptCommandHandler(_db.Object, _sender.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var reworkSubmitCmd = new SubmitBibleConceptCommand(
             _seriesId,
             _characterEntry.Id,
@@ -166,7 +130,7 @@ public class VariantScopedBibleVersioningTests
         // _defaultV1 đang ở trạng thái Draft
         _defaultV1.ReviewStatus.Should().Be(BibleRevisionStatus.Draft);
 
-        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object);
+        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var editDraftCmd = new AddBibleEntryRevisionCommand(
             _seriesId,
             _characterEntry.Id,

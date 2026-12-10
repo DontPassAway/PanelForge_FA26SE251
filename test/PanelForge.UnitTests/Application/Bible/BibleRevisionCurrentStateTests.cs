@@ -34,7 +34,7 @@ public class BibleRevisionCurrentStateTests
         _dbContextMock.Setup(db => db.BibleEntryRevisions)
             .Returns(DbSetMockHelper.CreateDbSetMock(new List<BibleEntryRevision>()));
 
-        _handler = new AddBibleEntryRevisionCommandHandler(_dbContextMock.Object);
+        _handler = new AddBibleEntryRevisionCommandHandler(_dbContextMock.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
     }
 
     private static string Snapshot(string name, string description)
@@ -66,26 +66,12 @@ public class BibleRevisionCurrentStateTests
     [Fact]
     public async Task Revision_WithStaleExpectedVersion_ShouldReturnConflict_AndNotSave()
     {
-        // Khóa Canon cho bản v1 để cho phép supersede tạo v2
+        // Người A vừa tạo phiên bản 2 của cùng thời kỳ
         var v1 = _entry.Revisions.First();
-        v1.SubmitConcept(Guid.NewGuid(), "https://r2/hero.png", null);
-        v1.Lock(Guid.NewGuid());
+        var v2 = _entry.AddRevision("Desc by A", "{}", "hash-a", authorId: Guid.NewGuid(), stageName: v1.StageName);
+        v2.VersionNumber.Should().Be(2);
 
-        // Người A thay thế bản khóa (/supersede) -> sinh version 2
-        var supersedeA = await _handler.Handle(new AddBibleEntryRevisionCommand(
-            SeriesId: _seriesId,
-            BibleEntryId: _entry.Id,
-            UserId: Guid.NewGuid(),
-            Summary: "Desc by A",
-            Name: _entry.Name,
-            Description: "Desc by A",
-            SupersedesRevisionId: v1.Id,
-            SupersedeReason: "Lý do thay thế A",
-            ExpectedVersionNumber: 1), CancellationToken.None);
-        supersedeA.IsSuccess.Should().BeTrue();
-        supersedeA.Value!.VersionNumber.Should().Be(2);
-
-        // Người B cố thay thế từ version 1 khi đã có version 2 -> Xung đột 409
+        // Người B sửa từ version 1 khi đã có version 2 -> Xung đột 409
         var resultB = await _handler.Handle(new AddBibleEntryRevisionCommand(
             SeriesId: _seriesId,
             BibleEntryId: _entry.Id,
@@ -93,8 +79,6 @@ public class BibleRevisionCurrentStateTests
             Summary: "Desc by B",
             Name: _entry.Name,
             Description: "Desc by B",
-            SupersedesRevisionId: v1.Id,
-            SupersedeReason: "Lý do thay thế B",
             ExpectedVersionNumber: 1), CancellationToken.None);
 
         resultB.IsSuccess.Should().BeFalse();

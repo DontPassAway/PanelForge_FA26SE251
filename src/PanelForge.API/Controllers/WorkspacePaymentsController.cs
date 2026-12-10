@@ -2,20 +2,20 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Features.Payments.Commands.ApprovePayment;
 using PanelForge.Application.Features.Payments.Commands.RejectPayment;
-using PanelForge.Application.Features.Payments.Commands.UpdateWorkspaceBankSettings;
+using PanelForge.Application.Features.Payments.Commands.UpdateStudioBankAccount;
+using PanelForge.Application.Common;
 using PanelForge.Application.Features.Payments.Models;
-using PanelForge.Application.Features.Payments.Queries.GetWorkspaceBankSettings;
+using PanelForge.Application.Features.Payments.Queries.GetStudioBankAccount;
 using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
 
 /// <summary>
-/// API Quản lý doanh thu (giao dịch VietQR/Ví, phê duyệt, thiết lập ngân hàng) của một Studio — chỉ Publisher/Admin.
-/// Producer không còn xem/quản lý doanh thu; Producer xem lượt đọc qua GET /api/workspaces/{id}/reader-stats.
+/// API giao dịch VietQR của một Studio và tài khoản ngân hàng Studio nhận tiền mở khoá chương (Q52).
+/// Producer/Owner đối soát đơn chuyển vào Studio. Publisher chỉ xem. Đơn qua nền tảng chờ xác nhận tự động.
 /// </summary>
 [ApiController]
 [Route("api/workspaces/{workspaceId:guid}/payments")]
@@ -35,12 +35,13 @@ public class WorkspacePaymentsController : ControllerBase
         return Guid.TryParse(claim, out var userId) ? userId : Guid.Empty;
     }
 
+    private bool IsAdmin => User.IsInRole("Admin");
+
     /// <summary>
     /// GET /api/workspaces/{workspaceId}/payments
-    /// Lấy danh sách giao dịch thanh toán VietQR và KPI tổng quan của Studio (Publisher &amp; Admin chỉ đọc — BR-32).
+    /// Giao dịch VietQR và KPI của Studio: Producer/Owner hoặc Publisher của Studio (BR-32, Q44, Q52).
     /// </summary>
     [HttpGet]
-    [Authorize(Roles = "Publisher,Admin")]
     [ProducesResponseType(typeof(WorkspacePaymentsResponseDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetWorkspacePayments(
         [FromRoute] Guid workspaceId,
@@ -50,40 +51,34 @@ public class WorkspacePaymentsController : ControllerBase
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default)
-    {
-        var result = await _mediator.Send(
-            new GetWorkspacePaymentsQuery(workspaceId, status, seriesId, search, pageIndex, pageSize),
-            cancellationToken
-        );
-        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
-    }
+        => IsAdmin ? Forbid() : ToActionResult(await _mediator.Send(
+            new GetWorkspacePaymentsQuery(workspaceId, status, seriesId, search, pageIndex, pageSize,
+                GetCurrentUserId()),
+            cancellationToken));
 
     /// <summary>
     /// POST /api/workspaces/{workspaceId}/payments/{transactionId}/approve
-    /// Chỉ Publisher đối soát và duyệt giao dịch VietQR đã nhận tiền (Q13 / BR-33).
+    /// Đối soát tay giao dịch VietQR: tiền vào tài khoản Studio do Producer/Owner duyệt.
     /// </summary>
     [HttpPost("{transactionId:guid}/approve")]
-    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> ApprovePayment(
         [FromRoute] Guid workspaceId,
         [FromRoute] Guid transactionId,
         CancellationToken cancellationToken)
     {
-        var producerUserId = GetCurrentUserId();
+        if (IsAdmin) return Forbid();
         var result = await _mediator.Send(
-            new ApprovePaymentCommand(workspaceId, transactionId, producerUserId),
-            cancellationToken
-        );
-        return result.IsSuccess ? Ok(new { message = result.Value }) : BadRequest(new { message = result.ErrorMessage });
+            new ApprovePaymentCommand(workspaceId, transactionId, GetCurrentUserId(), CallerIsAdmin: false),
+            cancellationToken);
+        return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
     }
 
     /// <summary>
     /// POST /api/workspaces/{workspaceId}/payments/{transactionId}/reject
-    /// Chỉ Publisher từ chối giao dịch kèm lý do (Q13 / BR-33).
+    /// Từ chối giao dịch kèm lý do, cùng quyền với duyệt (Q52).
     /// </summary>
     [HttpPost("{transactionId:guid}/reject")]
-    [Authorize(Roles = "Publisher")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> RejectPayment(
         [FromRoute] Guid workspaceId,
@@ -91,46 +86,38 @@ public class WorkspacePaymentsController : ControllerBase
         [FromBody] RejectPaymentRequest request,
         CancellationToken cancellationToken)
     {
-        var producerUserId = GetCurrentUserId();
+        if (IsAdmin) return Forbid();
         var result = await _mediator.Send(
-            new RejectPaymentCommand(workspaceId, transactionId, producerUserId, request.Reason),
-            cancellationToken
-        );
-        return result.IsSuccess ? Ok(new { message = result.Value }) : BadRequest(new { message = result.ErrorMessage });
+            new RejectPaymentCommand(workspaceId, transactionId, GetCurrentUserId(), request.Reason, CallerIsAdmin: false),
+            cancellationToken);
+        return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
     }
 
-    /// <summary>
-    /// GET /api/workspaces/{workspaceId}/payments/bank-settings
-    /// Lấy thông tin tài khoản ngân hàng thụ hưởng VietQR (chỉ Publisher — Q13).
-    /// </summary>
-    [HttpGet("bank-settings")]
-    [Authorize(Roles = "Publisher")]
-    [ProducesResponseType(typeof(WorkspaceBankSettingsDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetBankSettings(
-        [FromRoute] Guid workspaceId,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetWorkspaceBankSettingsQuery(workspaceId), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : NotFound(new { message = result.ErrorMessage });
-    }
+    /// <summary>GET /api/workspaces/{workspaceId}/payments/bank-account — tài khoản Studio nhận tiền mở khoá (Q52).</summary>
+    [HttpGet("bank-account")]
+    [ProducesResponseType(typeof(StudioBankAccountResponseDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetBankAccount([FromRoute] Guid workspaceId, CancellationToken cancellationToken)
+        => ToActionResult(await _mediator.Send(new GetStudioBankAccountQuery(GetCurrentUserId(), workspaceId), cancellationToken));
 
-    /// <summary>
-    /// PUT /api/workspaces/{workspaceId}/payments/bank-settings
-    /// Cập nhật thông tin tài khoản ngân hàng thụ hưởng VietQR (chỉ Publisher — Q13).
-    /// </summary>
-    [HttpPut("bank-settings")]
-    [Authorize(Roles = "Publisher")]
-    [ProducesResponseType(typeof(WorkspaceBankSettingsDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateBankSettings(
+    /// <summary>PUT /api/workspaces/{workspaceId}/payments/bank-account — Producer/Owner đổi tài khoản nhận tiền, bắt buộc 2FA (Q52).</summary>
+    [HttpPut("bank-account")]
+    [ProducesResponseType(typeof(PlatformBankAccountDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> UpdateBankAccount(
         [FromRoute] Guid workspaceId,
-        [FromBody] UpdateWorkspaceBankSettingsRequest request,
+        [FromBody] UpdatePlatformBankAccountRequest request,
         CancellationToken cancellationToken)
+        => ToActionResult(await _mediator.Send(new UpdateStudioBankAccountCommand(
+            GetCurrentUserId(), workspaceId, request.BankBin, request.BankName, request.AccountNo, request.AccountName,
+            request.TwoFactorCode), cancellationToken));
+
+    private IActionResult ToActionResult<T>(Result<T> result) => result.IsSuccess ? Ok(result.Value) : ToError(result);
+
+    private IActionResult ToError<T>(Result<T> result) => result.ErrorCode switch
     {
-        var result = await _mediator.Send(
-            new UpdateWorkspaceBankSettingsCommand(workspaceId, request.BankBin, request.BankName, request.BankAccountNo, request.BankAccountName),
-            cancellationToken
-        );
-        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
-    }
+        ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.NotFound => NotFound(new { message = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.Unauthorized => Unauthorized(new { message = result.ErrorMessage, code = result.ErrorCode }),
+        _ => BadRequest(new { message = result.ErrorMessage, code = result.ErrorCode })
+    };
 }
-

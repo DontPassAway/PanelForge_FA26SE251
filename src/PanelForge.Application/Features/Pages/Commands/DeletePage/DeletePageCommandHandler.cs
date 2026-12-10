@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Pages.Common;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Pages.Commands.DeletePage;
 
@@ -52,6 +53,8 @@ public sealed class DeletePageCommandHandler
             return Result<bool>.Failure($"Page {command.PageId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, efPage?.ChapterId ?? streamPage!.ChapterId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, efPage?.ChapterId ?? streamPage!.ChapterId, _currentUser.UserId, cancellationToken) is { } locked)
+            return Result<bool>.Failure(locked.Message, locked.Code);
 
         // Còn việc đang giao cho Page hoặc Panel của nó thì không xoá: tránh Assignment mồ côi
         var targetIds = await _dbContext.Panels.AsNoTracking()

@@ -59,9 +59,7 @@ public sealed class AddSeriesMemberCommandHandler
 
         var isWorkspaceOwner = await _dbContext.StudioWorkspaces
             .AnyAsync(w => w.Id == series.WorkspaceId && w.OwnerId == command.TargetUserId, cancellationToken);
-#pragma warning disable CS0618 // Publisher là giá trị cũ, không gán qua Series
         if (!Enum.IsDefined(command.Role) || command.Role is WorkspaceRole.Member or WorkspaceRole.Publisher)
-#pragma warning restore CS0618
             return Result<SeriesMemberDto>.Failure(
                 "Vai trò trong Series phải là Producer, Writer, Artist, Letterer hoặc Editor.", ResultErrorCodes.Validation);
         var role = command.Role;
@@ -72,6 +70,11 @@ public sealed class AddSeriesMemberCommandHandler
                 "Người dùng này chưa phải là thành viên hợp lệ trong Studio Workspace. Vui lòng mời vào Studio trước.",
                 ResultErrorCodes.Conflict);
         }
+
+        // Spec Q44: Publisher là vai cấp Studio, không nhận vai sản xuất trong Series.
+        if (workspaceRole == WorkspaceRole.Publisher)
+            return Result<SeriesMemberDto>.Failure(
+                "Publisher của Studio không được thêm vào Series với vai sản xuất.", ResultErrorCodes.Validation);
 
         // Kiểm tra xem đã từng tồn tại trong Series chưa (kể cả đã bị xóa mềm)
         var existingMember = await _dbContext.SeriesMembers

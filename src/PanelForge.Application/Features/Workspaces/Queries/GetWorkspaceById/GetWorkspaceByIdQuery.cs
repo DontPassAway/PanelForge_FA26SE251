@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.TaskGrid.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -35,17 +36,18 @@ public sealed class GetWorkspaceByIdQueryHandler : IRequestHandler<GetWorkspaceB
         if (!await _authorizationService.IsMemberAsync(query.UserId, query.WorkspaceId, cancellationToken))
             return Result<WorkspaceDto>.Failure("Bạn không có quyền truy cập Workspace này.", ResultErrorCodes.Forbidden);
 
-        var pendingTasks = await _dbContext.Assignments.CountAsync(
-            a => !a.IsDeleted && a.AssigneeUserId == query.UserId && a.Status != AssignmentStatus.Approved
-                 && a.Series.WorkspaceId == query.WorkspaceId,
-            cancellationToken);
+        var seriesIds = await _dbContext.Series.Where(s => s.WorkspaceId == query.WorkspaceId).Select(s => s.Id)
+            .ToListAsync(cancellationToken);
+        var pendingTasks = await TaskGridRules.UnfinishedCellsOf(_dbContext, query.UserId, seriesIds).CountAsync(cancellationToken);
 
-        var pendingEditorReviews = await _dbContext.Assignments.CountAsync(
-            a => !a.IsDeleted
-                 && (a.Status == AssignmentStatus.Submitted || a.Status == AssignmentStatus.UnderReview)
-                 && a.AssigneeUserId != query.UserId
-                 && a.Series.WorkspaceId == query.WorkspaceId,
-            cancellationToken);
+        var pendingEditorReviews = await (
+                from t in _dbContext.StageTasks
+                join l in _dbContext.StageTaskLots on t.LotId equals (Guid?)l.Id
+                where seriesIds.Contains(t.SeriesId)
+                      && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
+                      && l.AssigneeUserId != query.UserId
+                select t)
+            .CountAsync(cancellationToken);
 
         return Result<WorkspaceDto>.Success(WorkspaceMapper.ToDto(
             workspace,

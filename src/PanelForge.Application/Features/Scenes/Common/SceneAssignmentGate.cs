@@ -19,11 +19,12 @@ internal static class SceneAssignmentGate
         if (chapter is null) return null; // handler đã báo NotFound
 
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct);
-        if (role is null or WorkspaceRole.Producer) return null;
-
+        // Q32: kịch bản đã chốt ở Gate 1 thì chỉ đọc với mọi vai trò, kể cả Producer.
         if (chapter.ScriptLockReason is { } scriptLocked)
             return scriptLocked;
+
+        var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct);
+        if (role is null or WorkspaceRole.Producer) return null;
 
         // V2.5: Writer chủ động tạo và sửa phân cảnh tiền kỳ mà không cần assignment
         if (role == WorkspaceRole.Writer) return null;

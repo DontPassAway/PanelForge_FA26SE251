@@ -21,6 +21,14 @@ public static class SpeakerResolver
         @"\s*\((?:nghĩ|nghi|thought)\)\s*$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    // TASK-41.6 #6: nhãn người nói dành cho lời dẫn / chú thích / hiệu ứng âm thanh không phải nhân vật,
+    // nên không tạo stub Nhân vật (stub chặn Gate 1 cho tới khi Writer đánh dấu quần chúng).
+    private static readonly HashSet<string> NonCharacterSpeakers = new[]
+    {
+        "narration", "narrator", "caption", "sfx", "n/a",
+        "lời dẫn", "dẫn truyện", "dẫn chuyện", "người dẫn truyện", "người dẫn chuyện", "thuyết minh", "chú thích"
+    }.Select(BibleNameNormalizer.Normalize).ToHashSet(StringComparer.Ordinal);
+
     /// <summary>
     /// Gỡ bỏ hậu tố (nghĩ), (nghi), (thought) khỏi nhãn người nói.
     /// </summary>
@@ -66,7 +74,7 @@ public static class SpeakerResolver
                 continue;
 
             var normKey = BibleNameNormalizer.Normalize(cleanDisplay);
-            if (string.IsNullOrEmpty(normKey))
+            if (string.IsNullOrEmpty(normKey) || NonCharacterSpeakers.Contains(normKey))
                 continue;
 
             if (!grouped.TryGetValue(normKey, out var entry))

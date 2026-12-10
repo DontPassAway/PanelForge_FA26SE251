@@ -37,7 +37,7 @@ public sealed class GetAiUsageRecordsQueryHandler
         var total = await query.CountAsync(ct);
         var items = await query
             .OrderByDescending(r => r.OccurredAtUtc)
-            .Skip((page - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(page, pageSize))
             .Take(pageSize)
             .Select(AiUsageFiltering.ToDto)
             .ToListAsync(ct);

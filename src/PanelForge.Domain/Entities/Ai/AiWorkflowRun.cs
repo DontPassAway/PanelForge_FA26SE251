@@ -38,8 +38,24 @@ public class AiWorkflowRun : BaseEntity
     public string? ErrorMessage { get; private set; }
     public DateTime LastActivityAtUtc { get; private set; }
     public DateTime? CompletedAtUtc { get; private set; }
+    /// <summary>OPS-03: token đã giữ chỗ trước khi gọi AI service, chưa chốt. Bước đầu có token chốt phần này; run kết thúc thì trả lại phần còn.</summary>
+    public long ReservedTokens { get; private set; }
 
     private AiWorkflowRun() { }
+
+    public void HoldReservation(long tokens)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(tokens);
+        ReservedTokens = tokens;
+    }
+
+    /// <summary>Lấy phần giữ chỗ còn lại để chốt hoặc trả, rồi về 0 (chỉ chốt một lần).</summary>
+    public long TakeReservation()
+    {
+        var tokens = ReservedTokens;
+        ReservedTokens = 0;
+        return tokens;
+    }
 
     public static AiWorkflowRun Create(
         Guid workspaceId, Guid seriesId, Guid chapterId, Guid? sceneId, Guid requestedByUserId,
@@ -47,8 +63,9 @@ public class AiWorkflowRun : BaseEntity
         long baseChapterVersion, Guid? baseScriptRevisionId, string contextSnapshotJson, string bibleRevisionIdsJson,
         AiWorkflowType workflowType = AiWorkflowType.FullScene)
     {
-        // Báo cáo Producer và Copilot cấp Series (publisher.metadata) không gắn Scene
-        if (sceneId is null && workflowType is not (AiWorkflowType.Producer or AiWorkflowType.Copilot or AiWorkflowType.Thumbnail))
+        // Báo cáo Producer và Copilot cấp Series (publisher.metadata) không gắn Scene; nháp ảnh AI theo panel cũng vậy (panel chưa gán Scene, Plan 19 AIIMG-01)
+        if (sceneId is null && workflowType is not (AiWorkflowType.Producer or AiWorkflowType.Copilot or AiWorkflowType.Thumbnail
+                or AiWorkflowType.ImageDraft))
             throw new ArgumentException("Workflow nội dung bắt buộc có Scene.", nameof(sceneId));
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);

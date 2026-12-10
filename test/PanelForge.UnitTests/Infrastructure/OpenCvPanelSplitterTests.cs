@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using FluentAssertions;
 using OpenCvSharp;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.ExternalServices;
 using Xunit;
 
@@ -71,15 +73,30 @@ public class OpenCvPanelSplitterTests
         result.Height.Should().Be(exp.GetProperty("height").GetInt32());
         var expPanels = exp.GetProperty("panels").EnumerateArray()
             .Select(p => p.GetProperty("bbox").EnumerateArray().Select(v => v.GetInt32()).ToArray()).ToList();
-        result.Panels.Select(p => p.Bbox).Should().BeEquivalentTo(expPanels, o => o.WithStrictOrdering());
+        if (Math.Max(result.Width, result.Height) <= OpenCvPanelSplitter.MaxWorkingSidePx)
+        {
+            result.Panels.Select(p => p.Bbox).Should().BeEquivalentTo(expPanels, o => o.WithStrictOrdering());
+        }
+        else
+        {
+            // Ảnh > 2400px được downscale nội bộ về cạnh dài 2400 trước khi detect nên cho phép sai số lượng tử hoá ±2px
+            result.Panels.Should().HaveCount(expPanels.Count);
+            for (var i = 0; i < expPanels.Count; i++)
+            {
+                result.Panels[i].Order.Should().Be(i + 1);
+                for (var k = 0; k < 4; k++)
+                    result.Panels[i].Bbox[k].Should().BeCloseTo(expPanels[i][k], 2);
+            }
+        }
 
         var expBubbles = exp.GetProperty("bubbles").EnumerateArray().ToList();
         result.Bubbles.Should().HaveCount(expBubbles.Count);
+        var bubbleTolerance = Math.Max(result.Width, result.Height) <= OpenCvPanelSplitter.MaxWorkingSidePx ? 1u : 2u;
         for (var i = 0; i < expBubbles.Count; i++)
         {
             result.Bubbles[i].PanelOrder.Should().Be(expBubbles[i].GetProperty("panelOrder").GetInt32());
             var eb = expBubbles[i].GetProperty("bbox").EnumerateArray().Select(v => v.GetInt32()).ToArray();
-            for (var k = 0; k < 4; k++) result.Bubbles[i].Bbox[k].Should().BeCloseTo(eb[k], 1);
+            for (var k = 0; k < 4; k++) result.Bubbles[i].Bbox[k].Should().BeCloseTo(eb[k], bubbleTolerance);
         }
     }
 
@@ -182,5 +199,124 @@ public class OpenCvPanelSplitterTests
         await FluentActions.Awaiting(() => Split([], rtl: false)).Should().ThrowAsync<InvalidImageException>();
         await FluentActions.Awaiting(() => Split("not an image"u8.ToArray(), rtl: false))
             .Should().ThrowAsync<InvalidImageException>();
+    }
+
+    [Fact]
+    public async Task Vertical_SortsPanelsTopToBottom_IgnoringHorizontalRowGrouping()
+    {
+        using var img = new Mat(800, 900, MatType.CV_8UC3, Scalar.White);
+        // Hai khung cùng hàng ngang nhưng khung bên phải đặt cao hơn (Y=40) khung bên trái (Y=80)
+        Cv2.Rectangle(img, new Rect(20, 80, 400, 260), Scalar.Black, 4);
+        Cv2.Rectangle(img, new Rect(460, 40, 400, 260), Scalar.Black, 4);
+        Cv2.Rectangle(img, new Rect(20, 420, 860, 340), Scalar.Black, 4);
+        Cv2.Ellipse(img, new Point(660, 170), new Size(80, 50), 0, 0, 360, Scalar.Black, 3);
+        Cv2.ImEncode(".png", img, out var png);
+
+        var splitter = new OpenCvPanelSplitter();
+        var ltr = await splitter.SplitAsync(new MemoryStream(png), "page.png", ReadingDirection.LeftToRight);
+        var vertical = await splitter.SplitAsync(new MemoryStream(png), "page.png", ReadingDirection.Vertical);
+
+        ltr.Panels.Select(p => p.Bbox[0]).Should().Equal(18, 458, 18);
+        ltr.Bubbles.Should().ContainSingle().Which.PanelOrder.Should().Be(2);
+
+        vertical.Panels.Select(p => p.Order).Should().Equal(1, 2, 3);
+        vertical.Panels.Select(p => p.Bbox[1]).Should().BeInAscendingOrder();
+        vertical.Panels.Select(p => p.Bbox[0]).Should().Equal(458, 18, 18);
+        vertical.Bubbles.Should().ContainSingle().Which.PanelOrder.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task PixelBombImage_Over100Megapixels_ThrowsInvalidImageException()
+    {
+        var bombPng = CreatePngHeaderOnly(width: 12_000, height: 10_000); // 120 MP > 100 MP
+
+        var act = () => new OpenCvPanelSplitter().SplitAsync(
+            new MemoryStream(bombPng), "bomb.png", ReadingDirection.LeftToRight);
+
+        await FluentActions.Awaiting(act).Should().ThrowAsync<InvalidImageException>();
+    }
+
+    [Fact]
+    public async Task OversizedImage_Over2400Px_DownscalesInternallyAndReturnsOriginalCoordinates()
+    {
+        const int w = 2800;
+        const int h = 3600;
+        using var img = new Mat(h, w, MatType.CV_8UC3, Scalar.White);
+        Cv2.Rectangle(img, new Rect(120, 140, 2560, 1400), Scalar.Black, 10);
+        Cv2.Rectangle(img, new Rect(120, 1740, 2560, 1600), Scalar.Black, 10);
+        Cv2.Ellipse(img, new Point(1400, 800), new Size(240, 150), 0, 0, 360, Scalar.Black, 8);
+        Cv2.ImEncode(".png", img, out var png);
+
+        var result = await new OpenCvPanelSplitter().SplitAsync(
+            new MemoryStream(png), "oversized.png", ReadingDirection.LeftToRight);
+
+        result.Width.Should().Be(w);
+        result.Height.Should().Be(h);
+        result.Panels.Should().HaveCount(2);
+        result.Panels[0].Bbox[0].Should().BeCloseTo(120, 15);
+        result.Panels[0].Bbox[1].Should().BeCloseTo(140, 15);
+        result.Panels[0].Bbox[2].Should().BeCloseTo(2560, 25);
+        result.Panels[0].Bbox[3].Should().BeCloseTo(1400, 25);
+        result.Panels[1].Bbox[1].Should().BeCloseTo(1740, 15);
+        result.Panels[1].Bbox[3].Should().BeCloseTo(1600, 25);
+
+        foreach (var panel in result.Panels)
+        {
+            panel.Bbox[0].Should().BeInRange(0, w);
+            panel.Bbox[1].Should().BeInRange(0, h);
+            (panel.Bbox[0] + panel.Bbox[2]).Should().BeLessThanOrEqualTo(w);
+            (panel.Bbox[1] + panel.Bbox[3]).Should().BeLessThanOrEqualTo(h);
+            panel.Polygon.Should().NotBeNull();
+            panel.Polygon!.Should().OnlyContain(pt => pt[0] >= 0 && pt[0] <= w && pt[1] >= 0 && pt[1] <= h);
+        }
+
+        var bubble = result.Bubbles.Should().ContainSingle().Subject;
+        bubble.PanelOrder.Should().Be(1);
+        var cx = bubble.Bbox[0] + bubble.Bbox[2] / 2;
+        var cy = bubble.Bbox[1] + bubble.Bbox[3] / 2;
+        cx.Should().BeCloseTo(1400, 20);
+        cy.Should().BeCloseTo(800, 20);
+    }
+
+    private static byte[] CreatePngHeaderOnly(int width, int height)
+    {
+        using var ms = new MemoryStream();
+        ms.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]); // PNG signature
+
+        // IHDR chunk: 4-byte length (13), 4-byte type ("IHDR"), 13-byte data, 4-byte CRC32
+        Span<byte> ihdr = stackalloc byte[4 + 13];
+        "IHDR"u8.CopyTo(ihdr);
+        BinaryPrimitives.WriteInt32BigEndian(ihdr[4..8], width);
+        BinaryPrimitives.WriteInt32BigEndian(ihdr[8..12], height);
+        ihdr[12] = 8; // bit depth
+        ihdr[13] = 2; // RGB
+        ihdr[14] = 0; // compression
+        ihdr[15] = 0; // filter
+        ihdr[16] = 0; // interlace
+
+        Span<byte> lenBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(lenBytes, 13);
+        ms.Write(lenBytes);
+        ms.Write(ihdr);
+
+        Span<byte> crcBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(crcBytes, ComputeCrc32(ihdr));
+        ms.Write(crcBytes);
+
+        // IEND chunk
+        ms.Write([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]);
+        return ms.ToArray();
+    }
+
+    private static uint ComputeCrc32(ReadOnlySpan<byte> data)
+    {
+        uint crc = 0xFFFF_FFFF;
+        foreach (var b in data)
+        {
+            crc ^= b;
+            for (var i = 0; i < 8; i++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320u : crc >> 1;
+        }
+        return ~crc;
     }
 }

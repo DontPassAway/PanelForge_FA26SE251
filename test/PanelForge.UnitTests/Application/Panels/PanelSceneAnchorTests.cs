@@ -1,5 +1,9 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common;
+using PanelForge.Domain.Entities.Workflow;
+using PanelForge.Domain.Entities.Workspaces;
+using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 using PanelForge.Application.Features.Panels.Commands.AssignPanelScene;
 using PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
 using PanelForge.Domain.Entities.Content;
@@ -67,6 +71,35 @@ public class PanelSceneAnchorTests
         // Tập rỗng nhả dòng
         await handler.Handle(new AssignPanelScriptLinesCommand(panel2.Id, [], _user), default);
         (await _db.ScriptLines.SingleAsync()).PanelId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AssignScriptLines_CannotTakeLineOffAnApprovedPage()
+    {
+        var studio = StudioWorkspace.Create("Studio", _user);
+        var series = DomainSeries.Create(studio.Id, "Lantern", ReadingDirection.RightToLeft);
+        var chapter = Chapter.Create(series.Id, 1, "Lá thư");
+        var def = PipelineDefinition.Create(studio.Id, "Pipeline", seriesId: series.Id);
+        var pencil = PipelineStage.Create(def.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist);
+        var page1 = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1000, 1500, 300);
+        var page2 = Page.CreateNew(chapter.Id, 2, LayoutFormat.StandardPage, 1000, 1500, 300);
+        var target = Panel.Create(page1.Id, 1, 1);
+        var source = Panel.Create(page2.Id, 1, 1);
+        var scene = Scene.Create(chapter.Id, 1);
+        var line = ScriptLine.Create(scene.Id, 1, "Xin chào");
+        line.AssignToPanel(source.Id);
+        var approvedCell = StageTask.Create(series.Id, chapter.Id, pencil.Id, page2.Id);
+        approvedCell.AssignTo(Guid.NewGuid());
+        approvedCell.Start(prerequisitesApproved: true);
+        approvedCell.Submit(null, isApprovalGate: false);
+        _db.AddRange(studio, series, chapter, def, pencil, page1, page2, target, source, scene, line, approvedCell);
+        await _db.SaveChangesAsync();
+
+        var result = await new AssignPanelScriptLinesCommandHandler(_db)
+            .Handle(new AssignPanelScriptLinesCommand(target.Id, [line.Id], _user), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
+        (await _db.ScriptLines.SingleAsync()).PanelId.Should().Be(source.Id);
     }
 
     [Fact]

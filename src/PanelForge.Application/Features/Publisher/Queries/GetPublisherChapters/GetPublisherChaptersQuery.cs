@@ -16,7 +16,8 @@ public sealed record GetPublisherChaptersQuery(
     Guid? SeriesId = null,
     string? Search = null,
     int PageIndex = 1,
-    int PageSize = 50
+    int PageSize = 50,
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null
 ) : IRequest<Result<PagedResult<PublisherChapterDto>>>;
 
 public sealed class GetPublisherChaptersQueryHandler
@@ -41,7 +42,7 @@ public sealed class GetPublisherChaptersQueryHandler
             .Include(c => c.Series)
             .ThenInclude(s => s.Workspace)
             .Where(c =>
-                c.IsHandedOff &&
+                (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) &&
                 (c.Status == ChapterStatus.ChapterApproved ||
                  c.Status == ChapterStatus.HandedOffAndPublished));
 
@@ -52,6 +53,11 @@ public sealed class GetPublisherChaptersQueryHandler
             {
                 baseQuery = baseQuery.Where(c => c.Status == parsedStatus);
             }
+        }
+
+        if (query.ScopeWorkspaceIds is { } scope)
+        {
+            baseQuery = baseQuery.Where(c => scope.Contains(c.Series.WorkspaceId));
         }
 
         // Filter workspace
@@ -82,7 +88,7 @@ public sealed class GetPublisherChaptersQueryHandler
         var rawItems = await baseQuery
             .OrderByDescending(c => c.Status == ChapterStatus.ChapterApproved)
             .ThenByDescending(c => c.UpdatedAt ?? c.CreatedAt)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(c => new
             {
@@ -106,10 +112,6 @@ public sealed class GetPublisherChaptersQueryHandler
                 c.IsScriptFrozen,
                 c.ScriptFrozenAt,
                 c.ScriptFrozenById,
-                c.ScriptReopenStatus,
-                c.ScriptReopenReason,
-                c.ScriptReopenRequestedById,
-                c.ScriptReopenRequestedAt,
                 c.CoverImageSha256,
                 c.ScriptContentHash,
                 c.Series.OriginalLanguage
@@ -140,10 +142,6 @@ public sealed class GetPublisherChaptersQueryHandler
             IsScriptFrozen: c.IsScriptFrozen,
             ScriptFrozenAt: c.ScriptFrozenAt,
             ScriptFrozenById: c.ScriptFrozenById,
-            ScriptReopenStatus: c.ScriptReopenStatus,
-            ScriptReopenReason: c.ScriptReopenReason,
-            ScriptReopenRequestedById: c.ScriptReopenRequestedById,
-            ScriptReopenRequestedAt: c.ScriptReopenRequestedAt,
             CoverUrl: SetChapterCoverCommandHandler.CoverUrl(c.Id, c.CoverImageSha256),
             ScriptContentHash: c.ScriptContentHash,
             IsLocked: ChapterReadAccess.TermsOf(terms, c.Id, c.OriginalLanguage) is { IsConfigured: true, IsPaid: true },

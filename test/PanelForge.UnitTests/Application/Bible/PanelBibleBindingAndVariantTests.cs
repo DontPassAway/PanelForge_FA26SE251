@@ -56,10 +56,10 @@ public class PanelBibleBindingAndVariantTests
         _heroV1.SubmitConcept(_userId, "https://r2/akira-v1-concept.png", null);
         _heroV1.Lock(_userId);
 
-        // Bản thay thế v2 cùng biến thể "Mặc định" (chưa khoá)
+        // Phiên bản v2 cùng thời kỳ "Mặc định" (chưa khoá)
         _heroV2Replacement = _hero.AddRevision("v2",
             JsonSerializer.Serialize(new { Name = "Akira", Description = "Akira v2 nâng cấp", ReferenceImageUrl = "https://r2/akira-v2.png" }),
-            "hash-v2", authorId: _userId, stageName: "Mặc định", supersedesRevisionId: _heroV1.Id);
+            "hash-v2", authorId: _userId, stageName: "Mặc định");
         _heroV2Replacement.SubmitConcept(_userId, "https://r2/akira-v2-concept.png", null);
 
         // Biến thể riêng: "Lúc nhỏ"
@@ -76,7 +76,7 @@ public class PanelBibleBindingAndVariantTests
     }
 
     [Fact]
-    public async Task Chapter5_KeepsOldRevision_AfterReplacementIsLocked()
+    public async Task Chapter5_KeepsOldRevision_AfterNewerVersionIsLocked()
     {
         // 1. Tạo Chapter 5 và gắn bản v1 (chosen_by_writer = true hoặc đã gắn)
         var ch5 = Chapter.Create(_seriesId, 5, "Chương 5");
@@ -101,9 +101,8 @@ public class PanelBibleBindingAndVariantTests
         heroBefore.EffectiveRevision!.Id.Should().Be(_heroV1.Id);
         heroBefore.EffectiveRevision.VersionNumber.Should().Be(_heroV1.VersionNumber);
 
-        // 2. Editor khoá bản thay thế v2 (supersedes v1)
+        // 2. Editor khoá phiên bản v2
         _heroV2Replacement.Lock(_userId);
-        _heroV1.MarkSuperseded(_userId, 6, "Thay thế bởi v2");
         await _db.SaveChangesAsync();
 
         // Chạy InheritanceResolver để mô phỏng tác động chuỗi kế thừa
@@ -117,7 +116,7 @@ public class PanelBibleBindingAndVariantTests
         resultAfter.IsSuccess.Should().BeTrue();
         var heroAfter = resultAfter.Value!.Single(e => e.Id == _hero.Id);
         heroAfter.EffectiveRevision!.Id.Should().Be(_heroV1.Id,
-            "chương 5 giữ bản cũ sau khi bản thay thế được khoá (Q23, BIB-15)");
+            "chương 5 giữ bản cũ sau khi bản mới hơn được khoá (Q23, BIB-15)");
     }
 
     [Fact]

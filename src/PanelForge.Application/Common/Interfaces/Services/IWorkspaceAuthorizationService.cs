@@ -38,7 +38,13 @@ public interface IWorkspaceAuthorizationService
     /// <summary>Kiểm tra xem người dùng có phải là thành viên của Series hay không (Workspace Owner / Producer luôn có quyền, thành viên khác phải có trong SeriesMember).</summary>
     Task<bool> IsSeriesMemberAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default);
 
-    /// <summary>Kiểm tra vai trò cấp Series: Workspace Owner/Producer luôn có quyền, thành viên khác cần được chỉ định trong SeriesMember.</summary>
+    /// <summary>Kiểm tra vai trò cấp Series: Workspace Owner/Producer chỉ qua khi <paramref name="allowedRoles"/> có Producer; ngoài ra cần vai trò Series khớp (IMP-0.1).</summary>
     Task<bool> HasSeriesRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default);
     Task<WorkspaceRole?> GetSeriesMemberRoleAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default);
+
+    /// <summary>Thành viên Active vai Publisher của Studio (spec Q44). Quyền phủ mọi Series của Studio.</summary>
+    Task<bool> IsStudioPublisherAsync(Guid publisherUserId, Guid workspaceId, CancellationToken cancellationToken = default);
+
+    /// <summary>Các Studio mà người dùng là Publisher (lọc hàng đợi phát hành, dashboard doanh thu).</summary>
+    Task<IReadOnlyList<Guid>> GetPublisherWorkspaceIdsAsync(Guid publisherUserId, CancellationToken cancellationToken = default);
 }

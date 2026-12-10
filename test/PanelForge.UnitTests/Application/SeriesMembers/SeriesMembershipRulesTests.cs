@@ -4,7 +4,6 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.SeriesMembers.Commands.AddSeriesMember;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateMemberRole;
-using PanelForge.Application.Features.Workspaces.Commands.RemoveMember;
 using PanelForge.Application.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Content;
@@ -37,24 +36,31 @@ public class SeriesMembershipRulesTests
         _db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { _series }));
         _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(_wsMembers));
         _db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(_seriesMembers));
-        _db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(_assignments));
-        _db.Setup(d => d.Submissions).Returns(DbSetMockHelper.CreateDbSetMock(new List<Submission>()));
-        _db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTask>()));
-        _db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTaskLot>()));
+        _db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(_cells));
+        _db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(_lots));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
     }
 
-    private readonly List<Assignment> _assignments = [];
+    private readonly List<StageTask> _cells = [];
+    private readonly List<StageTaskLot> _lots = [];
 
-    private Assignment OpenAssignmentFor(Guid userId) =>
-        Assignment.Create(_series.Id, Guid.NewGuid(), WorkflowEntityType.Page, Guid.NewGuid(), Guid.NewGuid(),
-            userId, WorkspaceRole.Artist, "Pencil trang 1");
+    /// <summary>Ô lưới chưa xong (đã giao, chưa nộp) của <paramref name="userId"/> trong Series.</summary>
+    private void OpenCellFor(Guid userId)
+    {
+        var chapterId = Guid.NewGuid();
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, chapterId, stageId, userId, WorkspaceRole.Artist, _ownerId, "Pencil trang 1", null);
+        var cell = StageTask.Create(_series.Id, chapterId, stageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id);
+        _lots.Add(lot);
+        _cells.Add(cell);
+    }
 
     [Fact]
     public async Task ProducerDemotion_WithOpenWork_IsBlocked()
     {
         _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Producer));
-        _assignments.Add(OpenAssignmentFor(_artist.Id));
+        OpenCellFor(_artist.Id);
 
         var result = await new UpdateMemberRoleCommandHandler(_db.Object, ProducerActor().Object)
             .Handle(new UpdateMemberRoleCommand(_ownerId, _workspace.Id, _artist.Id, WorkspaceRole.Member), CancellationToken.None);
@@ -63,21 +69,6 @@ public class SeriesMembershipRulesTests
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         _wsMembers.Single().Role.Should().Be(WorkspaceRole.Producer);
         _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task RemoveMember_CancelsUnsubmittedLegacyAssignments()
-    {
-        _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Artist));
-        var open = OpenAssignmentFor(_artist.Id);
-        _assignments.Add(open);
-
-        var result = await new RemoveWorkspaceMemberCommandHandler(_db.Object, ProducerActor().Object)
-            .Handle(new RemoveWorkspaceMemberCommand(_ownerId, _workspace.Id, _artist.Id), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        open.CancelReason.Should().Be("Người nhận đã rời Studio.");
-        _assignments.Should().NotContain(open); // Remove → xoá mềm khi lưu
     }
 
     private WorkspaceAuthorizationService Auth => new(_db.Object);

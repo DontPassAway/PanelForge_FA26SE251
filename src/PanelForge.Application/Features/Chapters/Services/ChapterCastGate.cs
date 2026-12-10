@@ -105,7 +105,7 @@ public sealed class ChapterCastGate : IChapterCastGate
 
         var entryIds = bindings.Select(b => b.BibleEntryId).Distinct().ToList();
         var dbEntries = await _db.BibleEntries.AsNoTracking()
-            .Include(e => e.Revisions)
+            .Include(e => e.Revisions).ThenInclude(r => r.Events)
             .Where(e => entryIds.Contains(e.Id))
             .ToListAsync(ct);
         var localEntries = _db.BibleEntries.Local.Where(e => entryIds.Contains(e.Id)).ToList();
@@ -165,16 +165,8 @@ public sealed class ChapterCastGate : IChapterCastGate
             }
             boundRev ??= b.BoundRevision;
 
-            if (boundRev is null && entry is not null && entry.Revisions.Count > 0)
-            {
-                boundRev = entry.Revisions
-                    .Where(r => r.IsLocked)
-                    .OrderByDescending(r => r.VersionNumber)
-                    .FirstOrDefault()
-                    ?? entry.Revisions
-                    .OrderByDescending(r => r.VersionNumber)
-                    .FirstOrDefault();
-            }
+            if (b.BoundRevisionId is null)
+                boundRev = entry.GetDefaultVariantRevision(canonOnly: true) ?? entry.GetDefaultVariantRevision();
 
             // Submit conditions
             if (entry.IsStub)

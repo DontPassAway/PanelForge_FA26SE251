@@ -21,7 +21,8 @@ internal sealed record BibleEntryDefinition(
     bool? IsCrowd = null,
     string? Age = null,
     string? ArtistNotes = null,
-    string? Subtitle = null);
+    string? Subtitle = null,
+    string? StageName = null);
 
 internal static class BibleEntryStubDefinition
 {
@@ -92,7 +93,14 @@ internal static class BibleEntryStubDefinition
         }
 
         var rev1 = entry.Revisions.OrderBy(r => r.VersionNumber).FirstOrDefault();
-        var stageName = rev1?.StageName;
+        var stageName = !string.IsNullOrWhiteSpace(definition.StageName)
+            ? definition.StageName.Trim()
+            : rev1?.StageName;
+        if (stageName is { Length: > 100 })
+        {
+            return Result<BibleEntryDto>.Failure(
+                "Tên thời kỳ tối đa 100 ký tự.", ResultErrorCodes.Validation);
+        }
         var snapshotObj = new
         {
             entry.Id,

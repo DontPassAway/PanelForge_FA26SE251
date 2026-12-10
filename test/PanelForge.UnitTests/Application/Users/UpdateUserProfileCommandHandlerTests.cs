@@ -1,8 +1,11 @@
+using System.ComponentModel.DataAnnotations;
 using FluentAssertions;
 using Moq;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Users.Commands.UpdateUserProfile;
+using PanelForge.Application.Features.Users.Models;
 using PanelForge.Domain.Entities.Identity;
+using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
 using Xunit;
 
@@ -99,5 +102,46 @@ public class UpdateUserProfileCommandHandlerTests
         result.Avatar.Should().Be("https://img.com/avatar.jpg");
         user.FullName.Should().Be("Updated Name");
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(null, "0123456789")]
+    [InlineData("", null)]
+    public async Task Handle_PhoneNumber_NullKeepsAndEmptyClears(string? sent, string? expected)
+    {
+        var user = User.Create("user@test.com", "Name", phoneNumber: "0123456789");
+        _dbContextMock.Setup(db => db.Users).Returns(DbSetMockHelper.CreateDbSetMock(new List<User> { user }));
+
+        var result = await new UpdateUserProfileCommandHandler(_dbContextMock.Object).Handle(
+            new UpdateUserProfileCommand(user.Id, null, string.Empty, user.Id.ToString(), "Name", null, sent),
+            CancellationToken.None);
+
+        result!.PhoneNumber.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Handle_AdminProfile_ShouldBeRejected()
+    {
+        var admin = User.Create("admin@test.com", "Admin", role: SystemRole.Admin);
+        _dbContextMock.Setup(db => db.Users).Returns(DbSetMockHelper.CreateDbSetMock(new List<User> { admin }));
+
+        var act = () => new UpdateUserProfileCommandHandler(_dbContextMock.Object).Handle(
+            new UpdateUserProfileCommand(admin.Id, null, string.Empty, admin.Id.ToString(), "New", null, IsAdmin: true),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<UnauthorizedAccessException>();
+        admin.FullName.Should().Be("Admin");
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("+84 90 123 4567", true)]
+    [InlineData("0900000005", true)]
+    [InlineData("abc", false)]
+    public void Request_PhoneNumber_Validation(string phone, bool valid)
+    {
+        var request = new UpdateUserProfileRequest { Username = "Name", PhoneNumber = phone };
+        Validator.TryValidateObject(request, new ValidationContext(request), null, validateAllProperties: true)
+            .Should().Be(valid);
     }
 }

@@ -109,19 +109,35 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         var run = AiWorkflowRun.Create(series.WorkspaceId, series.Id, chapter.Id, mentions[0].SceneId, cmd.UserId, p.Provider, p.Model,
             string.IsNullOrWhiteSpace(cmd.Instruction) ? Task : $"{Task}: {cmd.Instruction}", series.ReadingDirection, 0,
             chapter.VersionVector, null, AiJson.Serialize(context), "[]", AiWorkflowType.Copilot);
+        run.HoldReservation(p.ReservedTokens);
         _db.AiWorkflowRuns.Add(run);
         await _db.SaveChangesAsync(ct);
 
         var apiKey = CopilotGate.ApiKey(_keyProtector, p);
         if (apiKey is "")
         {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail("Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.", ResultErrorCodes.AiUnavailable);
         }
 
-        var response = await _aiClient.RunCopilotAsync(
-            new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, [], null, cmd.Instruction?.Trim(), Stub: context, AccountId: p.AccountId), ct);
+        CopilotResponse response;
+        try
+        {
+            response = await _aiClient.RunCopilotAsync(
+                new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, [], null, cmd.Instruction?.Trim(), Stub: context, AccountId: p.AccountId, Fallback: p.Fallback), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+            run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
+            await _db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
         // Backend kiểm lại trích dẫn bằng cùng luật tất định, không tin AI service tuyệt đối
         if (response.Succeeded && CopilotRules.ValidateStubDraft(response.Stub, context) is { Count: > 0 } errors)
             response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = string.Join(" ", errors) };
@@ -136,6 +152,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         if (payload is null)
         {
             run.MarkFailed(response.ErrorCode ?? ResultErrorCodes.AiUnavailable, response.ErrorMessage);
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail(response.ErrorMessage ?? "AI không trả được kết quả.", CopilotGate.FailureCode(response));
         }
@@ -146,8 +163,9 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
             chapter.VersionVector, null, "[]", null, false);
         _db.AiSuggestions.Add(suggestion);
         run.MarkCompleted();
+        AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 }
 

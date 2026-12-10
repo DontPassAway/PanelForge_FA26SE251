@@ -22,16 +22,28 @@ public interface IPanelForgeDbContext
     DbSet<UserRememberedDevice> UserRememberedDevices { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
     DbSet<WorkspaceAiConfig> WorkspaceAiConfigs { get; }
+    DbSet<StudioResourcePool> StudioResourcePools { get; }
+    DbSet<QuotaPolicy> QuotaPolicies { get; }
+    DbSet<QuotaIncreaseRequest> QuotaIncreaseRequests { get; }
+    DbSet<UploadLimitPolicy> UploadLimitPolicies { get; }
     DbSet<AiProviderCredential> AiProviderCredentials { get; }
+    DbSet<AiRoute> AiRoutes { get; }
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<AiUsageRecord> AiUsageRecords { get; }
     DbSet<AiWorkflowRun> AiWorkflowRuns { get; }
     DbSet<AiAgentStep> AiAgentSteps { get; }
     DbSet<AiSuggestion> AiSuggestions { get; }
+    DbSet<AiImageDraft> AiImageDrafts { get; }
+    DbSet<AiImageDraftDownload> AiImageDraftDownloads { get; }
+    DbSet<AiPageReview> AiPageReviews { get; }
+    DbSet<AiChapterSubmission> AiChapterSubmissions { get; }
     DbSet<AiSuggestionDecision> AiSuggestionDecisions { get; }
     DbSet<ContentRevision> ContentRevisions { get; }
     DbSet<ChapterSnapshot> ChapterSnapshots { get; }
     DbSet<ChapterEdition> ChapterEditions { get; }
+    DbSet<PageTranslationReview> PageTranslationReviews { get; }
+    DbSet<EditionBalloonChangeRequest> EditionBalloonChangeRequests { get; }
+    DbSet<SeriesLocalization> SeriesLocalizations { get; }
 
     // Master Data
     DbSet<ElementTypeMasterData> ElementTypes { get; }
@@ -50,6 +62,7 @@ public interface IPanelForgeDbContext
     DbSet<ChapterBibleBinding> ChapterBibleBindings { get; }
     DbSet<PanelBibleVariant> PanelBibleVariants { get; }
     DbSet<BibleConceptComment> BibleConceptComments { get; }
+    DbSet<BibleGlossaryTerm> BibleGlossaryTerms { get; }
     DbSet<PipelineDefinition> PipelineDefinitions { get; }
     DbSet<PipelineStage> PipelineStages { get; }
     DbSet<StageTransition> StageTransitions { get; }
@@ -77,6 +90,7 @@ public interface IPanelForgeDbContext
     DbSet<ScriptLine> ScriptLines { get; }
     DbSet<ScriptComment> ScriptComments { get; }
     DbSet<ScriptVersion> ScriptVersions { get; }
+    DbSet<SubmittedScriptManifest> SubmittedScriptManifests { get; }
     DbSet<ChapterScriptWorkingCopy> ChapterScriptWorkingCopies { get; }
     DbSet<Page> Pages { get; }
     DbSet<Panel> Panels { get; }
@@ -87,15 +101,34 @@ public interface IPanelForgeDbContext
     DbSet<ReaderWallet> ReaderWallets { get; }
     DbSet<PaymentTransaction> PaymentTransactions { get; }
     DbSet<PlatformBankAccount> PlatformBankAccounts { get; }
+    DbSet<StudioBankAccount> StudioBankAccounts { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs { get; }
+    DbSet<StudioPackagePrice> StudioPackagePrices { get; }
+    DbSet<StudioPlan> StudioPlans { get; }
+    DbSet<StudioResourcePrice> StudioResourcePrices { get; }
     DbSet<ChapterEntitlement> ChapterEntitlements { get; }
     DbSet<PanelForge.Domain.Entities.Content.SeriesRating> SeriesRatings { get; }
     DbSet<PanelForge.Domain.Entities.Content.ChapterView> ChapterViews { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterReadSession> ChapterReadSessions { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterReadershipMetric> ChapterReadershipMetrics { get; }
+    DbSet<PanelForge.Domain.Entities.Content.ChapterRating> ChapterRatings { get; }
     DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems { get; }
     DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones { get; }
     DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress { get; }
 
     /// <summary>SELECT ... FOR UPDATE dòng Chapter; chỉ có tác dụng bên trong IUnitOfWork.ExecuteInTransactionAsync.</summary>
     Task LockChapterAsync(Guid chapterId, CancellationToken cancellationToken = default);
+    Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default);
+    /// <summary>Xếp hàng các thao tác trên phiên đăng nhập của một user (xoay vòng token ↔ thu hồi). Cần transaction như LockChapterAsync.</summary>
+    Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default);
+    DbSet<TranslationUsageEntry> TranslationUsageEntries { get; }
+    DbSet<SeriesTranslationConfig> SeriesTranslationConfigs { get; }
+    DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Hoàn tác mọi thay đổi đang track (dùng cho dry-run: chạy logic ghi rồi bỏ, không lưu).</summary>
+    void DiscardChanges();
 }

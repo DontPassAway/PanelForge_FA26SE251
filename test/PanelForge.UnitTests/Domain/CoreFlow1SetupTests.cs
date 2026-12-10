@@ -17,11 +17,10 @@ public class CoreFlow1SetupTests
         var workspaceId = Guid.NewGuid();
 
         // Act
-        var config = WorkspaceAiConfig.Create(workspaceId, "Google Gemini", "test-api-key", 500_000);
+        var config = WorkspaceAiConfig.Create(workspaceId, 500_000);
 
         // Assert
         config.WorkspaceId.Should().Be(workspaceId);
-        config.Provider.Should().Be("Google Gemini");
         config.MonthlyTokenQuota.Should().Be(500_000);
         config.UsedTokensCurrentMonth.Should().Be(0);
         config.IsEnabled.Should().BeTrue();
@@ -32,7 +31,7 @@ public class CoreFlow1SetupTests
     public void UC02_WorkspaceAiConfig_ExhaustQuota_ShouldTriggerCircuitBreaker_NFR03()
     {
         // Arrange
-        var config = WorkspaceAiConfig.Create(Guid.NewGuid(), "Google Gemini", "api-key", 100_000);
+        var config = WorkspaceAiConfig.Create(Guid.NewGuid(), 100_000);
 
         // Act
         config.RecordUsage(100_000);

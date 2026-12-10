@@ -84,7 +84,7 @@ public class AiInfrastructureTests
         var updateReq = new PanelForge.Application.Features.AiConfig.Models.UpdateAiProviderCredentialRequest(
             "G", null, "AIza-TOP-SECRET", "gemini-3.8-flash", null, true);
         var resolved = new PanelForge.Application.Features.AiConfig.Common.ResolvedAiCredential(
-            "Gemini", "gemini-3.8-flash", null, "AIza-TOP-SECRET", null, true);
+            Guid.NewGuid(), "Gemini", "gemini-3.8-flash", null, "AIza-TOP-SECRET", null);
 
         foreach (var text in new[] { job.ToString(), createReq.ToString(), updateReq.ToString(), resolved.ToString() })
         {
@@ -130,6 +130,17 @@ public class AiInfrastructureTests
     private static AiWorkflowRun NewRun() => AiWorkflowRun.Create(
         Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Gemini", "m", "brief",
         ReadingDirection.RightToLeft, 2, 0, null, "{}", "[]");
+
+    [Fact]
+    public void Run_ImageDraftWithoutScene_IsAllowed_ContentWorkflowStillNeedsScene()
+    {
+        AiWorkflowRun Create(AiWorkflowType type) => AiWorkflowRun.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(),
+            "Gemini", "m", "image-draft:TextToImage", ReadingDirection.RightToLeft, 0, 0, null, "{}", "[]", type);
+
+        // Plan 19 AIIMG-01: panel chưa gán Scene không được làm worker sinh ảnh ném lỗi lặp lại
+        Create(AiWorkflowType.ImageDraft).SceneId.Should().BeNull();
+        ((Action)(() => Create(AiWorkflowType.FullScene))).Should().Throw<ArgumentException>();
+    }
 
     [Fact]
     public void Run_Lifecycle_QueuedToRunning_Terminal_CannotChangeAgain()

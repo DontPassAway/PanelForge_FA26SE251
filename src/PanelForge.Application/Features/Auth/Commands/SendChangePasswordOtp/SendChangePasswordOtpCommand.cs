@@ -29,10 +29,11 @@ public sealed class SendChangePasswordOtpCommandHandler : IRequestHandler<SendCh
                 "Người dùng không tồn tại hoặc đã bị vô hiệu hóa.", ResultErrorCodes.Unauthorized);
 
         var otp = AuthSecrets.NewEmailOtp();
-        user.SetPasswordResetToken(AuthSecrets.ChangePasswordOtp(otp), DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
+        user.SetPasswordResetToken(AuthSecrets.HashOtp(AuthSecrets.ChangePasswordOtp(otp)), DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _emailService.SendChangePasswordOtpAsync(user.Email, otp, user.FullName, cancellationToken);
-        return Result<bool>.Success(true);
+        return await _emailService.SendChangePasswordOtpAsync(user.Email, otp, user.FullName, AuthSecrets.OtpLifetime, cancellationToken)
+            ? Result<bool>.Success(true)
+            : Result<bool>.Failure(AuthSecrets.EmailDeliveryFailedMessage, ResultErrorCodes.EmailDeliveryFailed);
     }
 }

@@ -9,6 +9,10 @@ public class Chapter : BaseEntity
     public decimal ChapterNumber { get; private set; }
     public string? Title { get; private set; }
     public DateOnly? TargetReleaseDate { get; private set; }
+    /// <summary>ASG-10: mode chia việc Producer chọn ở Gate 1.</summary>
+    public ProductionSplitMode? SplitMode { get; private set; }
+    /// <summary>ASG-10: kế hoạch chia việc ở Gate 1 (JSON danh sách công đoạn, người, dải trang, hạn); R1 giao công đoạn sau theo đây.</summary>
+    public string? SplitPlanJson { get; private set; }
     /// <summary>V1.2: outline của chương (Producer/Writer ghi), đưa vào input Writer Agent.</summary>
     public string? Outline { get; private set; }
 
@@ -19,6 +23,11 @@ public class Chapter : BaseEntity
     /// <summary>E-02: chương mới là PreProduction (đang viết kịch bản); Gate 1 chuyển sang InProduction.</summary>
     public ChapterStatus Status { get; private set; } = ChapterStatus.PreProduction;
     public DateTime? PublishedAt { get; private set; }
+
+    // REL-11 (D3): lưu trữ thay cho xoá cứng khi chương đã có dữ liệu
+    public DateTime? ArchivedAt { get; private set; }
+    public Guid? ArchivedById { get; private set; }
+    public ChapterStatus? StatusBeforeArchive { get; private set; }
 
     /// <summary>Producer đã nghiệm thu Gate 3 và kích hoạt bàn giao cho Publisher.</summary>
     public bool IsHandedOff { get; private set; } = false;
@@ -41,16 +50,8 @@ public class Chapter : BaseEntity
     public Guid? ScriptFrozenById { get; private set; }
     /// <summary>V2.6 (Q26, SCR-41, BIB-14): Phiên bản kịch bản (ScriptVersion) được chốt khi Bắt đầu sản xuất.</summary>
     public Guid? FrozenScriptVersionId { get; private set; }
-    /// <summary>V2.6 Refreeze: Phiên bản kịch bản đóng băng liền trước để so sánh Snapshot-to-Snapshot diff.</summary>
-    public Guid? PreviousFrozenScriptVersionId { get; private set; }
     // SHA-256 của toàn bộ script-lines lúc đóng băng; null khi chưa đóng băng
     public string? ScriptContentHash { get; private set; }
-
-    /// <summary>V2.5 & WF04: Quản lý trạng thái xin mở lại kịch bản đã đóng băng.</summary>
-    public ScriptReopenStatus ScriptReopenStatus { get; private set; } = ScriptReopenStatus.None;
-    public string? ScriptReopenReason { get; private set; }
-    public Guid? ScriptReopenRequestedById { get; private set; }
-    public DateTime? ScriptReopenRequestedAt { get; private set; }
 
     public Series Series { get; private set; } = default!;
     public ChapterScript? Script { get; private set; }
@@ -84,6 +85,37 @@ public class Chapter : BaseEntity
         if (outline != null) Outline = string.IsNullOrWhiteSpace(outline) ? null : outline.Trim();
     }
 
+    /// <summary>SCR-43 (D9a): chỉ đổi số chương khi còn PreProduction; từ InProduction trở đi số chương khoá cứng.</summary>
+    public void Renumber(decimal chapterNumber)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chapterNumber);
+        RequireStatus(ChapterStatus.PreProduction, "đổi số chương");
+        ChapterNumber = chapterNumber;
+    }
+
+    /// <summary>REL-11: ẩn chương khỏi danh sách làm việc; lịch sử, audit và provenance giữ nguyên.</summary>
+    public void Archive(Guid userId, DateTime nowUtc)
+    {
+        if (Status == ChapterStatus.Archived)
+            throw new InvalidOperationException("Chương đã được lưu trữ.");
+        if (Status == ChapterStatus.HandedOffAndPublished)
+            throw new InvalidOperationException("Chương đã phát hành, không lưu trữ được.");
+        StatusBeforeArchive = Status;
+        Status = ChapterStatus.Archived;
+        ArchivedAt = nowUtc;
+        ArchivedById = userId;
+    }
+
+    /// <summary>REL-11: đưa chương về đúng trạng thái trước khi lưu trữ.</summary>
+    public void RestoreFromArchive()
+    {
+        RequireStatus(ChapterStatus.Archived, "khôi phục");
+        Status = StatusBeforeArchive ?? ChapterStatus.PreProduction;
+        StatusBeforeArchive = null;
+        ArchivedAt = null;
+        ArchivedById = null;
+    }
+
     /// <summary>Producer/Writer ghi outline chương; chuỗi rỗng = xoá.</summary>
     public void SetOutline(string? outline) => Outline = string.IsNullOrWhiteSpace(outline) ? null : outline.Trim();
 
@@ -106,7 +138,7 @@ public class Chapter : BaseEntity
     /// </summary>
     public string? ScriptLockReason => ScriptStatus switch
     {
-        ScriptStatus.Frozen => "Kịch bản đã được chốt để sản xuất hình ảnh. Producer cần mở lại kịch bản (kèm lý do) nếu muốn sửa.",
+        ScriptStatus.Frozen => "Kịch bản đã được chốt để sản xuất hình ảnh.",
         _ => null
     };
 
@@ -140,80 +172,28 @@ public class Chapter : BaseEntity
     }
 
     /// <summary>
-    /// D12 / Gate 1: Producer bấm Start Production (InReview → Frozen). Chương PreProduction chuyển sang InProduction;
-    /// chương đã InProduction (đóng băng lại sau khi mở) giữ nguyên.
+    /// D12 / Gate 1: Producer bấm Start Production (InReview → Frozen). Chương PreProduction chuyển sang InProduction.
     /// </summary>
     public void StartProduction(Guid producerUserId, string? scriptContentHash, Guid? frozenScriptVersionId = null)
     {
-        if (Status != ChapterStatus.PreProduction && Status != ChapterStatus.InProduction)
-            throw new InvalidOperationException($"Chỉ bắt đầu sản xuất được chương ở trạng thái PreProduction hoặc InProduction, hiện là {Status}.");
+        RequireStatus(ChapterStatus.PreProduction, "bắt đầu sản xuất");
         RequireScriptStatus(ScriptStatus.InReview, "bắt đầu sản xuất");
-        if (Status == ChapterStatus.InProduction && FrozenScriptVersionId.HasValue && frozenScriptVersionId.HasValue && frozenScriptVersionId.Value != Guid.Empty)
-        {
-            PreviousFrozenScriptVersionId = FrozenScriptVersionId;
-        }
         ScriptStatus = ScriptStatus.Frozen;
         IsScriptFrozen = true;
         ScriptFrozenAt = DateTime.UtcNow;
         ScriptFrozenById = producerUserId;
         FrozenScriptVersionId = frozenScriptVersionId ?? LastSubmittedVersionId;
         ScriptContentHash = scriptContentHash;
-        ScriptReopenStatus = ScriptReopenStatus.None;
-        ScriptReopenReason = null;
-        ScriptReopenRequestedById = null;
-        ScriptReopenRequestedAt = null;
         Status = ChapterStatus.InProduction;
         IncrementVersion();
     }
 
-    /// <summary>
-    /// V2.6: Producer chốt lại kịch bản cho chương đang InProduction (InReview → Frozen),
-    /// lưu lại <see cref="PreviousFrozenScriptVersionId"/> để truy vết snapshot diff.
-    /// </summary>
-    public void RefreezeScript(Guid producerUserId, string scriptContentHash, Guid newFrozenScriptVersionId)
+    /// <summary>ASG-10: lưu kế hoạch chia việc khi qua Gate 1. Kịch bản đã khoá nên trang không đổi, kế hoạch không cần cập nhật lại.</summary>
+    public void SetSplitPlan(ProductionSplitMode mode, string planJson)
     {
-        RequireStatus(ChapterStatus.InProduction, "chốt lại kịch bản");
-        RequireScriptStatus(ScriptStatus.InReview, "chốt lại kịch bản");
-        ArgumentException.ThrowIfNullOrWhiteSpace(scriptContentHash);
-        if (newFrozenScriptVersionId == Guid.Empty)
-            throw new ArgumentException("Phiên bản kịch bản chốt mới không hợp lệ.", nameof(newFrozenScriptVersionId));
-
-        PreviousFrozenScriptVersionId = FrozenScriptVersionId;
-        FrozenScriptVersionId = newFrozenScriptVersionId;
-        ScriptStatus = ScriptStatus.Frozen;
-        IsScriptFrozen = true;
-        ScriptFrozenAt = DateTime.UtcNow;
-        ScriptFrozenById = producerUserId;
-        ScriptContentHash = scriptContentHash;
-        ScriptReopenStatus = ScriptReopenStatus.None;
-        ScriptReopenReason = null;
-        ScriptReopenRequestedById = null;
-        ScriptReopenRequestedAt = null;
-        IncrementVersion();
-    }
-
-    private void ReturnScriptToDraft()
-    {
-        ScriptStatus = ScriptStatus.Draft;
-        IsScriptFrozen = false;
-        ScriptFrozenAt = null;
-        ScriptFrozenById = null;
-        ScriptContentHash = null;
-        ScriptSubmittedAt = null;
-        ScriptSubmittedById = null;
-    }
-
-    /// <summary>D12: Producer mở lại kịch bản đã đóng băng (Frozen → Draft); lý do ghi ở Audit Log của handler.</summary>
-    public void UnfreezeScript(Guid userId, string? reason = null)
-    {
-        RequireStatus(ChapterStatus.InProduction, "mở lại kịch bản");
-        RequireScriptStatus(ScriptStatus.Frozen, "mở lại");
-        ReturnScriptToDraft();
-        ScriptReopenStatus = ScriptReopenStatus.Approved;
-        ScriptReopenReason = reason?.Trim();
-        ScriptReopenRequestedById = userId;
-        ScriptReopenRequestedAt = DateTime.UtcNow;
-        IncrementVersion();
+        RequireStatus(ChapterStatus.InProduction, "lưu kế hoạch chia việc");
+        SplitMode = mode;
+        SplitPlanJson = planJson;
     }
 
     /// <summary>Producer duyệt bản hoàn chỉnh (InProduction → ChapterApproved), sẵn sàng bàn giao cho Publisher.</summary>
@@ -224,6 +204,7 @@ public class Chapter : BaseEntity
         IsHandedOff = false;
         HandedOffAt = null;
         HandedOffById = null;
+        IncrementVersion();
     }
 
     /// <summary>Producer kích hoạt bàn giao chương đã nghiệm thu cho Publisher phát hành.</summary>
@@ -233,6 +214,16 @@ public class Chapter : BaseEntity
         IsHandedOff = true;
         HandedOffAt = DateTime.UtcNow;
         HandedOffById = producerUserId;
+        IncrementVersion();
+    }
+
+    /// <summary>Publisher trả lại chương đã bàn giao, chưa phát hành (trả lại ấn bản gốc).</summary>
+    public void RevokeHandOff()
+    {
+        RequireStatus(ChapterStatus.ChapterApproved, "trả lại");
+        IsHandedOff = false;
+        HandedOffAt = null;
+        HandedOffById = null;
         IncrementVersion();
     }
 

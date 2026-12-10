@@ -305,12 +305,15 @@ public class RequireWorkspaceRoleFilterTests
         context.Result.Should().BeNull();
     }
 
-    // BR-32: Publisher là vai trò hệ thống; chỉ vào endpoint khai báo rõ Publisher hoặc GET có [AllowPublisherRead].
+    // Spec Q44 / BR-32: Publisher của Studio chỉ vào endpoint khai báo rõ Publisher hoặc GET có [AllowPublisherRead].
     private (ActionExecutingContext context, Func<bool> executed, ActionExecutionDelegate next) CreatePublisherContext(
-        string method, bool markedReadable)
+        string method, bool markedReadable, bool granted = true)
     {
         var userId = Guid.NewGuid();
         var workspaceId = Guid.NewGuid();
+        _authServiceMock
+            .Setup(a => a.IsStudioPublisherAsync(userId, workspaceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(granted);
         _authServiceMock
             .Setup(a => a.IsMemberAsync(userId, workspaceId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
@@ -374,6 +377,22 @@ public class RequireWorkspaceRoleFilterTests
         executed().Should().BeTrue();
     }
 
+    // Spec Q44 / SEC-04: Publisher của Studio khác bị chặn cả ở endpoint khai báo Publisher.
+    [Theory]
+    [InlineData("POST", false)]
+    [InlineData("GET", true)]
+    public async Task OnActionExecutionAsync_WhenPublisherWithoutStudioGrant_ShouldReturnForbidden(
+        string method, bool markedReadable)
+    {
+        var (context, executed, next) = CreatePublisherContext(method, markedReadable, granted: false);
+        var filter = new RequireWorkspaceRoleFilter([WorkspaceRole.Publisher], _authServiceMock.Object);
+
+        await filter.OnActionExecutionAsync(context, next);
+
+        executed().Should().BeFalse();
+        (context.Result as ObjectResult)!.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+    }
+
     [Fact]
     public async Task OnActionExecutionAsync_WhenPublisherOnProducerOnlyEndpoint_ShouldReturnForbidden()
     {
@@ -384,5 +403,20 @@ public class RequireWorkspaceRoleFilterTests
 
         executed().Should().BeFalse();
         (context.Result as ObjectResult)!.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+    }
+
+    // Spec Q44: vai "Publisher" trong token chỉ nghĩa là Publisher ở một Studio nào đó; Producer ở Studio này vẫn làm việc bình thường.
+    [Fact]
+    public async Task OnActionExecutionAsync_WhenPublisherOfAnotherStudioIsProducerHere_ShouldProceed()
+    {
+        var (context, executed, next) = CreatePublisherContext("POST", markedReadable: false, granted: false);
+        _authServiceMock
+            .Setup(a => a.HasWorkspaceRoleAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<WorkspaceRole[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var filter = new RequireWorkspaceRoleFilter([WorkspaceRole.Producer], _authServiceMock.Object);
+
+        await filter.OnActionExecutionAsync(context, next);
+
+        executed().Should().BeTrue();
     }
 }

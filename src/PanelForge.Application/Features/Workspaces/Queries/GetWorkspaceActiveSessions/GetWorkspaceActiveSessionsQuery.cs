@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceActiveSessions;
 
@@ -40,7 +41,8 @@ public sealed class GetWorkspaceActiveSessionsQueryHandler
             return Result<IReadOnlyList<WorkspaceSessionDto>>.Failure("Workspace không tồn tại.", ResultErrorCodes.NotFound);
 
         var members = await _db.WorkspaceMembers.AsNoTracking()
-            .Where(m => m.WorkspaceId == q.WorkspaceId)
+            // Người mới được mời (Pending) hay đã từ chối chưa vào studio: phiên của họ không thuộc quyền xem của Producer
+            .Where(m => m.WorkspaceId == q.WorkspaceId && m.Status == WorkspaceMemberStatus.Active)
             .Include(m => m.User)
             .ToListAsync(ct);
 

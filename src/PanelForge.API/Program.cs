@@ -101,7 +101,7 @@ builder.Services.AddAuthentication(options =>
             var request = context.HttpContext.Request;
             var accessToken = request.Query["access_token"];
             var path = request.Path;
-            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/api/hubs"))
             {
                 context.Token = accessToken;
                 return Task.CompletedTask;
@@ -126,6 +126,13 @@ builder.Services.AddAuthentication(options =>
             if (!Guid.TryParse(sub, out var userId)
                 || !await AccessTokenGuard.IsValidAsync(db, userId, sessionId, DateTime.UtcNow, context.HttpContext.RequestAborted))
                 context.Fail("Tài khoản không tồn tại, đã bị vô hiệu hóa hoặc phiên đăng nhập đã kết thúc.");
+            // Spec Q44: Publisher là vai cấp Studio. Thêm vai "Publisher" khi người dùng là Publisher ở ít nhất một
+            // Studio, để [Authorize(Roles = "Publisher")] chạy theo dữ liệu hiện tại; phạm vi Studio do filter kiểm tra.
+            else if (await db.WorkspaceMembers.AnyAsync(m => m.UserId == userId
+                         && m.Role == PanelForge.Domain.Enums.WorkspaceRole.Publisher
+                         && m.Status == PanelForge.Domain.Enums.WorkspaceMemberStatus.Active, context.HttpContext.RequestAborted))
+                context.Principal!.AddIdentity(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Publisher")]));
         }
     };
 });
@@ -140,6 +147,10 @@ builder.Services.AddHostedService<AssignmentReminderWorker>();
 
 // ── UC-12 / UC-14: chạy bản xuất chương (CBZ, PDF, ảnh trang, webtoon) ────────────────
 builder.Services.AddHostedService<ExportWorker>();
+builder.Services.AddHostedService<PanelForge.API.Common.ReadHeartbeatFlushWorker>();
+
+// ── TASK-425.11: chạy nền job nháp ảnh AI (hàng đợi công bằng) ───────────────────────
+builder.Services.AddHostedService<AiImageDraftWorker>();
 
 // ── Swagger ───────────────────────────────────────────────────────────────────
 builder.Services.AddEndpointsApiExplorer();
@@ -179,7 +190,12 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-builder.Services.AddControllers(options => options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>())
+builder.Services.AddSingleton<IChapterChangePublisher, ChapterChangePublisher>();
+
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<PanelForge.API.Common.ConcurrencyConflictFilter>();
+})
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
@@ -222,14 +238,54 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
+    options.AddPolicy(PanelForge.API.Common.ReadHeartbeatRateLimit.Policy, httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = PanelForge.API.Common.ReadHeartbeatRateLimit.PermitPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    options.AddPolicy(PanelForge.API.Common.ChapterViewRateLimit.Policy, httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = PanelForge.API.Common.ChapterViewRateLimit.PermitPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 });
 
 builder.Services.AddSignalR();
+builder.Services.AddSingleton(typeof(AuthorizedHubSubscriptions<>));
 builder.Services.AddSingleton<IAiStreamPublisher, AiStreamPublisher>();
+builder.Services.AddSingleton<INotificationSignal, NotificationSignalPublisher>();
 builder.Services.Insert(0, ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(
     new PanelForge.API.Common.Attributes.SocketRemoteIpStartupFilter()));
 
 var app = builder.Build();
+
+// ── Công cụ: chạy lại bộ mẫu AI sinh ảnh (kiểm hồi quy, KE_HOACH_AI_SINH_ANH mục 17) rồi thoát; không chạm DB ──
+//   dotnet run --project src/PanelForge.API -- ai-image-regression <manifest.json> [--out <thư mục>] [--model <model>] [--dry-run]
+//   Key Gemini lấy từ biến môi trường PANELFORGE_REGRESSION_GEMINI_KEY (không đọc DB / file). Cần PanelForge.AI đang chạy (AiService:ServiceUrl).
+//   Mẫu manifest: docs/ai/ai-image-regression.example.json
+if (args.Length > 0 && args[0] == "ai-image-regression")
+{
+    string? Arg(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    if (args.Length < 2 || args[1].StartsWith("--"))
+    {
+        Console.Error.WriteLine("Cách dùng: ai-image-regression <manifest.json> [--out <thư mục>] [--model <model>] [--dry-run]");
+        Environment.ExitCode = 1;
+        return;
+    }
+    var aiSettings = app.Services.GetRequiredService<PanelForge.Application.Features.AiAgents.Models.AiAgentSettings>();
+    Environment.ExitCode = await PanelForge.Application.Features.AiImages.Common.AiImageRegressionRunner.RunAsync(
+        app.Services.GetRequiredService<IAiClient>(), aiSettings,
+        new(args[1], Arg("--out") ?? Path.Combine("App_Data", "ai-image-regression"), Arg("--model") ?? aiSettings.GeminiImageModel,
+            Environment.GetEnvironmentVariable("PANELFORGE_REGRESSION_GEMINI_KEY"), args.Contains("--dry-run")),
+        Console.Out, CancellationToken.None);
+    return;
+}
 
 // ── Migrate & Seed master data on startup ─────────────────────────────────────
 using (var scope = app.Services.CreateScope())
@@ -246,7 +302,11 @@ using (var scope = app.Services.CreateScope())
     // Seed:Demo=true bật dữ liệu mẫu ở bản test trên server (chạy Staging); bản chính thức không bật.
     if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Seed:Demo"))
     {
-        await DevUserSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<IPasswordHasher>());
+        var adminSeedPassword = app.Configuration["Seed:AdminPassword"];
+        await DevUserSeeder.SeedAsync(
+            db,
+            scope.ServiceProvider.GetRequiredService<IPasswordHasher>(),
+            adminSeedPassword);
         var paymentSeeded = await PaymentDemoSeeder.SeedAsync(db);
         if (paymentSeeded)
             app.Logger.LogInformation("PaymentDemoSeeder: đã seed KomaForge Studio và giao dịch VietQR mẫu.");
@@ -257,29 +317,47 @@ using (var scope = app.Services.CreateScope())
         if (comics > 0)
             app.Logger.LogInformation("DemoComicSeeder: đã seed {Count} bộ truyện hoàn thành.", comics);
     }
+
+    // Sau DevUserSeeder để DB dev mới có Admin seed làm người tạo gói.
+    var studioPlans = await StudioPlanCatalogSeeder.SeedAsync(db);
+    if (studioPlans > 0)
+        app.Logger.LogInformation("StudioPlanCatalogSeeder: đã thêm {Count} gói Studio mặc định.", studioPlans);
 }
 
-app.UseSwagger();
-app.UseSwaggerUI(options =>
+var swaggerEnabled = app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled");
+if (swaggerEnabled)
 {
-    options.SwaggerEndpoint("/swagger/v1/swagger.json", "PanelForge API v1");
-    options.RoutePrefix = "swagger";
-});
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "PanelForge API v1");
+        options.RoutePrefix = "swagger";
+    });
+}
 
-//app.UseHttpsRedirection();
-
-// Nhận diện HTTPS/IP thực từ reverse proxy (Nginx, Traefik, Cloudflare, ALB)
+// Nhận diện HTTPS/IP thực từ reverse proxy (Nginx, Traefik, Cloudflare, ALB) trước HSTS/HTTPS redirect.
 app.UseForwardedHeaders();
 
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    if (!app.Configuration.GetValue<bool>("HttpSecurity:DisableHttpsRedirection"))
+        app.UseHttpsRedirection();
+}
+
 // [THÊM MỚI] 2. Kích hoạt middleware CORS (Phải đặt TRƯỚC UseAuthentication)
+app.UseMiddleware<HubOriginMiddleware>();
 app.UseCors("AllowFrontend");
 
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/", () => Results.Redirect("/swagger"));
+app.MapGet("/", () => swaggerEnabled ? Results.Redirect("/swagger") : Results.Ok(new { status = "ok" }));
 app.MapControllers();
-app.MapHub<AiStreamHub>("/hubs/ai-stream");
+app.MapPanelForgeHubs();
 
 app.Run();
+
+// Cho test HTTP (WebApplicationFactory<Program>) thấy được lớp Program sinh từ top-level statements.
+public partial class Program;

@@ -25,21 +25,21 @@ public sealed record EditionTerms(bool IsPaid, decimal PriceVnd, int FreePreview
 /// <summary>
 /// Quyền đọc ấn bản ngôn ngữ trên các API catalog công khai. Mua ấn bản mở mọi trang của đúng ngôn ngữ đó;
 /// người chưa mua chỉ xem N trang đầu, N = <c>ChapterEdition.FreePreviewPages</c> (BR-33). Ấn bản Free mở toàn bộ.
-/// Được đọc khi: Publisher/Admin hệ thống, thành viên đang hoạt động của Studio sở hữu truyện,
-/// VIP còn hạn, hoặc đã mua (entitlement) <b>đúng ngôn ngữ</b> đang đọc — mua theo từng bản ngôn ngữ.
+/// Được đọc khi: Admin hệ thống, Publisher được Studio cấp quyền phát hành (IMP-0.4), thành viên đang hoạt động của Studio sở hữu truyện,
+/// hoặc đã mua (entitlement) <b>đúng ngôn ngữ</b> đang đọc — mua theo từng bản ngôn ngữ.
 /// Một nguồn duy nhất cho danh sách chương, nội dung chương, ảnh trang và mở khóa để các nơi không lệch nhau.
 /// </summary>
 public static class ChapterReadAccess
 {
     public const string LockedMessage =
-        "Chương truyện trả phí. Vui lòng đăng nhập và mở khóa chương (bằng Ví, VietQR hoặc gói VIP) để đọc.";
+        "Chương truyện trả phí. Vui lòng đăng nhập và mở khóa chương (bằng Ví hoặc VietQR) để đọc.";
 
     public const string LockedPageMessage =
-        "Trang thuộc chương trả phí. Vui lòng mở khóa chương (bằng Ví, VietQR hoặc gói VIP) để xem.";
+        "Trang thuộc chương trả phí. Vui lòng mở khóa chương (bằng Ví hoặc VietQR) để xem.";
 
     public const string LanguageUnavailableMessage = "Bản ngôn ngữ này của chương chưa phát hành.";
 
-    /// <summary>Người xem có quyền đọc mọi chương của Studio mà không cần mua (Publisher/Admin, thành viên Studio).</summary>
+    /// <summary>Người xem có quyền đọc mọi chương của Studio mà không cần mua (Admin, thành viên Studio gồm cả Publisher, Q44).</summary>
     public static async Task<bool> IsStaffAsync(
         IPanelForgeDbContext db, Guid? userId, Guid workspaceId, CancellationToken ct)
     {
@@ -49,7 +49,7 @@ public static class ChapterReadAccess
             .Where(u => u.Id == userId.Value && u.IsActive)
             .Select(u => (SystemRole?)u.Role)
             .FirstOrDefaultAsync(ct);
-        if (systemRole is SystemRole.Publisher or SystemRole.Admin) return true;
+        if (systemRole is SystemRole.Admin) return true;
 
         return await db.WorkspaceMembers.AsNoTracking()
             .AnyAsync(m => m.UserId == userId.Value
@@ -57,10 +57,6 @@ public static class ChapterReadAccess
                            && m.Status == WorkspaceMemberStatus.Active, ct);
     }
 
-    public static Task<bool> HasActiveVipAsync(IPanelForgeDbContext db, Guid userId, DateTime now, CancellationToken ct) =>
-        db.ReaderWallets.AsNoTracking()
-            .AnyAsync(w => w.UserId == userId && !w.IsDeleted && w.IsVip
-                           && (w.VipExpiresAt == null || w.VipExpiresAt > now), ct);
 
     // ─── Ngôn ngữ & giá ───────────────────────────────────────────────────────
 
@@ -86,7 +82,7 @@ public static class ChapterReadAccess
         }
 
         var publishedLangs = await db.ChapterEditions.AsNoTracking()
-            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && !e.IsDeleted)
+            .Where(e => e.ChapterId == chapterId && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now) && !e.IsDeleted)
             .Select(e => e.LanguageCode)
             .ToListAsync(ct);
 
@@ -191,7 +187,6 @@ public static class ChapterReadAccess
         if (!isLocked) return true;
         if (!userId.HasValue) return false;
         if (await IsStaffAsync(db, userId, workspaceId, ct)) return true;
-        if (await HasActiveVipAsync(db, userId.Value, DateTime.UtcNow, ct)) return true;
 
         return await db.ChapterEntitlements.AsNoTracking()
             .AnyAsync(e => e.UserId == userId.Value && e.ChapterId == chapterId && e.Language == language && !e.IsDeleted, ct);

@@ -244,4 +244,30 @@ public static class BibleDetailsParser
         var details = Parse(rawJson);
         return Serialize(details.Age, details.ArtistNotes);
     }
+
+    /// <summary>
+    /// DetailsJson (dữ kiện mạch truyện: diesAtChapter, knownBy...) của ĐÚNG một revision, lấy từ SnapshotJson của nó,
+    /// cùng cách GetBibleEntriesAtChapter / AiSnapshotBuilder đọc. Không có revision, snapshot hỏng hoặc không chứa DetailsJson
+    /// thì dùng DetailsJson cấp mục (bản Canon mới nhất của biến thể mặc định).
+    /// </summary>
+    public static string? DetailsJsonOf(string? entryDetailsJson, PanelForge.Domain.Entities.Bible.BibleEntryRevision? revision) =>
+        DetailsJsonOfSnapshot(revision?.SnapshotJson, entryDetailsJson);
+
+    /// <summary>DetailsJson nằm trong một SnapshotJson; snapshot rỗng, hỏng hoặc không có DetailsJson thì trả <paramref name="fallback"/>.</summary>
+    public static string? DetailsJsonOfSnapshot(string? snapshotJson, string? fallback)
+    {
+        var entryDetailsJson = fallback;
+        if (string.IsNullOrWhiteSpace(snapshotJson)) return entryDetailsJson;
+        try
+        {
+            using var doc = JsonDocument.Parse(snapshotJson);
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && (root.TryGetProperty("DetailsJson", out var dj) || root.TryGetProperty("detailsJson", out dj))
+                && dj.ValueKind == JsonValueKind.String
+                ? dj.GetString() ?? entryDetailsJson
+                : entryDetailsJson;
+        }
+        catch (JsonException) { return entryDetailsJson; }
+    }
 }

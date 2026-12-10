@@ -13,6 +13,9 @@ internal sealed class ConsistencyFindingConfiguration : IEntityTypeConfiguration
 
         builder.HasKey(f => f.Id);
         builder.Property(f => f.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
+        builder.Property(f => f.RowVersion)
+               .HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
+        builder.Property(f => f.PanelId).HasColumnName("panel_id").HasColumnType("uuid");
 
         builder.Property(f => f.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
         builder.Property(f => f.RuleCode).HasColumnName("rule_code").HasColumnType("varchar(60)").IsRequired();
@@ -40,5 +43,27 @@ internal sealed class ConsistencyFindingConfiguration : IEntityTypeConfiguration
         builder.HasIndex(f => new { f.ChapterId, f.Status }).HasDatabaseName("ix_consistency_findings_chapter_status");
 
         builder.HasOne<Chapter>().WithMany().HasForeignKey(f => f.ChapterId).OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasMany(f => f.Events).WithOne().HasForeignKey(e => e.FindingId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+/// <summary>Lịch sử append-only của finding (BR-01, BR-21). Không sửa/xoá: chặn ở AppendOnlyEntities của DbContext.</summary>
+internal sealed class ConsistencyFindingEventConfiguration : IEntityTypeConfiguration<ConsistencyFindingEvent>
+{
+    public void Configure(EntityTypeBuilder<ConsistencyFindingEvent> builder)
+    {
+        builder.ToTable("consistency_finding_events");
+        builder.HasKey(e => e.Id);
+        builder.Property(e => e.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
+        builder.Property(e => e.FindingId).HasColumnName("finding_id").HasColumnType("uuid").IsRequired();
+        builder.Property(e => e.FromStatus).HasColumnName("from_status").HasColumnType("varchar(30)")
+               .HasConversion(v => v.ToString(), v => Enum.Parse<ConsistencyFindingStatus>(v)).IsRequired();
+        builder.Property(e => e.ToStatus).HasColumnName("to_status").HasColumnType("varchar(30)")
+               .HasConversion(v => v.ToString(), v => Enum.Parse<ConsistencyFindingStatus>(v)).IsRequired();
+        builder.Property(e => e.Note).HasColumnName("note").HasColumnType("text");
+        builder.Property(e => e.ByUserId).HasColumnName("by_user_id").HasColumnType("uuid");
+        builder.Property(e => e.At).HasColumnName("at").HasColumnType("timestamptz").IsRequired();
+        builder.HasIndex(e => new { e.FindingId, e.At }).HasDatabaseName("ix_consistency_finding_events_finding_at");
     }
 }

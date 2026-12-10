@@ -27,7 +27,7 @@ public sealed class GetAdminUsersQueryHandler
         var total = await _dbContext.Users.CountAsync(cancellationToken);
         var items = await _dbContext.Users
             .OrderByDescending(u => u.CreatedAt)
-            .Skip((page - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(page, pageSize))
             .Take(pageSize)
             .Select(u => new AdminUserListItemDto(
                 u.Id,

@@ -62,7 +62,8 @@ public sealed record ChapterScriptSummaryDto(
     int LineCount,
     int UnresolvedCommentsCount,
     int OpenFindingsCount,
-    DateTime? LastUpdatedAt
+    DateTime? LastUpdatedAt,
+    int OpenScriptCommentCount = 0
 );
 
 public sealed record BibleCategoryCountDto(
@@ -205,9 +206,9 @@ public sealed class GetChapterReadinessQueryHandler
             : 0;
 
         var unresolvedCommentsCount = await _db.ScriptComments.AsNoTracking()
-            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null, ct);
-        var openFindingsCount = await _db.ConsistencyFindings.AsNoTracking()
-            .CountAsync(f => f.ChapterId == chapter.Id && f.Status == ConsistencyFindingStatus.Open, ct);
+            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null, ct);
+        var openFindingsCount = await _db.ConsistencyFindings.AsNoTracking().Where(PanelForge.Domain.Entities.Content.ConsistencyFinding.OpenFilter)
+            .CountAsync(f => f.ChapterId == chapter.Id, ct);
 
         // 2. Authoritative Chapter Cast & Bible Gate 1
         var castResult = await new GetChapterCastQueryHandler(_db, _auth, _castGate)
@@ -257,8 +258,10 @@ public sealed class GetChapterReadinessQueryHandler
 
         var totalTasks = stageTasks.Count;
         var approvedTasks = stageTasks.Count(t => t.Status == StageTaskStatus.Approved);
-        var submittedTasks = stageTasks.Count(t => t.Status == StageTaskStatus.Submitted);
-        var inProgressTasks = stageTasks.Count(t => t.Status == StageTaskStatus.InProgress);
+        // "Chờ duyệt" gồm cả việc reviewer đã nhận duyệt (UnderReview); "Đang làm" gồm cả việc đã giao
+        // nhưng chưa bắt đầu (Assigned), để tổng các nhóm khớp TotalTasks như Bảng sản xuất.
+        var submittedTasks = stageTasks.Count(t => IsAwaitingReview(t.Status));
+        var inProgressTasks = stageTasks.Count(t => IsInProgress(t.Status));
         var reworkTasks = stageTasks.Count(t => t.Status == StageTaskStatus.ReworkRequired);
         var unassignedTasks = stageTasks.Count(t => t.Status == StageTaskStatus.Unassigned);
         var overdueTasks = stageTasks.Count(t =>
@@ -305,8 +308,8 @@ public sealed class GetChapterReadinessQueryHandler
                 s.StageOrder,
                 list.Count,
                 list.Count(t => t.Status == StageTaskStatus.Approved),
-                list.Count(t => t.Status == StageTaskStatus.Submitted),
-                list.Count(t => t.Status == StageTaskStatus.InProgress),
+                list.Count(t => IsAwaitingReview(t.Status)),
+                list.Count(t => IsInProgress(t.Status)),
                 list.Count(t => t.Status == StageTaskStatus.ReworkRequired),
                 list.Count(t => t.Status == StageTaskStatus.Unassigned));
         }).ToList();
@@ -499,18 +502,6 @@ public sealed class GetChapterReadinessQueryHandler
                 new ReadinessResolutionTargetDto("pre-production", "checks", chapter.Id.ToString())));
         }
 
-        if (isStarted && !chapter.IsScriptFrozen)
-        {
-            warnings.Add(new ReadinessIssueDto(
-                "SCRIPT_UNFROZEN_IN_PRODUCTION",
-                "WARNING",
-                "Kịch bản đang được mở khóa trong khi chương đang sản xuất. Cần khóa lại (Refreeze) sau khi hoàn tất chỉnh sửa.",
-                "script",
-                chapter.Id.ToString(),
-                latestVersion?.Id.ToString(),
-                new ReadinessResolutionTargetDto("pre-production", "changes", chapter.Id.ToString())));
-        }
-
         var mandatoryChecks = checks.Where(c => c.Mandatory).ToList();
         var passedMandatory = mandatoryChecks.Count(c => c.Passed);
         var canStartProduction = !isStarted && blockers.Count == 0 && passedMandatory == mandatoryChecks.Count;
@@ -552,7 +543,8 @@ public sealed class GetChapterReadinessQueryHandler
                 LineCount: currentSnapshot.LineCount,
                 UnresolvedCommentsCount: unresolvedCommentsCount,
                 OpenFindingsCount: openFindingsCount,
-                LastUpdatedAt: latestVersion?.CreatedAt ?? chapter.UpdatedAt ?? chapter.CreatedAt),
+                LastUpdatedAt: latestVersion?.CreatedAt ?? chapter.UpdatedAt ?? chapter.CreatedAt,
+                OpenScriptCommentCount: unresolvedCommentsCount),
             Bible: new ChapterBibleSummaryDto(
                 RequiredTotal: requiredEntities.Count,
                 ReadyCount: readyCount,
@@ -584,4 +576,10 @@ public sealed class GetChapterReadinessQueryHandler
 
         return Result<ChapterReadinessDto>.Success(dto);
     }
+
+    private static bool IsAwaitingReview(StageTaskStatus status) =>
+        status is StageTaskStatus.Submitted or StageTaskStatus.UnderReview;
+
+    private static bool IsInProgress(StageTaskStatus status) =>
+        status is StageTaskStatus.Assigned or StageTaskStatus.InProgress;
 }

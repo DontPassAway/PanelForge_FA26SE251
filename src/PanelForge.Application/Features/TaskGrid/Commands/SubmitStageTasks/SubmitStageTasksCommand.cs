@@ -1,8 +1,10 @@
 using System.Text.Json;
 using MediatR;
+using PanelForge.Application.Features.AiImages.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.Assignments.Models;
@@ -15,19 +17,26 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.SubmitStageTasks;
 /// <summary>
 /// Người nhận nộp một danh sách ô (không khoá theo cả lô), tất cả hoặc không. Công đoạn có cổng duyệt → Submitted,
 /// không có → tự duyệt. Mỗi ô ghi một <see cref="StageTaskSubmission"/> chụp các AssetReference mới nhất của ô (BR-01).
+/// Ô còn Submitted (Editor chưa mở duyệt) được nộp bản mới: lần nộp đang chờ chuyển Superseded, không xoá (BR-27, chốt 2026-12-03).
+/// <paramref name="AiBackgroundAnswers"/>: trả lời "Bản này có giữ nền AI không?" cho các panel hệ thống hỏi ở bước vẽ cuối (TASK-425.29).
 /// </summary>
-public sealed record SubmitStageTasksCommand(Guid ChapterId, IReadOnlyList<Guid> TaskIds, Guid UserId)
+public sealed record SubmitStageTasksCommand(Guid ChapterId, IReadOnlyList<Guid> TaskIds, Guid UserId,
+    IReadOnlyList<AiBackgroundAnswerDto>? AiBackgroundAnswers = null)
     : IRequest<Result<IReadOnlyList<StageTaskDto>>>, ITransactionalCommand;
 
 public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStageTasksCommand, Result<IReadOnlyList<StageTaskDto>>>
 {
     private readonly IPanelForgeDbContext _db;
     private readonly IPageRepository _pages;
+    private readonly IAssetStorage _storage;
+    private readonly IImageThumbnailer _images;
 
-    public SubmitStageTasksCommandHandler(IPanelForgeDbContext db, IPageRepository pages)
+    public SubmitStageTasksCommandHandler(IPanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, IImageThumbnailer images)
     {
         _db = db;
         _pages = pages;
+        _storage = storage;
+        _images = images;
     }
 
     public async Task<Result<IReadOnlyList<StageTaskDto>>> Handle(SubmitStageTasksCommand cmd, CancellationToken ct)
@@ -42,7 +51,8 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var tasks = chapterTasks.Where(t => ids.Contains(t.Id)).ToList();
@@ -51,6 +61,9 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         var assigneeByLot = await TaskGridNotifications.AssigneesByLotAsync(_db, tasks, ct);
         if (tasks.Any(t => t.LotId is not { } lotId || assigneeByLot.GetValueOrDefault(lotId) != cmd.UserId))
             return Fail("Chỉ nộp được ô mình được giao.", ResultErrorCodes.Forbidden);
+        // Báo đúng lý do trước khi kiểm bài: Editor đã mở duyệt thì bản đang chờ là bản được duyệt, không nộp chồng
+        if (tasks.Any(t => t.Status == StageTaskStatus.UnderReview))
+            return Fail(StageTask.ResubmitUnderReviewMessage, ResultErrorCodes.Conflict);
 
         var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         var gateByStage = stages.ToDictionary(s => s.Id, s => s.IsApprovalGate);
@@ -87,12 +100,36 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
             if (reason is null && role == WorkspaceRole.Artist && stage is not null && !TaskGridRules.IsLaterArtStage(stage, stages))
                 reason = await StageProgressRules.ScriptCoverageBlockReasonAsync(
                     _db, chapter.Id, chapterPanels.Where(p => p.PageId == task.PageId).ToList(), ct);
+            if (reason is null && role == WorkspaceRole.Artist)
+                reason = await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, task.PipelineStageId, [task.PageId!.Value], ct);
             if (reason is not null) blocked.Add((pageNumber, reason));
         }
         // Tất cả hoặc không, nhưng báo đủ mọi trang chưa đạt để người làm sửa một lượt
         if (blocked.Count > 0)
             return Fail(string.Join("\n", blocked.OrderBy(b => b.Page).Select(b => $"Trang {b.Page}: {b.Reason}")),
                 ResultErrorCodes.Conflict);
+        // Quy tắc nhãn AI (KE_HOACH mục 4, TASK-425.29): panel từng dùng ảnh "chỉ nền" AI phải khai báo giữ nền AI ở bước vẽ cuối
+        var background = await AiImageProvenanceRules.AiBackgroundCheckAsync(_db, tasks, stages, chapterPanels, ct);
+        var answers = (cmd.AiBackgroundAnswers ?? []).GroupBy(a => a.PanelId).ToDictionary(g => g.Key, g => g.Last().Kept);
+        var unanswered = background.Questions.Where(q => !answers.ContainsKey(q.PanelId)).ToList();
+        if (unanswered.Count > 0)
+            return Fail("Cần trả lời \"Bản này có giữ nền AI không?\" cho: "
+                        + string.Join(", ", unanswered.Select(q => $"trang {q.PageNumber} panel {q.PanelNumber}")) + ".");
+        var keptPages = background.KeptPageIds;
+        if (background.Questions.Count > 0)
+        {
+            var versionIds = background.Questions.Select(q => q.AssetReferenceId).Distinct().ToList();
+            var versions = await _db.AssetReferences.Where(r => versionIds.Contains(r.Id)).ToListAsync(ct);
+            foreach (var version in versions)
+            {
+                var kept = background.Questions.Where(q => q.AssetReferenceId == version.Id).Any(q => answers[q.PanelId]);
+                version.AnswerAiBackground(kept, cmd.UserId);
+                version.UpdatedBy = cmd.UserId.ToString();
+                if (kept) keptPages.Add(version.PageId);
+            }
+        }
+        var finalPixelStageId = AiImageProvenanceRules.FinalPixelStage(stages)?.Id;
+
         var attempts = await _db.StageTaskSubmissions.AsNoTracking().Where(s => taskIds.Contains(s.StageTaskId))
             .GroupBy(s => s.StageTaskId).Select(g => new { g.Key, Max = g.Max(s => s.AttemptNumber) })
             .ToDictionaryAsync(x => x.Key, x => x.Max, ct);
@@ -102,12 +139,28 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
             .Where(v => v.ChapterId == chapter.Id)
             .OrderByDescending(v => v.VersionNumber).Select(v => (Guid?)v.Id).FirstOrDefaultAsync(ct);
         var canvasVersionByPage = new Dictionary<Guid, long>();
+        var replacedIds = tasks.Where(t => t.Status == StageTaskStatus.Submitted)
+            .Select(t => t.CurrentSubmissionId).OfType<Guid>().ToList();
+        var replacedByTask = replacedIds.Count == 0
+            ? new Dictionary<Guid, StageTaskSubmission>()
+            : await _db.StageTaskSubmissions
+                .Where(s => replacedIds.Contains(s.Id) && s.Status == SubmissionStatus.Pending)
+                .ToDictionaryAsync(s => s.StageTaskId, ct);
 
         var autoApproved = new List<StageTask>();
+        AiReviewMode? aiMode = null;
         foreach (var task in tasks)
         {
-            var gated = gateByStage.GetValueOrDefault(task.PipelineStageId);
             List<Guid> taskPages = task.PageId is { } pageId ? [pageId] : chapterPageIds;
+            // Luật 2 (KE_HOACH_AI_SINH_ANH): ô ở bước tự thông qua có ảnh AI → Editor phải thấy: giữ chờ duyệt (mặc định),
+            // hoặc Series để PassWithMark thì cho qua kèm dấu, Editor xác nhận gộp trước cổng kế tiếp (TASK-425.22)
+            var gate = gateByStage.GetValueOrDefault(task.PipelineStageId);
+            // Khai báo giữ nền AI ở bước vẽ cuối cũng là "bước có AI" (tính trong bộ nhớ: câu trả lời vừa ghi chưa lưu)
+            var ai = !gate && ((task.PipelineStageId == finalPixelStageId && taskPages.Any(keptPages.Contains))
+                               || await AiImageProvenanceRules.HasAiArtworkAsync(_db, task.PipelineStageId, taskPages, ct));
+            if (ai) aiMode ??= await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.AiReviewMode).FirstOrDefaultAsync(ct);
+            var aiMarked = ai && aiMode == AiReviewMode.PassWithMark && AiImageProvenanceRules.HasOpenGateAhead(task, stages, chapterTasks);
+            var gated = gate || (ai && !aiMarked);
             var artwork = await ChangeRequestRules.LatestArtworkIdsAsync(_db, task.PipelineStageId, taskPages, alivePanelIds, ct);
             foreach (var page in taskPages.Where(p => !canvasVersionByPage.ContainsKey(p)).ToList())
                 canvasVersionByPage[page] = await _pages.GetStreamVersionAsync(page, ct);
@@ -115,14 +168,20 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
                 attempts.GetValueOrDefault(task.Id) + 1, artwork, autoApproved: !gated,
                 panelLayoutJson: SubmissionPanelDto.Serialize(chapterPanels.Where(p => taskPages.Contains(p.PageId))),
                 canvasVersionsJson: JsonSerializer.Serialize(taskPages.ToDictionary(p => p, p => canvasVersionByPage[p])),
-                scriptVersionId: scriptVersionId);
+                scriptVersionId: scriptVersionId, aiMarked: aiMarked);
+            var replaced = replacedByTask.GetValueOrDefault(task.Id);
+            if (replaced is not null && IsSameWork(replaced, submission))
+                return Fail("Chưa có gì mới so với bản đang chờ duyệt; tải bản sửa lên rồi mới nộp bản mới.", ResultErrorCodes.Conflict);
             try { task.Submit(submission.Id, gated); }
             catch (InvalidOperationException ex) { return Fail(ex.Message, ResultErrorCodes.Conflict); }
+            replaced?.Supersede();
 
             submission.CreatedBy = task.UpdatedBy = cmd.UserId.ToString();
             _db.StageTaskSubmissions.Add(submission);
             if (!gated) autoApproved.Add(task);
         }
+
+        await TaskGridRules.ResolveOpenChangeRequestsAsync(_db, tasks.Select(t => t.Id).ToList(), ct);
 
         if (autoApproved.Count > 0)
         {
@@ -154,4 +213,9 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         return Result<IReadOnlyList<StageTaskDto>>.Success(
             await TaskGridRules.WithSummaryAsync(_db, tasks.Select(t => StageTaskDto.From(t, cmd.UserId, isStartable: false)), ct));
     }
+
+    /// <summary>Bản nộp lại trùng bản đang chờ: cùng các phiên bản artwork và cùng version lớp chữ của các trang.</summary>
+    private static bool IsSameWork(StageTaskSubmission pending, StageTaskSubmission next) =>
+        pending.ArtworkReferenceIds.ToHashSet().SetEquals(next.ArtworkReferenceIds) &&
+        pending.CanvasVersionsJson == next.CanvasVersionsJson;
 }

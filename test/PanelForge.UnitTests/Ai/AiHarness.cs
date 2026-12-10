@@ -56,6 +56,8 @@ public sealed class AiHarness
     public IWorkspaceAuthorizationService Auth { get; }
     public AiRunJob? LastJob { get; private set; }
     public Dictionary<Guid, PanelForge.Domain.Entities.Content.Page> SavedPages { get; } = [];
+    /// <summary>Thay cho phiên bản stream Marten: số lần lưu của từng trang.</summary>
+    public Dictionary<Guid, long> SaveCounts { get; } = [];
 
     private AiHarness(PanelForgeDbContext db)
     {
@@ -70,12 +72,21 @@ public sealed class AiHarness
                 AiUsageRecord.Create(e.WorkspaceId, e.Feature, "Google Gemini", e.Status));
         Usage.Setup(u => u.CheckAvailabilityAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AiAvailability.Available());
+        Usage.Setup(u => u.TryStartRequestAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AiAvailability.Available());
         // Marten giả: nhớ các Page đã lưu (do Accept layout) để test có thể thêm bubble/element rồi trả lại qua GetAsync
         Pages.Setup(p => p.SaveAsync(It.IsAny<PanelForge.Domain.Entities.Content.Page>(), It.IsAny<CancellationToken>()))
-            .Callback<PanelForge.Domain.Entities.Content.Page, CancellationToken>((page, _) => SavedPages[page.Id] = page)
+            .Callback<PanelForge.Domain.Entities.Content.Page, CancellationToken>((page, _) =>
+            {
+                SavedPages[page.Id] = page;
+                SaveCounts[page.Id] = SaveCounts.GetValueOrDefault(page.Id) + 1;
+            })
             .Returns(Task.CompletedTask);
         Pages.Setup(p => p.GetAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid id, CancellationToken _) => SavedPages.GetValueOrDefault(id));
+        Pages.Setup(p => p.GetStreamVersionsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) => (IReadOnlyDictionary<Guid, long>)ids
+                .ToDictionary(id => id, id => SaveCounts.GetValueOrDefault(id)));
     }
 
     public static async Task<AiHarness> CreateAsync()

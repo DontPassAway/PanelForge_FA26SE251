@@ -2,15 +2,17 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Payments.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Payments.Commands.RejectPayment;
 
 public sealed record RejectPaymentCommand(
-    Guid WorkspaceId,
+    Guid? WorkspaceId,
     Guid TransactionId,
     Guid ProducerUserId,
-    string? Reason = null
+    string? Reason = null,
+    bool CallerIsAdmin = true
 ) : IRequest<Result<string>>;
 
 public sealed class RejectPaymentCommandHandler : IRequestHandler<RejectPaymentCommand, Result<string>>
@@ -22,10 +24,15 @@ public sealed class RejectPaymentCommandHandler : IRequestHandler<RejectPaymentC
     public async Task<Result<string>> Handle(RejectPaymentCommand command, CancellationToken ct)
     {
         var tx = await _db.PaymentTransactions
-            .FirstOrDefaultAsync(t => t.Id == command.TransactionId && t.WorkspaceId == command.WorkspaceId && !t.IsDeleted, ct);
+            .FirstOrDefaultAsync(t => t.Id == command.TransactionId && (command.WorkspaceId == null || t.WorkspaceId == command.WorkspaceId) && !t.IsDeleted, ct);
 
         if (tx == null)
             return Result<string>.Failure("Không tìm thấy giao dịch thanh toán trong Workspace này.", ResultErrorCodes.NotFound);
+
+        // Check ledger access before revealing transaction status.
+        var denied = await StudioBank.ReviewDeniedReasonAsync(_db, tx, command.ProducerUserId, command.CallerIsAdmin, ct);
+        if (denied is not null)
+            return Result<string>.Failure(denied, ResultErrorCodes.Forbidden);
 
         if (tx.Status != PaymentTransactionStatus.Pending)
             return Result<string>.Failure($"Giao dịch đã ở trạng thái {tx.Status}, không thể từ chối.", ResultErrorCodes.Validation);

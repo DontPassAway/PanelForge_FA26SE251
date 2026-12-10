@@ -82,7 +82,7 @@ public class BibleWorkflowPostgresIntegrationTests
 
             // Draft -> ConceptSubmitted
             var senderMock = new Mock<ISender>();
-            var submitHandler = new SubmitBibleConceptCommandHandler(db, senderMock.Object);
+            var submitHandler = new SubmitBibleConceptCommandHandler(db, senderMock.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
             var submitResult = await submitHandler.Handle(
                 new SubmitBibleConceptCommand(series.Id, stub.Id, artist.Id,
                     new SubmitConceptArtRequest(ReferenceImageUrl: "https://cdn.panelforge.local/kenji-v1.png")),
@@ -105,7 +105,7 @@ public class BibleWorkflowPostgresIntegrationTests
             var inheritanceResolver = new ChapterCastInheritanceResolver(db);
             var confirmHandler = new ConfirmBibleEntryRevisionCommandHandler(db, inheritanceResolver);
             var confirmResult = await confirmHandler.Handle(
-                new ConfirmBibleEntryRevisionCommand(series.Id, stub.Id, targetRevisionId, editor.Id),
+                new ConfirmBibleEntryRevisionCommand(series.Id, stub.Id, targetRevisionId, editor.Id, submitResult.Value.CurrentConceptEventId!.Value),
                 CancellationToken.None);
             confirmResult.IsSuccess.Should().BeTrue();
             confirmResult.Value!.ReviewStatus.Should().Be(BibleRevisionStatus.CanonLocked);
@@ -133,23 +133,6 @@ public class BibleWorkflowPostgresIntegrationTests
             gateResult.CanStart.Should().BeTrue();
             gateResult.Blockers.Should().BeEmpty();
 
-            // Q12 / AUD-BE-08: Verify DB partial unique index blocks a second active Publisher even bypassing app guards
-            var pub1 = User.Create("pub1.pg@panelforge.local", "Publisher 1", role: SystemRole.Publisher);
-            db.Users.Add(pub1);
-            await db.SaveChangesAsync();
-
-            var pub2 = User.Create("pub2.pg@panelforge.local", "Publisher 2", role: SystemRole.Publisher);
-            db.Users.Add(pub2);
-            var dupAct = async () => await db.SaveChangesAsync();
-            await dupAct.Should().ThrowAsync<DbUpdateException>();
-            db.Entry(pub2).State = EntityState.Detached;
-
-            // Deactivating first Publisher allows creating a new active Publisher
-            pub1.Deactivate();
-            await db.SaveChangesAsync();
-            db.Users.Add(pub2);
-            await db.SaveChangesAsync();
-
             // AUD-BE-10: Concurrent unlock of the same paid edition must never double-deduct wallet
             var reader = User.Create("reader.pg@panelforge.local", "Reader PG");
             db.Users.Add(reader);
@@ -160,7 +143,7 @@ public class BibleWorkflowPostgresIntegrationTests
             paidChapter.Publish(DateTime.UtcNow.AddMinutes(-1));
             db.Chapters.Add(paidChapter);
             var paidEdition = ChapterEdition.Create(paidChapter.Id, "vi", EditionStatus.Approved);
-            paidEdition.SetMonetization(true, 15000m, 0, pub2.Id);
+            paidEdition.SetMonetization(true, 15000m, 0, writer.Id);
             paidEdition.Publish();
             db.ChapterEditions.Add(paidEdition);
             await db.SaveChangesAsync();

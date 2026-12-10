@@ -6,6 +6,10 @@ using PanelForge.Application.Features.PageComments.Common;
 using PanelForge.Application.Features.PageComments.Models;
 using PanelForge.Application.Features.TaskGrid.Commands.ReopenStageTask;
 using PanelForge.Application.Features.TaskGrid.Commands.RequestStageTaskChanges;
+using PanelForge.Application.Features.TaskGrid.Common;
+using PanelForge.Application.Features.TaskGrid.Models;
+using PanelForge.Domain.Entities.Preview;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.PageComments.Commands.ConvertPageCommentToRework;
@@ -26,8 +30,13 @@ public sealed class ConvertPageCommentToReworkCommandHandler
     : IRequestHandler<ConvertPageCommentToReworkCommand, Result<PageCommentDto>>
 {
     private readonly IPanelForgeDbContext _db;
+    private readonly IPageRepository _pages;
 
-    public ConvertPageCommentToReworkCommandHandler(IPanelForgeDbContext db) => _db = db;
+    public ConvertPageCommentToReworkCommandHandler(IPanelForgeDbContext db, IPageRepository pages)
+    {
+        _db = db;
+        _pages = pages;
+    }
 
     public async Task<Result<PageCommentDto>> Handle(ConvertPageCommentToReworkCommand cmd, CancellationToken ct)
     {
@@ -60,28 +69,66 @@ public sealed class ConvertPageCommentToReworkCommandHandler
             return Fail("Ô công việc không thuộc trang của góp ý này.", ResultErrorCodes.Validation);
 
         var trimmedReason = cmd.Reason.Trim();
+        // Q27/REV-09: góp ý ghim trên Panel → chỉ Panel đó cần sửa, Panel khác giữ ảnh đã duyệt; không ghim Panel → cả trang
+        IReadOnlyList<Guid>? panelIds = comment.PanelId is { } panelId ? [panelId] : null;
+        // TASK-16.13: ghim trên Panel thành vùng khoanh của yêu cầu sửa, người làm thấy đúng chỗ góp ý
+        var layer = await _db.PipelineStages.AsNoTracking().Where(s => s.Id == task.PipelineStageId)
+            .Select(s => s.AllowedRole).FirstOrDefaultAsync(ct) == WorkspaceRole.Letterer
+            ? ChangeRequestLayer.Lettering : ChangeRequestLayer.Artwork;
+        var pinItem = PinItem(comment, trimmedReason, layer);
 
         switch (task.Status)
         {
             case StageTaskStatus.Approved:
             {
                 var reopened = await new ReopenStageTaskCommandHandler(_db)
-                    .Handle(new ReopenStageTaskCommand(cmd.ChapterId, task.Id, cmd.UserId, trimmedReason), ct);
+                    .Handle(new ReopenStageTaskCommand(cmd.ChapterId, task.Id, cmd.UserId, trimmedReason, panelIds,
+                        pinItem is null ? null : [pinItem]), ct);
                 if (!reopened.IsSuccess)
                     return Fail(reopened.ErrorMessage!, reopened.ErrorCode ?? ResultErrorCodes.Conflict);
                 break;
             }
             case StageTaskStatus.Submitted or StageTaskStatus.UnderReview:
             {
-                var requested = await new RequestStageTaskChangesCommandHandler(_db)
-                    .Handle(new RequestStageTaskChangesCommand(cmd.ChapterId, task.Id, cmd.UserId, trimmedReason), ct);
+                var effectivePanelIds = panelIds;
+                if (effectivePanelIds is null && task.PageId is { } pageId)
+                {
+                    effectivePanelIds = await _db.Panels.AsNoTracking()
+                        .Where(p => p.PageId == pageId)
+                        .OrderBy(p => p.PanelNumber)
+                        .Select(p => p.Id)
+                        .ToListAsync(ct);
+                }
+
+                var requested = await new RequestStageTaskChangesCommandHandler(_db, _pages)
+                    .Handle(pinItem is null
+                        ? new RequestStageTaskChangesCommand(cmd.ChapterId, task.Id, cmd.UserId, Comment: trimmedReason, PanelIds: effectivePanelIds)
+                        : new RequestStageTaskChangesCommand(cmd.ChapterId, task.Id, cmd.UserId, Items: [pinItem], Comment: trimmedReason), ct);
                 if (!requested.IsSuccess)
                     return Fail(requested.ErrorMessage!, requested.ErrorCode ?? ResultErrorCodes.Conflict);
                 break;
             }
+            case StageTaskStatus.ReworkRequired:
+            {
+                // Ô đã về sửa từ góp ý trước: thêm Panel của góp ý này vào phạm vi cần sửa và báo người làm
+                task.ExtendRework(panelIds);
+                task.UpdatedBy = cmd.UserId.ToString();
+                if (task.LotId is { } lotId &&
+                    await _db.StageTaskLots.AsNoTracking().Where(l => l.Id == lotId).Select(l => (Guid?)l.AssigneeUserId)
+                        .FirstOrDefaultAsync(ct) is { } assignee)
+                {
+                    var stageName = await _db.PipelineStages.AsNoTracking().Where(s => s.Id == task.PipelineStageId)
+                        .Select(s => s.Name).FirstOrDefaultAsync(ct) ?? "?";
+                    _db.Notifications.Add(TaskGridNotifications.ChangesRequested(assignee, chapter.Id, stageName, trimmedReason));
+                    if (pinItem is not null)
+                        _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(task.Id, chapter.Id, assignee, cmd.UserId, trimmedReason,
+                            StageTaskChangeRegions.ToJson(pinItem), pinItem.PanelId, layer: layer));
+                }
+                break;
+            }
             default:
                 return Fail(
-                    $"Chỉ có thể chuyển yêu cầu sửa cho ô ở trạng thái Approved, Submitted hoặc UnderReview (hiện tại: {task.Status}).",
+                    $"Chỉ có thể chuyển yêu cầu sửa cho ô ở trạng thái Approved, Submitted, UnderReview hoặc ReworkRequired (hiện tại: {task.Status}).",
                     ResultErrorCodes.Conflict);
         }
 
@@ -90,4 +137,17 @@ public sealed class ConvertPageCommentToReworkCommandHandler
 
         return Result<PageCommentDto>.Success(await PageCommentMapper.ToDtoAsync(_db, comment, ct));
     }
+
+    /// <summary>Vùng khoanh quanh ghim (cạnh <see cref="PinBoxSize"/> theo tỉ lệ trang, cắt trong trang); cần ghim trên Panel.</summary>
+    internal static StageTaskChangeItemRequest? PinItem(PageComment comment, string reason, ChangeRequestLayer layer)
+    {
+        if (comment.PanelId is not { } panelId || comment.PinX is not { } x || comment.PinY is not { } y) return null;
+        var half = PinBoxSize / 2;
+        var left = Math.Clamp(x - half, 0, 1 - PinBoxSize);
+        var top = Math.Clamp(y - half, 0, 1 - PinBoxSize);
+        return new StageTaskChangeItemRequest(panelId, layer, reason,
+            new RegionCoordinateDto(Math.Round(left, 4), Math.Round(top, 4), PinBoxSize, PinBoxSize));
+    }
+
+    internal const double PinBoxSize = 0.1;
 }

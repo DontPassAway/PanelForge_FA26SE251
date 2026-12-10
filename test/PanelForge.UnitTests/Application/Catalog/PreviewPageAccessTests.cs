@@ -137,13 +137,13 @@ public class PreviewPageAccessTests
     }
 
     [Fact]
-    public async Task Vip_AndStudioMember_SeeAllPages()
+    public async Task StudioMember_SeesAllPages_LegacyVipDoesNot_OPS11()
     {
         var artist = AddUser();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, artist, WorkspaceRole.Artist));
         await _db.SaveChangesAsync();
 
-        (await Read(AddUser(vip: true))).Pages.Should().OnlyContain(p => p.IsUnlocked);
+        (await Read(AddUser(vip: true))).Pages.Should().Contain(p => !p.IsUnlocked);
         (await Read(artist)).Pages.Should().OnlyContain(p => p.IsUnlocked);
     }
 
@@ -188,6 +188,7 @@ public class PreviewPageAccessTests
     public async Task PublishEdition_BlockedUntilPublisherConfiguresFreeOrPaid()
     {
         var en = ChapterEdition.Create(_chapter.Id, ContentLanguages.English, EditionStatus.Approved);
+        en.HandOver(Guid.NewGuid());
         _db.ChapterEditions.Add(en);
         await _db.SaveChangesAsync();
         var publish = () => new PublishEditionCommandHandler(_db).Handle(

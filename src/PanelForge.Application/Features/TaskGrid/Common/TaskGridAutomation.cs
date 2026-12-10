@@ -58,7 +58,8 @@ public static class TaskGridAutomation
         var stageById = stages.ToDictionary(s => s.Id);
         var cells = chapterTasks.Where(t => t.Status == StageTaskStatus.Unassigned && t.PageId is not null
                 && stageById.TryGetValue(t.PipelineStageId, out var stage) && stage.IsEnabled
-                && StageDependencies.DirectPrerequisites(stage, stages).Any(p => approvedStageIds.Contains(p.Id))
+                && StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(t.PageId, stages, chapterTasks))
+                    .Any(p => approvedStageIds.Contains(p.Id))
                 && (approvedPages.Contains(t.PageId) || approvedPages.Contains(null))
                 && TaskGridRules.PrerequisitesApproved(t, stages, chapterTasks))
             .ToList();
@@ -91,6 +92,8 @@ public static class TaskGridAutomation
         foreach (var c in otherOpen.Concat(thisOpen).Where(c => load.ContainsKey(c.AssigneeUserId))) load[c.AssigneeUserId] += Weight(c.PageId);
 
         var generated = stages.Where(s => s.IsEnabled && !(s.IsTerminal && !s.IsApprovalGate)).ToList();
+        // ASG-10: kế hoạch chia việc lưu ở Gate 1 đi trước mọi chế độ của Studio.
+        var plan = ChapterSplitPlan.Read(chapter.SplitPlanJson);
         var skipped = new List<string>();
         var now = DateTime.UtcNow;
 
@@ -105,26 +108,44 @@ public static class TaskGridAutomation
             }
             var exact = members.Where(m => m.Value == role).Select(m => m.Key).ToList();
 
-            var picks = new List<(StageTask Cell, Guid UserId, string Reason)>();
+            // Người đang giữ nhiều ô nhất của công đoạn này trong chương (mode Theo công đoạn)
+            var stageHolder = chapterTasks
+                .Where(t => t.PipelineStageId == stage.Id && t.LotId is { } lid && chapterLots.ContainsKey(lid))
+                .GroupBy(t => chapterLots[t.LotId!.Value])
+                .Where(g => members.TryGetValue(g.Key, out var r) && stage.CanBeHeldBy(r))
+                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key)
+                .Select(g => (Guid?)g.Key).FirstOrDefault();
+
+            var picks = new List<(StageTask Cell, Guid UserId, string Reason, DateTime? Due)>();
             var noOne = 0;
             foreach (var cell in ordered)
             {
+                var planned = ChapterSplitPlan.For(plan, stage.Id, pageNumbers.GetValueOrDefault(cell.PageId!.Value));
+                if (planned is not null && members.TryGetValue(planned.AssigneeId, out var plannedRole) && stage.CanBeHeldBy(plannedRole))
+                {
+                    picks.Add((cell, planned.AssigneeId, "Theo kế hoạch chia việc của chương ở Gate 1", planned.DueDate));
+                    load[planned.AssigneeId] += Weight(cell.PageId);
+                    continue;
+                }
+
                 // Người làm trang này ở công đoạn tiền đề (Active, đủ vai trò giữ stage)
-                var pageOwner = StageDependencies.DirectPrerequisites(stage, stages)
+                var pageOwner = StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(cell.PageId, stages, chapterTasks))
                     .SelectMany(p => chapterTasks.Where(t => t.PipelineStageId == p.Id && t.PageId == cell.PageId))
                     .Where(t => t.LotId is { } lid && chapterLots.ContainsKey(lid))
                     .Select(t => (Guid?)chapterLots[t.LotId!.Value])
                     .FirstOrDefault(id => id is { } u && members.TryGetValue(u, out var r) && stage.CanBeHeldBy(r));
 
-                if (settings.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && members[keep] == role)
-                    picks.Add((cell, keep, "Giữ người đã làm trang này ở công đoạn trước"));
+                if (settings.AssignMode == AutoAssignMode.KeepStageHolder && stageHolder is { } holder)
+                    picks.Add((cell, holder, "Giữ người đang làm công đoạn này trong chương", null));
+                else if (settings.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && members[keep] == role)
+                    picks.Add((cell, keep, "Giữ người đã làm trang này ở công đoạn trước", null));
                 else if (exact.Count > 0)
                 {
                     var pick = exact.OrderBy(id => load[id]).ThenBy(id => id).First();
-                    picks.Add((cell, pick, $"Cân tải: {names.GetValueOrDefault(pick, "thành viên")} đang ít panel chưa xong nhất"));
+                    picks.Add((cell, pick, $"Cân tải: {names.GetValueOrDefault(pick, "thành viên")} đang ít panel chưa xong nhất", null));
                 }
                 else if (pageOwner is { } artist)
-                    picks.Add((cell, artist, $"Không có {role} Active: giao người đã làm trang này (BR-31)"));
+                    picks.Add((cell, artist, $"Không có {role} Active: giao người đã làm trang này (BR-31)", null));
                 else
                 {
                     noOne++;
@@ -140,12 +161,12 @@ public static class TaskGridAutomation
                 ? (byEstimate is { } e && e < s ? e : s)
                 : byEstimate;
 
-            // Gom trang liền nhau của cùng người thành một lô
-            var runs = new List<List<(StageTask Cell, Guid UserId, string Reason)>>();
+            // Gom trang liền nhau của cùng người, cùng hạn thành một lô
+            var runs = new List<List<(StageTask Cell, Guid UserId, string Reason, DateTime? Due)>>();
             foreach (var p in picks)
             {
                 var last = runs.LastOrDefault();
-                if (last is not null && last[^1].UserId == p.UserId
+                if (last is not null && last[^1].UserId == p.UserId && last[^1].Due == p.Due
                     && pageNumbers.GetValueOrDefault(p.Cell.PageId!.Value) == pageNumbers.GetValueOrDefault(last[^1].Cell.PageId!.Value) + 1)
                     last.Add(p);
                 else runs.Add([p]);
@@ -157,11 +178,11 @@ public static class TaskGridAutomation
                 var from = pageNumbers.GetValueOrDefault(run[0].Cell.PageId!.Value);
                 var to = pageNumbers.GetValueOrDefault(run[^1].Cell.PageId!.Value);
                 var lot = StageTaskLot.Create(chapter.SeriesId, chapter.Id, stage.Id, userId, actualRole, ownerId,
-                    from == to ? $"Tự động giao trang {from}" : $"Tự động giao trang {from}-{to}", due);
+                    from == to ? $"Tự động giao trang {from}" : $"Tự động giao trang {from}-{to}", run[0].Due ?? due);
                 lot.MarkAutoAssigned(run[0].Reason);
                 lot.CreatedBy = ownerId.ToString();
                 db.StageTaskLots.Add(lot);
-                foreach (var (cell, _, _) in run) cell.AssignTo(lot.Id, prerequisitesApproved: true);
+                foreach (var (cell, _, _, _) in run) cell.AssignTo(lot.Id, prerequisitesApproved: true);
                 db.Notifications.Add(TaskGridNotifications.Assigned(lot, run.Count, stage.Name));
                 await AssignmentRules.EnsureSeriesMemberAsync(db, chapter.SeriesId, userId, actualRole, ct);
             }

@@ -7,6 +7,8 @@ namespace PanelForge.Application.Features.Auth.Common;
 internal static class AuthSecrets
 {
     public static readonly TimeSpan OtpLifetime = TimeSpan.FromMinutes(15);
+
+    public const string EmailDeliveryFailedMessage = "Hệ thống chưa gửi được email chứa mã xác thực. Vui lòng thử lại sau ít phút.";
     public static readonly TimeSpan RememberDeviceLifetime = TimeSpan.FromDays(30);
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(30);
 
@@ -25,11 +27,22 @@ internal static class AuthSecrets
     public static string HashToken(string token)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
 
-    /// <summary>So khớp mã OTP đã lưu, phân biệt hoa thường.</summary>
+    /// <summary>Băm SHA-256 cho mã OTP trước khi lưu vào DB (không lưu plaintext).</summary>
+    public static string HashOtp(string otp) => HashToken("otp:" + otp.Trim());
+
+    /// <summary>So khớp mã OTP đã lưu theo thời gian hằng (constant-time).</summary>
     public static bool OtpMatches(string? stored, string? provided)
-        => !string.IsNullOrEmpty(stored)
-           && !string.IsNullOrWhiteSpace(provided)
-           && string.Equals(stored, provided.Trim(), StringComparison.Ordinal);
+    {
+        if (string.IsNullOrEmpty(stored) || string.IsNullOrWhiteSpace(provided))
+            return false;
+
+        var trimmed = provided.Trim();
+        var expected = stored.Length == 64 ? HashOtp(trimmed) : trimmed;
+        var storedBytes = Encoding.UTF8.GetBytes(stored);
+        var expectedBytes = Encoding.UTF8.GetBytes(expected);
+        return storedBytes.Length == expectedBytes.Length
+               && CryptographicOperations.FixedTimeEquals(storedBytes, expectedBytes);
+    }
 
     /// <summary>
     /// OTP đổi mật khẩu dùng chung cột với OTP đặt lại mật khẩu / lời mời; gắn tiền tố khi lưu và khi so khớp để

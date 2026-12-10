@@ -32,11 +32,11 @@ public class ChapterCastInheritanceResolverTests
         _v1Locked.SubmitConcept(_userId, "https://r2/v1.png", null);
         _v1Locked.Lock(_userId);
 
-        _v2LockedReplacement = _hero.AddRevision("v2", "{}", "hash-v2", authorId: _userId, stageName: "Trưởng thành", supersedesRevisionId: _v1Locked.Id);
+        _v2LockedReplacement = _hero.AddRevision("v2", "{}", "hash-v2", authorId: _userId, stageName: "Trưởng thành");
         _v2LockedReplacement.SubmitConcept(_userId, "https://r2/v2.png", null);
         _v2LockedReplacement.Lock(_userId);
 
-        _v3DraftReplacement = _hero.AddRevision("v3", "{}", "hash-v3", authorId: _userId, stageName: "Trưởng thành", supersedesRevisionId: _v2LockedReplacement.Id);
+        _v3DraftReplacement = _hero.AddRevision("v3", "{}", "hash-v3", authorId: _userId, stageName: "Trưởng thành");
 
         _db.SeriesBibles.Add(bible);
         _db.BibleEntries.Add(_hero);
@@ -65,8 +65,8 @@ public class ChapterCastInheritanceResolverTests
         await _resolver.ResolveInheritedAsync(_seriesId, 1);
 
         // v1Locked có v2LockedReplacement thay thế và đã locked -> chuỗi thay thế dẫn tới v2LockedReplacement
-        b2.BoundRevisionId.Should().Be(_v2LockedReplacement.Id);
-        b3.BoundRevisionId.Should().Be(_v2LockedReplacement.Id);
+        b2.BoundRevisionId.Should().Be(_v1Locked.Id);
+        b3.BoundRevisionId.Should().Be(_v1Locked.Id);
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public class ChapterCastInheritanceResolverTests
 
         await _resolver.ResolveInheritedAsync(_seriesId, 1);
 
-        // Không có chương trước: lấy CanonLocked mới nhất chưa bị Superseded của biến thể mặc định (v2LockedReplacement)
+        // Không có chương trước: lấy CanonLocked mới nhất của thời kỳ Mặc định (v2LockedReplacement)
         b1.BoundRevisionId.Should().Be(_v2LockedReplacement.Id);
     }
 }

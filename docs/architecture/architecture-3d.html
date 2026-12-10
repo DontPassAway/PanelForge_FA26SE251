@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PanelForge Backend – Kiến trúc 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1117; color: #e6edf3; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  #graph { position: fixed; inset: 0; }
+  .card { position: fixed; background: rgba(22,27,34,.92); border: 1px solid #30363d; border-radius: 10px; padding: 12px 14px; }
+  #legend { top: 12px; left: 12px; max-width: 280px; }
+  #legend h1 { font-size: 16px; margin: 0 0 4px; }
+  #legend .muted, #info .muted { color: #8b949e; font-size: 12px; }
+  #legend ul { list-style: none; padding: 0; margin: 8px 0; }
+  #legend li { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  #info { top: 12px; right: 12px; width: 340px; max-height: calc(100% - 50px); overflow: auto; display: none; }
+  #info h2 { font-size: 16px; margin: 0 0 2px; }
+  #info h3 { font-size: 12px; text-transform: uppercase; color: #8b949e; margin: 12px 0 4px; }
+  #info ul { padding-left: 16px; margin: 0; }
+  #info button.link { background: none; border: 0; color: #58a6ff; padding: 0; cursor: pointer; font: inherit; text-align: left; }
+  #info .close { position: absolute; top: 6px; right: 8px; background: none; border: 0; color: #8b949e; font-size: 18px; cursor: pointer; }
+  label { cursor: pointer; user-select: none; }
+  code { font-size: 12px; color: #8b949e; word-break: break-all; }
+</style>
+</head>
+<body>
+<div id="graph"></div>
+<div id="legend" class="card">
+  <h1>PanelForge Backend – Kiến trúc 3D</h1>
+  <div class="muted">Sinh từ <code>groma/</code> ngày 2026-12-05. Kéo để xoay, cuộn để zoom, bấm vào node để xem chi tiết.</div>
+  <ul id="legend-list"></ul>
+  <label><input type="checkbox" id="toggle-parent" checked> Hiện quan hệ cha – con</label>
+</div>
+<div id="info" class="card" role="dialog" aria-label="Chi tiết thành phần">
+  <button class="close" id="info-close" aria-label="Đóng">×</button>
+  <div id="info-body"></div>
+</div>
+<script type="importmap">
+{ "imports": {
+  "three": "https://esm.sh/three@0.187.0",
+  "three/": "https://esm.sh/three@0.187.0/",
+  "3d-force-graph": "https://esm.sh/3d-force-graph@1.80.3?external=three",
+  "three-spritetext": "https://esm.sh/three-spritetext@1?external=three"
+} }
+</script>
+<script type="module">
+import ForceGraph3D from '3d-force-graph';
+import SpriteText from 'three-spritetext';
+
+const data = {"nodes":[{"id":"editor","name":"Editor","kind":"Actor","description":"","technology":"","file":"groma/actors/editor.md","group":null},{"id":"producer","name":"Producer","kind":"Actor","description":"","technology":"","file":"groma/actors/producer.md","group":null},{"id":"publisher","name":"Publisher","kind":"Actor","description":"","technology":"","file":"groma/actors/publisher.md","group":null},{"id":"reader","name":"Reader","kind":"Actor","description":"","technology":"","file":"groma/actors/reader.md","group":null},{"id":"system-admin","name":"Admin hệ thống","kind":"Actor","description":"","technology":"","file":"groma/actors/system-admin.md","group":null},{"id":"writer-artist-letterer","name":"Writer / Artist / Letterer","kind":"Actor","description":"","technology":"","file":"groma/actors/writer-artist-letterer.md","group":null},{"id":"cloudflare-r2","name":"Cloudflare R2","kind":"External","description":"","technology":"S3 API","file":"groma/externals/cloudflare-r2.md","group":null},{"id":"cloudflare-workers-ai","name":"Cloudflare Workers AI","kind":"External","description":"","technology":"HTTPS","file":"groma/externals/cloudflare-workers-ai.md","group":null},{"id":"firebase-authentication","name":"Firebase Authentication","kind":"External","description":"","technology":"Firebase Admin SDK","file":"groma/externals/firebase-authentication.md","group":null},{"id":"google-gemini-api","name":"Google Gemini API","kind":"External","description":"","technology":"HTTPS","file":"groma/externals/google-gemini-api.md","group":null},{"id":"google-play","name":"Google Play","kind":"External","description":"","technology":"HTTPS","file":"groma/externals/google-play.md","group":null},{"id":"libretranslate","name":"LibreTranslate","kind":"External","description":"","technology":"HTTP","file":"groma/externals/libretranslate.md","group":null},{"id":"panelforge-web-frontend","name":"PanelForge Web (Frontend)","kind":"External","description":"","technology":"React, Vite","file":"groma/externals/panelforge-web-frontend.md","group":null},{"id":"postgresql","name":"PostgreSQL","kind":"External","description":"","technology":"PostgreSQL 17","file":"groma/externals/postgresql.md","group":null},{"id":"sepay","name":"SePay","kind":"External","description":"","technology":"HTTPS webhook","file":"groma/externals/sepay.md","group":null},{"id":"smtp-server","name":"Máy chủ SMTP","kind":"External","description":"","technology":"SMTP","file":"groma/externals/smtp-server.md","group":null},{"id":"ai-agents","name":"Các agent","kind":"Component","description":"Agent Writer, Artist, Editor, Storyboard, Continuity, Vision, Copilot và Supervisor.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-ai/components/ai-agents.md","group":"Run multi-agent"},{"id":"ai-contracts","name":"Hợp đồng AI dùng chung","kind":"Component","description":"DTO và luật dùng chung giữa PanelForge API và PanelForge AI.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-ai/components/ai-contracts.md","group":null},{"id":"ai-host","name":"AI host & endpoint","kind":"Component","description":"Khởi động dịch vụ AI và các endpoint copilot, ảnh, vision, run.","technology":"ASP.NET Core Minimal API","file":"groma/systems/panelforge-fa26se251/containers/panelforge-ai/components/ai-host.md","group":null},{"id":"ai-run-pipeline","name":"Hàng đợi run multi-agent","kind":"Component","description":"Hàng đợi và worker chạy run multi-agent, gọi ngược PanelForge API.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-ai/components/ai-run-pipeline.md","group":"Run multi-agent"},{"id":"llm-gateway","name":"LLM gateway","kind":"Component","description":"Tạo client chat và sinh ảnh cho nhà cung cấp AI.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-ai/components/llm-gateway.md","group":"Run multi-agent"},{"id":"panelforge-ai","name":"PanelForge AI","kind":"Container","description":"Dịch vụ AI riêng: copilot, sinh ảnh, so sánh hình và chạy multi-agent.","technology":"ASP.NET Core 9 Minimal API, Microsoft.Extensions.AI","file":"groma/systems/panelforge-fa26se251/containers/panelforge-ai/container.md","group":null},{"id":"administration","name":"Quản trị hệ thống","kind":"Component","description":"Màn hình quản trị: người dùng, thống kê, nhật ký audit.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/administration.md","group":"Danh tính & quản trị"},{"id":"ai-orchestration","name":"Điều phối AI","kind":"Component","description":"Cấu hình AI theo workspace, gửi việc tới PanelForge AI, lưu gợi ý và chi phí sử dụng.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/ai-orchestration.md","group":"Quy trình sản xuất"},{"id":"api-host","name":"API host & pipeline request","kind":"Component","description":"Khởi động ứng dụng, cấu hình xác thực, CORS, rate limit, Swagger và pipeline MediatR.","technology":"ASP.NET Core, MediatR","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/api-host.md","group":"Nền tảng"},{"id":"assets","name":"Tài nguyên ảnh","kind":"Component","description":"Tải lên, lưu trữ, tạo thumbnail và ký link tải ảnh artwork.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/assets.md","group":"Nội dung truyện"},{"id":"assignments","name":"Giao việc & bảng công việc","kind":"Component","description":"Giao việc theo công đoạn, phụ thuộc giữa việc, TaskGrid và nhắc hạn.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/assignments.md","group":"Quy trình sản xuất"},{"id":"biblechangeconsistency","name":"BibleChangeConsistency","kind":"Component","description":"","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/biblechangeconsistency.md","group":null},{"id":"chapters","name":"Chương & ấn bản","kind":"Component","description":"Vòng đời chương: tạo, nộp, duyệt, khoá, tiến độ và ấn bản ngôn ngữ.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/chapters.md","group":"Nội dung truyện"},{"id":"consistency","name":"Kiểm tra nhất quán","kind":"Component","description":"So sánh kịch bản và hình ảnh với Story Bible, tạo và xử lý finding.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/consistency.md","group":"Quy trình sản xuất"},{"id":"consistencyruletypes","name":"ConsistencyRuleTypes","kind":"Component","description":"","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/consistencyruletypes.md","group":null},{"id":"domain-model","name":"Domain model","kind":"Component","description":"Entity, enum và domain event dùng chung cho mọi tính năng.","technology":"C#","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/domain-model.md","group":"Nền tảng"},{"id":"exports","name":"Xuất file","kind":"Component","description":"Tạo job xuất chương và worker nền dựng file.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/exports.md","group":"Phát hành & doanh thu"},{"id":"identity-access","name":"Xác thực & phân quyền","kind":"Component","description":"Đăng ký, đăng nhập, 2FA, phiên, hồ sơ người dùng và kiểm tra quyền theo vai trò workspace.","technology":"JWT, BCrypt, Otp.NET, Firebase Admin","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/identity-access.md","group":"Danh tính & quản trị"},{"id":"image-rendering","name":"Dựng ảnh trang","kind":"Component","description":"Ghép chữ lên trang, dựng ảnh xuất bản chương và tạo thumbnail.","technology":"SkiaSharp","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/image-rendering.md","group":"Nền tảng"},{"id":"master-data","name":"Dữ liệu danh mục","kind":"Component","description":"Danh mục dùng chung: loại element, template pipeline và các bảng tra cứu.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/master-data.md","group":"Danh tính & quản trị"},{"id":"notifications","name":"Thông báo","kind":"Component","description":"Thông báo trong ứng dụng, đẩy realtime qua SignalR và gửi email.","technology":"SignalR, SMTP","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/notifications.md","group":"Quy trình sản xuất"},{"id":"page-canvas","name":"Trang & khung tranh","kind":"Component","description":"Trang, panel, element trên canvas, template khung, preset chữ và bình luận trang.","technology":"OpenCvSharp","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/page-canvas.md","group":"Nội dung truyện"},{"id":"payments","name":"Thanh toán & ví","kind":"Component","description":"Ví, nạp tiền, mua chương và đối soát thanh toán.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/payments.md","group":"Phát hành & doanh thu"},{"id":"persistence","name":"Lưu trữ dữ liệu","kind":"Component","description":"DbContext, cấu hình bảng, migration, event store và seed dữ liệu.","technology":"EF Core (Npgsql), Marten","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/persistence.md","group":"Nền tảng"},{"id":"preview-review","name":"Link xem trước & phản hồi","kind":"Component","description":"Link xem trước chương cho người ngoài và biến phản hồi thành yêu cầu sửa.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/preview-review.md","group":"Quy trình sản xuất"},{"id":"publishing","name":"Phát hành & catalog đọc","kind":"Component","description":"Màn hình Publisher (phát hành, kiếm tiền, doanh thu) và catalog công khai cho Reader.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/publishing.md","group":"Phát hành & doanh thu"},{"id":"script","name":"Kịch bản","kind":"Component","description":"Dòng kịch bản, cảnh, bình luận và phiên bản kịch bản của chương.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/script.md","group":"Nội dung truyện"},{"id":"series","name":"Series & pipeline","kind":"Component","description":"Quản lý series, thành viên series và pipeline công đoạn sản xuất.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/series.md","group":"Nội dung truyện"},{"id":"story-bible","name":"Story Bible","kind":"Component","description":"Hồ sơ nhân vật, địa điểm, đạo cụ cùng các revision và ảnh tham chiếu.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/story-bible.md","group":"Nội dung truyện"},{"id":"workspaces","name":"Workspace & thành viên","kind":"Component","description":"Tạo workspace, mời thành viên, gán vai trò và chính sách phiên.","technology":"","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/components/workspaces.md","group":"Danh tính & quản trị"},{"id":"panelforge-api","name":"PanelForge API","kind":"Container","description":"Web API chính: toàn bộ nghiệp vụ, phân quyền và lưu trữ.","technology":"ASP.NET Core 9, MediatR, EF Core, Marten, SignalR","file":"groma/systems/panelforge-fa26se251/containers/panelforge-api/container.md","group":null},{"id":"panelforge-fa26se251","name":"PanelForge","kind":"System","description":"Nền tảng để một nhóm sản xuất truyện tranh từ kịch bản tới phát hành.","technology":"","file":"groma/systems/panelforge-fa26se251/system.md","group":null}],"links":[{"source":"ai-agents","target":"panelforge-ai","kind":"parent"},{"source":"ai-contracts","target":"panelforge-ai","kind":"parent"},{"source":"ai-host","target":"panelforge-ai","kind":"parent"},{"source":"ai-run-pipeline","target":"panelforge-ai","kind":"parent"},{"source":"llm-gateway","target":"panelforge-ai","kind":"parent"},{"source":"panelforge-ai","target":"panelforge-fa26se251","kind":"parent"},{"source":"administration","target":"panelforge-api","kind":"parent"},{"source":"ai-orchestration","target":"panelforge-api","kind":"parent"},{"source":"api-host","target":"panelforge-api","kind":"parent"},{"source":"assets","target":"panelforge-api","kind":"parent"},{"source":"assignments","target":"panelforge-api","kind":"parent"},{"source":"biblechangeconsistency","target":"panelforge-api","kind":"parent"},{"source":"chapters","target":"panelforge-api","kind":"parent"},{"source":"consistency","target":"panelforge-api","kind":"parent"},{"source":"consistencyruletypes","target":"panelforge-api","kind":"parent"},{"source":"domain-model","target":"panelforge-api","kind":"parent"},{"source":"exports","target":"panelforge-api","kind":"parent"},{"source":"identity-access","target":"panelforge-api","kind":"parent"},{"source":"image-rendering","target":"panelforge-api","kind":"parent"},{"source":"master-data","target":"panelforge-api","kind":"parent"},{"source":"notifications","target":"panelforge-api","kind":"parent"},{"source":"page-canvas","target":"panelforge-api","kind":"parent"},{"source":"payments","target":"panelforge-api","kind":"parent"},{"source":"persistence","target":"panelforge-api","kind":"parent"},{"source":"preview-review","target":"panelforge-api","kind":"parent"},{"source":"publishing","target":"panelforge-api","kind":"parent"},{"source":"script","target":"panelforge-api","kind":"parent"},{"source":"series","target":"panelforge-api","kind":"parent"},{"source":"story-bible","target":"panelforge-api","kind":"parent"},{"source":"workspaces","target":"panelforge-api","kind":"parent"},{"source":"panelforge-api","target":"panelforge-fa26se251","kind":"parent"},{"source":"editor","target":"panelforge-web-frontend","kind":"uses","label":"Duyệt chương","technology":"Trình duyệt"},{"source":"producer","target":"panelforge-web-frontend","kind":"uses","label":"Quản lý sản xuất","technology":"Trình duyệt"},{"source":"publisher","target":"panelforge-web-frontend","kind":"uses","label":"Phát hành chương","technology":"Trình duyệt"},{"source":"reader","target":"panelforge-web-frontend","kind":"uses","label":"Đọc và mua chương","technology":"Trình duyệt"},{"source":"system-admin","target":"panelforge-web-frontend","kind":"uses","label":"Quản trị hệ thống","technology":"Trình duyệt"},{"source":"writer-artist-letterer","target":"panelforge-web-frontend","kind":"uses","label":"Làm công đoạn được giao","technology":"Trình duyệt"},{"source":"panelforge-web-frontend","target":"api-host","kind":"uses","label":"Gọi REST API","technology":"HTTPS/JSON, JWT cookie"},{"source":"panelforge-web-frontend","target":"notifications","kind":"uses","label":"Nhận thông báo realtime","technology":"SignalR"},{"source":"panelforge-web-frontend","target":"ai-orchestration","kind":"uses","label":"Theo dõi tiến trình AI","technology":"SignalR"},{"source":"sepay","target":"payments","kind":"uses","label":"Báo chuyển khoản","technology":"HTTPS webhook"},{"source":"ai-orchestration","target":"ai-host","kind":"uses","label":"Gửi run qua POST /runs","technology":""},{"source":"ai-host","target":"ai-run-pipeline","kind":"uses","label":"Xếp run vào hàng đợi","technology":""},{"source":"ai-run-pipeline","target":"ai-agents","kind":"uses","label":"Chạy lần lượt các agent","technology":""},{"source":"ai-agents","target":"llm-gateway","kind":"uses","label":"Gọi mô hình","technology":""},{"source":"llm-gateway","target":"google-gemini-api","kind":"uses","label":"Chat/vision","technology":""},{"source":"ai-run-pipeline","target":"ai-orchestration","kind":"uses","label":"Ghi từng bước về API","technology":""},{"source":"llm-gateway","target":"cloudflare-workers-ai","kind":"uses","label":"Sinh ảnh","technology":"HTTPS"},{"source":"administration","target":"ai-host","kind":"uses","label":"Calls HTTP endpoint: GET /health/ai","technology":"csharp"},{"source":"assets","target":"cloudflare-r2","kind":"uses","label":"Lưu file ảnh","technology":"S3 API"},{"source":"chapters","target":"libretranslate","kind":"uses","label":"Dịch máy","technology":"HTTP"},{"source":"chapters","target":"consistency","kind":"uses","label":"Chạy kiểm tra nhất quán","technology":"MediatR handler"},{"source":"consistency","target":"ai-orchestration","kind":"uses","label":"Yêu cầu so sánh hình","technology":"In-process"},{"source":"exports","target":"image-rendering","kind":"uses","label":"Dựng file xuất","technology":"In-process"},{"source":"identity-access","target":"firebase-authentication","kind":"uses","label":"Xác minh token Google","technology":"Firebase Admin SDK"},{"source":"notifications","target":"smtp-server","kind":"uses","label":"Gửi email","technology":"SMTP"},{"source":"payments","target":"google-play","kind":"uses","label":"Xác minh giao dịch mua","technology":"HTTPS"},{"source":"persistence","target":"postgresql","kind":"uses","label":"Lưu dữ liệu","technology":"Npgsql"}]};
+const KIND = {
+  System:    { label: 'Hệ thống PanelForge', color: '#e76f51', size: 40 },
+  Container: { label: 'Container (API, AI)', color: '#2a9d8f', size: 20 },
+  Actor:     { label: 'Người dùng (vai trò)', color: '#f2c14e', size: 8 },
+  External:  { label: 'Hệ thống ngoài', color: '#9aa5b1', size: 8 },
+  Component: { label: 'Component (chưa có nhóm)', color: '#8ecae6', size: 4 }
+};
+const PALETTE = ['#a78bfa', '#f472b6', '#34d399', '#fb923c', '#60a5fa', '#a3e635', '#f87171'];
+const groups = [...new Set(data.nodes.map(n => n.group).filter(Boolean))].sort();
+const groupColor = Object.fromEntries(groups.map((g, i) => [g, PALETTE[i % PALETTE.length]]));
+const colorOf = n => (n.kind === 'Component' && n.group) ? groupColor[n.group] : KIND[n.kind].color;
+
+const legend = document.getElementById('legend-list');
+function addLegend(color, text) {
+  const li = document.createElement('li');
+  const dot = document.createElement('span');
+  dot.className = 'dot'; dot.style.background = color;
+  li.append(dot, document.createTextNode(text));
+  legend.append(li);
+}
+for (const k of ['System', 'Container', 'Actor', 'External']) addLegend(KIND[k].color, KIND[k].label);
+for (const g of groups) addLegend(groupColor[g], 'Component · ' + g);
+if (data.nodes.some(n => n.kind === 'Component' && !n.group)) addLegend(KIND.Component.color, KIND.Component.label);
+
+// Người dùng ở tầng trên, hệ thống ngoài ở tầng dưới, phần còn lại tự bố trí.
+for (const n of data.nodes) {
+  if (n.kind === 'Actor') n.fy = 160;
+  if (n.kind === 'External' && n.id !== 'panelforge-web-frontend') n.fy = -160;
+}
+
+let showParent = true;
+const byId = Object.fromEntries(data.nodes.map(n => [n.id, n]));
+const graph = ForceGraph3D()(document.getElementById('graph'))
+  .backgroundColor('#0d1117')
+  .graphData(data)
+  .nodeVal(n => KIND[n.kind].size)
+  .nodeColor(colorOf)
+  .nodeOpacity(0.95)
+  .nodeLabel(n => n.description || n.name)
+  .nodeThreeObjectExtend(true)
+  .nodeThreeObject(n => {
+    const s = new SpriteText(n.name);
+    s.color = '#e6edf3';
+    s.textHeight = n.kind === 'Component' ? 3 : 4.5;
+    s.backgroundColor = 'rgba(13,17,23,.6)';
+    s.padding = 1;
+    s.position.y = Math.cbrt(KIND[n.kind].size) * 4 + 4;
+    return s;
+  })
+  .linkVisibility(l => l.kind === 'uses' || showParent)
+  .linkColor(l => l.kind === 'uses' ? 'rgba(230,237,243,.75)' : 'rgba(139,148,158,.25)')
+  .linkWidth(l => l.kind === 'uses' ? 0.8 : 0)
+  .linkDirectionalArrowLength(l => l.kind === 'uses' ? 4 : 0)
+  .linkDirectionalArrowRelPos(1)
+  .linkDirectionalParticles(l => l.kind === 'uses' ? 2 : 0)
+  .linkDirectionalParticleWidth(1.2)
+  .linkLabel(l => l.kind === 'uses' ? (l.label + (l.technology ? ' (' + l.technology + ')' : '')) : 'thuộc')
+  .onNodeClick(focus);
+
+graph.d3Force('link').distance(l => l.kind === 'parent' ? 35 : 70);
+
+document.getElementById('toggle-parent').addEventListener('change', e => {
+  showParent = e.target.checked;
+  graph.linkVisibility(graph.linkVisibility());
+});
+
+const info = document.getElementById('info');
+const body = document.getElementById('info-body');
+document.getElementById('info-close').onclick = () => { info.style.display = 'none'; };
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function nodeButton(n) {
+  const b = el('button', n.name, 'link');
+  b.onclick = () => focus(n);
+  return b;
+}
+function relList(title, items) {
+  if (!items.length) return;
+  body.append(el('h3', title));
+  const ul = el('ul');
+  for (const [n, text] of items) {
+    const li = el('li');
+    li.append(nodeButton(n));
+    if (text) li.append(document.createTextNode(' – ' + text));
+    ul.append(li);
+  }
+  body.append(ul);
+}
+const idOf = x => typeof x === 'object' ? x.id : x;
+
+function focus(n) {
+  const r = 120 + Math.cbrt(KIND[n.kind].size) * 20;
+  const d = Math.hypot(n.x, n.y, n.z) || 1;
+  graph.cameraPosition({ x: n.x * (1 + r / d), y: n.y * (1 + r / d), z: n.z * (1 + r / d) }, n, 1200);
+
+  body.replaceChildren();
+  body.append(el('h2', n.name));
+  body.append(el('div', KIND[n.kind].label.split(' (')[0] + (n.group ? ' · ' + n.group : ''), 'muted'));
+  if (n.description) body.append(el('p', n.description));
+  if (n.technology) body.append(el('div', 'Công nghệ: ' + n.technology, 'muted'));
+
+  const links = graph.graphData().links;
+  const parent = links.find(l => l.kind === 'parent' && idOf(l.source) === n.id);
+  if (parent) relList('Thuộc', [[byId[idOf(parent.target)], '']]);
+  relList('Thành phần con', links.filter(l => l.kind === 'parent' && idOf(l.target) === n.id).map(l => [byId[idOf(l.source)], '']));
+  relList('Gọi tới', links.filter(l => l.kind === 'uses' && idOf(l.source) === n.id).map(l => [byId[idOf(l.target)], l.label]));
+  relList('Được gọi bởi', links.filter(l => l.kind === 'uses' && idOf(l.target) === n.id).map(l => [byId[idOf(l.source)], l.label]));
+
+  body.append(el('h3', 'File groma'));
+  body.append(el('code', n.file));
+  info.style.display = 'block';
+}
+</script>
+</body>
+</html>

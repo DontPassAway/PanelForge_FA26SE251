@@ -73,7 +73,7 @@ public class RunWorkflowCommandTests
     {
         var h = await AiHarness.CreateAsync();
         var config = await h.Db.WorkspaceAiConfigs.SingleAsync();
-        config.UpdateSettings("Google Gemini", null, isEnabled: false, 1_000_000, AiHarness.ModelOnlyJson);
+        config.UpdateSettings(isEnabled: false, 1_000_000);
         await h.Db.SaveChangesAsync();
 
         var result = await h.RunHandler().Handle(h.RunCommand(), default);
@@ -129,7 +129,7 @@ public class RunWorkflowCommandTests
         var h = await AiHarness.CreateAsync();
         h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("test-key-123");
         var config = await h.Db.WorkspaceAiConfigs.SingleAsync();
-        config.UpdateSettings("Google Gemini", "ciphertext", true, 1_000_000, AiHarness.ModelOnlyJson);
+        config.UpdateSettings(true, 1_000_000);
         await h.Db.SaveChangesAsync();
 
         var result = await h.RunHandler().Handle(h.RunCommand(), default);
@@ -220,5 +220,37 @@ public class RunWorkflowCommandTests
         again.Should().BeFalse();
         (h.Db.StudioWorkspaces.Count(), h.Db.BibleEntries.Count(), h.Db.BibleEntryRevisions.Count(), h.Db.Scenes.Count()).Should().Be(before);
         (await h.Db.Chapters.SingleAsync()).Title.Should().Be("Tên đã sửa bởi người dùng");
+    }
+
+    [Fact]
+    public async Task MarkStaleRuns_BroadcastsRunStatusChanged_ViaSignalRPublisher()
+    {
+        var h = await AiHarness.CreateAsync();
+        var staleRun = await h.StartRunAsync();
+        typeof(AiWorkflowRun).GetProperty(nameof(AiWorkflowRun.LastActivityAtUtc))!
+            .SetValue(await h.RunAsync(staleRun), DateTime.UtcNow.AddMinutes(-30));
+        await h.Db.SaveChangesAsync();
+        var publisher = new Mock<PanelForge.Application.Common.Interfaces.Services.IAiStreamPublisher>();
+
+        var count = await new MarkStaleRunsCommandHandler(h.Db, h.Settings, publisher.Object)
+            .Handle(new MarkStaleRunsCommand(), default);
+
+        count.Should().Be(1);
+        publisher.Verify(p => p.PublishRunStatusChangedAsync(
+            staleRun, nameof(AiRunStatus.Interrupted), "AI_INTERRUPTED", It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeactivatedWorkspaceMember_HasNoSeriesRole()
+    {
+        var h = await AiHarness.CreateAsync();
+        var member = await h.Db.WorkspaceMembers.SingleAsync(
+            m => m.WorkspaceId == AiDemoSeeder.WorkspaceId && m.UserId == AiHarness.Writer);
+        member.Reject();
+        await h.Db.SaveChangesAsync();
+
+        var role = await h.Auth.GetSeriesMemberRoleAsync(AiHarness.Writer, AiDemoSeeder.SeriesId, default);
+
+        role.Should().BeNull();
     }
 }

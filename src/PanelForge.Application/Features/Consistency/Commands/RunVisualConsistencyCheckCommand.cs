@@ -37,21 +37,29 @@ public sealed class RunVisualConsistencyCheckCommandHandler
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
             return Result<VisualConsistencyReportDto>.Failure($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (!chapter.IsContentEditable)
+            return Result<VisualConsistencyReportDto>.Failure(
+                $"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc), không chạy kiểm tra mới.", ResultErrorCodes.Conflict);
         var threshold = cmd.Threshold ?? ConsistencyChecker.DefaultVisualSimilarityThreshold;
 
-        var panelIds = await (from pn in _db.Panels.AsNoTracking()
-                              join pg in _db.Pages.AsNoTracking() on pn.PageId equals pg.Id
-                              where pg.ChapterId == chapter.Id
-                              orderby pg.PageNumber, pn.ReadingOrder, pn.PanelNumber
-                              select pn.Id).ToListAsync(ct);
+        var panels = await (from pn in _db.Panels.AsNoTracking()
+                            join pg in _db.Pages.AsNoTracking() on pn.PageId equals pg.Id
+                            where pg.ChapterId == chapter.Id
+                            orderby pg.PageNumber, pn.ReadingOrder, pn.PanelNumber
+                            select new { pn.Id, pg.PageNumber, pn.PanelNumber }).ToListAsync(ct);
 
         int evaluated = 0, passed = 0;
-        foreach (var panelId in panelIds)
+        var skipped = new List<VisualSkippedPanelDto>();
+        foreach (var panel in panels)
         {
             try
             {
-                var r = await _vision.CheckPanelConsistencyAsync(panelId, threshold: threshold, cancellationToken: ct);
-                if (r.Skipped) continue;
+                var r = await _vision.CheckPanelConsistencyAsync(panel.Id, threshold: threshold, userId: cmd.UserId, cancellationToken: ct);
+                if (r.Skipped)
+                {
+                    skipped.Add(new(panel.Id, panel.PageNumber, panel.PanelNumber, r.SummaryReason ?? "Chưa kiểm được."));
+                    continue;
+                }
                 evaluated++;
                 if (r.Passed) passed++;
             }
@@ -64,8 +72,8 @@ public sealed class RunVisualConsistencyCheckCommandHandler
         }
 
         await RetireLegacyAsync(chapter.Id, ct);
-        return Result<VisualConsistencyReportDto>.Success(
-            await GetVisualConsistencyReportQueryHandler.BuildAsync(_db, chapter, threshold, evaluated, passed, ct));
+        var report = await GetVisualConsistencyReportQueryHandler.BuildAsync(_db, chapter, threshold, evaluated, passed, ct);
+        return Result<VisualConsistencyReportDto>.Success(report with { SkippedCount = skipped.Count, SkippedPanels = skipped });
     }
 
     private async Task RetireLegacyAsync(Guid chapterId, CancellationToken ct)

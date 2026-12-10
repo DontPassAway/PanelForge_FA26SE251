@@ -40,13 +40,13 @@ public class BibleControllerPermissionTests
     }
 
     [Fact]
-    public void SupersedeBibleEntryRevision_AllowsOnlyWriter_AndRejectsProducer()
+    public void SetDefaultStage_AllowsOnlyWriter_AndRejectsProducer()
     {
-        var method = GetAction(nameof(BibleController.SupersedeBibleEntryRevision));
+        var method = GetAction(nameof(BibleController.SetDefaultStage));
         var roles = GetAllowedRoles(method);
 
         roles.Should().ContainSingle()
-            .Which.Should().Be(WorkspaceRole.Writer, "Q19/Q20: Producer chỉ đọc Bible; chỉ Writer mới được supersede bản đã khoá");
+            .Which.Should().Be(WorkspaceRole.Writer, "Q53: chỉ Writer chọn thời kỳ Mặc định");
         roles.Should().NotContain(WorkspaceRole.Producer);
     }
 
@@ -118,13 +118,13 @@ public class BibleControllerPermissionTests
     }
 
     [Fact]
-    public void SetBibleEntryCrowd_AllowsWriterProducerEditor_AndRejectsArtist()
+    public void SetBibleEntryCrowd_AllowsOnlyWriter()
     {
         var method = GetAction(nameof(BibleController.SetBibleEntryCrowd));
         var roles = GetAllowedRoles(method);
 
-        roles.Should().BeEquivalentTo([WorkspaceRole.Writer, WorkspaceRole.Producer, WorkspaceRole.Editor]);
-        roles.Should().NotContain(WorkspaceRole.Artist);
+        roles.Should().ContainSingle()
+            .Which.Should().Be(WorkspaceRole.Writer, "Q19 (chốt 2026-12-03): chỉ Writer bật/tắt Quần chúng");
     }
 
     [Fact]
@@ -161,19 +161,6 @@ public class BibleControllerPermissionTests
 
         roles.Should().ContainSingle()
             .Which.Should().Be(WorkspaceRole.Writer, "Chỉ Writer được xác nhận tạo hình (soft endorsement)");
-        roles.Should().NotContain(WorkspaceRole.Editor);
-        roles.Should().NotContain(WorkspaceRole.Producer);
-        roles.Should().NotContain(WorkspaceRole.Artist);
-    }
-
-    [Fact]
-    public void CancelReplacementRevisionById_AllowsOnlyWriter_AndRejectsOtherRoles()
-    {
-        var method = GetAction(nameof(BibleController.CancelReplacementRevisionById));
-        var roles = GetAllowedRoles(method);
-
-        roles.Should().ContainSingle()
-            .Which.Should().Be(WorkspaceRole.Writer, "Chỉ Writer được huỷ bản thay thế nháp chưa khoá");
         roles.Should().NotContain(WorkspaceRole.Editor);
         roles.Should().NotContain(WorkspaceRole.Producer);
         roles.Should().NotContain(WorkspaceRole.Artist);

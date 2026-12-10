@@ -49,7 +49,17 @@ public sealed class ReopenChapterCommandHandler : IRequestHandler<ReopenChapterC
             if (ed.Status != EditionStatus.Published)
             {
                 ed.Reopen();
+                ed.MarkSourceOutdated(); // BR-34: ấn bản dịch đã rẽ nhánh phải soát lại theo bản gốc mới
             }
+        }
+
+        // TASK-10.6 AC #5: Mở lại chương làm mọi trang bản dịch đã Approved/Submitted mất trạng thái (về ReworkRequired)
+        var affectedPageReviews = await _db.PageTranslationReviews
+            .Where(r => r.ChapterId == chapter.Id && (r.Status == PageTranslationStatus.Approved || r.Status == PageTranslationStatus.Submitted))
+            .ToListAsync(ct);
+        foreach (var pr in affectedPageReviews)
+        {
+            pr.InvalidateApproved("Chương gốc đã được mở lại để chỉnh sửa.");
         }
 
         // CF5: mở lại thì link xem thử của bản cũ bị thu hồi (BR-17)

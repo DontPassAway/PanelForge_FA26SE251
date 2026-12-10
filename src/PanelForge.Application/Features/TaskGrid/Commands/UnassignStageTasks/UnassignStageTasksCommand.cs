@@ -33,7 +33,8 @@ public sealed class UnassignStageTasksCommandHandler : IRequestHandler<UnassignS
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var tasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id && ids.Contains(t.Id)).ToListAsync(ct);
         if (tasks.Count != ids.Count) return Fail("Có ô không thuộc chương này.", ResultErrorCodes.NotFound);

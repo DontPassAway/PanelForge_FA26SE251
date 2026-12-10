@@ -1,11 +1,14 @@
 using System.Security.Claims;
 using MediatR;
+using PanelForge.Application.Features.Quotas.Models;
+using PanelForge.Application.Features.Quotas.Queries.GetUploadLimits;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Assets.Commands.DownloadAsset;
 using PanelForge.Application.Features.Assets.Commands.IssueArtworkAccessLink;
+using PanelForge.Application.Features.Assets.Commands.RestoreArtworkVersion;
 using PanelForge.Application.Features.Assets.Commands.UploadArtwork;
 using PanelForge.Application.Features.Assets.Models;
 using PanelForge.Application.Features.Assets.Queries.GetPageArtwork;
@@ -17,8 +20,8 @@ namespace PanelForge.API.Controllers;
 [Authorize]
 public sealed class AssetsController : ControllerBase
 {
-    // 25 MB nội dung + dư cho phần còn lại của multipart
-    private const long MaxRequestBytes = 26 * 1024 * 1024;
+    // Trần artwork + dư cho phần còn lại của multipart; giới hạn thật do Admin đặt, kiểm trong handler
+    private const long MaxRequestBytes = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ArtworkCeilingBytes + 1024 * 1024;
 
     private readonly IMediator _mediator;
 
@@ -34,7 +37,8 @@ public sealed class AssetsController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/chapters/{chapterId}/pages/{pageId}/artwork (multipart/form-data): file, stageId?, clientSha256?, layerType?, panelId?.
+    /// POST /api/chapters/{chapterId}/pages/{pageId}/artwork (multipart/form-data): file, stageId?, clientSha256?, layerType?, panelId?,
+    /// declineDownloadedAi? (lượt "Tải PNG gốc" đang chờ của người tải lên ở trang và bước này được ghi làm nguồn AI, TASK-425.27).
     /// Server tính lại SHA-256 và từ chối nếu lệch (BR-04). Hỗ trợ Artist / Producer tải artwork trực tiếp hoặc theo assignment InProgress.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/pages/{pageId:guid}/artwork")]
@@ -54,11 +58,20 @@ public sealed class AssetsController : ControllerBase
 
         var result = await _mediator.Send(new UploadArtworkCommand(
             chapterId, pageId, form.StageId ?? Guid.Empty, GetCurrentUserId(), buffer.ToArray(),
-            form.File.FileName, form.ClientSha256, form.LayerType, form.PanelId), ct);
+            form.File.FileName, form.ClientSha256, form.LayerType, form.PanelId, form.DeclineDownloadedAi), ct);
 
         return result.IsSuccess
             ? CreatedAtAction(nameof(GetPageArtwork), new { chapterId, pageId }, result.Value)
             : Error(result);
+    }
+
+    /// <summary>GET /api/assets/upload-limits — giới hạn kích thước file đang áp (byte), để client kiểm trước khi gửi.</summary>
+    [HttpGet("api/assets/upload-limits")]
+    [ProducesResponseType(typeof(UploadLimitsDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetUploadLimits(CancellationToken ct)
+    {
+        var result = await _mediator.Send(new GetUploadLimitsQuery(), ct);
+        return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 
     /// <summary>GET /api/chapters/{chapterId}/pages/{pageId}/artwork?stageId= — các phiên bản artwork của Page (thành viên Workspace).</summary>
@@ -69,6 +82,21 @@ public sealed class AssetsController : ControllerBase
     {
         var result = await _mediator.Send(new GetPageArtworkQuery(chapterId, pageId, stageId), ct);
         return result.IsSuccess ? Ok(result.Value) : Error(result);
+    }
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/artwork/{assetReferenceId}/restore — dùng lại bản artwork cũ (ART-16): tạo phiên bản mới
+    /// trỏ cùng file, không tải lại. Quyền như upload; ô đã duyệt → 409 (cần mở lại trang trước).
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/artwork/{assetReferenceId:guid}/restore")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AssetReferenceDto), StatusCodes.Status201Created)]
+    public async Task<IActionResult> RestoreVersion(Guid chapterId, Guid assetReferenceId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new RestoreArtworkVersionCommand(chapterId, assetReferenceId, GetCurrentUserId()), ct);
+        return result.IsSuccess
+            ? CreatedAtAction(nameof(GetPageArtwork), new { chapterId, pageId = result.Value!.PageId }, result.Value)
+            : Error(result);
     }
 
     /// <summary>POST /api/chapters/{chapterId}/artwork/{assetReferenceId}/access-link — xin link tải ngắn hạn (BR-16).</summary>
@@ -107,10 +135,11 @@ public sealed class AssetsController : ControllerBase
     private IActionResult Error<T>(Result<T> result) => result.ErrorCode switch
     {
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-        ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Unauthorized => Unauthorized(new { error = result.ErrorMessage }),
-        _ => BadRequest(new { error = result.ErrorMessage })
+        ResultErrorCodes.FileTooLarge => StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
     };
 }
 
@@ -123,4 +152,6 @@ public sealed class UploadArtworkForm
     public string? LayerType { get; set; }
     /// <summary>Tuỳ chọn: ảnh cho một Panel của Page; bỏ trống = artwork cả trang.</summary>
     public Guid? PanelId { get; set; }
+    /// <summary>"Tôi không dùng ảnh AI đã tải" (TASK-425.27): bản không mang nguồn AI, chỉ dấu nhỏ "từng tải AI" cho Editor.</summary>
+    public bool DeclineDownloadedAi { get; set; }
 }

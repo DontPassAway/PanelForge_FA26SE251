@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.AiAgents.Commands.RunImpactSuggestion;
 using PanelForge.Application.Features.AiAgents.Commands.RunBibleStubDraft;
 using PanelForge.Application.Features.AiAgents.Commands.ReviewSuggestion;
 using PanelForge.Application.Features.AiAgents.Commands.RunCopilot;
@@ -40,10 +39,8 @@ public sealed class AiAgentsController : ControllerBase
     /// POST /api/series/{seriesId}/ai/workflows/run — chạy một nhiệm vụ AI (body.workflowType: FullScene | Script | Storyboard | Artist |
     /// Letterer | Editor | Producer). 202 + runId sau khi lưu run và AI service xác nhận nhận job.
     /// Quyền theo loại nhiệm vụ do Backend xác định (membership + vai trò + assignment + trạng thái khoá); filter chỉ yêu cầu là thành viên.
-    /// Route /workflows/demo/run giữ để tương thích: không gửi workflowType = FullScene (hành vi cũ).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/ai/workflows/run")]
-    [HttpPost("api/series/{seriesId:guid}/ai/workflows/demo/run")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(RunWorkflowResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -112,17 +109,6 @@ public sealed class AiAgentsController : ControllerBase
         [FromRoute] Guid seriesId, [FromBody] RunPublisherMetadataRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(new RunPublisherMetadataCommand(seriesId, body.ChapterId, CurrentUserId, body.Instruction), ct);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>POST /api/chapters/{chapterId}/ai/impact/{taskId} — Producer xin gợi ý Keep/Rework cho ô bị ảnh hưởng do sửa kịch bản.</summary>
-    [HttpPost("api/chapters/{chapterId:guid}/ai/impact/{taskId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(AiSuggestionDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> RunImpactSuggestion([FromRoute] Guid chapterId, [FromRoute] Guid taskId, CancellationToken ct)
-    {
-        var result = await _mediator.Send(new RunImpactSuggestionCommand(chapterId, taskId, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -293,21 +279,21 @@ public sealed class AiAgentsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict => Conflict(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),
-            ResultErrorCodes.AiUnavailable => AiUnavailable(result),
+            ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable => AiUnavailable(result),
             ResultErrorCodes.AiInvalidOutput => UnprocessableEntity(body),
             _ => BadRequest(body)
         };
     }
 
-    /// <summary>503 { code: "AI_UNAVAILABLE", retryAfter } — Frontend ẩn nút AI, làm thủ công vẫn bình thường.</summary>
+    /// <summary>503 { code: AI_UNAVAILABLE | AI_NOT_CONFIGURED | AI_PROVIDERS_UNAVAILABLE, retryAfter } — làm thủ công vẫn bình thường.</summary>
     private IActionResult AiUnavailable<T>(Result<T> result)
     {
         Response.Headers.RetryAfter = "30";
         return StatusCode(StatusCodes.Status503ServiceUnavailable,
-            new { code = ResultErrorCodes.AiUnavailable, error = result.ErrorMessage, retryAfter = 30 });
+            new { code = result.ErrorCode, error = result.ErrorMessage, retryAfter = 30 });
     }
 }

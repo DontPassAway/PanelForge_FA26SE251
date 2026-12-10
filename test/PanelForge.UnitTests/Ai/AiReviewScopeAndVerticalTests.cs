@@ -14,13 +14,17 @@ public sealed class AiReviewScopeAndVerticalTests
     [Theory]
     [InlineData(AiSuggestionStatus.Rejected)]
     [InlineData(AiSuggestionStatus.ChangesRequested)]
-    public async Task WriterOutsideAssignment_CannotDecide_ButProducerCan(AiSuggestionStatus decision)
+    public async Task WriterOutsideGridLot_CannotDecide_ButProducerCan(AiSuggestionStatus decision)
     {
         var h = await AiHarness.CreateAsync();
         var runId = await h.RunMockAsync(AiWorkflowType.FullScene);
         var script = await h.SuggestionAsync(runId, AiSuggestionKind.Script);
-        h.Db.Assignments.Add(Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, Guid.NewGuid(),
-            Guid.NewGuid(), Guid.NewGuid(), WorkspaceRole.Writer, "Việc của người khác"));
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, Guid.NewGuid(), WorkspaceRole.Writer,
+            AiHarness.Producer, "Việc của người khác", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, null);
+        cell.AssignTo(lot.Id);
+        h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
 
         (await h.ReviewAsync(script.Id, decision, AiHarness.Writer, reason: "Chưa đạt")).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);

@@ -56,6 +56,14 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
                .HasColumnName("chapter_id")
                .HasColumnType("uuid");
 
+        builder.Property(n => n.SeriesId)
+               .HasColumnName("series_id")
+               .HasColumnType("uuid");
+
+        builder.Property(n => n.BibleEntryId)
+               .HasColumnName("bible_entry_id")
+               .HasColumnType("uuid");
+
         builder.Property(n => n.ReadAt)
                .HasColumnName("read_at")
                .HasColumnType("timestamptz");

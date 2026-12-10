@@ -1,4 +1,7 @@
+using PanelForge.Application.Features.Chapters.Commands.ArchiveChapter;
+using PanelForge.Application.Features.Chapters.Commands.RestoreChapter;
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -31,14 +34,13 @@ using PanelForge.Application.Features.Consistency.Models;
 using PanelForge.Application.Features.Consistency.Queries;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
-using PanelForge.Application.Features.Chapters.Commands.RefreezeScript;
-using PanelForge.Application.Features.Chapters.Queries.GetRefreezeScriptPreview;
 using PanelForge.Application.Features.ScriptComments;
 using PanelForge.Application.Features.ScriptVersions;
-using PanelForge.Application.Features.Chapters.Commands.SubmitChapterManuscript;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Bible.Models;
+using PanelForge.Application.Features.ScriptLines.Commands.RestoreScriptVersion;
+using PanelForge.Application.Features.ScriptLines.Commands.ScriptWorkingCopy;
 using PanelForge.Application.Features.ScriptLines.Commands.SaveChapterScript;
 using PanelForge.Application.Features.ScriptLines.Models;
 using PanelForge.Domain.Enums;
@@ -108,9 +110,10 @@ public sealed class ChaptersController : ControllerBase
         [FromRoute] Guid seriesId,
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] bool archived = false,
         CancellationToken cancellationToken = default)
     {
-        var query = new GetChaptersBySeriesQuery(seriesId, pageIndex, pageSize);
+        var query = new GetChaptersBySeriesQuery(seriesId, pageIndex, pageSize, archived);
         var result = await _mediator.Send(query, cancellationToken);
         return Ok(result.Value);
     }
@@ -137,14 +140,14 @@ public sealed class ChaptersController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/chapters/{chapterId}/cover (multipart/form-data: file) — Producer đặt ảnh bìa chương (PNG/JPEG/WebP, ≤ 5 MB).
+    /// PUT /api/chapters/{chapterId}/cover (multipart/form-data: file) — Producer đặt ảnh bìa chương (PNG/JPEG/WebP, giới hạn theo upload-limits).
     /// Trả <c>value</c> = coverUrl mới (cũng có trong ChapterDto.coverUrl).
     /// </summary>
     [HttpPut("api/chapters/{chapterId:guid}/cover")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(SetChapterCoverCommandHandler.MaxBytes + 1024 * 1024)]
-    [RequestFormLimits(MultipartBodyLengthLimit = SetChapterCoverCommandHandler.MaxBytes + 1024 * 1024)]
+    [RequestSizeLimit(PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
     [ProducesResponseType(typeof(TextValueResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -188,9 +191,13 @@ public sealed class ChaptersController : ControllerBase
     private IActionResult CoverResult(Result<string?> result)
         => result.IsSuccess
             ? Ok(new TextValueResponse(result.Value))
-            : result.ErrorCode == ResultErrorCodes.NotFound
-                ? NotFound(new { error = result.ErrorMessage })
-                : BadRequest(new { error = result.ErrorMessage });
+            : result.ErrorCode switch
+            {
+                ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+                ResultErrorCodes.FileTooLarge => StatusCode(
+                    StatusCodes.Status413PayloadTooLarge, new { error = result.ErrorMessage, code = result.ErrorCode }),
+                _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
+            };
 
     /// <summary>
     /// PUT /api/chapters/{chapterId}
@@ -213,7 +220,8 @@ public sealed class ChaptersController : ControllerBase
             TargetReleaseDate: body.TargetReleaseDate,
             IncrementVersion: body.IncrementVersion,
             Outline: body.Outline,
-            ExpectedChapterVersion: body.ExpectedChapterVersion
+            ExpectedChapterVersion: body.ExpectedChapterVersion,
+            ChapterNumber: body.ChapterNumber
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -247,6 +255,32 @@ public sealed class ChaptersController : ControllerBase
             return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
 
         return Ok(new { message = $"Chương {chapterId} đã được xóa thành công." });
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/archive — REL-11: lưu trữ chương đã có dữ liệu (không xoá).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/archive")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ArchiveChapter([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new ArchiveChapterCommand(chapterId, GetCurrentUserId()), cancellationToken);
+        if (result.IsSuccess) return NoContent();
+        return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
+    }
+
+    /// <summary>POST /api/chapters/{chapterId}/restore — REL-11: khôi phục chương đã lưu trữ.</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/restore")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreChapter([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new RestoreChapterCommand(chapterId, GetCurrentUserId()), cancellationToken);
+        if (result.IsSuccess) return NoContent();
+        return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
     }
 
     /// <summary>
@@ -294,6 +328,36 @@ public sealed class ChaptersController : ControllerBase
             new SaveChapterScriptCommand(chapterId, GetCurrentUserId(), body, message), cancellationToken));
 
     /// <summary>
+    /// PUT /api/chapters/{chapterId}/script/working-copy — D9c tự động lưu: ghi đè bản nháp của chương (cùng cây như PUT script),
+    /// KHÔNG tạo phiên bản. <c>baseVersionId</c> phải là phiên bản mới nhất (lệch → 409). Lưu / gửi duyệt từ trình soạn thảo xoá nháp.
+    /// </summary>
+    [HttpPut("api/chapters/{chapterId:guid}/script/working-copy")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(ScriptWorkingCopySummaryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SaveScriptWorkingCopy(
+        [FromRoute] Guid chapterId, [FromBody] ScriptWorkingCopyBody body, CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new SaveScriptWorkingCopyCommand(chapterId, GetCurrentUserId(), body), cancellationToken));
+
+    /// <summary>GET /api/chapters/{chapterId}/script/working-copy — bản nháp tự lưu của chương (204 khi không có).</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/script/working-copy")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ScriptWorkingCopyDraftDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> GetScriptWorkingCopyDraft([FromRoute] Guid chapterId, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetScriptWorkingCopyDraftQuery(chapterId, GetCurrentUserId()), cancellationToken);
+        return result is { IsSuccess: true, Value: null } ? NoContent() : ToActionResult(result);
+    }
+
+    /// <summary>DELETE /api/chapters/{chapterId}/script/working-copy — Writer bỏ bản nháp tự lưu (trả true nếu có nháp bị xoá).</summary>
+    [HttpDelete("api/chapters/{chapterId:guid}/script/working-copy")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(bool), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DiscardScriptWorkingCopy([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new DiscardScriptWorkingCopyCommand(chapterId, GetCurrentUserId()), cancellationToken));
+
+    /// <summary>
     /// POST /api/chapters/{chapterId}/script/submit — SCR-14: lưu cả kịch bản rồi gửi duyệt trong cùng một transaction.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/script/submit")]
@@ -310,20 +374,6 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(
             new SubmitChapterScriptCommand(chapterId, GetCurrentUserId(), body, message), cancellationToken));
-
-    /// <summary>
-    /// POST /api/chapters/{chapterId}/submit-script — D12: Writer nộp kịch bản (Draft → InReview), kịch bản khoá sửa.
-    /// 409 nếu kịch bản không ở Draft; 400 nếu kịch bản trống; 403 nếu không phải Writer.
-    /// </summary>
-    [HttpPost("api/chapters/{chapterId:guid}/submit-script")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
-    [ProducesResponseType(typeof(ChapterDetailDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SubmitScript(
-        [FromRoute] Guid chapterId,
-        [FromBody] SubmitScriptRequest? body,
-        CancellationToken cancellationToken) =>
-        ToActionResult(await _mediator.Send(
-            new SubmitScriptCommand(chapterId, GetCurrentUserId(), body?.Message), cancellationToken));
 
     /// <summary>GET /api/chapters/{chapterId}/script-versions — phiên bản kịch bản (lưu = commit, gửi duyệt = push), mới nhất trước.</summary>
     [HttpGet("api/chapters/{chapterId:guid}/script-versions")]
@@ -346,6 +396,21 @@ public sealed class ChaptersController : ControllerBase
     public async Task<IActionResult> GetScriptVersion(
         [FromRoute] Guid chapterId, [FromRoute] Guid versionId, CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(new GetScriptVersionQuery(chapterId, versionId, GetCurrentUserId()), cancellationToken));
+
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/script-versions/{versionId}/restore — SCR-23: Writer khôi phục cả kịch bản về một phiên bản cũ.
+    /// Tạo phiên bản mới ở đầu lịch sử (không sửa bản cũ); cùng luật với PUT script (Frozen, expectedRevisionId lệch → 409).
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/script-versions/{versionId:guid}/restore")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(SaveChapterScriptResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreScriptVersion(
+        [FromRoute] Guid chapterId, [FromRoute] Guid versionId, [FromBody] RestoreScriptVersionRequest body,
+        CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(
+            new RestoreScriptVersionCommand(chapterId, versionId, GetCurrentUserId(), body.ExpectedRevisionId), cancellationToken));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/recall-script — D12: chỉ Writer rút kịch bản về sửa (InReview → Draft).
@@ -374,15 +439,28 @@ public sealed class ChaptersController : ControllerBase
         ToActionResult(await _mediator.Send(new AddScriptCommentCommand(
             chapterId, GetCurrentUserId(), body.SceneId, body.ScriptLineId, body.QuotedText, body.Body), cancellationToken));
 
-    /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/resolve — Writer (hoặc người góp ý) đánh dấu đã xử lý.</summary>
-    [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/resolve")]
+    /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/close — BR-37.4: Writer đóng góp ý (Fixed / Kept).</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/close")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(ScriptCommentDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CloseScriptComment(
+        [FromRoute] Guid chapterId,
+        [FromRoute] Guid commentId,
+        [FromBody] CloseScriptCommentRequest body,
+        CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new CloseScriptCommentCommand(
+            chapterId, commentId, GetCurrentUserId(), body.Resolution, body.Reply), cancellationToken));
+
+    /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/withdraw — BR-37.5: Tác giả rút góp ý.</summary>
+    [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/withdraw")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(ScriptCommentDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ResolveScriptComment(
+    public async Task<IActionResult> WithdrawScriptComment(
         [FromRoute] Guid chapterId,
         [FromRoute] Guid commentId,
         CancellationToken cancellationToken) =>
-        ToActionResult(await _mediator.Send(new ResolveScriptCommentCommand(chapterId, commentId, GetCurrentUserId()), cancellationToken));
+        ToActionResult(await _mediator.Send(new WithdrawScriptCommentCommand(
+            chapterId, commentId, GetCurrentUserId()), cancellationToken));
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/start-production — Gate 1 one action:
@@ -399,56 +477,15 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new StartChapterProductionCommand(
-            chapterId, GetCurrentUserId(), body.PageAssignments, body.LettererAssignments, body.FirstStageOnly), cancellationToken);
+            chapterId, GetCurrentUserId(), body.PageAssignments ?? [], body.LettererAssignments, body.FirstStageOnly,
+            body.ExpectedSubmittedVersionId, body.StageAssignments, body.SplitMode, body.SaveSplitModeAsSeriesDefault),
+            cancellationToken);
         if (!result.IsSuccess && result.ErrorCode == ResultErrorCodes.Conflict &&
             result.ErrorDetails is IReadOnlyList<ChapterCastBlockerDto> blockers)
             return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, blockers });
 
         return ToActionResult(result);
     }
-
-    /// <summary>
-    /// GET /api/chapters/{chapterId}/refreeze-preview — V2.6: Producer xem trước diff (trang thêm/bớt, tác động Nét vẽ vs Lời thoại) trước khi chốt lại kịch bản.
-    /// </summary>
-    [HttpGet("api/chapters/{chapterId:guid}/refreeze-preview")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(RefreezeScriptPreviewDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> GetRefreezePreview(
-        [FromRoute] Guid chapterId,
-        CancellationToken cancellationToken) =>
-        ToActionResult(await _mediator.Send(new GetRefreezeScriptPreviewQuery(chapterId, GetCurrentUserId()), cancellationToken));
-
-    /// <summary>
-    /// POST /api/chapters/{chapterId}/refreeze-script — V2.6: Producer chốt lại kịch bản khi chương đang InProduction trong một ACID transaction.
-    /// </summary>
-    [HttpPost("api/chapters/{chapterId:guid}/refreeze-script")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(RefreezeScriptResultDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> RefreezeChapterScript(
-        [FromRoute] Guid chapterId,
-        [FromBody] RefreezeScriptRequest body,
-        CancellationToken cancellationToken) =>
-        ToActionResult(await _mediator.Send(
-            new RefreezeScriptCommand(chapterId, GetCurrentUserId(), body.ExpectedScriptHash, body.NewPageAssignments),
-            cancellationToken));
-
-    /// <summary>
-    /// POST /api/chapters/{chapterId}/unfreeze-script
-    /// V2.5: Producer mở lại kịch bản cho Writer sửa đổi.
-    /// </summary>
-    [HttpPost("api/chapters/{chapterId:guid}/unfreeze-script")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(ChapterDetailDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UnfreezeChapterScript(
-        [FromRoute] Guid chapterId,
-        [FromBody] UnfreezeScriptRequest body,
-        CancellationToken cancellationToken) =>
-        ToActionResult(await _mediator.Send(new UnfreezeChapterScriptCommand(chapterId, GetCurrentUserId(), body.Reason), cancellationToken));
 
     /// <summary>
     /// GET /api/chapters/{chapterId}/lock-gate — Producer xem MỌI điều kiện chưa đạt trước khi duyệt chương (tất định, không LLM).
@@ -459,20 +496,6 @@ public sealed class ChaptersController : ControllerBase
     [ProducesResponseType(typeof(ChapterLockGateDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetChapterLockGate([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(new GetChapterLockGateQuery(chapterId), cancellationToken));
-
-    /// <summary>
-    /// POST /api/chapters/{chapterId}/submit-manuscript
-    /// Nộp toàn bộ bản thảo chương trực tiếp sang hàng đợi thẩm định của Editor/Producer.
-    /// Không bắt buộc phải có phân công việc (Assign) trước đó.
-    /// </summary>
-    [HttpPost("api/chapters/{chapterId:guid}/submit-manuscript")]
-    [RequireWorkspaceRole]
-    [ProducesResponseType(typeof(AssignmentDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SubmitManuscript(
-        [FromRoute] Guid chapterId,
-        [FromQuery] Guid? stageId = null,
-        CancellationToken cancellationToken = default) =>
-        ToActionResult(await _mediator.Send(new SubmitChapterManuscriptCommand(chapterId, GetCurrentUserId(), stageId), cancellationToken));
 
     [HttpPost("api/chapters/{chapterId:guid}/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
@@ -529,6 +552,7 @@ public sealed class ChaptersController : ControllerBase
     /// </summary>
     [HttpPost("api/editions/{editionId:guid}/publish")]
     [Authorize(Roles = "Publisher")]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(ChapterReviewDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> PublishEdition(
         [FromRoute] Guid editionId, [FromBody] PublishChapterRequest? body, CancellationToken cancellationToken) =>
@@ -540,6 +564,7 @@ public sealed class ChaptersController : ControllerBase
     /// </summary>
     [HttpPost("api/editions/{editionId:guid}/schedule")]
     [Authorize(Roles = "Publisher")]
+    [RequireStudioPublisher]
     [ProducesResponseType(typeof(ChapterReviewDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> ScheduleEdition(
         [FromRoute] Guid editionId, [FromBody] PublishChapterRequest? body, CancellationToken cancellationToken) =>
@@ -635,21 +660,36 @@ public sealed class ChaptersController : ControllerBase
     private IActionResult ToActionResult<T>(Result<T> result) => result.IsSuccess ? Ok(result.Value) : result.ErrorCode switch
     {
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled =>
+            StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.AiQuotaExceeded =>
+            StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
+            StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Conflict
             or ResultErrorCodes.ChapterReadOnly
             or ResultErrorCodes.HashMismatch
             or ResultErrorCodes.BibleGateBlocked
             or ResultErrorCodes.ActiveArtworkOnRemovedPage
             or ResultErrorCodes.CannotDeleteActiveProductionPage
+            or ResultErrorCodes.ScriptVersionOutdated
+            or ResultErrorCodes.ScriptManifestOutdated
+            or ResultErrorCodes.UnsavedScriptDraft
             => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails }),
         _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails })
     };
 }
 
-public sealed record UnfreezeScriptRequest(string? Reason);
 public sealed record SubmitScriptRequest(string? Message);
+
+/// <param name="ExpectedRevisionId">Phiên bản kịch bản mới nhất client đang thấy (null khi chương chưa có phiên bản).</param>
+public sealed record RestoreScriptVersionRequest(Guid? ExpectedRevisionId);
 public sealed record AddScriptCommentRequest(Guid? SceneId, Guid? ScriptLineId, string? QuotedText, string Body);
+
+public sealed record CloseScriptCommentRequest(
+    [property: JsonConverter(typeof(JsonStringEnumConverter))]
+    ScriptCommentResolution Resolution,
+    string? Reply);
 
 public sealed record SetChapterOutlineRequest(string? Outline, long? ExpectedChapterVersion = null);
 

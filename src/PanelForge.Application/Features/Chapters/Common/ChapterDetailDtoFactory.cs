@@ -31,10 +31,6 @@ internal static class ChapterDetailDtoFactory
             IsScriptFrozen: chapter.IsScriptFrozen,
             ScriptFrozenAt: chapter.ScriptFrozenAt,
             ScriptFrozenById: chapter.ScriptFrozenById,
-            ScriptReopenStatus: chapter.ScriptReopenStatus,
-            ScriptReopenReason: chapter.ScriptReopenReason,
-            ScriptReopenRequestedById: chapter.ScriptReopenRequestedById,
-            ScriptReopenRequestedAt: chapter.ScriptReopenRequestedAt,
             CoverUrl: SetChapterCoverCommandHandler.CoverUrl(chapter.Id, chapter.CoverImageSha256),
             ScriptContentHash: chapter.ScriptContentHash,
             ScriptStatus: chapter.ScriptStatus,
@@ -44,8 +40,7 @@ internal static class ChapterDetailDtoFactory
             IsHandedOff: chapter.IsHandedOff,
             HandedOffAt: chapter.HandedOffAt,
             HandedOffById: chapter.HandedOffById,
-            FrozenScriptVersionId: chapter.FrozenScriptVersionId,
-            PreviousFrozenScriptVersionId: chapter.PreviousFrozenScriptVersionId
+            FrozenScriptVersionId: chapter.FrozenScriptVersionId
         );
     }
 }

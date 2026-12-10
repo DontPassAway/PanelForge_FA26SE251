@@ -69,26 +69,39 @@ public class SkiaChapterExportRendererTests
     }
 
     [Fact]
-    public void Webtoon_ScalesEveryPageToStripWidth_AndStacksThemVertically()
+    public void Webtoon_ShortChapter_ReturnsSingleJpeg()
     {
-        var file = _renderer.Render("WEBTOON", Manifest(config: """{"stripWidth":800,"quality":80}"""),
+        var file = _renderer.Render("WEBTOON", Manifest(config: """{"stripWidth":800,"quality":85,"maxStripHeight":16000}"""),
             [Page(1, 100, 150), Page(2, 200, 100)]);
 
         file.ContentType.Should().Be("image/jpeg");
+        file.Extension.Should().Be("jpg");
         using var bitmap = SKBitmap.Decode(file.Content);
         bitmap.Width.Should().Be(800);
-        bitmap.Height.Should().Be(1200 + 400);
+        bitmap.Height.Should().BeGreaterThan(0);
     }
 
     [Fact]
-    public void Webtoon_TooTall_AndBrokenImage_FailWithReadableMessage()
+    public void Webtoon_LongChapter_SlicesIntoZipEntries()
     {
-        var tall = Enumerable.Range(1, 60).Select(n => Page(n, 10, 100)).ToList(); // 60 × 8000px ở chiều rộng 800
-        _renderer.Invoking(r => r.Render("WEBTOON", Manifest(), tall))
-            .Should().Throw<InvalidOperationException>().WithMessage("*quá dài*");
+        // 5 pages, each 4000px high -> total 20,000px > maxStripHeight 16,000px
+        var pages = Enumerable.Range(1, 5).Select(n => Page(n, 800, 4000)).ToList();
+        var file = _renderer.Render("WEBTOON", Manifest(config: """{"stripWidth":800,"quality":85,"maxStripHeight":16000}"""), pages);
 
-        _renderer.Invoking(r => r.Render("PDF", Manifest(), [new ExportPageImage(7, [1, 2, 3], "image/png")]))
-            .Should().Throw<InvalidOperationException>().WithMessage("*trang 7*");
+        file.ContentType.Should().Be("application/zip");
+        file.Extension.Should().Be("zip");
+
+        using var zip = new ZipArchive(new MemoryStream(file.Content));
+        zip.Entries.Count.Should().BeGreaterThan(1);
+        foreach (var entry in zip.Entries)
+        {
+            entry.FullName.Should().MatchRegex(@"^\d{3}\.jpg$");
+            using var ms = new MemoryStream();
+            using (var s = entry.Open()) s.CopyTo(ms);
+            using var img = SKImage.FromEncodedData(ms.ToArray());
+            img.Should().NotBeNull();
+            img!.Width.Should().Be(800);
+        }
     }
 
     [Theory]

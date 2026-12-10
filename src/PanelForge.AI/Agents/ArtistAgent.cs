@@ -59,7 +59,7 @@ public sealed class ArtistAgent
         });
 
         var call = await _runner.RunAsync<ArtistPromptSet>(Prompt, sb.ToString(),
-            text => Parse(text, ctx, keys, artist, panelKeys.ToDictionary(x => x.Key, x => x.Panel)), ct);
+            text => Parse(text, ctx, keys, artist, panelKeys.ToDictionary(x => x.Key, x => x.Panel)), ct, lowReasoning: true);
         return (call, inputJson);
     }
 
@@ -74,6 +74,11 @@ public sealed class ArtistAgent
         var result = new List<ArtistPanelPrompt>();
         foreach (var p in model.Panels)
         {
+            if (p is null)
+            {
+                errors.Add("Mảng panels chứa phần tử null.");
+                continue;
+            }
             if (p.PanelKey is null || !panelsByKey.TryGetValue(p.PanelKey.Trim().ToUpperInvariant(), out var panel))
             {
                 errors.Add($"panelKey '{p.PanelKey}' không có trong danh sách panel.");
@@ -82,7 +87,7 @@ public sealed class ArtistAgent
             var refs = new List<Guid>();
             foreach (var key in p.ReferenceKeys ?? [])
             {
-                if (keys.Bible.TryGetValue(key.Trim().ToUpperInvariant(), out var b))
+                if (!string.IsNullOrWhiteSpace(key) && keys.Bible.TryGetValue(key.Trim().ToUpperInvariant(), out var b))
                 {
                     if (!refs.Contains(b.EntryId)) refs.Add(b.EntryId);
                 }

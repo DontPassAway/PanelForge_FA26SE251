@@ -19,7 +19,8 @@ public static class TwoFactorChallengeCookie
         {
             HttpOnly = true,
             Secure = context.Request.IsHttps,
-            SameSite = SameSiteMode.Lax,
+            // FE (pages.dev) và API khác site: cookie Lax không được gửi kèm verify-2fa. Cùng quy tắc với AuthCookies.
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
             Path = Path,
             MaxAge = Lifetime
         });
@@ -41,7 +42,12 @@ public static class TwoFactorChallengeCookie
     }
 
     public static void Clear(HttpContext context)
-        => context.Response.Cookies.Delete(Name, new CookieOptions { Path = Path });
+        => context.Response.Cookies.Delete(Name, new CookieOptions
+        {
+            Path = Path,
+            Secure = context.Request.IsHttps,
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax
+        });
 
     private static ITimeLimitedDataProtector Protector(HttpContext context)
         => context.RequestServices.GetRequiredService<IDataProtectionProvider>()

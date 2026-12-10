@@ -48,8 +48,14 @@ public sealed record VisualConsistencyReportDto(
     int DeviationCount,
     int OpenDeviationCount,
     int BlockingDeviationCount,
-    IReadOnlyList<VisualDeviationDto> Deviations
+    IReadOnlyList<VisualDeviationDto> Deviations,
+    /// <summary>TASK-400: panel không gọi AI được (chưa có ảnh, chưa xác định mục Bible, mục chưa có sheet). Chỉ có ngay sau lượt chạy.</summary>
+    int SkippedCount = 0,
+    IReadOnlyList<VisualSkippedPanelDto>? SkippedPanels = null
 );
+
+/// <summary>Panel chưa kiểm được trong lượt chạy, kèm lý do để người dùng biết cần bổ sung gì (không tính là đạt).</summary>
+public sealed record VisualSkippedPanelDto(Guid PanelId, int PageNumber, int PanelNumber, string Reason);
 
 /// <summary>
 /// Yêu cầu chạy kiểm tra nhất quán hình ảnh (cho phép ghi đè ngưỡng nếu cần, mặc định 0.75).

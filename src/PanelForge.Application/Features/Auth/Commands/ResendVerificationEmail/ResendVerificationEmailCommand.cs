@@ -26,18 +26,16 @@ public sealed class ResendVerificationEmailCommandHandler : IRequestHandler<Rese
         var email = AuthSecrets.NormalizeEmail(command.Email);
         var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
 
-        // Không lộ việc email có tồn tại hay không
-        if (user is null || !user.IsActive)
+        // Không lộ việc email có tồn tại hay đã xác thực hay chưa
+        if (user is null || !user.IsActive || user.IsEmailConfirmed)
             return Result<bool>.Success(true);
 
-        if (user.IsEmailConfirmed)
-            return Result<bool>.Failure("Tài khoản email này đã được xác thực trước đó.");
-
         var otp = AuthSecrets.NewEmailOtp();
-        user.SetEmailVerificationToken(otp, DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
+        user.SetEmailVerificationToken(AuthSecrets.HashOtp(otp), DateTime.UtcNow.Add(AuthSecrets.OtpLifetime));
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _emailService.SendEmailVerificationAsync(user.Email, otp, user.FullName, cancellationToken);
-        return Result<bool>.Success(true);
+        return await _emailService.SendEmailVerificationAsync(user.Email, otp, user.FullName, AuthSecrets.OtpLifetime, cancellationToken)
+            ? Result<bool>.Success(true)
+            : Result<bool>.Failure(AuthSecrets.EmailDeliveryFailedMessage, ResultErrorCodes.EmailDeliveryFailed);
     }
 }

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Workflow;
@@ -8,12 +9,37 @@ namespace PanelForge.Application.Features.TaskGrid.Common;
 
 internal static class TaskGridRules
 {
+    /// <summary>
+    /// IMP-2.3 (BR-12): lấy khoá chương rồi đọc lại trạng thái. Chương có thể vừa được duyệt/khoá trong lúc lượt này chờ
+    /// khoá, nên lần kiểm trước khi khoá không đủ. Trả lý do khi chương không còn sửa được.
+    /// </summary>
+    public static async Task<string?> LockEditableChapterAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
+    {
+        await db.LockChapterAsync(chapterId, ct);
+        var chapter = await db.Chapters.AsNoTracking().FirstAsync(c => c.Id == chapterId, ct);
+        return AssignmentRules.ChapterNotEditableReason(chapter);
+    }
+
     /// <summary>Công đoạn (đang bật và đã tắt) của pipeline Series, theo thứ tự.</summary>
     /// <summary>Công đoạn vẽ sau công đoạn vẽ đầu tiên (Ink, Color…): trước nó đã có công đoạn Artist đang bật cùng quy trình.</summary>
     public static bool IsLaterArtStage(PipelineStage stage, IEnumerable<PipelineStage> stages) =>
         stage.AllowedRole == WorkspaceRole.Artist && stages.Any(s =>
             s.IsEnabled && s.AllowedRole == WorkspaceRole.Artist && s.Id != stage.Id &&
             s.PipelineDefinitionId == stage.PipelineDefinitionId && s.StageOrder < stage.StageOrder);
+
+    /// <summary>Owner của Studio hoặc Producer Active ở cấp Studio (D10).</summary>
+    public static async Task<bool> IsStudioProducerAsync(IPanelForgeDbContext db, Guid workspaceId, Guid userId, CancellationToken ct) =>
+        await db.StudioWorkspaces.AsNoTracking().AnyAsync(w => w.Id == workspaceId && w.OwnerId == userId, ct)
+        || await db.WorkspaceMembers.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId
+            && m.Status == WorkspaceMemberStatus.Active && m.Role == WorkspaceRole.Producer, ct);
+
+    /// <summary>
+    /// ASG-11/12: Editor của Series điều phối (đổi người, Impact Review) ở công đoạn mình duyệt, tức công đoạn có cổng duyệt.
+    /// Producer điều phối mọi công đoạn.
+    /// </summary>
+    public static async Task<bool> IsSeriesEditorAsync(
+        IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct) =>
+        await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId, userId, ct) == WorkspaceRole.Editor;
 
     public static async Task<List<PipelineStage>> LoadStagesAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
     {
@@ -35,15 +61,49 @@ internal static class TaskGridRules
         var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
         if (stage is null) return false;
 
+        if (task.PageId is { } pageId) return PrerequisitesApprovedOn(stage, pageId, StagesForPage(pageId, stages, chapterTasks), chapterTasks);
+
+        // Ô cấp Chương: xét từng trang theo công đoạn của trang đó (trang không màu chờ Ink, trang màu chờ Color).
+        var pageIds = LivePageCells(chapterTasks).Select(t => t.PageId!.Value).Distinct().ToList();
+        if (pageIds.Count == 0) return PrerequisitesApprovedOn(stage, null, stages, chapterTasks);
+        return pageIds.All(p => PrerequisitesApprovedOn(stage, p, StagesForPage(p, stages, chapterTasks), chapterTasks));
+    }
+
+    private static bool PrerequisitesApprovedOn(PipelineStage stage, Guid? pageId, IReadOnlyList<PipelineStage> stages,
+        IReadOnlyList<StageTask> chapterTasks)
+    {
         foreach (var prerequisite in StageDependencies.DirectPrerequisites(stage, stages))
         {
             var cells = chapterTasks.Where(t => t.PipelineStageId == prerequisite.Id && t.Status != StageTaskStatus.Cancelled);
-            var needed = (task.PageId is { } pageId ? cells.Where(t => t.PageId == pageId || t.PageId == null) : cells).ToList();
+            var needed = (pageId is { } p ? cells.Where(t => t.PageId == p || t.PageId == null) : cells).ToList();
             if (needed.Count == 0) return false;
             if (needed.Any(t => t.Status != StageTaskStatus.Approved || t.IsInputOutdated)) return false;
         }
         return true;
     }
+
+    /// <summary>
+    /// TASK-53: công đoạn của <paramref name="pageId"/> sau khi bỏ công đoạn cấp Trang chỉ áp dụng cho một số trang
+    /// (vd. Color khi chỉ N trang đầu có màu): có ô ở trang khác nhưng không có ô ở trang này. Công đoạn bị bỏ được
+    /// đi xuyên qua như công đoạn tắt (BR-19), nên Letter của trang không màu ghép với Ink thay vì chờ Color mãi.
+    /// Công đoạn chưa sinh ô ở trang nào thì giữ lại (vẫn coi như chưa xong). <paramref name="pageId"/> null = giữ nguyên.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> StagesForPage(Guid? pageId, IReadOnlyList<PipelineStage> stages,
+        IReadOnlyList<StageTask> chapterTasks)
+    {
+        if (pageId is not { } pid) return stages;
+        var live = LivePageCells(chapterTasks).ToList();
+        var skipped = stages
+            .Where(s => s.AssignmentGranularity != WorkflowEntityType.Chapter
+                        && live.Any(t => t.PipelineStageId == s.Id)
+                        && !live.Any(t => t.PipelineStageId == s.Id && t.PageId == pid))
+            .Select(s => s.Id)
+            .ToHashSet();
+        return skipped.Count == 0 ? stages : stages.Where(s => !skipped.Contains(s.Id)).ToList();
+    }
+
+    private static IEnumerable<StageTask> LivePageCells(IEnumerable<StageTask> chapterTasks) =>
+        chapterTasks.Where(t => t.Status != StageTaskStatus.Cancelled && t.PageId != null);
 
     /// <summary>
     /// Gate 2 ghép (Module 3 mục 1): ô bước cuối của một nhánh chỉ được duyệt khi bước cuối các nhánh song song của cùng trang
@@ -52,10 +112,11 @@ internal static class TaskGridRules
     /// </summary>
     public static string? AwaitingSiblingBranch(StageTask task, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
     {
+        stages = StagesForPage(task.PageId, stages, chapterTasks);
         var stage = stages.FirstOrDefault(s => s.Id == task.PipelineStageId);
         if (stage is null) return null;
 
-        foreach (var sibling in StageDependencies.SiblingBranchEnds(stage, stages))
+        foreach (var sibling in RequiredReviewSiblings(stage, stages))
         {
             var cells = chapterTasks.Where(t => t.PipelineStageId == sibling.Id && t.Status != StageTaskStatus.Cancelled
                                                 && (task.PageId is null || t.PageId == task.PageId || t.PageId == null)).ToList();
@@ -67,11 +128,19 @@ internal static class TaskGridRules
     }
 
     /// <summary>
+    /// Duyệt Final chờ đủ nhánh tranh (Ink/Color) lẫn Letter của trang (Kiên chốt 04/12): Letter không còn được duyệt riêng
+    /// trên nền Pencil.
+    /// </summary>
+    private static IEnumerable<PipelineStage> RequiredReviewSiblings(PipelineStage stage, IReadOnlyList<PipelineStage> stages) =>
+        StageDependencies.SiblingBranchEnds(stage, stages);
+
+    /// <summary>
     /// Ô hạ nguồn (bắc cầu theo BR-19) của <paramref name="task"/>, chưa huỷ: cùng trang, hoặc một bên là ô cấp Chương.
     /// Dùng khi mở lại ô để gắn cờ đầu vào lỗi thời.
     /// </summary>
     public static List<StageTask> Downstream(StageTask task, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
     {
+        stages = StagesForPage(task.PageId, stages, chapterTasks);
         var reached = new HashSet<Guid> { task.PipelineStageId };
         var queue = new Queue<Guid>(reached);
         while (queue.TryDequeue(out var current))
@@ -212,6 +281,52 @@ internal static class TaskGridRules
     }
 
     /// <summary>Lần nộp đang chờ quyết định của ô (theo CurrentSubmissionId), hoặc null.</summary>
+    /// <summary>REV-02: nộp lại ô là báo đã sửa mọi phiếu sửa đang mở của ô (Open → Resolved).</summary>
+    public static async Task ResolveOpenChangeRequestsAsync(IPanelForgeDbContext db, IReadOnlyCollection<Guid> taskIds, CancellationToken ct)
+    {
+        var open = await db.ChangeRequests.Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value) &&
+                                                      c.Status == ChangeRequestStatus.Open).ToListAsync(ct);
+        foreach (var cr in open) cr.Resolve("Đã sửa trong lần nộp lại.");
+    }
+
+    /// <summary>
+    /// Ô mà một lần duyệt ô có cổng xác nhận (Gate 2 ghép): chính ô và ô cuối nhánh song song cùng trang, vì phiếu sửa lớp Chữ
+    /// từ lần duyệt trang được gửi sang ô làm chữ.
+    /// </summary>
+    public static List<Guid> ReviewScope(StageTask task, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
+    {
+        var ids = new List<Guid> { task.Id };
+        if (stages.FirstOrDefault(s => s.Id == task.PipelineStageId) is not { } stage || task.PageId is null) return ids;
+        var siblings = RequiredReviewSiblings(stage, stages).Select(s => s.Id).ToHashSet();
+        ids.AddRange(chapterTasks.Where(t => siblings.Contains(t.PipelineStageId) && t.PageId == task.PageId &&
+                                             t.Status != StageTaskStatus.Cancelled).Select(t => t.Id));
+        return ids;
+    }
+
+    /// <summary>Số phiếu sửa còn mở (Editor mở lại phiếu chưa đạt, hoặc ô nhận chưa nộp lại): còn thì chưa duyệt được.</summary>
+    public static Task<int> OpenChangeRequestCountAsync(IPanelForgeDbContext db, IReadOnlyCollection<Guid> taskIds, CancellationToken ct) =>
+        db.ChangeRequests.CountAsync(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value) &&
+                                          c.Status == ChangeRequestStatus.Open, ct);
+
+    /// <summary>REV-02: duyệt là người duyệt xác minh mọi phiếu sửa đã sửa trong phạm vi duyệt (Resolved → Verified).</summary>
+    public static async Task VerifyResolvedChangeRequestsAsync(
+        IPanelForgeDbContext db, IReadOnlyCollection<Guid> taskIds, Guid userId, CancellationToken ct)
+    {
+        var resolved = await db.ChangeRequests.Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value) &&
+                                                          c.Status == ChangeRequestStatus.Resolved).ToListAsync(ct);
+        foreach (var cr in resolved) cr.Verify(userId);
+    }
+
+    /// <summary>
+    /// BR-27 (chốt 2026-12-03): người duyệt gửi kèm lần nộp đang xem; Artist đã nộp bản mới thì lần đó đã Superseded,
+    /// duyệt nó là duyệt nhầm bản cũ → lý do để trả 409. Không gửi (client cũ) thì bỏ qua.
+    /// </summary>
+    public static string? StaleSubmissionReason(StageTask task, Guid? viewedSubmissionId) =>
+        viewedSubmissionId is { } viewed && viewed != task.CurrentSubmissionId ? StaleSubmissionMessage : null;
+
+    public const string StaleSubmissionMessage =
+        "Bản bạn đang xem đã có bản mới hơn. Tải lại màn duyệt để duyệt bản mới nhất.";
+
     public static Task<StageTaskSubmission?> PendingSubmissionAsync(IPanelForgeDbContext db, StageTask task, CancellationToken ct) =>
         task.CurrentSubmissionId is { } id
             ? db.StageTaskSubmissions.FirstOrDefaultAsync(s => s.Id == id && s.Status == SubmissionStatus.Pending, ct)

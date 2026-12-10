@@ -5,6 +5,7 @@ An AI-assisted manga and webtoon production management platform with a structure
 - **What it is:** A structured workflow system replacing fragmented manga production tools with granular content tracking, versioned Series Bibles, and human-in-the-loop AI assistance.
 - **Quick start:** Run `docker compose up -d postgres-db` then `dotnet run --project src/PanelForge.API --launch-profile http-docker` ([details](#getting-started)).
 - **Documentation:** Full specifications and guides are in [`docs/`](docs/README.md).
+- **Architecture map:** isometric Groma map and 3D view, see [Architecture map](#architecture-map-groma-3d).
 
 ---
 
@@ -34,11 +35,27 @@ Clean Architecture adhering to strict dependency flow (`API → Application → 
 | **PanelForge.Application** | CQRS with MediatR, use cases (Commands/Queries), `Result<T>` |
 | **PanelForge.Domain** | Entities, aggregates, domain events, business invariants (zero dependencies) |
 | **PanelForge.Infrastructure** | EF Core (relational data), Marten (event-sourced page canvas), external integrations |
-| **PanelForge.AI** | Multi-agent service (`http://127.0.0.1:5055`), Gemini/Mock providers; no direct DB access |
+| **PanelForge.AI** | AI service (`http://127.0.0.1:5055`): copilot, image generation, image comparison, multi-agent runs; Gemini / Cloudflare Workers AI / Mock providers; no direct DB access |
 | **PanelForge.AI.Contracts** | Shared contracts between API and AI service |
 | **Panel Splitter** | In-process splitting via OpenCvSharp4 (`PanelForge.PanelSplitter` is parity reference only) |
 
-Full architectural guide: [`docs/architecture/clean-architecture-structure.md`](../panelforge-hub/docs/architecture/clean-architecture-structure.md).
+### Architecture map (Groma, 3D)
+
+<a href="https://dontpassaway.github.io/PanelForge_FA26SE251/">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/groma-map-dark.png">
+  <img alt="PanelForge Backend architecture, isometric Groma map: actors, PanelForge API and AI containers with their components, external systems" src="docs/architecture/groma-map-light.png">
+</picture>
+</a>
+
+The C4 map (6 actors, 10 external systems, 2 containers, 29 components and their relationships) lives in [`groma/`](groma/index.md) and is kept in sync with the code by `groma scan`.
+
+- **Interactive map online:** click the picture or open <https://dontpassaway.github.io/PanelForge_FA26SE251/> (Iso, 2D and Layers views; click any element). Published by [`.github/workflows/architecture-map.yml`](.github/workflows/architecture-map.yml) whenever `groma/` changes on `main`.
+- **Interactive map locally:** `groma web`.
+- **3D view:** [`docs/architecture/architecture-3d.html`](docs/architecture/architecture-3d.html). Drag to rotate, scroll to zoom, click a node to see its description, parent, children and relationships. Components are coloured by feature group. Needs internet (three.js is loaded from esm.sh); if the browser blocks it when opened as a local file, serve the folder: `npx http-server docs -p 8767` and open `http://localhost:8767/architecture/architecture-3d.html`.
+- **Regenerate** the picture and the 3D view after the Groma map changes: `node scripts/groma-3d.mjs` (needs the Groma CLI: `npm i -g groma.md`).
+
+Full architectural guide: `panelforge-hub/docs/architecture/clean-architecture-structure.md` (in the `panelforge-hub` repo).
 
 ---
 
@@ -104,6 +121,7 @@ Business specification, plans, standards and architecture: **`panelforge-hub/doc
 
 | Folder | What you will find |
 |---|---|
+| [`docs/architecture/`](docs/architecture/) | [3D architecture map](docs/architecture/architecture-3d.html) (generated from `groma/`) |
 | [`docs/database/`](docs/database/) | [Database setup](docs/database/setup-database.md) |
 | [`docs/setup/`](docs/setup/) | [Cloudflare R2 setup](docs/setup/R2_STORAGE_SETUP.md) |
 | [`docs/ai/`](docs/ai/) | [AI multi-agent demo](docs/ai/ai-multi-agent-demo.md) |
@@ -117,8 +135,18 @@ Business specification, plans, standards and architecture: **`panelforge-hub/doc
 
 ## Current Status
 
-- **Working:** JWT/OTP/Firebase auth, studio admin, workspaces/members, series-to-element hierarchy, Marten event-sourced canvas, pipeline templates & transitions, versioned Series Bible, AI multi-agent service (7 agents/workflows, provenance), read-only public catalog.
-- **In Progress / Planned:** Assignment workflows & stage gates, content-addressed asset storage, region-anchored annotations, recipient-bound preview links, chapter lock/publish/export (PDF, CBZ, webtoon), workload dashboards.
+Modules present in the code, grouped as in the [architecture map](#architecture-map-groma-3d):
+
+| Group | Modules |
+|---|---|
+| Identity & administration | Authentication & authorization (JWT/OTP/Firebase), workspaces & members, system administration, master data |
+| Story content | Series & pipeline, Story Bible, script, chapters & editions, pages & panels (Marten canvas), image assets |
+| Production workflow | Assignments & task grid, AI orchestration, consistency checks, preview links & feedback, notifications |
+| Publishing & revenue | Publishing & reader catalog, exports, payments & wallet (SePay, Google Play) |
+| Platform | API host & request pipeline, domain model, persistence, page image rendering |
+| AI service | Run queue, agents, LLM gateway (chat, vision, image generation) |
+
+Work in progress is tracked in Backlog.md at the SEP490 root: `backlog task list -s IN_PROGRESS --plain`.
 
 ---
 

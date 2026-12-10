@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
@@ -6,27 +8,27 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Assignments.Common;
 
 /// <summary>
-/// Quyền ghi canvas / bố cục Panel theo phạm vi việc của Artist/Letterer (cùng luật với tải artwork). Panel đang có việc mở
-/// (chưa duyệt) của vai trò người sửa thì chỉ người giữ việc đó, ở trạng thái đang làm, mới ghi được; đã nộp chờ duyệt thì
-/// không ai ghi (giữ đúng bản đã nộp). Ghi cả trang (element không gắn Panel, thêm Panel) cần giữ MỌI việc mở trên trang, để
-/// không đè phần đã chuyển giao cho người khác. Chưa có việc mở nào phủ phần đó thì giữ hành vi cũ (theo vai trò Workspace).
-/// Producer luôn được; vai trò khác (Writer, Editor) do luật riêng của chúng.
+/// Quyền ghi canvas / bố cục Panel của Artist/Letterer theo ô lưới (cùng luật với tải artwork). Trang có ô đang mở của vai trò
+/// người sửa thì chỉ người giữ ô, ở trạng thái đang làm, mới ghi được; đã nộp chờ duyệt thì không ai ghi. Chương chưa có lưới
+/// (trước Gate 1) thì theo vai trò Workspace. Vai trò khác (Producer, Writer, Editor) không theo ô nhưng cũng không sửa được
+/// trang đã duyệt (BC-03): phải mở lại trang trước để bản sửa quay về luồng duyệt.
+/// Tham số panelId giữ cho nơi gọi: ô lưới là cấp Trang nên ghi khung hay cả trang đều xét theo trang.
 /// </summary>
+/// <param name="Code">Forbidden (ngoài phạm vi việc được giao → 403) hoặc Conflict (trang đã duyệt, cần mở lại → 409).</param>
+internal sealed record WorkScopeDenial(string Message, string Code);
+
 internal static class WorkScopeGuard
 {
-    private static readonly AssignmentStatus[] Working =
-        [AssignmentStatus.Assigned, AssignmentStatus.InProgress, AssignmentStatus.ReworkRequired];
-
-    private static readonly AssignmentStatus[] Open =
-        [.. Working, AssignmentStatus.Submitted, AssignmentStatus.UnderReview];
+    public const string ApprovedPageMessage =
+        "Trang này đã được duyệt nên không sửa trực tiếp được. Hãy mở lại trang (Producer hoặc Editor) rồi sửa, bản sửa sẽ quay về luồng duyệt.";
 
     private static readonly StageTaskStatus[] GridWorking = [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired];
 
     private static readonly StageTaskStatus[] GridOpen =
         [StageTaskStatus.Assigned, StageTaskStatus.InProgress, StageTaskStatus.Submitted, StageTaskStatus.UnderReview, StageTaskStatus.ReworkRequired];
 
-    /// <summary>Lý do chặn (trả 403), hoặc null nếu được ghi. <paramref name="panelId"/> null = ghi cả trang.</summary>
-    public static async Task<string?> DenyReasonAsync(
+    /// <summary>Lý do và mã lỗi khi chặn, hoặc null nếu được ghi.</summary>
+    public static async Task<WorkScopeDenial?> DenyAsync(
         IPanelForgeDbContext db, Guid userId, Guid pageId, Guid? panelId, CancellationToken ct, bool layout = false)
     {
         var chapterId = await db.Pages.AsNoTracking().Where(p => p.Id == pageId).Select(p => (Guid?)p.ChapterId).FirstOrDefaultAsync(ct);
@@ -34,48 +36,42 @@ internal static class WorkScopeGuard
 
         var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => (Guid?)c.SeriesId).FirstOrDefaultAsync(ct);
         if (seriesId is null) return null;
-        var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
+        var series = await db.Series.AsNoTracking().Where(s => s.Id == seriesId)
+            .Select(s => new { s.WorkspaceId, s.AiImageLevel }).FirstOrDefaultAsync(ct);
+        var workspaceId = series?.WorkspaceId ?? Guid.Empty;
+        // Plan 19 §6: chương ảnh AI đã nộp thì khoá cả lớp chữ tới khi Editor bấm "Chỉnh sửa"
+        if (series is { AiImageLevel: not AiImageLevel.Off }
+            && (await AiChapterSubmissionRules.EvaluateAsync(db, chapterId.Value, ct)).State != AiChapterSubmissionState.Editing)
+            return new WorkScopeDenial(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
+        // BC-03: trang đã duyệt thì không ai sửa thẳng, kể cả người từng giữ ô; trả 409 để giao diện chỉ lối mở lại trang
+        if (await IsPageApprovedAsync(db, chapterId.Value, pageId, ct))
+            return new WorkScopeDenial(ApprovedPageMessage, ResultErrorCodes.PageApproved);
         var role = await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId.Value, userId, ct); // D10
         if (role is not { } r || !StageProgressRules.IsProductionRole(r)) return null;
 
         // Lưới V3: trang có ô đang mở (đã giao, chưa duyệt) của vai trò này thì chỉ người giữ ô, ở trạng thái làm việc và đầu vào
         // còn hiệu lực, mới ghi được. Ô lưới là cấp Trang nên ghi panel hay cả trang đều xét theo trang.
-        if (await GridDenyReasonAsync(db, userId, r, chapterId.Value, pageId, layout, ct) is { } grid)
-            return grid.Length == 0 ? null : grid;
+        var grid = await GridDenyReasonAsync(db, userId, r, chapterId.Value, pageId, layout, ct);
+        return string.IsNullOrEmpty(grid) ? null : new WorkScopeDenial(grid, ResultErrorCodes.Forbidden);
+    }
 
-        var targetPanels = panelId is { } pid
-            ? [pid]
-            : await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).Select(p => p.Id).ToListAsync(ct);
-
-        var open = await db.Assignments
-            .Where(a => a.ChapterId == chapterId && a.AssignedRole == r && Open.Contains(a.Status)).ToListAsync(ct);
-        var covering = new List<(Guid Assignee, AssignmentStatus Status)>();
-        foreach (var a in open)
-        {
-            var covers = targetPanels.Count == 0
-                ? a.EntityType == WorkflowEntityType.Chapter || (a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId)
-                : (await StageProgressRules.ResolvePanelsAsync(db, a, ct)).Any(p => targetPanels.Contains(p.Id));
-            if (covers) covering.Add((a.AssigneeUserId, a.Status));
-        }
-
-        if (covering.Count == 0) return null;
-
-        bool Mine((Guid Assignee, AssignmentStatus Status) c) => c.Assignee == userId && Working.Contains(c.Status);
-        var allowed = panelId is null ? covering.All(Mine) : covering.Any(Mine);
-        if (allowed) return null;
-
-        if (covering.Any(c => c.Assignee == userId))
-            return "Phần này đang chờ duyệt hoặc không còn ở trạng thái làm việc của bạn; không sửa được nội dung đã nộp.";
-        return panelId is null
-            ? "Trang này có phần đang giao cho người khác; chỉ sửa được khung thuộc việc của bạn."
-            : "Khung này thuộc việc của người khác; bạn không có quyền sửa.";
+    /// <summary>
+    /// Trang đã duyệt = mọi ô cấp Trang chưa huỷ của trang đều Approved. Mở lại một ô (ReworkRequired) là trang hết "đã duyệt".
+    /// Chương chưa dùng lưới thì không có trạng thái duyệt trang.
+    /// </summary>
+    public static async Task<bool> IsPageApprovedAsync(IPanelForgeDbContext db, Guid chapterId, Guid pageId, CancellationToken ct)
+    {
+        var statuses = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapterId && t.PageId == pageId && t.Status != StageTaskStatus.Cancelled)
+            .Select(t => t.Status).ToListAsync(ct);
+        return statuses.Count > 0 && statuses.All(s => s == StageTaskStatus.Approved);
     }
 
     /// <summary>Chương đã sinh ô lưới (ô chưa huỷ, kể cả chưa giao lô) thì luật lưới thay cho luật V2.</summary>
     public static Task<bool> UsesGridAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
         => db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.Status != StageTaskStatus.Cancelled, ct);
 
-    /// <summary>null = lưới không phủ trang này (xét luật cũ); "" = cho ghi; còn lại = lý do chặn.</summary>
+    /// <summary>null = chương chưa có lưới (theo vai trò Workspace); "" = cho ghi; còn lại = lý do chặn.</summary>
     private static async Task<string?> GridDenyReasonAsync(
         IPanelForgeDbContext db, Guid userId, WorkspaceRole role, Guid chapterId, Guid pageId, bool layout, CancellationToken ct)
     {

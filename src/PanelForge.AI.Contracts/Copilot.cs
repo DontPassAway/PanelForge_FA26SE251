@@ -7,15 +7,16 @@ public static class CopilotTasks
 {
     public const string WriterRewrite = "writer.rewrite";
     public const string LettererShorten = "letterer.shorten";
+    public const string LettererTranslate = "letterer.translate";
     public const string PublisherMetadata = "publisher.metadata";
     public const string BibleStubDraft = "bible.stub_draft";
     public const string ImpactRipple = "impact.ripple";
     /// <summary>TASK-358: viết MỘT dòng kịch bản mới (thoại / SFX / hành động) chèn sau một dòng trong Scene.</summary>
     public const string WriterNextLine = "writer.next_line";
 
-    public static readonly string[] All = [WriterRewrite, LettererShorten, PublisherMetadata, BibleStubDraft, ImpactRipple, WriterNextLine];
+    public static readonly string[] All = [WriterRewrite, LettererShorten, LettererTranslate, PublisherMetadata, BibleStubDraft, ImpactRipple, WriterNextLine];
     /// <summary>Task làm trên MỘT dòng thoại (cần Line); còn lại làm ở cấp Series (cần Series).</summary>
-    public static bool IsLineTask(string task) => task is WriterRewrite or LettererShorten;
+    public static bool IsLineTask(string task) => task is WriterRewrite or LettererShorten or LettererTranslate;
 }
 
 /// <summary>Backend → AI service: một tác vụ Copilot trên MỘT dòng thoại. ApiKey chỉ trong bộ nhớ, không log.</summary>
@@ -33,14 +34,18 @@ public sealed record CopilotRequest(
     BibleStubContext? Stub = null,
     ImpactRippleContext? Ripple = null,
     string? AccountId = null,
-    NextLineContext? NextLine = null)
+    NextLineContext? NextLine = null,
+    TranslationContext? Translation = null,
+    AiEndpoint? Fallback = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"Task = {Task}, Provider = {Provider}, Model = {Model}, ApiKey = ***");
+        builder.Append($"Task = {Task}, Provider = {Provider}, Model = {Model}, ApiKey = ***, Fallback = {Fallback}");
         return true;
     }
 }
+
+public sealed record TranslationContext(string SourceLanguage, string TargetLanguage, string? SceneHeading, string? SceneSummary);
 
 /// <summary>Dòng thoại cần xử lý + vài dòng xung quanh (chỉ để giữ mạch, không được sửa).</summary>
 public sealed record CopilotLine(
@@ -81,7 +86,11 @@ public sealed record CopilotResponse(
     ReleaseMetadata? Metadata = null,
     BibleStubDraft? Stub = null,
     string? ImpactDecision = null,
-    string? Speaker = null);
+    string? Speaker = null,
+    string? Provider = null,
+    string? Model = null,
+    bool IsFallbackUsed = false,
+    bool PrimaryAuthFailed = false);
 
 public sealed record ImpactLineChange(string Type, string? Label, string? Before, string? After);
 public sealed record ImpactRippleContext(string StageName, string Role, int PageNumber, IReadOnlyList<ImpactLineChange> Changes);
@@ -200,13 +209,13 @@ public static class CopilotRules
         var text = suggested?.Trim() ?? "";
         var source = original.Trim();
         if (text.Length == 0) errors.Add("text rỗng.");
-        else if (text == source) errors.Add("text trùng nguyên văn bản gốc.");
+        else if (text == source && task != CopilotTasks.LettererTranslate) errors.Add("text trùng nguyên văn bản gốc.");
         if (task == CopilotTasks.LettererShorten)
         {
             if (text.Length >= source.Length) errors.Add("text phải ngắn hơn bản gốc.");
             if (maxChars is { } m && text.Length > m) errors.Add($"text dài {text.Length} ký tự, vượt giới hạn {m}; cần bớt ít nhất {text.Length - m} ký tự.");
         }
-        else if (text.Length > Math.Max(source.Length * 2, 200))
+        else if (text.Length > Math.Max(source.Length * (task == CopilotTasks.LettererTranslate ? 5 : 2), 200))
             errors.Add("text dài bất thường so với bản gốc.");
         return errors;
     }

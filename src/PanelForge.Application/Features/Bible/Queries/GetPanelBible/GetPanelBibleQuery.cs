@@ -108,7 +108,8 @@ public sealed class GetPanelBibleQueryHandler : IRequestHandler<GetPanelBibleQue
 
             // Lấy bản từ panel_bible_variants nếu Panel có bản riêng, ngược lại chapter_bible_bindings.bound_revision_id
             BibleEntryRevision? revision = null;
-            if (panelVariants.TryGetValue(entry.Id, out var pv))
+            var isPanelStage = panelVariants.TryGetValue(entry.Id, out var pv);
+            if (isPanelStage)
             {
                 revision = entry.Revisions.FirstOrDefault(r => r.Id == pv.RevisionId);
             }
@@ -168,7 +169,8 @@ public sealed class GetPanelBibleQueryHandler : IRequestHandler<GetPanelBibleQue
                 IsStub: entry.IsStub,
                 IsCrowd: binding?.IsCrowdAtBind ?? entry.IsCrowd,
                 Age: parsed.Age,
-                ArtistNotes: parsed.ArtistNotes
+                ArtistNotes: parsed.ArtistNotes,
+                IsPanelStage: isPanelStage
             ));
         }
 

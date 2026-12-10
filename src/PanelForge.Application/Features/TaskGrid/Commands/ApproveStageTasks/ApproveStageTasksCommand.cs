@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -16,7 +17,9 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks;
 /// (<see cref="ApproveStageTask.ApproveStageTaskCommand"/>): BR-06, không duyệt chồng ô người khác đang mở, không duyệt ô lỗi thời.
 /// Ô vướng được báo đủ một lượt theo số trang. Thông báo Approved gom theo người làm và công đoạn.
 /// </summary>
-public sealed record ApproveStageTasksCommand(Guid ChapterId, IReadOnlyList<Guid> TaskIds, Guid UserId)
+/// <param name="SubmissionIds">Lần nộp người duyệt đang xem của các ô; ô nào đã có bản mới hơn thì 409 (BR-27). Bỏ trống = không kiểm.</param>
+public sealed record ApproveStageTasksCommand(Guid ChapterId, IReadOnlyList<Guid> TaskIds, Guid UserId,
+    IReadOnlyList<Guid>? SubmissionIds = null)
     : IRequest<Result<IReadOnlyList<StageTaskDto>>>, ITransactionalCommand;
 
 public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveStageTasksCommand, Result<IReadOnlyList<StageTaskDto>>>
@@ -37,7 +40,8 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var tasks = chapterTasks.Where(t => ids.Contains(t.Id)).ToList();
@@ -65,6 +69,9 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
                 blocked.Add((order, $"{Label(task)}: không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden));
             else if (task.Status == StageTaskStatus.UnderReview && task.ReviewerUserId is { } reviewer && reviewer != cmd.UserId)
                 blocked.Add((order, $"{Label(task)}: đang do người khác duyệt.", ResultErrorCodes.Conflict));
+            else if (cmd.SubmissionIds is { Count: > 0 } viewed &&
+                     (task.CurrentSubmissionId is not { } current || !viewed.Contains(current)))
+                blocked.Add((order, $"{Label(task)}: {TaskGridRules.StaleSubmissionMessage}", ResultErrorCodes.Conflict));
             else if (task.IsInputOutdated)
                 blocked.Add((order, $"{Label(task)}: đầu vào đã lỗi thời, cần xử lý Impact Review trước.", ResultErrorCodes.Conflict));
             else if (task.Status is not (StageTaskStatus.Submitted or StageTaskStatus.UnderReview))
@@ -73,6 +80,10 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
                 blocked.Add((order, $"{Label(task)}: Gate 2 chờ công đoạn '{waiting}' của trang này nộp xong.", ResultErrorCodes.Conflict));
             else if (task.PageId is { } pageId && await BalloonFitRules.PendingReasonAsync(_db, pageId, ct) is { } balloon)
                 blocked.Add((order, $"{Label(task)}: {balloon}", ResultErrorCodes.Conflict));
+            else if (await TaskGridRules.OpenChangeRequestCountAsync(_db, TaskGridRules.ReviewScope(task, stages, chapterTasks), ct) is > 0 and var open)
+                blocked.Add((order, $"{Label(task)}: còn {open} phiếu sửa chưa xử lý.", ResultErrorCodes.Conflict));
+            else if (await AiImageProvenanceRules.UnreviewedAiMarkReasonAsync(_db, task, stages, chapterTasks, ct) is { } aiMark)
+                blocked.Add((order, $"{Label(task)}: {aiMark}", ResultErrorCodes.Conflict));
         }
         if (blocked.Count > 0)
             return Fail(string.Join("\n", blocked.OrderBy(b => b.Order).Select(b => b.Message)),
@@ -90,11 +101,22 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
             if (task.CurrentSubmissionId is { } sid && pending.GetValueOrDefault(sid) is { } submission) submission.Approve(cmd.UserId);
         }
 
+        await TaskGridRules.VerifyResolvedChangeRequestsAsync(_db, tasks.SelectMany(t => TaskGridRules.ReviewScope(t, stages, chapterTasks)).Distinct().ToList(), cmd.UserId, ct);
+
         // Một thông báo cho mỗi (người làm, công đoạn) thay vì mỗi ô
         foreach (var group in tasks.Where(t => t.LotId is { } lid && lots.ContainsKey(lid))
                      .GroupBy(t => (lots[t.LotId!.Value].AssigneeUserId, StageName(t))))
-            _db.Notifications.Add(TaskGridNotifications.Approved(group.Key.AssigneeUserId, chapter.Id,
-                group.Count() == 1 ? group.Key.Item2 : $"{group.Key.Item2} ({group.Count()} ô)"));
+        {
+            var distinctPages = group.Select(t => t.PageId).Where(id => id.HasValue).Select(id => pageNumbers.GetValueOrDefault(id!.Value)).Distinct().ToList();
+            int? singlePage = distinctPages.Count == 1 ? distinctPages[0] : null;
+            _db.Notifications.Add(TaskGridNotifications.Approved(
+                group.Key.AssigneeUserId,
+                chapter.Id,
+                group.Key.Item2,
+                pageNumber: singlePage,
+                count: group.Count() > 1 ? group.Count() : null
+            ));
+        }
 
         await TaskGridNotifications.AddReadyAsync(_db, tasks, stages, chapterTasks, chapter.Id, ct);
         await TaskGridAutomation.AssignNextStagesAsync(_db, chapter, tasks, stages, chapterTasks, ct);

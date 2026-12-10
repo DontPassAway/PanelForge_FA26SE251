@@ -11,7 +11,10 @@ namespace PanelForge.Domain.Entities.Workflow;
 /// </summary>
 public class ChangeRequest : BaseEntity
 {
-    public Guid AssignmentId { get; private set; }
+    /// <summary>Việc V2 nhận yêu cầu; null khi yêu cầu thuộc ô lưới V3 (<see cref="StageTaskId"/>). Đúng một trong hai có giá trị.</summary>
+    public Guid? AssignmentId { get; private set; }
+    /// <summary>Ô lưới V3 (công đoạn × trang) nhận yêu cầu sửa; null với việc V2.</summary>
+    public Guid? StageTaskId { get; private set; }
     public Guid ChapterId { get; private set; }
     public Guid? SubmissionId { get; private set; }
     public Guid ResponsibleUserId { get; private set; }
@@ -25,6 +28,8 @@ public class ChangeRequest : BaseEntity
     public Guid? PanelId { get; private set; }
     public Guid? GroupId { get; private set; }
     public ChangeRequestLayer Layer { get; private set; }
+    /// <summary>Lý do có sẵn Editor chọn (TASK-425.36), để đếm chỉ số "lệch so với bước trước"; mặc định None.</summary>
+    public ChangeRequestReason Reason { get; private set; }
     /// <summary>Phân cảnh kịch bản bị nhận xét (cổng Script); null với yêu cầu sửa trên tranh.</summary>
     public Guid? SceneId { get; private set; }
     /// <summary>Dòng kịch bản bị nhận xét; null = nhận xét cả phân cảnh hoặc cả bài nộp.</summary>
@@ -45,6 +50,14 @@ public class ChangeRequest : BaseEntity
     public string? ReviewerComment { get; private set; }
     public Guid? ClosedByUserId { get; private set; }
     public DateTime? ClosedAt { get; private set; }
+    public string? ObjectionReason { get; private set; }
+    public DateTime? ObjectedAt { get; private set; }
+    /// <summary>Số vòng tranh luận (tăng mỗi lần người làm phản đối).</summary>
+    public int DisputeRound { get; private set; }
+    /// <summary>Thời điểm Editor/Producer bác phản đối, giữ nguyên yêu cầu sửa.</summary>
+    public DateTime? KeptAt { get; private set; }
+    /// <summary>Lý do giữ yêu cầu sau khi bị phản đối.</summary>
+    public string? KeepReason { get; private set; }
 
     private ChangeRequest() { }
 
@@ -81,6 +94,31 @@ public class ChangeRequest : BaseEntity
             Status = ChangeRequestStatus.Open,
             CreatedAt = DateTime.UtcNow
         };
+    }
+
+    /// <summary>
+    /// Lưới V3 (Module 3 mục 1, REV-01/02): yêu cầu sửa khoanh trên một khung của ô (công đoạn × trang). Người chịu trách nhiệm là
+    /// người giữ ô; các yêu cầu sinh từ cùng một vùng khoanh dùng chung <paramref name="groupId"/>.
+    /// </summary>
+    public static ChangeRequest CreateForStageTask(
+        Guid stageTaskId, Guid chapterId, Guid responsibleUserId, Guid createdByUserId, string description,
+        string? regionJson = null, Guid? panelId = null, Guid? groupId = null,
+        ChangeRequestLayer layer = ChangeRequestLayer.Artwork, Guid? assetReferenceId = null, DateTime? dueDate = null)
+    {
+        var cr = Create(Guid.Empty, chapterId, null, responsibleUserId, createdByUserId, description, regionJson, dueDate,
+            assetReferenceId, panelId, groupId: groupId, layer: layer);
+        cr.AssignmentId = null;
+        cr.StageTaskId = stageTaskId;
+        return cr;
+    }
+
+    /// <summary>Id việc nhận yêu cầu (V2) hoặc ô lưới (V3), dùng làm đích thông báo.</summary>
+    public Guid WorkItemId => AssignmentId ?? StageTaskId ?? Guid.Empty;
+
+    public void SetReason(ChangeRequestReason reason)
+    {
+        if (!Enum.IsDefined(reason)) throw new ArgumentOutOfRangeException(nameof(reason));
+        Reason = reason;
     }
 
     public void SetLanguageCode(string? languageCode) => LanguageCode = string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim();
@@ -121,15 +159,53 @@ public class ChangeRequest : BaseEntity
         Close(ChangeRequestStatus.Rejected, byUserId, reason.Trim());
     }
 
-    /// <summary>
-    /// Chuyển giao: yêu cầu còn mở đi theo phần việc sang việc/người mới. Lịch sử (người tạo, lần nộp gốc, mô tả) giữ nguyên;
-    /// yêu cầu đã đóng ở lại với việc cũ.
-    /// </summary>
-    public void TransferTo(Guid assignmentId, Guid responsibleUserId)
+    /// <summary>Ghi nhận phản đối của người chịu trách nhiệm (CR vẫn Open); lý do bắt buộc.</summary>
+    public void Object(Guid byUserId, string reason)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (byUserId != ResponsibleUserId)
+            throw new InvalidOperationException("Chỉ người chịu trách nhiệm mới có quyền phản đối yêu cầu sửa.");
+        if (Status != ChangeRequestStatus.Open)
+            throw new InvalidOperationException($"Chỉ phản đối được khi yêu cầu sửa đang mở (Open), hiện là {Status}.");
+
+        ObjectionReason = reason.Trim();
+        ObjectedAt = DateTime.UtcNow;
+        DisputeRound++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Bác bỏ phản đối, giữ nguyên yêu cầu sửa (CR vẫn Open, xoá trạng thái phản đối hiện tại nhưng lưu lịch sử KeptAt, KeepReason và DisputeRound).</summary>
+    public void KeepAfterObjection(Guid byUserId, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (Status != ChangeRequestStatus.Open)
+            throw new InvalidOperationException($"Chỉ có thể giữ yêu cầu khi yêu cầu sửa đang mở (Open), hiện là {Status}.");
+        if (ObjectedAt is null && string.IsNullOrWhiteSpace(ObjectionReason))
+            throw new InvalidOperationException("Yêu cầu sửa hiện không ở trạng thái bị phản đối.");
+
+        KeepReason = reason.Trim();
+        KeptAt = DateTime.UtcNow;
+        ObjectionReason = null;
+        ObjectedAt = null;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>
+    /// Lưới V3: ô đổi người thì yêu cầu còn mở đi theo ô sang người mới (ASG-08). Yêu cầu người cũ đã báo sửa (Resolved) nhưng
+    /// chưa nộp về lại Open để người mới rà soát, nếu không người mới không thấy mà Editor vẫn không duyệt được (guard 5a).
+    /// </summary>
+    public void TransferStageTaskTo(Guid responsibleUserId)
+    {
+        if (StageTaskId is null) throw new InvalidOperationException("Chỉ chuyển yêu cầu sửa của ô lưới.");
         if (IsClosed) throw new InvalidOperationException("Yêu cầu sửa đã đóng, không chuyển giao.");
-        AssignmentId = assignmentId;
+        if (responsibleUserId == ResponsibleUserId) return;
         ResponsibleUserId = responsibleUserId;
+        if (Status == ChangeRequestStatus.Resolved)
+        {
+            Status = ChangeRequestStatus.Open;
+            ReviewerComment = "Chuyển người phụ trách — cần rà soát lại yêu cầu sửa.";
+            ResolvedAt = null;
+        }
         UpdatedAt = DateTime.UtcNow;
     }
 

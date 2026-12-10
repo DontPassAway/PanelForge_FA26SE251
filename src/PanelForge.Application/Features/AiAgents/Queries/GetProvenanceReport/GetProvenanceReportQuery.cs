@@ -20,14 +20,20 @@ namespace PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 public sealed record GetProvenanceReportQuery(Guid SeriesId, Guid ChapterId, Guid? SceneId, Guid UserId)
     : IRequest<Result<ProvenanceReportResponse>>;
 
-/// <param name="NodeType">Run, Step, Suggestion, Decision, Revision, Snapshot.</param>
+/// <param name="NodeType">
+/// Run, Step, Suggestion, Decision, Revision, Snapshot. Nháp ảnh AI là Suggestion có Details.Kind = "AiImage" (prompt, model,
+/// seed, sha256, người sinh, người quyết nằm luôn trong Details, không có node Decision riêng). Revision artwork có
+/// production.aiSource = Manual | AiDraft | AiThumbnail | AiDownload và origin = "AI" khi còn dòng AI.
+/// </param>
 /// <param name="Details">Trường provenance theo loại node (model, promptRef, tham số, người quyết, mức sửa, hash...).</param>
 public sealed record ProvenanceNode(string NodeType, Guid Id, DateTime Timestamp, string Summary, object? Details);
 
 /// <param name="Relationship">
-/// produced (Run→Step, Step→Suggestion), inputFor (Step→Step), dependsOn (Suggestion cha→con), basedOn (Revision→Suggestion),
-/// decided (Suggestion→Decision), created (Decision→Revision), previousVersion, originatedFrom (Suggestion→Revision),
-/// restoredFrom (Revision cũ→Revision khôi phục), includedIn (Revision→Snapshot).
+/// produced (Run→Step, Step→Suggestion), inputFor (Step→Step), dependsOn (Suggestion cha→con; nháp ảnh cũ→nháp sinh lại),
+/// basedOn (Revision→Suggestion; artwork đầu vào / khung liền trước→nháp ảnh), decided (Suggestion→Decision),
+/// created (Decision→Revision), previousVersion, originatedFrom (Suggestion→Revision; nháp ảnh / ảnh gợi ý AI→artwork dùng nguyên),
+/// aiDownload (nháp ảnh đã "Tải PNG gốc"→artwork tải lên sau đó), restoredFrom (Revision cũ→Revision khôi phục),
+/// includedIn (Revision→Snapshot).
 /// </param>
 public sealed record ProvenanceEdge(Guid FromId, Guid ToId, string Relationship);
 
@@ -44,7 +50,10 @@ public sealed record ProvenanceStats(
     int ManualRevisions,
     int TotalSnapshots,
     long TotalPromptTokens,
-    long TotalCompletionTokens);
+    long TotalCompletionTokens,
+    int AiImageDrafts = 0,
+    int UsedAiImageDrafts = 0,
+    int AiArtworkVersions = 0);
 
 /// <param name="EventType">RunStarted, RunCompleted, RunFailed, StepCompleted, SuggestionCreated, DecisionMade, RevisionCreated, SnapshotCreated.</param>
 public sealed record ProvenanceTimelineEntry(DateTime Timestamp, string EventType, string Summary, Guid EntityId, Guid? RelatedRunId);
@@ -240,7 +249,10 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
             ManualRevisions: revisions.Count(r => !r.SourceSuggestionId.HasValue),
             TotalSnapshots: snapshots.Count,
             TotalPromptTokens: steps.Sum(s => s.PromptTokens ?? 0),
-            TotalCompletionTokens: steps.Sum(s => s.CompletionTokens ?? 0));
+            TotalCompletionTokens: steps.Sum(s => s.CompletionTokens ?? 0),
+            AiImageDrafts: production.AiImageDrafts,
+            UsedAiImageDrafts: production.UsedAiImageDrafts,
+            AiArtworkVersions: production.AiArtworkVersions);
 
         return Result<ProvenanceReportResponse>.Success(new ProvenanceReportResponse(
             q.ChapterId, q.SceneId, DateTime.UtcNow, stats, nodes, edges, timeline));

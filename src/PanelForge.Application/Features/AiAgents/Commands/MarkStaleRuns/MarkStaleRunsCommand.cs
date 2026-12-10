@@ -1,7 +1,9 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiAgents.Commands.MarkStaleRuns;
@@ -16,11 +18,13 @@ public sealed class MarkStaleRunsCommandHandler : IRequestHandler<MarkStaleRunsC
 {
     private readonly IPanelForgeDbContext _db;
     private readonly AiAgentSettings _settings;
+    private readonly IAiStreamPublisher? _streamPublisher;
 
-    public MarkStaleRunsCommandHandler(IPanelForgeDbContext db, AiAgentSettings settings)
+    public MarkStaleRunsCommandHandler(IPanelForgeDbContext db, AiAgentSettings settings, IAiStreamPublisher? streamPublisher = null)
     {
         _db = db;
         _settings = settings;
+        _streamPublisher = streamPublisher;
     }
 
     public async Task<int> Handle(MarkStaleRunsCommand request, CancellationToken ct)
@@ -31,7 +35,39 @@ public sealed class MarkStaleRunsCommandHandler : IRequestHandler<MarkStaleRunsC
             .ToListAsync(ct);
         foreach (var run in stale)
             run.MarkInterrupted($"AI service không còn báo hoạt động quá {_settings.RunStaleAfterSeconds}s (đã dừng hoặc khởi động lại). Chạy lại workflow.");
-        if (stale.Count > 0) await _db.SaveChangesAsync(ct);
+
+        // OPS-03: trả token đã giữ chỗ mà run chưa kịp chốt, trong cùng lần lưu (xung đột xmin → lần quét sau làm lại).
+        var held = stale.Where(r => r.ReservedTokens > 0).ToList();
+        if (held.Count > 0)
+        {
+            var workspaceIds = held.Select(r => r.WorkspaceId).Distinct().ToList();
+            var configs = await _db.WorkspaceAiConfigs.Where(c => workspaceIds.Contains(c.WorkspaceId)).ToListAsync(ct);
+            foreach (var run in held)
+            {
+                var tokens = run.TakeReservation();
+                var config = configs.FirstOrDefault(c => c.WorkspaceId == run.WorkspaceId);
+                if (config is not null && WorkspaceAiConfig.AreTokensCounted(config.IsPrepaidTokenBudget, config.LastResetAt, config.CreatedAt, DateTime.UtcNow))
+                    config.SettleReservedTokens(tokens, 0);
+            }
+        }
+        if (stale.Count > 0)
+        {
+            await _db.SaveChangesAsync(ct);
+            if (_streamPublisher is not null)
+            {
+                foreach (var run in stale)
+                {
+                    try
+                    {
+                        await _streamPublisher.PublishRunStatusChangedAsync(run.Id, run.Status.ToString(), run.ErrorCode, run.ErrorMessage, ct);
+                    }
+                    catch
+                    {
+                        // Không để lỗi broadcast làm hỏng tác vụ dọn run treo
+                    }
+                }
+            }
+        }
         return stale.Count;
     }
 }

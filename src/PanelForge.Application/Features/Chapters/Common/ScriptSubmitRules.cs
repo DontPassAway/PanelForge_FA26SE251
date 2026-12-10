@@ -25,6 +25,9 @@ internal static class ScriptSubmitRules
         version.MarkSubmitted(userId);
         chapter.UpdatedBy = userId.ToString();
 
+        // D2: đóng băng phiên bản Bible chương đang dùng lúc gửi; Gate 1 so lại để chặn chuỗi kế thừa đổi sau khi Editor đọc
+        db.SubmittedScriptManifests.Add(await SubmittedScriptManifestBuilder.CreateAsync(db, chapter.Id, version, userId, ct));
+
         // D10: Editor của Series + Producer của Studio
         var recipients = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct))
             .Concat(await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct))

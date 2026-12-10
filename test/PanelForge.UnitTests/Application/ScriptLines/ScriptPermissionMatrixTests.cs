@@ -24,7 +24,7 @@ namespace PanelForge.UnitTests.Application.ScriptLines;
 /// - Producer chỉ đọc kịch bản (403 Forbidden); không được sửa, lưu, xoá dòng hay cấu trúc.
 /// - Chỉ Writer mới có quyền sửa/commit kịch bản (khi chưa đóng băng).
 /// - Artist, Letterer, Editor luôn bị từ chối 403 ngay cả khi có thẻ assignment.
-/// - Producer vẫn có quyền Bắt đầu sản xuất (Freeze), Mở lại (Unfreeze), và duyệt cấp chương.
+/// - Producer có quyền Bắt đầu sản xuất (Freeze) và duyệt cấp chương.
 /// </summary>
 public class ScriptPermissionMatrixTests
 {
@@ -152,7 +152,7 @@ public class ScriptPermissionMatrixTests
     [InlineData(WorkspaceRole.Artist)]
     [InlineData(WorkspaceRole.Letterer)]
     [InlineData(WorkspaceRole.Editor)]
-    public async Task NonWriterRoles_WithActiveAssignments_Still403_Forbidden(WorkspaceRole role)
+    public async Task NonWriterRoles_WithGridLots_Still403_Forbidden(WorkspaceRole role)
     {
         SetScriptStatus(ScriptStatus.Draft);
 
@@ -164,22 +164,17 @@ public class ScriptPermissionMatrixTests
             _ => throw new ArgumentOutOfRangeException(nameof(role))
         };
 
-        // Gán assignment cho vai trò này
-        var assignment = Assignment.Create(
-            _series.Id,
-            _chapter.Id,
-            WorkflowEntityType.Chapter,
-            _chapter.Id,
-            _producerId,
-            userId,
-            role,
-            "Nhiệm vụ sản xuất");
-        _db.Assignments.Add(assignment);
+        // Giao ô lưới cho vai trò này
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, userId, role, _producerId, "Nhiệm vụ sản xuất", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, null);
+        cell.AssignTo(lot.Id);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         var result = await ScriptLineRules.AuthorizeAsync(_db, _auth.Object, userId, _chapter.Id, null, default);
 
-        result.IsSuccess.Should().BeFalse("kể cả khi có assignment thì chỉ Writer mới được sửa kịch bản");
+        result.IsSuccess.Should().BeFalse("kể cả khi có ô lưới thì chỉ Writer mới được sửa kịch bản");
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
@@ -221,17 +216,12 @@ public class ScriptPermissionMatrixTests
     {
         SetScriptStatus(ScriptStatus.Draft);
 
-        // Giao việc kịch bản cho _writerId
-        var assignment = Assignment.Create(
-            _series.Id,
-            _chapter.Id,
-            WorkflowEntityType.Chapter,
-            _chapter.Id,
-            _producerId,
-            _writerId,
-            WorkspaceRole.Writer,
-            "Viết kịch bản");
-        _db.Assignments.Add(assignment);
+        // Giao kịch bản cho _writerId qua lưới (lô Writer)
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, stageId, _writerId, WorkspaceRole.Writer, _producerId, "Viết kịch bản", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, stageId, null);
+        cell.AssignTo(lot.Id);
+        _db.AddRange(lot, cell);
         await _db.SaveChangesAsync();
 
         // _otherWriterId cố gắng sửa
@@ -255,7 +245,7 @@ public class ScriptPermissionMatrixTests
     }
 
     [Fact]
-    public async Task Producer_CanStill_StartProduction_And_ReopenScript()
+    public async Task Producer_CanStartProduction_FreezeScript()
     {
         // 1. Writer nộp kịch bản
         _chapter.SubmitScript(_writerId);
@@ -270,14 +260,6 @@ public class ScriptPermissionMatrixTests
 
         freezeResult.IsSuccess.Should().BeTrue(freezeResult.ErrorMessage);
         _chapter.ScriptStatus.Should().Be(ScriptStatus.Frozen);
-        _chapter.Status.Should().Be(ChapterStatus.InProduction);
-
-        // 3. Producer Mở lại kịch bản (Unfreeze)
-        var unfreezeResult = await new UnfreezeChapterScriptCommandHandler(_db)
-            .Handle(new UnfreezeChapterScriptCommand(_chapter.Id, _producerId, "Cần sửa bổ sung thoại nhân vật"), default);
-
-        unfreezeResult.IsSuccess.Should().BeTrue(unfreezeResult.ErrorMessage);
-        _chapter.ScriptStatus.Should().Be(ScriptStatus.Draft);
         _chapter.Status.Should().Be(ChapterStatus.InProduction);
     }
 }

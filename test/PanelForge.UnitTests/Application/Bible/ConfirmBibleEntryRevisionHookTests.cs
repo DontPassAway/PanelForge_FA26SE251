@@ -38,7 +38,7 @@ public class ConfirmBibleEntryRevisionHookTests
         _v1Old.SubmitConcept(_artistId, "https://r2/v1.png", null);
         _v1Old.Lock(_editorId);
 
-        _v2Replacement = _hero.AddRevision("v2", "{}", "hash-v2", authorId: _writerId, stageName: "Trưởng thành", supersedesRevisionId: _v1Old.Id);
+        _v2Replacement = _hero.AddRevision("v2", "{}", "hash-v2", authorId: _writerId, stageName: "Trưởng thành");
         _v2Replacement.SubmitConcept(_artistId, "https://r2/v2.png", "Concept v2");
 
         _db.SeriesBibles.Add(bible);
@@ -68,42 +68,6 @@ public class ConfirmBibleEntryRevisionHookTests
     }
 
     [Fact]
-    public async Task ConfirmCanon_ReplacementRevision_MarksOldSuperseded_AndReResolvesInheritingChapters()
-    {
-        var handler = new ConfirmBibleEntryRevisionCommandHandler(_db, _resolver);
-        var cmd = new ConfirmBibleEntryRevisionCommand(
-            SeriesId: _seriesId,
-            BibleEntryId: _hero.Id,
-            RevisionId: _v2Replacement.Id,
-            UserId: _editorId,
-            ConceptEventId: _v2Replacement.CurrentConceptEventId);
-
-        var result = await handler.Handle(cmd, default);
-
-        result.IsSuccess.Should().BeTrue();
-        _v2Replacement.IsLocked.Should().BeTrue();
-
-        // 1. Bản cũ _v1Old bị đánh dấu Superseded
-        _v1Old.Events.Should().Contain(e => e.Type == BibleRevisionEventType.Superseded);
-
-        // 2. Ch2 đang kế thừa (chosenByWriter = false) tự động chuyển sang bản mới v2
-        var b2 = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == _ch2Inheriting.Id && b.BibleEntryId == _hero.Id);
-        b2.BoundRevisionId.Should().Be(_v2Replacement.Id);
-
-        // 3. Ch1 do Writer tự chọn v1 -> giữ nguyên v1
-        var b1 = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == _ch1.Id && b.BibleEntryId == _hero.Id);
-        b1.BoundRevisionId.Should().Be(_v1Old.Id);
-
-        // 4. Ch3 do Writer tự chọn v1 -> giữ nguyên v1
-        var b3 = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == _ch3WriterChosen.Id && b.BibleEntryId == _hero.Id);
-        b3.BoundRevisionId.Should().Be(_v1Old.Id);
-
-        // 5. Ch4 đã Frozen -> giữ nguyên v1
-        var b4 = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == _ch4Frozen.Id && b.BibleEntryId == _hero.Id);
-        b4.BoundRevisionId.Should().Be(_v1Old.Id);
-    }
-
-    [Fact]
     public async Task ConfirmCanon_NewContentRevision_NotReplacement_RebindsUnfrozenChapterStillOnDraft()
     {
         // Artist nộp lại concept kèm sửa nội dung → revision mới (không phải supersede); chương chưa chốt vẫn gắn bản nháp cũ
@@ -126,7 +90,7 @@ public class ConfirmBibleEntryRevisionHookTests
             BibleEntryId: ryu.Id,
             RevisionId: contentV2.Id,
             UserId: _editorId,
-            ConceptEventId: contentV2.CurrentConceptEventId), default);
+            ConceptEventId: contentV2.CurrentConceptEventId!.Value), default);
 
         result.IsSuccess.Should().BeTrue();
         var binding = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch5.Id && b.BibleEntryId == ryu.Id);

@@ -11,6 +11,7 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Preview;
 using PanelForge.Domain.Entities.Workflow;
+using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
 using Xunit;
@@ -121,6 +122,7 @@ public class PageCommentTests
         public readonly List<StageTaskLot> Lots = [];
         public readonly List<StageTaskSubmission> Submissions = [];
         public readonly List<Notification> Notifications = [];
+        public readonly List<ChangeRequest> ChangeRequests = [];
         public readonly Mock<IPanelForgeDbContext> Db = new();
 
         public Fixture(ChapterStatus chapterStatus = ChapterStatus.InProduction)
@@ -153,10 +155,14 @@ public class PageCommentTests
             Db.Setup(d => d.PipelineDefinitions).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineDefinition> { def }));
             Db.Setup(d => d.PipelineStages).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineStage> { Pencil, Ink }));
             Db.Setup(d => d.PageComments).Returns(DbSetMockHelper.CreateDbSetMock(Comments));
+            Db.Setup(d => d.ChangeRequests).Returns(DbSetMockHelper.CreateDbSetMock(new List<ChangeRequest>()));
             Db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(Tasks));
             Db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(Lots));
             Db.Setup(d => d.StageTaskSubmissions).Returns(DbSetMockHelper.CreateDbSetMock(Submissions));
             Db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(Notifications));
+            Db.Setup(d => d.ChangeRequests).Returns(DbSetMockHelper.CreateDbSetMock(ChangeRequests));
+            Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>()));
+            Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             Db.Setup(d => d.LockChapterAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         }
@@ -255,7 +261,7 @@ public class PageCommentTests
         var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Needs fix", fx.Page1.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, task.Id, "Please redraw"),
             default);
@@ -274,7 +280,7 @@ public class PageCommentTests
         var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Fix pose", fx.Page1.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Fix hand anatomy"),
             default);
@@ -296,7 +302,7 @@ public class PageCommentTests
         var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Too dark", fx.Page1.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Lighten shadows"),
             default);
@@ -309,6 +315,74 @@ public class PageCommentTests
     }
 
     [Fact]
+    public async Task ReworkHandler_PanelComment_FlagsOnlyThatPanel_SecondCommentWidensScope()
+    {
+        var fx = new Fixture(ChapterStatus.InProduction);
+        var pencilTask = fx.AddTask(fx.Pencil, fx.Page1.Id, StageTaskStatus.Approved, fx.Artist.Id);
+        var onPanel = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Tóc sai màu", fx.Page1.Id, fx.PanelOnPage1.Id);
+        var wholePage = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Nền lệch tông", fx.Page1.Id);
+        fx.Comments.AddRange([onPanel, wholePage]);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
+
+        (await handler.Handle(new ConvertPageCommentToReworkCommand(
+            fx.Chapter.Id, onPanel.Id, fx.Producer.Id, pencilTask.Id, "Sửa màu tóc theo Model Sheet"), default))
+            .IsSuccess.Should().BeTrue();
+
+        pencilTask.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        pencilTask.FlaggedPanelIds.Should().Equal(fx.PanelOnPage1.Id); // Panel khác giữ ảnh đã duyệt (Q27)
+
+        var notificationsBefore = fx.Notifications.Count;
+        (await handler.Handle(new ConvertPageCommentToReworkCommand(
+            fx.Chapter.Id, wholePage.Id, fx.Producer.Id, pencilTask.Id, "Chỉnh tông nền"), default))
+            .IsSuccess.Should().BeTrue();
+
+        pencilTask.FlaggedPanelIds.Should().BeEmpty(); // lỗi không gắn Panel → cả trang
+        wholePage.Status.Should().Be(PageCommentStatus.ConvertedToRework);
+        fx.Notifications.Count.Should().Be(notificationsBefore + 1);
+    }
+
+    /// <summary>TASK-16.13: ghim trên Panel thành vùng khoanh của yêu cầu sửa, ở cả ô đã duyệt (mở lại) và ô đang chờ duyệt.</summary>
+    [Theory]
+    [InlineData(StageTaskStatus.Approved)]
+    [InlineData(StageTaskStatus.Submitted)]
+    public async Task ReworkHandler_PinnedPanelComment_BecomesMarkedRegion(StageTaskStatus status)
+    {
+        var fx = new Fixture(ChapterStatus.InProduction);
+        var pencilTask = fx.AddTask(fx.Pencil, fx.Page1.Id, status, fx.Artist.Id);
+        var pinned = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Tay lệch", fx.Page1.Id, fx.PanelOnPage1.Id,
+            pinX: 0.98, pinY: 0.3);
+        fx.Comments.Add(pinned);
+
+        var result = await new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>()).Handle(
+            new ConvertPageCommentToReworkCommand(fx.Chapter.Id, pinned.Id, fx.Producer.Id, pencilTask.Id, "Sửa tay"), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        pencilTask.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        pencilTask.FlaggedPanelIds.Should().Equal(fx.PanelOnPage1.Id);
+        var cr = fx.ChangeRequests.Should().ContainSingle().Subject;
+        cr.StageTaskId.Should().Be(pencilTask.Id);
+        cr.PanelId.Should().Be(fx.PanelOnPage1.Id);
+        cr.ResponsibleUserId.Should().Be(fx.Artist.Id);
+        cr.RegionJson.Should().Be("{\"x\":0.9,\"y\":0.25,\"w\":0.1,\"h\":0.1}", "vùng quanh ghim, cắt trong trang");
+    }
+
+    [Fact]
+    public async Task ReworkHandler_PinWithoutPanel_KeepsWholePageWithoutRegion()
+    {
+        var fx = new Fixture(ChapterStatus.InProduction);
+        var pencilTask = fx.AddTask(fx.Pencil, fx.Page1.Id, StageTaskStatus.Approved, fx.Artist.Id);
+        var pinned = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Nền lệch", fx.Page1.Id, pinX: 0.5, pinY: 0.5);
+        fx.Comments.Add(pinned);
+
+        (await new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>()).Handle(
+            new ConvertPageCommentToReworkCommand(fx.Chapter.Id, pinned.Id, fx.Producer.Id, pencilTask.Id, "Chỉnh nền"), default))
+            .IsSuccess.Should().BeTrue();
+
+        pencilTask.FlaggedPanelIds.Should().BeEmpty();
+        fx.ChangeRequests.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ReworkHandler_WhenCommentAlreadyConverted_ReturnsConflict()
     {
         var fx = new Fixture(ChapterStatus.InProduction);
@@ -317,7 +391,7 @@ public class PageCommentTests
         comment.MarkConvertedToRework(pencilTask.Id, fx.Producer.Id);
         fx.Comments.Add(comment);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Again"),
             default);
@@ -334,7 +408,7 @@ public class PageCommentTests
         var commentOnPage1 = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Page 1 issue", fx.Page1.Id);
         fx.Comments.Add(commentOnPage1);
 
-        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object);
+        var handler = new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>());
         var result = await handler.Handle(
             new ConvertPageCommentToReworkCommand(fx.Chapter.Id, commentOnPage1.Id, fx.Producer.Id, page2Task.Id, "Fix"),
             default);

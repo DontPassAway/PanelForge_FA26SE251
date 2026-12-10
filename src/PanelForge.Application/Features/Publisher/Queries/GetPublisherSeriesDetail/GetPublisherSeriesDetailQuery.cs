@@ -45,6 +45,7 @@ public sealed class GetPublisherSeriesDetailQueryHandler
         var chapters = await _db.Chapters
             .AsNoTracking()
             .Where(c => c.SeriesId == query.SeriesId &&
+                (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) &&
                 (c.Status == ChapterStatus.ChapterApproved || c.Status == ChapterStatus.HandedOffAndPublished))
             .OrderByDescending(c => c.ChapterNumber)
             .Select(c => new

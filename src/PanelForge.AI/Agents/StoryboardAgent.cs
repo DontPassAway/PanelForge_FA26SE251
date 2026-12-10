@@ -32,7 +32,7 @@ public sealed class StoryboardAgent
 
         var lineKeys = KeyMaps.LineKeys(script);
         var call = await _runner.RunAsync<StoryboardLayout>(Prompt, sb.ToString(),
-            text => Parse(text, ctx, keys, script, lineKeys), ct);
+            text => Parse(text, ctx, keys, script, lineKeys), ct, lowReasoning: true);
         return (call, inputJson);
     }
 
@@ -52,21 +52,31 @@ public sealed class StoryboardAgent
         var order = 0;
         for (var p = 0; p < model.Pages.Count; p++)
         {
+            if (model.Pages[p] is null)
+            {
+                errors.Add($"Page {p + 1}: phần tử null.");
+                continue;
+            }
             var panels = new List<LayoutPanel>();
             var src = model.Pages[p].Panels ?? [];
             for (var n = 0; n < src.Count; n++)
             {
                 var pn = src[n];
+                if (pn is null)
+                {
+                    errors.Add($"Panel {p + 1}.{n + 1}: phần tử null.");
+                    continue;
+                }
                 var ids = new List<Guid>();
                 foreach (var key in pn.LineKeys ?? [])
                 {
-                    if (lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
+                    if (!string.IsNullOrWhiteSpace(key) && lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
                     else errors.Add($"Panel {p + 1}.{n + 1}: lineKey '{key}' không có trong script.");
                 }
                 var chars = new List<Guid>();
                 foreach (var code in pn.Characters ?? [])
                 {
-                    if (keys.CharactersByCode.TryGetValue(code.Trim().ToUpperInvariant(), out var c)) chars.Add(c.EntryId);
+                    if (!string.IsNullOrWhiteSpace(code) && keys.CharactersByCode.TryGetValue(code.Trim().ToUpperInvariant(), out var c)) chars.Add(c.EntryId);
                     else errors.Add($"Panel {p + 1}.{n + 1}: nhân vật '{code}' không có trong Bible.");
                 }
                 if (pn.Bbox is null) { errors.Add($"Panel {p + 1}.{n + 1}: thiếu bbox."); continue; }

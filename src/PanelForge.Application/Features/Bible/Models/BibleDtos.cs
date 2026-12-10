@@ -35,14 +35,18 @@ public sealed record BibleEntryRevisionDto(
     // Ảnh Concept hiện hành của phiên bản (nộp Concept không tạo phiên bản mới) và dòng thời gian duyệt, cũ → mới
     string? ConceptImageUrl = null,
     IReadOnlyList<BibleRevisionEventDto>? Events = null,
-    Guid? SupersedesRevisionId = null,
     Guid? CurrentConceptEventId = null,
     int? CurrentConceptVersionNumber = null,
-    WriterEndorsementDto? WriterEndorsement = null
+    WriterEndorsementDto? WriterEndorsement = null,
+    int ReworkRound = 0,
+    // Người vẽ giao riêng cho thời kỳ này (null = theo người giao của cả mục)
+    Guid? AssignedArtistUserId = null,
+    DateOnly? AssignmentDueDate = null
 )
 {
-    public string? Age => BibleDetailsParser.Parse(SnapshotJson).Age;
-    public string? ArtistNotes => BibleDetailsParser.Parse(SnapshotJson).ArtistNotes;
+    // Tuổi/ghi chú nằm trong DetailsJson của snapshot; parse cả snapshot sẽ biến các trường Id/Name/... thành ghi chú.
+    public string? Age => BibleDetailsParser.Parse(BibleDetailsParser.DetailsJsonOfSnapshot(SnapshotJson, SnapshotJson)).Age;
+    public string? ArtistNotes => BibleDetailsParser.Parse(BibleDetailsParser.DetailsJsonOfSnapshot(SnapshotJson, SnapshotJson)).ArtistNotes;
 
     /// <summary>Events chỉ có khi revision được tải kèm Events (Include) hoặc vừa tạo trong request.</summary>
     public static BibleEntryRevisionDto From(BibleEntryRevision r, IReadOnlyDictionary<Guid, string>? userNames = null)
@@ -64,14 +68,16 @@ public sealed record BibleEntryRevisionDto(
             r.IsInitialVersion, r.CreatedAt, r.IsLocked, r.LockedAt, r.LockedById, r.StageName,
             r.ArtistUserId, r.ReviewStatus, r.ReworkFeedback, r.ConceptImageUrl,
             r.Events.OrderBy(e => e.CreatedAt).Select(BibleRevisionEventDto.From).ToList(),
-            r.SupersedesRevisionId,
             r.CurrentConceptEventId,
             currentConceptVer,
-            endorsement);
+            endorsement,
+            r.ReworkRound,
+            r.AssignedArtistUserId,
+            r.AssignmentDueDate);
     }
 }
 
-/// <summary>Một bước duyệt: type Created/ConceptSubmitted/ReworkRequested/Locked/Superseded.</summary>
+/// <summary>Một bước duyệt: type Created/ConceptSubmitted/ReworkRequested/Locked.</summary>
 public sealed record BibleRevisionEventDto(
     Guid Id,
     BibleRevisionEventType Type,
@@ -103,7 +109,13 @@ public sealed record BibleEntryDto(
     int? LatestDraftVersionNumber = null,
     BibleEntryRevisionDto? PendingReviewRevision = null,
     string? Age = null,
-    string? ArtistNotes = null
+    string? ArtistNotes = null,
+    bool IsPanelStage = false,
+    // Người vẽ giao cho cả mục; thời kỳ có người giao riêng thì xem EffectiveRevision/PendingReviewRevision
+    Guid? AssignedArtistUserId = null,
+    DateOnly? AssignmentDueDate = null,
+    // Q53: thời kỳ Mặc định đang áp dụng (Writer chọn, hoặc thời kỳ tạo đầu tiên)
+    string? DefaultStageName = null
 )
 {
     /// <summary>Mã hiển thị rút gọn format trực tiếp từ Id</summary>
@@ -118,8 +130,7 @@ public sealed record BibleEntryDto(
             ? entry.Revisions
                 .Where(r => string.Equals(BibleNameNormalizer.Normalize(r.StageName), normRevStage, StringComparison.OrdinalIgnoreCase)
                     && r.VersionNumber > rev.VersionNumber
-                    && r.ReviewStatus != BibleRevisionStatus.CanonLocked
-                    && !entry.IsRevisionSuperseded(r))
+                    && r.ReviewStatus != BibleRevisionStatus.CanonLocked)
                 .Select(r => (int?)r.VersionNumber)
                 .Max()
             : null;
@@ -146,7 +157,10 @@ public sealed record BibleEntryDto(
             latestDraftVersionNumber,
             pendingReview != null ? BibleEntryRevisionDto.From(pendingReview, userNames) : null,
             parsedDetails.Age,
-            parsedDetails.ArtistNotes
+            parsedDetails.ArtistNotes,
+            AssignedArtistUserId: entry.AssignedArtistUserId,
+            AssignmentDueDate: entry.AssignmentDueDate,
+            DefaultStageName: entry.Revisions.Count > 0 ? entry.GetDefaultVariantStageName() : null
         );
     }
 }
@@ -212,31 +226,6 @@ public sealed record AddBibleEntryRevisionRequest(
         : (string.IsNullOrWhiteSpace(DetailsJson) ? "{}" : BibleDetailsParser.NormalizeJson(DetailsJson));
 }
 
-/// <summary>Producer thay thế bản đã khoá: nội dung mới + lý do.</summary>
-public sealed record SupersedeBibleEntryRevisionRequest(
-    string Reason,
-    string Name,
-    string Description,
-    string? DetailsJson = null,
-    string? ReferenceImageUrl = null,
-    int? ExpectedVersionNumber = null,
-    string? StageName = null,
-    Guid? ChapterId = null,
-    string? Age = null,
-    string? ArtistNotes = null,
-    string? Subtitle = null,
-    BiblePriority Priority = BiblePriority.Standard,
-    bool StrictCheck = true,
-    string? VariantLabel = null
-)
-{
-    public string? EffectiveImageUrl => ReferenceImageUrl;
-    public string? EffectiveStageName => !string.IsNullOrWhiteSpace(StageName) ? StageName.Trim() : VariantLabel?.Trim();
-    public string EffectiveDetailsJson => (!string.IsNullOrWhiteSpace(Age) || !string.IsNullOrWhiteSpace(ArtistNotes))
-        ? BibleDetailsParser.Serialize(Age, ArtistNotes)
-        : (string.IsNullOrWhiteSpace(DetailsJson) ? "{}" : BibleDetailsParser.NormalizeJson(DetailsJson));
-}
-
 public sealed record CreateBibleVariantRequest(
     string? StageName = null,
     string Summary = "",
@@ -249,7 +238,9 @@ public sealed record CreateBibleVariantRequest(
     string? VariantLabel = null,
     string? Subtitle = null,
     BiblePriority Priority = BiblePriority.Standard,
-    bool StrictCheck = true
+    bool StrictCheck = true,
+    Guid? ChapterId = null,
+    string? BindTo = null
 )
 {
     public string EffectiveStageName => (!string.IsNullOrWhiteSpace(StageName) ? StageName : VariantLabel)?.Trim() ?? string.Empty;
@@ -345,14 +336,77 @@ public sealed record BibleDesignQueueItemDto(
     string? ReworkFeedback,
     DateTime CreatedAt,
     DateTime? UpdatedAt,
+    IReadOnlyList<DesignQueuePanelUsageDto> PanelUsages,
     bool IsStub = false,
     Guid? RevisionId = null,
     IReadOnlyList<decimal>? WaitingChapterNumbers = null,
-    bool IsPriorityRework = false
+    bool IsPriorityRework = false,
+    Guid? AssignedArtistUserId = null,
+    string? AssignedArtistName = null,
+    DateOnly? AssignmentDueDate = null,
+    DateOnly? EarliestWaitingDueDate = null,
+    Guid? AssignedByUserId = null,
+    string? AssignedByName = null,
+    bool InheritsAssignment = false,
+    bool HasLockedCanon = false,
+    bool ProductionStarted = false
 )
 {
     public BibleRevisionStatus ReviewStatus => Status;
 }
+
+public sealed record DesignQueuePanelUsageDto(
+    decimal ChapterNumber,
+    int PageNumber,
+    int PanelNumber
+);
+
+/// <summary>Plan 18 §3: bốn loại ô việc Bible, suy ra từ trạng thái mục Bible, không phải phân công.</summary>
+public enum BibleWorkCellKind
+{
+    /// <summary>Artist: bản Draft hoặc ReworkRequired cần vẽ concept.</summary>
+    ArtistDesign,
+    /// <summary>Editor (không phải người vẽ bản đó, Q20): bản ConceptSubmitted chờ khoá Canon.</summary>
+    EditorLock,
+    /// <summary>Writer: mục nháp tự tạo từ kịch bản (IsStub, BR-35/36) cần hoàn thiện.</summary>
+    WriterComplete,
+    /// <summary>Chỉ xem: chương Tiền sản xuất đang bị Bible chặn Gate 1.</summary>
+    GateBlock
+}
+
+/// <summary>
+/// Một ô việc Bible (plan 18 §4). Trường mục/bản rỗng với GateBlock; trường chương chỉ có ở GateBlock.
+/// IsMine = vai Series của người gọi làm được việc này.
+/// </summary>
+public sealed record BibleWorkCellDto(
+    BibleWorkCellKind Kind,
+    bool IsMine,
+    Guid WorkspaceId,
+    Guid SeriesId,
+    string SeriesTitle,
+    Guid? EntryId,
+    Guid? RevisionId,
+    string? EntryName,
+    BibleEntryCategory? Category,
+    string? StageName,
+    BibleRevisionStatus? Status,
+    int? VersionNumber,
+    string? ReworkFeedback,
+    Guid? ConceptEventId,
+    Guid? ConceptArtistUserId,
+    string? ConceptImageUrl,
+    IReadOnlyList<decimal> WaitingChapterNumbers,
+    IReadOnlyList<DesignQueuePanelUsageDto> PanelUsages,
+    Guid? ChapterId,
+    decimal? ChapterNumber,
+    string? ChapterTitle,
+    int? BlockerCount,
+    DateOnly? EarliestWaitingDueDate,
+    DateTime UpdatedAt,
+    Guid? AssignedArtistUserId = null,
+    string? AssignedArtistName = null,
+    DateOnly? AssignmentDueDate = null
+);
 
 /// <summary>Một chương mà mục Bible xuất hiện trong kịch bản.</summary>
 public sealed record BibleEntryUsageDto(
@@ -363,3 +417,29 @@ public sealed record BibleEntryUsageDto(
     bool IsScriptFrozen,
     bool IsCanonSatisfied
 );
+
+/// <summary>Một dòng giao vẽ: RevisionId null = giao cả mục; ArtistUserId null = bỏ giao.</summary>
+public sealed record BibleDesignAssignmentItem(
+    Guid EntryId,
+    Guid? RevisionId,
+    Guid? ArtistUserId,
+    DateOnly? DueDate
+);
+
+public sealed record AssignBibleDesignRequest(Guid? ArtistUserId, DateOnly? DueDate);
+
+public sealed record AssignBibleDesignBulkRequest(IReadOnlyList<BibleDesignAssignmentItem> Items);
+
+/// <summary>Người vẽ đang được giao sau khi lưu. Mục: giá trị của mục; thời kỳ: giá trị riêng của thời kỳ (null = theo mục).</summary>
+public sealed record BibleDesignAssignmentDto(
+    Guid EntryId,
+    Guid? RevisionId,
+    Guid? AssignedArtistUserId,
+    string? AssignedArtistName,
+    DateOnly? AssignmentDueDate,
+    Guid? AssignedById,
+    DateTime? AssignedAt
+);
+
+/// <summary>Q53: thời kỳ Writer chọn làm Mặc định.</summary>
+public sealed record SetBibleDefaultStageRequest(string StageName);

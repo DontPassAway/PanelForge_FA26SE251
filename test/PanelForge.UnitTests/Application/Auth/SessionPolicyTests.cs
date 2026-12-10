@@ -7,6 +7,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Authentication;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Auth.Commands.Login;
+using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Application.Features.Auth.Commands.RefreshToken;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateWorkspaceSessionPolicy;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceSessionPolicy;
@@ -38,12 +39,13 @@ public class SessionPolicyTests
         _jwt.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddMinutes(30)));
     }
 
-    private StudioWorkspace JoinWorkspace(int? lifetime = null, int? idle = null, int? maxSessions = null)
+    private StudioWorkspace JoinWorkspace(int? lifetime = null, int? idle = null, int? maxSessions = null,
+        WorkspaceMemberStatus status = WorkspaceMemberStatus.Active)
     {
         var workspace = StudioWorkspace.Create("Studio", Guid.NewGuid());
         workspace.SetSessionPolicy(lifetime, idle, maxSessions);
         _db.StudioWorkspaces.Add(workspace);
-        _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, _user.Id, WorkspaceRole.Writer));
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, _user.Id, WorkspaceRole.Writer, status));
         _db.SaveChanges();
         return workspace;
     }
@@ -74,6 +76,19 @@ public class SessionPolicyTests
         _db.Entry(token).Property(t => t.CreatedAt).IsModified = true;
         await _db.SaveChangesAsync();
         return token;
+    }
+
+    [Fact]
+    public async Task PendingOrRejectedInvitation_DoesNotImposeTheStudioPolicy()
+    {
+        // TASK-63: Producer mời một email bất kỳ (người đó chưa đồng ý) không được ép hạn phiên/số thiết bị lên họ
+        JoinWorkspace(lifetime: 15, idle: 15, maxSessions: 1, status: WorkspaceMemberStatus.Pending);
+        JoinWorkspace(lifetime: 20, idle: 20, maxSessions: 1, status: WorkspaceMemberStatus.Rejected);
+        JoinWorkspace(lifetime: 600, idle: 60, maxSessions: 5);
+
+        var policy = await SessionPolicy.ForUserAsync(_db, _user.Id, CancellationToken.None);
+
+        policy.Should().Be(new SessionPolicy(TimeSpan.FromMinutes(600), TimeSpan.FromMinutes(60), 5));
     }
 
     [Fact]
