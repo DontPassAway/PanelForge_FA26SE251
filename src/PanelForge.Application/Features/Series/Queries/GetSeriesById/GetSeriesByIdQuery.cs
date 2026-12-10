@@ -83,7 +83,6 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             CurrentUserRole: query.UserId is { } uid
                 ? await _authorizationService.GetSeriesMemberRoleAsync(uid, series.Id, cancellationToken)
                 : null,
-            DefaultSplitMode: series.DefaultSplitMode,
             AiImageKeyDataUse: imageKey.DataUse,
             AiImageKeyLogRetentionDays: imageKey.LogRetentionDays,
             AiImageDisabledByAdmin: await AiRoutes.IsDisabledAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken),

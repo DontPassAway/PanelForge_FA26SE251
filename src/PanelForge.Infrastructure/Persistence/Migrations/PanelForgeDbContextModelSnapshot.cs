@@ -2098,10 +2098,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");
 
-                    b.Property<string>("SplitPlanJson")
-                        .HasColumnType("jsonb")
-                        .HasColumnName("split_plan");
-
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -4182,10 +4178,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<string>("CreatedBy")
                         .HasColumnType("text")
                         .HasColumnName("created_by");
-
-                    b.Property<string>("DefaultSplitMode")
-                        .HasColumnType("varchar(20)")
-                        .HasColumnName("default_split_mode");
 
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamptz")
