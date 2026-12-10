@@ -54,9 +54,6 @@ using PanelForge.Application.Features.MasterData.ExportPresets.Commands.Deactiva
 using PanelForge.Application.Features.MasterData.ExportPresets.Queries.GetExportPresets;
 using PanelForge.Application.Features.MasterData.ExportPresets.Queries.GetExportPresetById;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Models;
-using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.CreatePipelineTemplate;
-using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.UpdatePipelineTemplate;
-using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.DeactivatePipelineTemplate;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Queries.GetPipelineTemplates;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Queries.GetPipelineTemplateById;
 using PanelForge.Application.Features.AiConfig.Queries.GetWorkspaceAiConfig;
@@ -901,6 +898,7 @@ public class AdminController : ControllerBase
     }
 
     // ─── Pipeline Template Master Data ────────────────────────────────────────
+    // Chỉ đọc: mọi Series dùng chung mẫu STANDARD_MANGA từ seeder, không sửa qua API (quyết định 2026-12-10).
 
     [HttpGet("pipeline-templates")]
     [ProducesResponseType(typeof(IReadOnlyList<PipelineTemplateDto>), StatusCodes.Status200OK)]
@@ -917,39 +915,6 @@ public class AdminController : ControllerBase
         var result = await _mediator.Send(new GetPipelineTemplateByIdQuery(id), cancellationToken);
         if (!result.IsSuccess) return NotFound(new { message = result.ErrorMessage });
         return Ok(result.Value);
-    }
-
-    [HttpPost("pipeline-templates")]
-    [ProducesResponseType(typeof(PipelineTemplateDto), StatusCodes.Status201Created)]
-    public async Task<IActionResult> CreatePipelineTemplate(
-        [FromBody] CreatePipelineTemplateRequest request, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new CreatePipelineTemplateCommand(request.Code, request.Name, request.Description, request.IsDefault, request.Stages),
-            cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
-        return StatusCode(StatusCodes.Status201Created, result.Value);
-    }
-
-    [HttpPut("pipeline-templates/{id:guid}")]
-    [ProducesResponseType(typeof(PipelineTemplateDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdatePipelineTemplate(
-        Guid id, [FromBody] UpdatePipelineTemplateRequest request, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new UpdatePipelineTemplateCommand(id, request.Name, request.Description, request.IsDefault, request.IsActive, request.Stages),
-            cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
-        return Ok(result.Value);
-    }
-
-    [HttpDelete("pipeline-templates/{id:guid}")]
-    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> DeletePipelineTemplate(Guid id, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new DeactivatePipelineTemplateCommand(id), cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
-        return Ok(new { message = result.Value });
     }
 
     /// <summary>
