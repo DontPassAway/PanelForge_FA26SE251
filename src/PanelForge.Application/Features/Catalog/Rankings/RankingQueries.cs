@@ -65,7 +65,8 @@ public sealed record RankingPageDto(
 /// <summary>Bảng xếp hạng phân trang. Top N dùng chính query này với PageIndex = 1, PageSize = N.</summary>
 public sealed record GetCatalogRankingsQuery(
     string? RankingType = null, string? Period = null, string? Metric = null, string? Genre = null,
-    int PageIndex = 1, int PageSize = RankingLimits.DefaultPageSize, int MaxPageSize = RankingLimits.MaxPageSize)
+    int PageIndex = 1, int PageSize = RankingLimits.DefaultPageSize, int MaxPageSize = RankingLimits.MaxPageSize,
+    string PageSizeParameter = "pageSize")
     : IRequest<Result<RankingPageDto>>;
 
 public sealed class GetCatalogRankingsQueryHandler : IRequestHandler<GetCatalogRankingsQuery, Result<RankingPageDto>>
@@ -80,7 +81,7 @@ public sealed class GetCatalogRankingsQueryHandler : IRequestHandler<GetCatalogR
         if (q.PageIndex < 1)
             return Result<RankingPageDto>.Failure("pageIndex phải ≥ 1.", RankingErrorCodes.InvalidParameter);
         if (q.PageSize < 1)
-            return Result<RankingPageDto>.Failure("pageSize phải ≥ 1.", RankingErrorCodes.InvalidParameter);
+            return Result<RankingPageDto>.Failure($"{q.PageSizeParameter} phải ≥ 1.", RankingErrorCodes.InvalidParameter);
         var pageSize = Math.Min(q.PageSize, q.MaxPageSize);
 
         var now = DateTime.UtcNow;
