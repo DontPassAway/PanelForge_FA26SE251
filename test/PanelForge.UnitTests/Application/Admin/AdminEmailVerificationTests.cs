@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Admin.Commands.ConfirmUserEmailByAdmin;
 using PanelForge.Application.Features.Admin.Commands.ResendUserVerificationByAdmin;
@@ -53,7 +54,7 @@ public class AdminEmailVerificationTests
         result.IsSuccess.Should().BeTrue();
         user.EmailVerificationToken.Should().NotBeNullOrEmpty();
         user.EmailVerificationTokenExpiresAt.Should().BeAfter(DateTime.UtcNow);
-        _email.Verify(e => e.SendEmailVerificationAsync("u@test.com", user.EmailVerificationToken!, "Người Dùng",
+        _email.Verify(e => e.SendEmailVerificationAsync("u@test.com", It.Is<string>(otp => AuthSecrets.HashOtp(otp) == user.EmailVerificationToken), "Người Dùng",
             It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
         (await _db.AuditLogs.SingleAsync(a => a.Action == "ADMIN_RESEND_EMAIL_VERIFICATION"))
             .UserId.Should().Be(_adminId);

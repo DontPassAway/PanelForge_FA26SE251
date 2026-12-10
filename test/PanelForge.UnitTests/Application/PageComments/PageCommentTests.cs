@@ -7,6 +7,7 @@ using PanelForge.Application.Features.PageComments.Commands.CreatePageComment;
 using PanelForge.Application.Features.PageComments.Commands.ReopenPageComment;
 using PanelForge.Application.Features.PageComments.Commands.ResolvePageComment;
 using PanelForge.Application.Features.PageComments.Queries.GetSeriesPageComments;
+using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Preview;
@@ -163,6 +164,7 @@ public class PageCommentTests
             Db.Setup(d => d.ChangeRequests).Returns(DbSetMockHelper.CreateDbSetMock(ChangeRequests));
             Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>()));
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
+            Db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(new List<AuditLog>()));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             Db.Setup(d => d.LockChapterAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         }

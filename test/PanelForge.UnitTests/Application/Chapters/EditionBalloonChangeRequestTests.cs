@@ -82,6 +82,10 @@ public class EditionBalloonChangeRequestTests
 
         _pages.Setup(p => p.GetAsync(_page1.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_page1);
         _pages.Setup(p => p.GetAsync(_page2.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_page2);
+        _pages.Setup(p => p.GetStreamVersionAsync(_page1.Id, It.IsAny<CancellationToken>())).ReturnsAsync(4);
+        _pages.Setup(p => p.GetStreamVersionAsync(_page2.Id, It.IsAny<CancellationToken>())).ReturnsAsync(4);
+        _pages.Setup(p => p.GetAtVersionAsync(_page1.Id, 4, It.IsAny<CancellationToken>())).ReturnsAsync(_page1);
+        _pages.Setup(p => p.GetAtVersionAsync(_page2.Id, 4, It.IsAny<CancellationToken>())).ReturnsAsync(_page2);
         _pages.Setup(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
         _edition = ChapterEdition.Create(_chapter.Id, "en", EditionStatus.Draft);

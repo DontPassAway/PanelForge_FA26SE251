@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Application.Features.Workspaces.Commands.AddMember;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
 using PanelForge.Application.Features.Workspaces.Commands.RemoveMember;
@@ -178,14 +179,14 @@ public class WorkspaceHandlerTests
         invited.Email.Should().Be("new.artist@test.com");
         invited.PasswordHash.Should().BeNull("tài khoản được mời không được có mật khẩu mặc định");
         invited.IsEmailConfirmed.Should().BeFalse();
-        invited.PasswordResetToken.Should().MatchRegex("^[0-9]{6}$");
+        invited.PasswordResetToken.Should().HaveLength(64, "OTP chỉ lưu dạng hash");
         invited.PasswordResetTokenExpiresAt.Should().BeAfter(DateTime.UtcNow);
         result.Value!.Role.Should().Be(WorkspaceRole.Member);
 
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _emailServiceMock.Verify(e => e.SendWorkspaceInvitationAsync(
             "new.artist@test.com", It.IsAny<string>(), "Test Studio", "Member",
-            invited.PasswordResetToken, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<string>(otp => otp.Length == 6 && AuthSecrets.HashOtp(otp) == invited.PasswordResetToken), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

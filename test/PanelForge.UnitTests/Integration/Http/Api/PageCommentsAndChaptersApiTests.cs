@@ -250,9 +250,9 @@ public sealed class PageCommentsAndChaptersApiTests(ApiTestSuiteFixture fx)
         var dummyTxId = Guid.NewGuid();
         foreach (var nonAdmin in new[] { fx.ProducerClient, fx.PublisherClient })
         {
-            (await nonAdmin.PostAsync($"/api/workspaces/{studioId}/payments/{dummyTxId}/approve", null))
+            (await nonAdmin.PostAsync($"/api/platform/payments/{dummyTxId}/approve", null))
                 .StatusCode.Should().Be(HttpStatusCode.Forbidden);
-            (await ApiTestSuiteFixture.PostJsonAsync(nonAdmin, $"/api/workspaces/{studioId}/payments/{dummyTxId}/reject", new { reason = "test" }))
+            (await ApiTestSuiteFixture.PostJsonAsync(nonAdmin, $"/api/platform/payments/{dummyTxId}/reject", new { reason = "test" }))
                 .StatusCode.Should().Be(HttpStatusCode.Forbidden);
         }
 

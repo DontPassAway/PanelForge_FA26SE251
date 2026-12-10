@@ -112,7 +112,12 @@ public class AccountSecurityFlowTests
     [Fact]
     public async Task FailedLogins_AreCappedPerHour()
     {
-        for (var i = 0; i < SecurityAudit.MaxLoginFailuresPerHour + 3; i++) await LoginAsync(_user, "wrong");
+        // Khoá đăng nhập sau MaxPasswordFailures lần sai chặn trước giới hạn theo giờ, nên ghi trực tiếp qua SecurityAudit.
+        for (var i = 0; i < SecurityAudit.MaxLoginFailuresPerHour + 3; i++)
+        {
+            await SecurityAudit.AddLoginFailureAsync(_db, _user, LoginFailureReason.InvalidCredentials, null, Chrome, default);
+            await _db.SaveChangesAsync();
+        }
 
         (await HistoryAsync(_user)).Should().HaveCount(SecurityAudit.MaxLoginFailuresPerHour);
     }
