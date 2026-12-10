@@ -116,11 +116,9 @@ public class LetteringGateAndSeriesProgressTests
         _db.Panels.Add(panel2);
 
         var editor = Guid.NewGuid();
-        // Panel 1: Pencil và Ink đã duyệt; Panel 2: Pencil mới bắt đầu
-        var p1 = StageProgress.Begin(_panel.Id, pencil.Id); p1.Submit(editor); p1.OpenReview(); p1.Approve();
-        var p2 = StageProgress.Begin(panel2.Id, pencil.Id);
-        var inkRow = StageProgress.Begin(_panel.Id, ink.Id); inkRow.Submit(editor); inkRow.OpenReview(); inkRow.Approve();
-        _db.StageProgresses.AddRange(p1, p2, inkRow);
+        // StageProgress cũ của chương đã có lưới bị bỏ qua: tiến độ Panel lấy từ ô lưới
+        var stale = StageProgress.Begin(_panel.Id, ink.Id); stale.Submit(editor); stale.OpenReview(); stale.Approve();
+        _db.StageProgresses.Add(stale);
 
         var artist = PanelForge.Domain.Entities.Identity.User.Create("a@x.com", "Chloe Artist", "hash");
         _db.Users.Add(artist);
@@ -141,16 +139,64 @@ public class LetteringGateAndSeriesProgressTests
         result.IsSuccess.Should().BeTrue();
         var chapter = result.Value!.Chapters.Should().ContainSingle().Subject;
         chapter.PanelCount.Should().Be(2);
-        chapter.PercentComplete.Should().Be(50, "1/2 panel đã Approved ở stage cuối");
+        chapter.PercentComplete.Should().Be(0, "ô Ink (stage cuối) của trang chưa duyệt");
         var pencilRow = chapter.Stages.Single(s => s.Name == "Pencil");
-        (pencilRow.Approved, pencilRow.InProgress, pencilRow.NotStarted).Should().Be((1, 1, 0));
-        chapter.Stages.Single(s => s.Name == "Ink").NotStarted.Should().Be(1);
+        (pencilRow.Approved, pencilRow.InProgress, pencilRow.NotStarted).Should().Be((2, 0, 0), "ô Pencil của trang đã duyệt phủ cả 2 panel");
+        chapter.Stages.Single(s => s.Name == "Ink").NotStarted.Should().Be(2, "ô Ink mới giao, chưa bắt đầu");
         chapter.OverdueAssignments.Should().Be(1);
 
         var load = result.Value.Workload.Should().ContainSingle().Subject;
         (load.FullName, load.Open, load.Overdue, load.Done).Should().Be(("Chloe Artist", 1, 1, 1));
         result.Value.Overdue.Should().ContainSingle().Which.AssignmentId.Should().Be(late.Id);
         result.Value.Burndown.Last().Remaining.Should().Be(1, "2 việc đã tạo, 1 đã Approved");
+    }
+
+    [Fact]
+    public async Task SeriesProgress_GridChapter_FinalStageApprovedCompletesEveryPanelOfThePage()
+    {
+        var pipeline = PipelineDefinition.Create(_studio.Id, "P", seriesId: _series.Id);
+        var ink = PipelineStage.Create(pipeline.Id, "Ink", "ink", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.PipelineStages.Add(ink);
+        _db.Panels.Add(Panel.Create(_page.Id, 2, 2));
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, ink.Id, Guid.NewGuid(), WorkspaceRole.Artist, Guid.NewGuid(), "Đi nét", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, ink.Id, _page.Id);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true); cell.Submit(null, isApprovalGate: true); cell.OpenReview(Guid.NewGuid());
+        _db.AddRange(lot, cell);
+        await _db.SaveChangesAsync();
+
+        var inReview = (await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default))
+            .Value!.Chapters.Single();
+        (inReview.PercentComplete, inReview.Stages.Single().InReview).Should().Be((0, 2));
+
+        cell.Approve();
+        await _db.SaveChangesAsync();
+        var approved = (await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default))
+            .Value!.Chapters.Single();
+        (approved.PercentComplete, approved.Stages.Single().Approved).Should().Be((100, 2));
+    }
+
+    [Fact]
+    public async Task SeriesProgress_ChapterWithoutGrid_FallsBackToLegacyStageProgress()
+    {
+        var pipeline = PipelineDefinition.Create(_studio.Id, "P", seriesId: _series.Id);
+        var pencil = PipelineStage.Create(pipeline.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        var panel2 = Panel.Create(_page.Id, 2, 2);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.PipelineStages.Add(pencil);
+        _db.Panels.Add(panel2);
+        var editor = Guid.NewGuid();
+        var p1 = StageProgress.Begin(_panel.Id, pencil.Id); p1.Submit(editor); p1.OpenReview(); p1.Approve();
+        _db.StageProgresses.AddRange(p1, StageProgress.Begin(panel2.Id, pencil.Id));
+        await _db.SaveChangesAsync();
+
+        var chapter = (await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default))
+            .Value!.Chapters.Single();
+
+        chapter.PercentComplete.Should().Be(50);
+        var row = chapter.Stages.Single();
+        (row.Approved, row.InProgress, row.NotStarted).Should().Be((1, 1, 0));
     }
 
     [Fact]

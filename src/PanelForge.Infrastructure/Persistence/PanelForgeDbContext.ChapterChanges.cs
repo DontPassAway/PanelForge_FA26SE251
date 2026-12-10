@@ -46,7 +46,6 @@ public sealed partial class PanelForgeDbContext
                 Page page => page.ChapterId,
                 AssetReference artwork => artwork.ChapterId,
                 ScriptLine line => line.ChapterId,
-                ChapterScript script => script.ChapterId,
                 ChapterScriptWorkingCopy draft => draft.ChapterId,
                 ScriptVersion version => version.ChapterId,
                 SubmittedScriptManifest manifest => manifest.ChapterId,

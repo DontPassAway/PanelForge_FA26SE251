@@ -54,7 +54,6 @@ public class Chapter : BaseEntity
     public string? ScriptContentHash { get; private set; }
 
     public Series Series { get; private set; } = default!;
-    public ChapterScript? Script { get; private set; }
     public ICollection<ScriptLine> ScriptLines { get; private set; } = [];
     public ICollection<Page> Pages { get; private set; } = [];
     public ICollection<ChapterEdition> Editions { get; private set; } = [];
@@ -122,12 +121,6 @@ public class Chapter : BaseEntity
     public void IncrementVersion() => VersionVector++;
 
     public void SetCover(string? sha256) => CoverImageSha256 = sha256;
-
-    public void AttachScript(ChapterScript script)
-    {
-        ArgumentNullException.ThrowIfNull(script);
-        Script = script;
-    }
 
     /// <summary>Chương còn sửa được nội dung (chưa Approved/Locked/Published).</summary>
     public bool IsContentEditable => Status is ChapterStatus.PreProduction or ChapterStatus.InProduction;

@@ -7,7 +7,10 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Progress.Queries.GetSeriesProgress;
 
-/// <summary>Số Panel ở từng trạng thái của một Stage. Panel chưa có StageProgress ở stage đó tính vào NotStarted.</summary>
+/// <summary>
+/// Số Panel ở từng trạng thái của một Stage. Chương có lưới: Panel mang trạng thái ô việc của trang nó (hoặc ô cấp chương);
+/// ô chưa bắt đầu tính vào NotStarted. Chương chưa có lưới: theo StageProgress của luồng V2 cũ.
+/// </summary>
 public sealed record StageBreakdownDto(
     Guid StageId, string Name, int StageOrder,
     int NotStarted, int InProgress, int Submitted, int InReview, int ChangesRequested, int Approved);
@@ -40,8 +43,8 @@ public sealed record SeriesProgressDto(
 
 /// <summary>
 /// UC-16: tổng hợp tiến độ của Series cho Producer: theo stage và Panel, khối lượng việc từng người, việc quá hạn, burndown.
-/// Tiến độ lấy từ StageProgress (nguồn sự thật duy nhất); <c>PercentComplete</c> = Panel Approved ở stage làm việc cuối
-/// (bỏ qua stage terminal) / số Panel.
+/// Tiến độ lấy từ ô lưới giao việc (StageTask), chương chưa có lưới thì từ StageProgress cũ; <c>PercentComplete</c> = Panel
+/// Approved ở stage làm việc cuối (bỏ qua stage terminal) / số Panel.
 /// </summary>
 public sealed record GetSeriesProgressQuery(Guid SeriesId) : IRequest<Result<SeriesProgressDto>>;
 
@@ -77,6 +80,9 @@ public sealed class GetSeriesProgressQueryHandler : IRequestHandler<GetSeriesPro
             .Select(p => new { p.Id, p.PageId }).ToListAsync(ct);
         var panelIds = panels.Select(p => p.Id).ToList();
         var progress = await _db.StageProgresses.AsNoTracking().Where(s => s.PanelId.HasValue && panelIds.Contains(s.PanelId.Value)).ToListAsync(ct);
+        var cellTasks = await _db.StageTasks.AsNoTracking()
+            .Where(t => t.SeriesId == q.SeriesId && t.Status != StageTaskStatus.Cancelled)
+            .Select(t => new { t.ChapterId, t.PageId, t.PipelineStageId, t.Status }).ToListAsync(ct);
         // Việc = ô lưới đã giao (theo lô). Trạng thái ô cùng tên với AssignmentStatus.
         var gridRows = await (from t in _db.StageTasks.AsNoTracking()
                               join l in _db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
@@ -102,8 +108,18 @@ public sealed class GetSeriesProgressQueryHandler : IRequestHandler<GetSeriesPro
 
         var chapterDtos = chapters.Select(c =>
         {
-            var chapterPanels = panels.Where(p => panelChapter[p.Id] == c.Id).Select(p => p.Id).ToHashSet();
-            var rows = progress.Where(r => r.PanelId.HasValue && chapterPanels.Contains(r.PanelId.Value)).ToList();
+            var chapterPanelRows = panels.Where(p => panelChapter[p.Id] == c.Id).ToList();
+            var chapterPanels = chapterPanelRows.Select(p => p.Id).ToHashSet();
+            var chapterCells = cellTasks.Where(t => t.ChapterId == c.Id).ToList();
+            var rows = chapterCells.Count > 0
+                ? (from t in chapterCells
+                   from p in chapterPanelRows
+                   where t.PageId == null || t.PageId == p.PageId
+                   let st = PanelStatus(t.Status)
+                   where st is not null
+                   select new PanelStage(t.PipelineStageId, st.Value)).ToList()
+                : progress.Where(r => r.PanelId.HasValue && chapterPanels.Contains(r.PanelId.Value))
+                    .Select(r => new PanelStage(r.PipelineStageId, r.Status)).ToList();
             var breakdown = stages.Select(s =>
             {
                 int Count(StageProgressStatus st) => rows.Count(r => r.PipelineStageId == s.Id && r.Status == st);
@@ -170,6 +186,19 @@ public sealed class GetSeriesProgressQueryHandler : IRequestHandler<GetSeriesPro
 
         return Result<SeriesProgressDto>.Success(new SeriesProgressDto(q.SeriesId, now, chapterDtos, workload, overdue, burndown, overdueCrs));
     }
+
+    /// <summary>Trạng thái ô lưới quy về trạng thái Panel của dashboard; null = chưa bắt đầu.</summary>
+    private static StageProgressStatus? PanelStatus(StageTaskStatus status) => status switch
+    {
+        StageTaskStatus.InProgress => StageProgressStatus.InProgress,
+        StageTaskStatus.Submitted => StageProgressStatus.Submitted,
+        StageTaskStatus.UnderReview => StageProgressStatus.InReview,
+        StageTaskStatus.ReworkRequired => StageProgressStatus.ChangesRequested,
+        StageTaskStatus.Approved => StageProgressStatus.Approved,
+        _ => null
+    };
+
+    private sealed record PanelStage(Guid PipelineStageId, StageProgressStatus Status);
 }
 
 /// <summary>Một việc trên dashboard: Assignment cũ hoặc ô lưới V3 đã giao.</summary>
