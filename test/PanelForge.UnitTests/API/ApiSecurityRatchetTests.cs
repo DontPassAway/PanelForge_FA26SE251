@@ -36,6 +36,10 @@ public class ApiSecurityRatchetTests
         "CatalogController.GetChapterCover", "CatalogController.GetPageImage", "CatalogController.GetSeries",
         "CatalogController.GetSeriesCover", "CatalogController.GetSeriesDetail", "CatalogController.GetStudioPlans",
         "CatalogController.ReadChapter", "CatalogController.ReadHeartbeat", "CatalogController.RecordChapterView",
+        // TASK-35: bảng xếp hạng công khai, chỉ đọc dữ liệu đã phát hành.
+        "CatalogController.GetRankings", "CatalogController.GetRankingTop", "CatalogController.GetRankingOverview",
+        "CatalogController.GetTrending", "CatalogController.GetRankingCapabilities", "CatalogController.GetRecentlyReleased",
+        "CatalogController.GetGenres",
         "ChapterRatingsController.Get", "UsersController.GetAvatar", "AppConfigController.GetMobileConfig",
         "LanguagesController.Get", // danh mục ngôn ngữ nội dung (Q49), không có dữ liệu riêng
         // Bảo vệ bằng token ký trong URL thay cho JWT
