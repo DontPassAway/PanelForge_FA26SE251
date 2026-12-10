@@ -14,7 +14,7 @@ namespace PanelForge.Application.Features.Consistency.Commands;
 
 /// <summary>
 /// CF3 bước 4: chạy kiểm tra nhất quán bằng code trên script của Chapter, so với Series Bible có hiệu lực ở chương này
-/// (BR-15) và ConsistencyRule đang bật. Ghép kết quả với finding cũ theo fingerprint: lỗi mới → Open; vẫn còn → giữ
+/// (BR-15). Ghép kết quả với finding cũ theo fingerprint: lỗi mới → Open; vẫn còn → giữ
 /// trạng thái (Ignored/Rejected không báo lại, BR-21); không còn → Resolved (nếu Confirmed) hoặc Stale.
 /// </summary>
 public sealed record RunConsistencyCheckCommand(Guid ChapterId, Guid UserId)
@@ -199,7 +199,7 @@ public sealed class RunConsistencyCheckCommandHandler
                 continue;
             }
             var finding = ConsistencyFinding.Create(chapter.Id, d.RuleCode, d.Severity, d.Message, d.Fingerprint,
-                d.Evidence, d.ScriptLineId, d.BibleEntryId, d.ConsistencyRuleId);
+                d.Evidence, d.ScriptLineId, d.BibleEntryId);
             finding.CreatedBy = cmd.UserId.ToString();
             _db.ConsistencyFindings.Add(finding);
             existing.Add(finding);
@@ -234,7 +234,7 @@ public sealed class RunConsistencyCheckCommandHandler
     }
 
     private static string KeyOf(ConsistencyFinding f) =>
-        DetectedFinding.FingerprintOf(f.RuleCode, f.ConsistencyRuleId, f.ScriptLineId, f.BibleEntryId);
+        DetectedFinding.FingerprintOf(f.RuleCode, f.ScriptLineId, f.BibleEntryId);
 }
 
 internal static class ConsistencyFindingOrdering

@@ -47,7 +47,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<User> Users => Set<User>();
     public DbSet<StudioWorkspace> StudioWorkspaces => Set<StudioWorkspace>();
     public DbSet<WorkspaceMember> WorkspaceMembers => Set<WorkspaceMember>();
-    public DbSet<WorkspaceAutomationSettings> WorkspaceAutomationSettings => Set<WorkspaceAutomationSettings>();
     public DbSet<UserRememberedDevice> UserRememberedDevices => Set<UserRememberedDevice>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<WorkspaceAiConfig> WorkspaceAiConfigs => Set<WorkspaceAiConfig>();
@@ -82,8 +81,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
 
     public DbSet<Series> Series => Set<Series>();
     public DbSet<SeriesMember> SeriesMembers => Set<SeriesMember>();
-    public DbSet<TypographyPreset> TypographyPresets => Set<TypographyPreset>();
-    public DbSet<ConsistencyRule> ConsistencyRules => Set<ConsistencyRule>();
     public DbSet<SeriesBible> SeriesBibles => Set<SeriesBible>();
     public DbSet<BibleEntry> BibleEntries => Set<BibleEntry>();
     public DbSet<BibleEntryRevision> BibleEntryRevisions => Set<BibleEntryRevision>();
@@ -175,7 +172,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
             : Task.CompletedTask;
 
     public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
-    public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

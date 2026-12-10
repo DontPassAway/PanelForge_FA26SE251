@@ -166,17 +166,5 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                .WithOne(p => p.Series)
                .HasForeignKey<PipelineDefinition>(p => p.SeriesId)
                .OnDelete(DeleteBehavior.SetNull);
-
-        // Task 8: Typography Presets — 1:N
-        builder.HasMany(s => s.TypographyPresets)
-               .WithOne(p => p.Series)
-               .HasForeignKey(p => p.SeriesId)
-               .OnDelete(DeleteBehavior.Cascade);
-
-        // Task 9: Consistency Rules — 1:N
-        builder.HasMany(s => s.ConsistencyRules)
-               .WithOne(r => r.Series)
-               .HasForeignKey(r => r.SeriesId)
-               .OnDelete(DeleteBehavior.Cascade);
     }
 }

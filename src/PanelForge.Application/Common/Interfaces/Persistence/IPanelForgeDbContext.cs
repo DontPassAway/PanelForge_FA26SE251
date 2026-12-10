@@ -18,7 +18,6 @@ public interface IPanelForgeDbContext
     DbSet<User> Users { get; }
     DbSet<StudioWorkspace> StudioWorkspaces { get; }
     DbSet<WorkspaceMember> WorkspaceMembers { get; }
-    DbSet<WorkspaceAutomationSettings> WorkspaceAutomationSettings { get; }
     DbSet<UserRememberedDevice> UserRememberedDevices { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
     DbSet<WorkspaceAiConfig> WorkspaceAiConfigs { get; }
@@ -53,8 +52,6 @@ public interface IPanelForgeDbContext
 
     DbSet<Series> Series { get; }
     DbSet<SeriesMember> SeriesMembers { get; }
-    DbSet<TypographyPreset> TypographyPresets { get; }
-    DbSet<ConsistencyRule> ConsistencyRules { get; }
     DbSet<SeriesBible> SeriesBibles { get; }
     DbSet<BibleEntry> BibleEntries { get; }
     DbSet<BibleEntryRevision> BibleEntryRevisions { get; }
@@ -117,7 +114,6 @@ public interface IPanelForgeDbContext
     /// <summary>Xếp hàng các thao tác trên phiên đăng nhập của một user (xoay vòng token ↔ thu hồi). Cần transaction như LockChapterAsync.</summary>
     Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default);
     DbSet<TranslationUsageEntry> TranslationUsageEntries { get; }
-    DbSet<SeriesTranslationConfig> SeriesTranslationConfigs { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

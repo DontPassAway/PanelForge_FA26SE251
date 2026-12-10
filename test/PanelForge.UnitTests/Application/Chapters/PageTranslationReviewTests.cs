@@ -200,9 +200,6 @@ public class PageTranslationReviewTests
         _page1.AddElement("SPEECH_BALLOON", 150, 150, 200, 100, 2, _lettererId, content: "Vé đâu rồi?");
         var second = _page1.Elements.Values.Single(e => e.ElementId != first.ElementId);
         var target = _page1.ActiveTranslationLayer("en").Single();
-        var config = SeriesTranslationConfig.Create(_series.Id);
-        config.Update(new(TranslationStrategy.Ai));
-        _db.Add(config);
         TranslationRouteFixture.Seed(_db);
         await _db.SaveChangesAsync();
 

@@ -34,18 +34,3 @@ internal sealed class TranslationUsageEntryConfiguration : IEntityTypeConfigurat
         b.Property(e => e.IsFallback).HasColumnName("is_fallback").HasDefaultValue(false);
     }
 }
-
-internal sealed class SeriesTranslationConfigConfiguration : IEntityTypeConfiguration<SeriesTranslationConfig>
-{
-    public void Configure(EntityTypeBuilder<SeriesTranslationConfig> b)
-    {
-        b.ToTable("series_translation_configs");
-        b.HasKey(c => c.SeriesId);
-        b.HasOne<Series>().WithOne().HasForeignKey<SeriesTranslationConfig>(c => c.SeriesId);
-        b.Property(c => c.SeriesId).HasColumnName("series_id").ValueGeneratedNever();
-        b.Property(c => c.RowVersion).HasColumnName("xmin").HasColumnType("xid").IsRowVersion();
-        b.Property(c => c.Strategy).HasColumnName("strategy");
-        b.Property(c => c.UseBibleContext).HasColumnName("use_bible_context");
-        b.Property(c => c.EnforceBalloonFit).HasColumnName("enforce_balloon_fit");
-    }
-}
