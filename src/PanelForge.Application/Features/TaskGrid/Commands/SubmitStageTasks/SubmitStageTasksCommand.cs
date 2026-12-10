@@ -190,13 +190,9 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         if (waitingCells.Count > 0)
         {
             var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-            var routeReview = await _db.WorkspaceAutomationSettings.AsNoTracking()
-                .AnyAsync(s => s.WorkspaceId == workspaceId && s.AutoRouteReview, ct);
-            var ownerId = routeReview
-                ? await _db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).FirstOrDefaultAsync(ct)
-                : Guid.Empty;
-            // R2 bật: mỗi ô một người được gợi ý, chỉ báo người đó (gom theo người nhận). Không có ai thì báo như cũ.
-            if (routeReview && await TaskGridRules.SuggestReviewersAsync(_db, workspaceId, ownerId, cmd.UserId, waitingCells, ct))
+            var ownerId = await _db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).FirstOrDefaultAsync(ct);
+            // R2: mỗi ô một người được gợi ý, chỉ báo người đó (gom theo người nhận). Không có ai thì báo như cũ.
+            if (await TaskGridRules.SuggestReviewersAsync(_db, workspaceId, ownerId, cmd.UserId, waitingCells, ct))
                 foreach (var group in waitingCells.GroupBy(t => t.ReviewerUserId!.Value))
                     _db.Notifications.Add(TaskGridNotifications.Submitted(group.Key, chapter.Id, chapter.ChapterNumber, group.Count()));
             else

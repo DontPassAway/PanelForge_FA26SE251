@@ -24,7 +24,6 @@ using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Application.Features.Publisher.Monetization;
 using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.ScriptLines.Common;
-using PanelForge.Application.Features.Series.TranslationConfig;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Ai;
@@ -300,9 +299,6 @@ public class PageTranslationReviewTests
         var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
             .Handle(new(_chapter.Id, "en", _lettererId, _producerId), default);
         opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
-        var settings = await new UpdateSeriesTranslationSettingsHandler(_db).Handle(new(_series.Id,
-            new(TranslationStrategy.Ai), null), default);
-        settings.IsSuccess.Should().BeTrue(settings.ErrorMessage);
 
         var tokens = new TranslationSuggestionTokens(new EphemeralDataProtectionProvider());
         var ledger = new TranslationUsageLedger(_db, new InMemoryUnitOfWork(), TimeProvider.System);

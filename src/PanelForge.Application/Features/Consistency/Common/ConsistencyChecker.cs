@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Consistency.Common;
@@ -133,8 +132,6 @@ public sealed record CheckEntry
     }
 }
 
-public sealed record CheckRule(Guid Id, string Name, string RuleType, string? Pattern, string Severity, string ConfigurationJson);
-
 public sealed record DetectedFinding(
     string RuleCode, ConsistencyFindingSeverity Severity, string Message, string? Evidence,
     Guid? ScriptLineId, Guid? BibleEntryId, Guid? ConsistencyRuleId)
@@ -176,11 +173,8 @@ public static class ConsistencyChecker
         ruleCode == VisualCharacterDeviation || ruleCode == ImageInconsistency ||
         ruleCode.StartsWith(AiContinuityPrefix, StringComparison.Ordinal);
 
-    internal static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
-
     public static List<DetectedFinding> Check(
-        decimal chapterNumber, IReadOnlyList<CheckLine> lines, IReadOnlyDictionary<Guid, CheckEntry> entries,
-        IReadOnlyList<CheckRule> rules)
+        decimal chapterNumber, IReadOnlyList<CheckLine> lines, IReadOnlyDictionary<Guid, CheckEntry> entries)
     {
         var found = new List<DetectedFinding>();
         var notLockedReported = new HashSet<Guid>();
@@ -335,133 +329,8 @@ public static class ConsistencyChecker
                 }
                 prevPanelLine = line;
             }
-
-            foreach (var rule in rules)
-                if (CheckRuleOnLine(rule, line, where, text, entries, chapterNumber) is { } hit) found.Add(hit);
         }
         return found;
-    }
-
-    /// <summary>
-    /// Luật Producer cấu hình: có <c>Pattern</c> (regex, không phân biệt hoa thường) = chữ bị cấm, khớp trong thoại hoặc
-    /// chỉ dẫn là vi phạm; RuleType <c>DialogueOverflow</c> với ConfigurationJson <c>{"maxChars": N}</c> = thoại dài quá N ký tự;
-    /// hoặc các luật có cấu trúc CHARACTER_AFTER_DEATH, PROP_NOT_BEFORE, KNOWLEDGE_BEFORE_REVEAL, READING_ORDER_WRONG.
-    /// </summary>
-    private static DetectedFinding? CheckRuleOnLine(
-        CheckRule rule, CheckLine line, string where, string text,
-        IReadOnlyDictionary<Guid, CheckEntry>? entries = null, decimal chapterNumber = 1)
-    {
-        var severity = rule.Severity.Trim().ToLowerInvariant() switch
-        {
-            "error" or "blocking" => ConsistencyFindingSeverity.Blocking,
-            "info" => ConsistencyFindingSeverity.Info,
-            _ => ConsistencyFindingSeverity.Warning
-        };
-
-        if (!string.IsNullOrWhiteSpace(rule.Pattern))
-        {
-            Match match;
-            try
-            {
-                match = Regex.Match($"{line.Dialogue}\n{line.StageDirection}", rule.Pattern,
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
-            }
-            catch (Exception ex) when (ex is ArgumentException or RegexMatchTimeoutException)
-            {
-                return null; // regex hỏng / quá chậm: bỏ qua luật này, không chặn cả lượt kiểm tra
-            }
-            if (match.Success)
-                return new(RulePattern, severity, $"{where}: vi phạm luật \"{rule.Name}\" (\"{match.Value}\").",
-                    text, line.Id, null, rule.Id);
-        }
-
-        if (string.Equals(rule.RuleType, "DialogueOverflow", StringComparison.OrdinalIgnoreCase)
-            && MaxChars(rule.ConfigurationJson) is { } max && (line.Dialogue?.Length ?? 0) > max)
-            return new(DialogueTooLong, severity,
-                $"{where}: thoại dài {line.Dialogue!.Length} ký tự, vượt {max} của luật \"{rule.Name}\".",
-                text, line.Id, null, rule.Id);
-
-        if (string.Equals(rule.RuleType, CharacterAfterDeath, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(rule.RuleType, "CharacterDeath", StringComparison.OrdinalIgnoreCase))
-        {
-            if (ParseDeathRule(rule.ConfigurationJson) is { } death
-                && line.SpeakerId == death.CharacterId
-                && chapterNumber > death.DiesAtChapter
-                && (death.RevivesAtChapter == null || chapterNumber < death.RevivesAtChapter))
-            {
-                var name = entries != null && line.SpeakerId.HasValue && entries.TryGetValue(line.SpeakerId.Value, out var ce)
-                    ? ce.Name : "Nhân vật";
-                return new(CharacterAfterDeath, severity,
-                    $"{where}: vi phạm luật \"{rule.Name}\" - \"{name}\" đã chết từ chương {death.DiesAtChapter}.",
-                    text, line.Id, line.SpeakerId, rule.Id);
-            }
-        }
-
-        if (string.Equals(rule.RuleType, PropNotBefore, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(rule.RuleType, "PropAvailability", StringComparison.OrdinalIgnoreCase))
-        {
-            if (ParsePropRule(rule.ConfigurationJson) is { } prop
-                && line.LinkedEntryIds.Contains(prop.EntryId)
-                && chapterNumber < prop.NotBeforeChapter)
-            {
-                var name = entries != null && entries.TryGetValue(prop.EntryId, out var ce) ? ce.Name : "Đạo cụ";
-                return new(PropNotBefore, severity,
-                    $"{where}: vi phạm luật \"{rule.Name}\" - \"{name}\" không được xuất hiện trước chương {prop.NotBeforeChapter}.",
-                    text, line.Id, prop.EntryId, rule.Id);
-            }
-        }
-
-        return null;
-    }
-
-    internal static (Guid CharacterId, int DiesAtChapter, int? RevivesAtChapter)? ParseDeathRule(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
-            var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Object
-                && (root.TryGetProperty("characterId", out var c) || root.TryGetProperty("CharacterId", out c))
-                && c.TryGetGuid(out var charId)
-                && (root.TryGetProperty("diesAtChapter", out var d) || root.TryGetProperty("deathChapter", out d))
-                && d.TryGetInt32(out var diesAt))
-            {
-                int? revives = (root.TryGetProperty("revivesAtChapter", out var r) || root.TryGetProperty("revivalChapter", out r)) && r.TryGetInt32(out var rv) ? rv : null;
-                return (charId, diesAt, revives);
-            }
-        }
-        catch (JsonException) { }
-        return null;
-    }
-
-    internal static (Guid EntryId, int NotBeforeChapter)? ParsePropRule(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
-            var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Object
-                && (root.TryGetProperty("entryId", out var e) || root.TryGetProperty("EntryId", out e))
-                && e.TryGetGuid(out var entryId)
-                && (root.TryGetProperty("notBeforeChapter", out var nb) || root.TryGetProperty("availableFromChapter", out nb))
-                && nb.TryGetInt32(out var ch))
-            {
-                return (entryId, ch);
-            }
-        }
-        catch (JsonException) { }
-        return null;
-    }
-
-    internal static int? MaxChars(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
-            return doc.RootElement.ValueKind == JsonValueKind.Object &&
-                   doc.RootElement.TryGetProperty("maxChars", out var p) && p.TryGetInt32(out var v) && v > 0 ? v : null;
-        }
-        catch (JsonException) { return null; }
     }
 
     private static string Quote(CheckLine l) =>

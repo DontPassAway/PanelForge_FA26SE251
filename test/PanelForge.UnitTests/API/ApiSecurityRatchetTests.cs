@@ -169,14 +169,8 @@ public class ApiSecurityRatchetTests
         "PreviewLinksController.Revoke",                      // lọc l.Id == linkId && l.ChapterId == chapterId
         "PreviewLinksController.Triage",                      // lọc f.Id == feedbackId && f.ChapterId == chapterId
         "PublisherMonetizationController.GetPageImage",       // [RequireStudioPublisher] kiểm studio của chapterId (Q44); page lọc theo chapterId
-        "SeriesController.DeleteConsistencyRule",             // lọc rule.Id == ruleId && rule.SeriesId == seriesId
-        "SeriesController.DeleteTypographyPreset",            // lọc preset.Id == presetId && preset.SeriesId == seriesId
-        "SeriesController.UpdateConsistencyRule",             // lọc rule.Id == ruleId && rule.SeriesId == seriesId
-        "SeriesController.UpdateTypographyPreset",            // lọc preset.Id == presetId && preset.SeriesId == seriesId
         "SeriesMembersController.RemoveSeriesMember",         // kiểm Owner/Producer studio của series; lọc sm.SeriesId
         "SeriesMembersController.UpdateSeriesMemberRole",     // kiểm Owner/Producer studio của series; lọc sm.SeriesId
-        "SeriesPipelineController.DeleteStage",               // pipeline theo seriesId; stage phải thuộc pipeline.Stages
-        "SeriesPipelineController.UpdateStage",               // pipeline theo seriesId; stage lấy từ pipeline.Stages
         "TaskGridController.AcknowledgeBalloonCheck",         // kiểm Page.ChapterId == chapterId
         "TaskGridController.Approve",                         // task lọc ChapterId == chapterId
         "TaskGridController.OpenReview",                      // lọc t.Id == taskId && t.ChapterId == chapterId
@@ -216,12 +210,6 @@ public class ApiSecurityRatchetTests
         "PanelForge.Application/Features/Bible/Common/BibleNotifications.cs",  // chỉ "WorkspaceMembers is not null"; danh sách lấy qua SeriesRoles
         "PanelForge.Application/Features/Chapters/Commands/ReopenChapter/ReopenChapterCommand.cs", // [RequireWorkspaceRole(Producer)] đã đòi Active
         "PanelForge.Application/Features/Series/Commands/CreateSeries/CreateSeriesCommand.cs",     // [RequireWorkspaceRole(Producer)] đã đòi Active
-        "PanelForge.Application/Features/ConsistencyRules/Commands/CreateConsistencyRule/CreateConsistencyRuleCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/ConsistencyRules/Commands/UpdateConsistencyRule/UpdateConsistencyRuleCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/ConsistencyRules/Commands/DeleteConsistencyRule/DeleteConsistencyRuleCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/TypographyPresets/Commands/CreateTypographyPreset/CreateTypographyPresetCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/TypographyPresets/Commands/UpdateTypographyPreset/UpdateTypographyPresetCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/TypographyPresets/Commands/DeleteTypographyPreset/DeleteTypographyPresetCommand.cs", // [RequireWorkspaceRole(Producer)]
         // Thống kê/chặn của Admin: đếm cả lời mời là cố ý (thận trọng hơn)
         "PanelForge.Application/Features/Admin/Common/AdminUserMapper.cs",                  // chặn nâng Admin khi còn hàng thành viên (BR-07)
         "PanelForge.Application/Features/Admin/Queries/GetSystemStats/GetSystemStatsQuery.cs", // đếm tổng số hàng

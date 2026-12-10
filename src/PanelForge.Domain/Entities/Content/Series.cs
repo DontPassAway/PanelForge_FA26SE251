@@ -61,8 +61,8 @@ public class Series : BaseEntity
     /// <summary>Ngôn ngữ kịch bản gốc (BR-34), luôn là 'vi' (Q49c).</summary>
     public string OriginalLanguage { get; private set; } = ContentLanguages.Original;
 
-    /// <summary>Các ngôn ngữ phát hành (BR-34, luôn chứa OriginalLanguage, mặc định ['vi', 'en']).</summary>
-    public List<string> ReleaseLanguages { get; private set; } = [ContentLanguages.Vietnamese, ContentLanguages.English];
+    /// <summary>Các ngôn ngữ phát hành (BR-34): cố định Việt, Anh, Nhật cho mọi Series (quyết định 2026-12-10).</summary>
+    public List<string> ReleaseLanguages { get; private set; } = [.. ContentLanguages.All];
 
     public StudioWorkspace Workspace { get; private set; } = default!;
     public SeriesBible? Bible { get; private set; }
@@ -179,7 +179,7 @@ public class Series : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Producer thiết lập danh sách ngôn ngữ phát hành (BR-34). Ngôn ngữ gốc cố định là tiếng Việt (Q49c).</summary>
+    /// <summary>Đặt danh sách ngôn ngữ phát hành (BR-34). Ngôn ngữ gốc cố định là tiếng Việt (Q49c). Không còn API cho Producer đổi.</summary>
     public void SetLanguages(string originalLanguage, IEnumerable<string> releaseLanguages)
     {
         var original = ContentLanguages.Normalize(originalLanguage)

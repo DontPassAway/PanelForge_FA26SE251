@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -140,8 +141,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 openRequests[page.Id].ToList()));
         }
 
-        var strategy = await _db.SeriesTranslationConfigs.AsNoTracking()
-            .Where(c => c.SeriesId == chapter.SeriesId).Select(c => c.Strategy).SingleOrDefaultAsync(ct);
+        var strategy = SystemFlowPolicy.Translation.Strategy;
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(
             ChapterEditionMapping.ToDto(edition, originalLanguage: chapter.Series.OriginalLanguage),
             chapter.Series.OriginalLanguage, canEdit, pages, strategy));

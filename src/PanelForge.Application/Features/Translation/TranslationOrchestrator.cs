@@ -7,6 +7,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Quotas.Common;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -26,9 +27,7 @@ public sealed class TranslationOrchestrator(
 
     public async Task<Result<TranslatedBatch>> TranslateAsync(TranslateBatchRequest request, CancellationToken ct)
     {
-        var config = await db.SeriesTranslationConfigs.AsNoTracking()
-            .SingleOrDefaultAsync(c => c.SeriesId == request.SeriesId, ct);
-        return await TranslateAsync(request, config?.ToSettings() ?? new TranslationSettings(), ct);
+        return await TranslateAsync(request, SystemFlowPolicy.Translation, ct);
     }
 
     internal async Task<Result<TranslatedBatch>> TranslateAsync(
@@ -65,10 +64,7 @@ public sealed class TranslationOrchestrator(
     public async Task<Result<SfxHintResult>> SuggestSfxAsync(
         Guid workspaceId, Guid seriesId, Guid chapterId, Guid requestId, SfxHintRequest hint, CancellationToken ct)
     {
-        var config = await db.SeriesTranslationConfigs.AsNoTracking()
-            .SingleOrDefaultAsync(c => c.SeriesId == seriesId, ct);
-        return await SuggestSfxAsync(workspaceId, seriesId, chapterId, requestId, hint,
-            config?.ToSettings() ?? new TranslationSettings(), ct);
+        return await SuggestSfxAsync(workspaceId, seriesId, chapterId, requestId, hint, SystemFlowPolicy.Translation, ct);
     }
 
     internal async Task<Result<SfxHintResult>> SuggestSfxAsync(

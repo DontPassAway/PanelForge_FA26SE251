@@ -113,7 +113,7 @@ public class ConsistencyCheckTests
     }
 
     [Fact]
-    public async Task Check_ConfiguredPatternAndLengthRules()
+    public async Task Check_IgnoresOldSeriesRules_BibleOnly()
     {
         var f = new Fixture();
         f.Db.ConsistencyRules.Add(ConsistencyRule.Create(f.Chapter.SeriesId, "Không dùng 'OK'", "StrictSpelling",
@@ -126,10 +126,9 @@ public class ConsistencyCheckTests
 
         var result = await f.Run();
 
-        result.Value!.Findings.Should().HaveCount(2);
-        result.Value.Findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.RulePattern
-                                                    && x.Severity == ConsistencyFindingSeverity.Blocking);
-        result.Value.Findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.DialogueTooLong);
+        // Quyết định 2026-12-10: luật tự tạo theo Series không còn được đọc; chỉ đối chiếu Bible.
+        result.Value!.Findings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.RulePattern
+                                                       || x.RuleCode == ConsistencyChecker.DialogueTooLong);
     }
 
     [Fact]
@@ -444,7 +443,7 @@ public class ConsistencyCheckTests
         };
 
         // Ở chương 3: Arthur đã chết (chương 2), Grail chỉ từ chương 5, và thứ tự panel ngược
-        var findings = ConsistencyChecker.Check(3, lines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lines, entries);
 
         findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.PropNotBefore);
@@ -466,7 +465,7 @@ public class ConsistencyCheckTests
                 NarrationMode: NarrationMode.Flashback)
         };
 
-        var findings = ConsistencyChecker.Check(3, lines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lines, entries);
 
         findings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
     }
@@ -491,7 +490,7 @@ public class ConsistencyCheckTests
                 NarrationMode: NarrationMode.Dream)
         };
 
-        var dreamFindings = ConsistencyChecker.Check(3, dreamLines, entries, []);
+        var dreamFindings = ConsistencyChecker.Check(3, dreamLines, entries);
         dreamFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         dreamFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.PropNotBefore);
         dreamFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal);
@@ -502,7 +501,7 @@ public class ConsistencyCheckTests
                 NarrationMode: NarrationMode.Imagination)
         };
 
-        var imagineFindings = ConsistencyChecker.Check(3, imagineLines, entries, []);
+        var imagineFindings = ConsistencyChecker.Check(3, imagineLines, entries);
         imagineFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         imagineFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.PropNotBefore);
         imagineFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal);
@@ -526,7 +525,7 @@ public class ConsistencyCheckTests
                 NarrationMode: NarrationMode.Lie)
         };
 
-        var findings = ConsistencyChecker.Check(3, lieLines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lieLines, entries);
 
         // Lie suppresses KNOWLEDGE_BEFORE_REVEAL
         findings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal);
@@ -549,7 +548,7 @@ public class ConsistencyCheckTests
                 NarrationMode: NarrationMode.UnreliableNarrator)
         };
 
-        var findings = ConsistencyChecker.Check(3, lines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lines, entries);
 
         var deathFinding = findings.FirstOrDefault(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         deathFinding.Should().NotBeNull();
