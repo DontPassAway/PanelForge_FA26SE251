@@ -15,6 +15,11 @@ public static class DevUserSeeder
 {
     public const string DefaultPassword = "Bnt123#";
 
+    /// <summary>Admin demo bật sẵn 2FA; ở bản test nhận mã cố định <see cref="DemoTwoFactorCode"/> (xem OtpNetTotpService).</summary>
+    public const string DemoAdminEmail = "phamthanhdanh1207@gmail.com";
+    public const string DemoTwoFactorSecret = "PANELFORGEDEMOADMIN2FASECRET2345";
+    public const string DemoTwoFactorCode = "123456";
+
     private sealed record SeedUser(
         Guid Id,
         string Email,
@@ -37,6 +42,7 @@ public static class DevUserSeeder
         new(Guid.Parse("88888888-8888-8888-8888-888888888888"), "reader@panelforge.com", "Frank Reader", "0900000008"),
         new(Guid.Parse("99999999-9999-9999-9999-999999999999"), "publisher@panelforge.com", "Grace Publisher", "0900000009"),
         new(Guid.Parse("78780b6e-314f-4cdd-b813-2cbf24da0697"), "nguyentotrungkien.game@gmail.com", "Nguyen To Trung Kien", "0974867471"),
+        new(Guid.Parse("aaaaaaaa-1207-4d4e-9a1b-000000000001"), DemoAdminEmail, "Pham Thanh Danh", null, SystemRole.Admin),
     ];
 
     public static async Task SeedAsync(
@@ -44,6 +50,34 @@ public static class DevUserSeeder
         IPasswordHasher passwordHasher,
         string? adminPassword = null,
         CancellationToken ct = default)
+    {
+        await SeedUsersAsync(dbContext, passwordHasher, adminPassword, ct);
+        if (!string.IsNullOrWhiteSpace(adminPassword))
+            await EnsureDemoAdminAsync(dbContext, passwordHasher, adminPassword, ct);
+    }
+
+    /// <summary>
+    /// Tài khoản có thể đã tồn tại với mật khẩu riêng: mỗi lần khởi động vẫn đưa về Admin, 2FA demo và mật khẩu
+    /// <c>adminPassword</c> (Seed:AdminPassword) để đăng nhập được trên bản test.
+    /// </summary>
+    private static async Task EnsureDemoAdminAsync(PanelForgeDbContext dbContext, IPasswordHasher passwordHasher, string adminPassword, CancellationToken ct)
+    {
+        var admin = await dbContext.Users.FirstOrDefaultAsync(u => u.Email == DemoAdminEmail, ct);
+        if (admin is null) return;
+        var passwordOk = admin.PasswordHash is not null && passwordHasher.VerifyPassword(adminPassword, admin.PasswordHash);
+        if (passwordOk && admin.IsEmailConfirmed && admin.Role == SystemRole.Admin && admin.TwoFactorEnabled
+            && admin.TwoFactorSecret == DemoTwoFactorSecret) return;
+
+        if (!passwordOk) admin.ResetPassword(passwordHasher.HashPassword(adminPassword));
+        if (!admin.IsEmailConfirmed) admin.ConfirmEmail();
+
+        admin.AssignSystemRole(SystemRole.Admin);
+        if (admin.TwoFactorSecret != DemoTwoFactorSecret) admin.SetTwoFactorSecret(DemoTwoFactorSecret);
+        admin.EnableTwoFactor();
+        await dbContext.SaveChangesAsync(ct);
+    }
+
+    private static async Task SeedUsersAsync(PanelForgeDbContext dbContext, IPasswordHasher passwordHasher, string? adminPassword, CancellationToken ct)
     {
         var existingEmails = await dbContext.Users.Select(u => u.Email).ToListAsync(ct);
         var hasAdminPassword = !string.IsNullOrWhiteSpace(adminPassword);

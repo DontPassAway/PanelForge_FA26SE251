@@ -112,7 +112,8 @@ public static class DependencyInjection
         services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
-        services.AddSingleton<ITotpService, OtpNetTotpService>();
+        services.AddSingleton<ITotpService>(new OtpNetTotpService(
+            acceptDemoCode: configuration.GetValue<bool>("Seed:Demo") || configuration["ASPNETCORE_ENVIRONMENT"] == "Development"));
         services.AddSingleton<IReadHeartbeatBuffer, ReadHeartbeatBuffer>();
         services.AddSingleton<IExternalIdentityVerifier, FirebaseIdentityVerifier>();
 
