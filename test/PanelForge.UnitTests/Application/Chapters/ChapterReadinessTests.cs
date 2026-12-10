@@ -202,6 +202,40 @@ public class ChapterReadinessTests
     }
 
     [Fact]
+    public async Task GetChapterReadiness_PanelProgressCountsPanelsOfPagesApprovedAtFinalStage()
+    {
+        var chapter = Chapter.Create(_series.Id, 4, "Lên chữ");
+        var versionId = Guid.NewGuid();
+        chapter.SubmitScript(_writerId, versionId);
+        chapter.StartProduction(_producerId, "hash-prod", versionId);
+        var done = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
+        var open = Page.CreateNew(chapter.Id, 2, LayoutFormat.StandardPage, 1200, 1800, 300);
+        _db.Chapters.Add(chapter);
+        _db.Pages.AddRange(done, open);
+        _db.Panels.AddRange(Panel.Create(done.Id, 1, 1), Panel.Create(done.Id, 2, 2), Panel.Create(open.Id, 1, 1));
+
+        var letterId = _db.PipelineStages.Single(s => s.Slug == "letter").Id;
+        var lotId = Guid.NewGuid();
+        var approved = StageTask.Create(_series.Id, chapter.Id, letterId, done.Id);
+        approved.AssignTo(lotId, prerequisitesApproved: true);
+        approved.Start(prerequisitesApproved: true);
+        approved.Submit(null, isApprovalGate: true);
+        approved.OpenReview(_editorId);
+        approved.Approve();
+        var working = StageTask.Create(_series.Id, chapter.Id, letterId, open.Id);
+        working.AssignTo(lotId, prerequisitesApproved: true);
+        working.Start(prerequisitesApproved: true);
+        _db.StageTasks.AddRange(approved, working);
+        await _db.SaveChangesAsync();
+
+        var handler = new GetChapterReadinessQueryHandler(_db, _auth.Object, _castGate);
+        var result = await handler.Handle(new GetChapterReadinessQuery(chapter.Id, _producerId), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Production.PanelProgressPercent.Should().Be(67, "2/3 panel thuộc trang đã duyệt ở stage cuối");
+    }
+
+    [Fact]
     public async Task GetChapterById_ReturnsFrozenScriptVersionAndHandOffFields()
     {
         var chapter = Chapter.Create(_series.Id, 2, "Chương 2");
