@@ -216,7 +216,7 @@ public class CatalogController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var result = await _mediator.Send(new GetCatalogRankingsQuery(
-            rankingType, period, metric, genre ?? genreId, 1, limit, RankingLimits.MaxTopLimit), cancellationToken);
+            rankingType, period, metric, genre ?? genreId, 1, limit, RankingLimits.MaxTopLimit, "limit"), cancellationToken);
         return Ranking(result);
     }
 

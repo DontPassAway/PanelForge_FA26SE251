@@ -342,6 +342,15 @@ public class CatalogRankingTests
     }
 
     [Fact]
+    public async Task TopLimitBelowOne_NamesLimitInMessage()
+    {
+        var r = await new GetCatalogRankingsQueryHandler(_db).Handle(
+            new GetCatalogRankingsQuery(PageSize: 0, MaxPageSize: RankingLimits.MaxTopLimit, PageSizeParameter: "limit"), default);
+        r.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        r.ErrorMessage.Should().StartWith("limit ");
+    }
+
+    [Fact]
     public async Task Parameters_AreCaseInsensitive_DefaultsAreSeriesWeekViews()
     {
         var page = (await Rankings("SERIES", "Week", "Views")).Value!;
