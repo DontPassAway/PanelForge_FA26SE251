@@ -456,20 +456,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
                 }
             }
         }
-
-        modelBuilder.Entity<PaymentException>(b =>
-        {
-            b.HasIndex(e => e.ProviderReference).IsUnique();
-            b.HasIndex(e => new { e.Status, e.CreatedAt });
-        });
-        modelBuilder.Entity<SepayReconciliationDay>(b =>
-        {
-            b.HasIndex(e => e.Date).IsUnique();
-        });
-        modelBuilder.Entity<StorageUsageSnapshot>(b =>
-        {
-            b.HasIndex(e => e.MeasuredAtUtc);
-        });
     }
 
     private static string ToSnakeCase(string name) =>
