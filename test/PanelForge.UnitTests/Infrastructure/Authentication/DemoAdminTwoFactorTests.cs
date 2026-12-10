@@ -14,6 +14,8 @@ namespace PanelForge.UnitTests.Infrastructure.Authentication;
 /// <summary>Bản test: Admin demo seed sẵn 2FA, nhận mã cố định; bản chính thức không nhận mã đó.</summary>
 public class DemoAdminTwoFactorTests
 {
+    private const string AdminPassword = "Seed#Admin1";
+
     private static IPasswordHasher Hasher()
     {
         var hasher = new Mock<IPasswordHasher>();
@@ -26,7 +28,7 @@ public class DemoAdminTwoFactorTests
     {
         var db = InMemoryDb.Create();
 
-        await DevUserSeeder.SeedAsync(db, Hasher());
+        await DevUserSeeder.SeedAsync(db, Hasher(), AdminPassword);
 
         var admin = await db.Users.SingleAsync(u => u.Email == DevUserSeeder.DemoAdminEmail);
         admin.Role.Should().Be(SystemRole.Admin);
@@ -42,13 +44,13 @@ public class DemoAdminTwoFactorTests
         db.Users.Add(User.Create(DevUserSeeder.DemoAdminEmail, "Danh", bcrypt.HashPassword("mat-khau-rieng"), role: SystemRole.User));
         await db.SaveChangesAsync();
 
-        await DevUserSeeder.SeedAsync(db, bcrypt);
+        await DevUserSeeder.SeedAsync(db, bcrypt, AdminPassword);
 
         var admin = await db.Users.SingleAsync(u => u.Email == DevUserSeeder.DemoAdminEmail);
         admin.Role.Should().Be(SystemRole.Admin);
         admin.TwoFactorEnabled.Should().BeTrue();
         admin.IsEmailConfirmed.Should().BeTrue();
-        bcrypt.VerifyPassword(DevUserSeeder.DefaultPassword, admin.PasswordHash!).Should().BeTrue("mật khẩu đưa về Bnt123#");
+        bcrypt.VerifyPassword(AdminPassword, admin.PasswordHash!).Should().BeTrue("mật khẩu đưa về Seed:AdminPassword");
     }
 
     [Fact]
