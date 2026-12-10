@@ -11,7 +11,7 @@ namespace PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 
 /// <summary>
 /// Studio chỉ xem đơn mở khóa. WorkspaceId null dành cho gói Studio và tài nguyên.
-/// <c>ViewerUserId</c> có giá trị khi người xem không phải Admin: phải là Producer/Owner hoặc Publisher của Studio (Q52).
+/// <c>ViewerUserId</c> có giá trị khi người xem không phải Admin: phải là Producer/Owner hoặc Publisher của Studio.
 /// </summary>
 public sealed record GetWorkspacePaymentsQuery(
     Guid? WorkspaceId,
@@ -35,7 +35,7 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
     public async Task<Result<WorkspacePaymentsResponseDto>> Handle(GetWorkspacePaymentsQuery q, CancellationToken ct)
     {
         if (q.ViewerUserId is { } viewerId
-            && (q.WorkspaceId is not { } viewWorkspaceId || !await StudioBank.CanViewAsync(_db, viewWorkspaceId, viewerId, ct)))
+            && (q.WorkspaceId is not { } viewWorkspaceId || !await StudioLedgerAccess.CanViewAsync(_db, viewWorkspaceId, viewerId, ct)))
             return Result<WorkspacePaymentsResponseDto>.Failure(
                 "Chỉ Producer hoặc Publisher của Studio xem được giao dịch của Studio.", ResultErrorCodes.Forbidden);
 
@@ -78,12 +78,6 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
             .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
         var pendingCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending, ct);
 
-        var studioAccountRevenue = await scoped
-            .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock && t.PaidToStudio)
-            .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
-
-        var pendingStudioCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending && t.PaidToStudio, ct);
-
         var byLanguage = (await scoped
                 .Where(t => t.Status == PaymentTransactionStatus.Approved && t.Type == PaymentTransactionType.ChapterUnlock)
                 .GroupBy(t => t.Language)
@@ -106,8 +100,6 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
             PaidTransactionsCount: paidTxCount,
             TotalTopupsVnd: 0m,
             TotalUnlockRevenueVnd: q.WorkspaceId == null ? 0m : revenue,
-            StudioAccountRevenueVnd: studioAccountRevenue,
-            PendingStudioCount: pendingStudioCount,
             ByLanguage: byLanguage,
             PackageSales: sales
         );
@@ -163,8 +155,7 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
                 t.ConfirmedAt,
                 t.ConfirmedByUser != null ? t.ConfirmedByUser.FullName
                     : t.Status == PaymentTransactionStatus.Approved ? "SePay (tự động)" : null,
-                t.RejectionReason,
-                t.PaidToStudio
+                t.RejectionReason
             ))
             .ToListAsync(ct);
 

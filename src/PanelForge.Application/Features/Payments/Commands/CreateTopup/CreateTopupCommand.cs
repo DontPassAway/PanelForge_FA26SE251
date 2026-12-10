@@ -113,12 +113,7 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
             seriesId = null;
         }
 
-        // Q52: mở khoá chương trả thẳng vào tài khoản Studio khi Studio đã khai; chưa khai thì vào tài khoản nền tảng.
-        var studioBank = type == PaymentTransactionType.ChapterUnlock && workspaceId is { } unlockWorkspaceId
-            ? await StudioBank.CurrentAsync(_db, unlockWorkspaceId, ct)
-            : null;
-        var paidToStudio = studioBank is not null;
-        var bank = studioBank ?? await PlatformBank.CurrentAsync(_db, _defaultBank, ct);
+        var bank = await PlatformBank.CurrentAsync(_db, _defaultBank, ct);
         string bankBin = bank.Bin;
         string bankName = bank.Name;
         string accountNo = bank.AccountNo;
@@ -184,8 +179,7 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
             workspaceId: workspaceId,
             seriesId: seriesId,
             chapterId: chapterId,
-            language: language,
-            paidToStudio: paidToStudio
+            language: language
         );
 
         _db.PaymentTransactions.Add(transaction);

@@ -3,7 +3,7 @@ using PanelForge.Domain.Common;
 namespace PanelForge.Domain.Entities.Payments;
 
 /// <summary>
-/// Tài khoản ngân hàng của nền tảng nhận tiền nạp Ví và tiền mở khóa của Studio chưa khai tài khoản riêng (Q13, Q52, BR-32).
+/// Tài khoản ngân hàng của nền tảng nhận mọi tiền VietQR: nạp Ví, mở khóa chương, gói Studio (Q13, BR-32).
 /// Append-only: mỗi lần Admin đổi tài khoản thêm một bản ghi mới, bản ghi mới nhất là tài khoản đang dùng.
 /// Chưa có bản ghi nào thì dùng cấu hình <c>SePay:DefaultBank</c>.
 /// </summary>
