@@ -44,8 +44,6 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
         var members = (await SeriesRoles.AssignableRoleMapAsync(_db, workspaceId, chapter.SeriesId, ct))
             .Select(kv => new { UserId = kv.Key, Role = kv.Value }).ToList();
         var memberIds = members.Select(m => m.UserId).ToList();
-        var memberRoles = members.ToDictionary(m => m.UserId, m => m.Role);
-        var splitPlan = ChapterSplitPlan.Read(chapter.SplitPlanJson);
         var names = await _db.Users.AsNoTracking().Where(u => memberIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
 
@@ -105,11 +103,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
             // Ưu tiên đúng vai trò của stage; stage Letterer không có Letterer thì giao Artist (BR-31)
             var holders = members.Where(m => m.Role == role).ToList();
             if (holders.Count == 0) holders = members.Where(m => stage.CanBeHeldBy(m.Role)).ToList();
-            // Người trong kế hoạch của chương (vd Artist nhận Letter, A6) vẫn là ứng viên dù khác vai trò chính của stage
-            var plannedIds = splitPlan.Where(a => a.PipelineStageId == stage.Id)
-                .Select(a => a.AssigneeId)
-                .Where(id => memberRoles.TryGetValue(id, out var r) && stage.CanBeHeldBy(r));
-            var candidates = holders.Select(m => m.UserId).Concat(plannedIds).Distinct()
+            var candidates = holders.Select(m => m.UserId).Distinct()
                 .OrderBy(id => lastAssigned.TryGetValue(id, out var at) ? at : DateTime.MinValue).ThenBy(id => id).ToList();
             if (candidates.Count == 0)
             {
@@ -118,21 +112,9 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
             }
 
             var picked = candidates.ToDictionary(id => id, _ => new List<StageTask>());
-            var plannedDue = new Dictionary<Guid, DateTime?>();
             var rest = new List<StageTask>();
             foreach (var cell in cells)
             {
-                var planned = cell.PageId is { } plannedPage
-                    ? ChapterSplitPlan.For(splitPlan, stage.Id, pageNumbers.GetValueOrDefault(plannedPage))
-                    : null;
-                if (planned is not null && picked.ContainsKey(planned.AssigneeId))
-                {
-                    picked[planned.AssigneeId].Add(cell);
-                    if (planned.DueDate is { } pd &&
-                        (!plannedDue.TryGetValue(planned.AssigneeId, out var cur) || cur is null || pd < cur))
-                        plannedDue[planned.AssigneeId] = pd;
-                    continue;
-                }
                 // Giữ người đã làm đúng trang này ở công đoạn trước gần nhất
                 var previous = cell.PageId is { } pageId
                     ? owners.Where(o => o.PageId == pageId && o.Order < stage.StageOrder && picked.ContainsKey(o.UserId))
@@ -170,7 +152,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
             var stageDue = PlanDueDate(chapter.TargetReleaseDate, stage, generated, DateTime.UtcNow);
             foreach (var userId in candidates.Where(id => picked[id].Count > 0))
             {
-                var due = plannedDue.GetValueOrDefault(userId) ?? stageDue;
+                var due = stageDue;
                 var part = picked[userId].OrderBy(t => t.PageId is { } id ? pageNumbers.GetValueOrDefault(id) : 0).ToList();
                 var pages = part.Where(t => t.PageId is not null && pageNumbers.ContainsKey(t.PageId.Value))
                     .Select(t => pageNumbers[t.PageId!.Value]).ToList();

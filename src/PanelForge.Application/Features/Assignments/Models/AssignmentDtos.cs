@@ -6,13 +6,6 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Assignments.Models;
 
-/// <summary>
-/// ASG-10: một dải trang của một công đoạn trong kế hoạch chia việc cũ (<c>chapters.split_plan</c>).
-/// Gate 1 không ghi kế hoạch nữa; R1 và gợi ý tự giao vẫn đọc kế hoạch của các chương đã bắt đầu trước đó.
-/// </summary>
-public sealed record ProductionStageAssignmentRequest(
-    Guid PipelineStageId, Guid AssigneeId, int PageFrom, int PageTo, DateTime? DueDate = null);
-
 /// <param name="ExpectedSubmittedVersionId">
 /// Q26: ID bản kịch bản đã nộp mà Producer đang xem. Thiếu ID trả về 400. Khác bản nộp hiện tại
 /// trả về 409 <c>SCRIPT_VERSION_OUTDATED</c> trước khi đóng băng kịch bản.

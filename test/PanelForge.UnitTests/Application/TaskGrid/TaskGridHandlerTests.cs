@@ -308,49 +308,6 @@ public class TaskGridHandlerTests
         ink.Status.Should().Be(StageTaskStatus.Assigned, "ô không được bắt đầu trên chương đã khoá");
     }
 
-    // ── ASG-10: R1 theo kế hoạch chia việc của chương ──
-
-    private static void SetPlan(Fixture f, params ProductionStageAssignmentRequest[] plan) =>
-        f.Chapter.SetSplitPlan(ChapterSplitPlan.Write(plan));
-
-    [Fact]
-    public async Task R1_FollowsChapterSplitPlan_WithPlannedDueDates_OverStudioMode()
-    {
-        var f = new Fixture();
-        var second = Guid.NewGuid();
-        f.AddMember(second, WorkspaceRole.Artist);
-        var due = DateTime.UtcNow.Date.AddDays(9);
-        SetPlan(f,
-            new ProductionStageAssignmentRequest(f.Pencil.Id, f.ArtistId, 1, 2),
-            new ProductionStageAssignmentRequest(f.Ink.Id, second, 1, 1, due),
-            new ProductionStageAssignmentRequest(f.Ink.Id, f.ArtistId, 2, 2, due),
-            new ProductionStageAssignmentRequest(f.Lettering.Id, f.ArtistId, 1, 2)); // A6: Artist nhận Letter khi Producer chọn
-
-        await f.FinishPencilOnly();
-
-        var ink1 = f.LotOf(f.Cell(f.Ink, 0));
-        ink1.AssigneeUserId.Should().Be(second, "kế hoạch đi trước Giữ người làm trang");
-        ink1.DueDate.Should().Be(due);
-        ink1.AutoAssignReason.Should().Contain("kế hoạch");
-        f.LotOf(f.Cell(f.Ink, 1)).AssigneeUserId.Should().Be(f.ArtistId);
-        f.LotOf(f.Cell(f.Lettering, 0)).AssigneeUserId.Should().Be(f.ArtistId, "kế hoạch giao Letter cho Artist dù có Letterer");
-    }
-
-    [Fact]
-    public async Task R1_PlannedPersonLeftSeries_FallsBackToStudioMode()
-    {
-        var f = new Fixture();
-        var second = Guid.NewGuid();
-        f.AddMember(second, WorkspaceRole.Artist);
-        SetPlan(f, new ProductionStageAssignmentRequest(f.Ink.Id, second, 1, 2));
-
-        await f.FinishPencilOnly(() => f.RemoveMember(second));
-
-        var lot = f.LotOf(f.Cell(f.Ink, 0));
-        lot.AssigneeUserId.Should().Be(f.ArtistId);
-        lot.AutoAssignReason.Should().Contain("Giữ người đã làm trang");
-    }
-
     // ── Assign Automation Bước 2 (R2) và Bước 3 (N3) ──
 
     [Fact]
@@ -681,25 +638,6 @@ public class TaskGridHandlerTests
         plan.Lots.Where(l => l.PipelineStageId == f.Lettering.Id).SelectMany(l => l.TaskIds).Should().HaveCount(2);
         plan.Lots.Where(l => l.PipelineStageId == f.Lettering.Id)
             .Select(l => l.AssigneeUserId).Should().OnlyContain(id => id == f.ArtistId || id == secondArtist);
-    }
-
-    [Fact]
-    public async Task AutoAssignPlan_FollowsChapterSplitPlan_AndAlwaysSuggestsDueDate()
-    {
-        var f = new Fixture();
-        var plannedDue = new DateTime(2027, 2, 1, 16, 59, 0, DateTimeKind.Utc);
-        // ASG-10 + A6: kế hoạch Gate 1 giao Lettering cho Artist; phương án giao tự động phải theo kế hoạch, không theo vai trò chính
-        f.Chapter.SetSplitPlan(ChapterSplitPlan.Write(
-            [new ProductionStageAssignmentRequest(f.Lettering.Id, f.ArtistId, 1, 99, plannedDue)]));
-        await f.Generate();
-
-        var plan = (await f.Plan()).Value!;
-
-        var lettering = plan.Lots.Where(l => l.PipelineStageId == f.Lettering.Id).ToList();
-        lettering.Should().ContainSingle().Which.AssigneeUserId.Should().Be(f.ArtistId);
-        lettering[0].SuggestedDueDate.Should().Be(plannedDue);
-        // Chương không có ngày phát hành vẫn có hạn gợi ý (ASG-09: mọi lô có hạn)
-        plan.Lots.Should().OnlyContain(l => l.SuggestedDueDate != null);
     }
 
     [Fact]
