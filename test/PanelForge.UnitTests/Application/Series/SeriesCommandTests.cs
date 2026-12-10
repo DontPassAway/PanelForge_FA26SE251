@@ -1,4 +1,5 @@
 using FluentAssertions;
+using PanelForge.Application.Common;
 using Moq;
 using PanelForge.Application.Features.Series.Commands.CreateSeries;
 using PanelForge.Application.Features.Series.Commands.DeleteSeries;
@@ -322,6 +323,26 @@ public class SeriesCommandTests
         result.Value!.Title.Should().Be("New Title");
         result.Value.ReadingDirection.Should().Be(ReadingDirection.RightToLeft);
         result.Value.ReaderLayout.Should().Be(ReaderLayout.VerticalScroll);
+    }
+
+    [Fact]
+    public async Task UpdateSeries_WhenSeriesHasChapters_BlocksReadingDirectionChange()
+    {
+        var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.RightToLeft);
+        series.Chapters.Add(Chapter.Create(series.Id, 1m));
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
+
+        var flipped = await handler.Handle(new UpdateSeriesCommand(
+            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight, null), CancellationToken.None);
+        var kept = await handler.Handle(new UpdateSeriesCommand(
+            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft, null), CancellationToken.None);
+
+        flipped.IsSuccess.Should().BeFalse();
+        flipped.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        series.ReadingDirection.Should().Be(ReadingDirection.RightToLeft);
+        kept.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
