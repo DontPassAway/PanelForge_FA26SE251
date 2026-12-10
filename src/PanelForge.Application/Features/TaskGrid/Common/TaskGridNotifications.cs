@@ -76,6 +76,10 @@ internal static class TaskGridNotifications
         producerId, NotificationType.AssignmentUpdated, $"Chương {chapterNumber} sẵn sàng chốt",
         "Mọi ô đã duyệt và không còn điều kiện chặn. Mở chương để duyệt/chốt.", chapterId: chapterId);
 
+    public static Notification ChapterReadyForReview(Guid producerId, Guid chapterId, decimal chapterNumber) => Notification.Create(
+        producerId, NotificationType.AssignmentUpdated, $"Chương {chapterNumber} chờ duyệt cả chương",
+        "Mọi trang đã qua duyệt Final. Giao ô Duyệt cả chương cho Editor hoặc tự đọc lại và xác nhận.", chapterId: chapterId);
+
     /// <summary>R1 không tìm được người cho một số ô; báo Producer kèm lý do để giao tay.</summary>
     public static Notification AutoAssignSkipped(Guid userId, Guid chapterId, decimal chapterNumber, string reason) => Notification.Create(
         userId, NotificationType.AssignmentUpdated, $"Chương {chapterNumber}: {SkippedTitleMarker}", reason, chapterId: chapterId);

@@ -104,9 +104,9 @@ public sealed class TaskGridController : ControllerBase
     public async Task<IActionResult> AiBackgroundQuestions(Guid chapterId, [FromQuery] Guid[] taskIds, CancellationToken ct) =>
         ToResult(await _mediator.Send(new GetAiBackgroundQuestionsQuery(chapterId, taskIds), ct));
 
-    /// <summary>POST /chapter-review/confirm — Editor đọc lại cả chương rồi xác nhận duyệt cấp chương (Q42).</summary>
+    /// <summary>POST /chapter-review/confirm — Editor hoặc Producer đọc lại cả chương rồi xác nhận duyệt cấp chương (Q42).</summary>
     [HttpPost("chapter-review/confirm")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> ConfirmChapterReview(Guid chapterId, CancellationToken ct) =>
         ToResult(await _mediator.Send(new ConfirmChapterReviewCommand(chapterId, CurrentUserId), ct));

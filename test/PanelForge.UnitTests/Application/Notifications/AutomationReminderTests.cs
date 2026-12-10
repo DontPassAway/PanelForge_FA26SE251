@@ -113,4 +113,32 @@ public class AutomationReminderTests
         await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
         _db.Notifications.Should().ContainSingle(n => n.UserId == _studio.OwnerId && n.Title.Contains("sẵn sàng chốt"));
     }
+
+    /// <summary>Quyết định 2026-12-10: duyệt hết trang mà ô duyệt cả chương chưa có người thì báo Producer giao hoặc tự duyệt.</summary>
+    [Fact]
+    public async Task ChapterReviewOpen_NudgesOwnerToAssignOrReview_Once()
+    {
+        var pipeline = PipelineDefinition.Create(_studio.Id, "Moon", null, _chapter.SeriesId, false);
+        var letter = pipeline.AddStage("Letter", "letter", 1, null, WorkspaceRole.Letterer, isApprovalGate: true, isInitial: true, isTerminal: false);
+        var review = pipeline.AddStage("Review", "review", 2, null, WorkspaceRole.Editor, isApprovalGate: true, isInitial: false, isTerminal: false);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.Pages.Add(Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300));
+        var page = StageTask.Create(_chapter.SeriesId, _chapter.Id, letter.Id, Guid.NewGuid());
+        var chapterReview = StageTask.Create(_chapter.SeriesId, _chapter.Id, review.Id, null);
+        _db.StageTasks.AddRange(page, chapterReview);
+        _db.SaveChanges();
+
+        await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
+        _db.Notifications.Should().BeEmpty("trang chưa qua Final");
+
+        page.AssignTo(Guid.NewGuid(), true);
+        page.Start(true);
+        page.Submit(null, isApprovalGate: false);
+        _db.SaveChanges();
+
+        await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
+        await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
+        _db.Notifications.Should().ContainSingle(n => n.UserId == _studio.OwnerId && n.Title.Contains("chờ duyệt cả chương"));
+        _db.Notifications.Should().NotContain(n => n.Title.Contains("sẵn sàng chốt"), "ô duyệt cả chương chưa xong");
+    }
 }

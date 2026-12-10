@@ -1139,6 +1139,43 @@ public class TaskGridHandlerTests
         (await handler.Handle(new(f.Chapter.Id, f.EditorId), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
+    /// <summary>Quyết định 2026-12-10: Producer tự duyệt cả chương khi ô chưa giao ai.</summary>
+    [Fact]
+    public async Task ConfirmChapterReview_ProducerConfirmsUnassignedReview()
+    {
+        var f = new Fixture();
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var colors = await f.SubmitColorBothPages();
+        foreach (var c in colors) (await f.Approve(c, f.EditorId)).IsSuccess.Should().BeTrue();
+
+        var confirmed = await new ConfirmChapterReviewCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, f.ProducerId), default);
+
+        confirmed.IsSuccess.Should().BeTrue(confirmed.ErrorMessage);
+        var review = f.Tasks.Single(t => t.PipelineStageId == f.Review.Id);
+        review.Status.Should().Be(StageTaskStatus.Approved);
+        review.ReviewerUserId.Should().Be(f.ProducerId);
+    }
+
+    /// <summary>Quyết định 2026-12-10: Producer nhận ô duyệt cả chương cho mình; khi đó Editor không xác nhận thay.</summary>
+    [Fact]
+    public async Task ChapterReview_ProducerSelfAssigns_OnlyAssigneeConfirms()
+    {
+        var f = new Fixture();
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var colors = await f.SubmitColorBothPages();
+        foreach (var c in colors) (await f.Approve(c, f.EditorId)).IsSuccess.Should().BeTrue();
+        var review = f.Tasks.Single(t => t.PipelineStageId == f.Review.Id);
+
+        var assigned = await f.Assign(false, f.Lot(f.Review, f.ProducerId, review));
+        assigned.IsSuccess.Should().BeTrue(assigned.ErrorMessage);
+
+        var handler = new ConfirmChapterReviewCommandHandler(f.Db.Object);
+        (await handler.Handle(new(f.Chapter.Id, f.EditorId), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var confirmed = await handler.Handle(new(f.Chapter.Id, f.ProducerId), default);
+        confirmed.IsSuccess.Should().BeTrue(confirmed.ErrorMessage);
+        review.Status.Should().Be(StageTaskStatus.Approved);
+    }
+
     /// <summary>Duyệt Final trả lớp Tranh: chỉ ô Ink (đã tự duyệt) mở lại, Letter giữ bài nộp, không phải nộp lại.</summary>
     [Fact]
     public async Task RequestChanges_ArtworkLayerOnLetterFinal_ReturnsOnlyInk_LetterKeepsSubmission()

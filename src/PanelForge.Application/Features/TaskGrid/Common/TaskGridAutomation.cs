@@ -26,8 +26,35 @@ public static class TaskGridAutomation
     {
         if (chapter.Status != ChapterStatus.InProduction) return;
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
+        if (await ChapterReviewWaitingForAssigneeAsync(db, chapter, ct))
+        {
+            await NotifyProducersOnceAsync(db, workspaceId, chapter,
+                p => TaskGridNotifications.ChapterReadyForReview(p, chapter.Id, chapter.ChapterNumber), ct);
+            return;
+        }
         if ((await Chapters.Common.ChapterLockGate.EvaluateAsync(db, chapter, ct)).Any(i => i.Blocking)) return;
 
+        await NotifyProducersOnceAsync(db, workspaceId, chapter,
+            p => TaskGridNotifications.ChapterReadyToLock(p, chapter.Id, chapter.ChapterNumber), ct);
+    }
+
+    /// <summary>
+    /// Quyết định 2026-12-10: mọi trang đã qua duyệt Final mà ô duyệt cả chương chưa có người thì Producer phải giao cho Editor
+    /// hoặc tự duyệt. Ô đã giao thì người nhận đã được báo qua <see cref="TaskGridNotifications.AddReadyAsync"/>.
+    /// </summary>
+    private static async Task<bool> ChapterReviewWaitingForAssigneeAsync(IPanelForgeDbContext db, Chapter chapter, CancellationToken ct)
+    {
+        var stages = await TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct);
+        var reviewStageIds = stages.Where(s => s.IsEnabled && s.AllowedRole == WorkspaceRole.Editor).Select(s => s.Id).ToHashSet();
+        if (reviewStageIds.Count == 0) return false;
+        var chapterTasks = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
+        return chapterTasks.Any(t => t.PageId is null && t.LotId is null && reviewStageIds.Contains(t.PipelineStageId)
+            && t.Status == StageTaskStatus.Unassigned && TaskGridRules.PrerequisitesApproved(t, stages, chapterTasks));
+    }
+
+    private static async Task NotifyProducersOnceAsync(IPanelForgeDbContext db, Guid workspaceId, Chapter chapter,
+        Func<Guid, Notification> build, CancellationToken ct)
+    {
         var ownerId = await db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).FirstOrDefaultAsync(ct);
         var producers = (await db.WorkspaceMembers.AsNoTracking()
                 .Where(m => m.WorkspaceId == workspaceId && m.Status == WorkspaceMemberStatus.Active && m.Role == WorkspaceRole.Producer)
@@ -36,7 +63,7 @@ public static class TaskGridAutomation
         var added = false;
         foreach (var producer in producers)
         {
-            var note = TaskGridNotifications.ChapterReadyToLock(producer, chapter.Id, chapter.ChapterNumber);
+            var note = build(producer);
             if (await db.Notifications.AnyAsync(n => n.UserId == producer && n.ChapterId == chapter.Id && n.Message == note.Message, ct)) continue;
             db.Notifications.Add(note);
             added = true;
