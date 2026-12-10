@@ -311,7 +311,6 @@ public class SeriesCommandTests
             Title: "New Title",
             Synopsis: "Updated Synopsis",
             ReadingDirection: ReadingDirection.RightToLeft,
-            PipelineDefinitionId: null,
             ReaderLayout: ReaderLayout.VerticalScroll
         );
 
@@ -326,6 +325,22 @@ public class SeriesCommandTests
     }
 
     [Fact]
+    public async Task UpdateSeries_KeepsThePipelineOfTheSeries()
+    {
+        var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.RightToLeft);
+        var pipelineId = Guid.NewGuid();
+        series.SetPipelineDefinition(pipelineId);
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        var result = await new UpdateSeriesCommandHandler(_dbContextMock.Object).Handle(new UpdateSeriesCommand(
+            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        series.PipelineDefinitionId.Should().Be(pipelineId);
+    }
+
+    [Fact]
     public async Task UpdateSeries_WhenSeriesHasChapters_BlocksReadingDirectionChange()
     {
         var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.RightToLeft);
@@ -335,9 +350,9 @@ public class SeriesCommandTests
         var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
 
         var flipped = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight, null), CancellationToken.None);
+            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight), CancellationToken.None);
         var kept = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft, null), CancellationToken.None);
+            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
 
         flipped.IsSuccess.Should().BeFalse();
         flipped.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
@@ -354,11 +369,11 @@ public class SeriesCommandTests
         var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
 
         var done = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight, null, IsCompleted: true), CancellationToken.None);
+            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight, IsCompleted: true), CancellationToken.None);
         done.Value!.IsCompleted.Should().BeTrue();
 
         var untouched = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title 2", null, ReadingDirection.LeftToRight, null), CancellationToken.None);
+            series.Id, Guid.NewGuid(), "Title 2", null, ReadingDirection.LeftToRight), CancellationToken.None);
         untouched.Value!.IsCompleted.Should().BeTrue();
     }
 

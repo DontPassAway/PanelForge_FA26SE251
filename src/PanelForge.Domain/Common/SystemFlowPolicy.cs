@@ -9,6 +9,9 @@ namespace PanelForge.Domain.Common;
 /// </summary>
 public static class SystemFlowPolicy
 {
+    /// <summary>Mẫu quy trình duy nhất cho mọi Series.</summary>
+    public const string PipelineTemplateCode = "STANDARD_MANGA";
+
     /// <summary>R1: duyệt xong thì tự giao công đoạn kế tiếp, giữ người đã làm trang ở công đoạn trước.</summary>
     public static readonly AutoAssignMode AssignMode = AutoAssignMode.KeepPageOwner;
 

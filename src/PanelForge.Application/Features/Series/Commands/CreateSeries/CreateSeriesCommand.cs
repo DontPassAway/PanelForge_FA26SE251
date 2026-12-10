@@ -7,6 +7,7 @@ using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Bible;
 using DomainSeries = PanelForge.Domain.Entities.Content.Series;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.MasterData;
@@ -24,7 +25,6 @@ public sealed record CreateSeriesCommand(
     string? Synopsis = null,
     string? Genre = null,
     string? StoryArc = null,
-    Guid? PipelineTemplateId = null,
     AiImageLevel AiImageLevel = AiImageLevel.Off,
     SeriesColorMode? ColorMode = null,
     int? ColorFirstPageCount = null,
@@ -116,21 +116,10 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             return Result<SeriesDto>.Failure(ex.Message);
         }
 
-        // 5. Khởi tạo PipelineDefinition (8 công đoạn sản xuất)
-        PipelineTemplate? template = null;
-        if (command.PipelineTemplateId.HasValue)
-        {
-            template = await _dbContext.PipelineTemplates
-                .Include(t => t.Stages)
-                .FirstOrDefaultAsync(t => t.Id == command.PipelineTemplateId.Value && t.IsActive, cancellationToken);
-        }
-
-        if (template is null)
-        {
-            template = await _dbContext.PipelineTemplates
-                .Include(t => t.Stages)
-                .FirstOrDefaultAsync(t => t.IsDefault && t.IsActive, cancellationToken);
-        }
+        // 5. Mọi Series dùng chung mẫu quy trình của hệ thống (quyết định 2026-12-10); không có mẫu thì factory dựng bộ công đoạn chuẩn.
+        var template = await _dbContext.PipelineTemplates
+            .Include(t => t.Stages)
+            .FirstOrDefaultAsync(t => t.Code == SystemFlowPolicy.PipelineTemplateCode && t.IsActive, cancellationToken);
 
         var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template,
             _aiSettings?.DisabledImageTools, colorEnabled: series.ColorMode != SeriesColorMode.Monochrome);
