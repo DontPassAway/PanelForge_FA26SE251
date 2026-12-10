@@ -3,6 +3,7 @@ using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -18,14 +19,13 @@ public static class TaskGridAutomation
 {
     /// <summary>
     /// G3: sau khi duyệt/nộp, chương đang sản xuất không còn điều kiện chặn nào của <see cref="Chapters.Common.ChapterLockGate"/>
-    /// thì nhắc Producer + Owner chốt chương (một lần). Không tự chốt. Chạy khi Studio bật auto_next_stage.
+    /// thì nhắc Producer + Owner chốt chương (một lần). Không tự chốt.
     /// Gọi SAU SaveChanges và trước commit: ChapterLockGate đếm thẳng từ DB nên phải thấy trạng thái vừa ghi. Tự lưu thông báo.
     /// </summary>
     public static async Task NudgeChapterLockAsync(IPanelForgeDbContext db, Chapter chapter, CancellationToken ct)
     {
         if (chapter.Status != ChapterStatus.InProduction) return;
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        if (!await db.WorkspaceAutomationSettings.AsNoTracking().AnyAsync(s => s.WorkspaceId == workspaceId && s.AutoNextStage, ct)) return;
         if ((await Chapters.Common.ChapterLockGate.EvaluateAsync(db, chapter, ct)).Any(i => i.Blocking)) return;
 
         var ownerId = await db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).FirstOrDefaultAsync(ct);
@@ -49,8 +49,6 @@ public static class TaskGridAutomation
     {
         if (approved.Count == 0) return;
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        var settings = await db.WorkspaceAutomationSettings.AsNoTracking().FirstOrDefaultAsync(s => s.WorkspaceId == workspaceId, ct);
-        if (settings is not { AutoNextStage: true }) return;
 
         // Ô trống cấp Trang, hạ nguồn trực tiếp của ô vừa duyệt (cùng trang), giờ đã đủ tiền đề. MVP: không làm stage cấp Chương.
         var approvedStageIds = approved.Select(t => t.PipelineStageId).ToHashSet();
@@ -135,9 +133,9 @@ public static class TaskGridAutomation
                     .Select(t => (Guid?)chapterLots[t.LotId!.Value])
                     .FirstOrDefault(id => id is { } u && members.TryGetValue(u, out var r) && stage.CanBeHeldBy(r));
 
-                if (settings.AssignMode == AutoAssignMode.KeepStageHolder && stageHolder is { } holder)
+                if (SystemFlowPolicy.AssignMode == AutoAssignMode.KeepStageHolder && stageHolder is { } holder)
                     picks.Add((cell, holder, "Giữ người đang làm công đoạn này trong chương", null));
-                else if (settings.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && members[keep] == role)
+                else if (SystemFlowPolicy.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && members[keep] == role)
                     picks.Add((cell, keep, "Giữ người đã làm trang này ở công đoạn trước", null));
                 else if (exact.Count > 0)
                 {

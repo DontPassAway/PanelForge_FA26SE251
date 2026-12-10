@@ -76,7 +76,6 @@ public class TaskGridHandlerTests
         public readonly Mock<IPanelForgeDbContext> Db = new();
         public readonly Mock<IPageRepository> PageRepo = new();
         public readonly List<ScriptVersion> ScriptVersions = [];
-        public readonly List<WorkspaceAutomationSettings> AutomationSettings = [];
         public Guid WorkspaceId => _workspaceId;
         private readonly Guid _workspaceId;
         private readonly List<WorkspaceMember> _members;
@@ -163,22 +162,7 @@ public class TaskGridHandlerTests
             Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(SeriesMembers));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
-            Db.Setup(d => d.WorkspaceAutomationSettings).Returns(DbSetMockHelper.CreateDbSetMock(AutomationSettings));
             Db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(AuditLogs));
-        }
-
-        public void EnableReviewRouting()
-        {
-            var s = WorkspaceAutomationSettings.Create(_workspaceId);
-            s.Update(false, AutoAssignMode.KeepPageOwner, autoRouteReview: true, 24, null);
-            AutomationSettings.Add(s);
-        }
-
-        public void EnableAutoNextStage(AutoAssignMode mode)
-        {
-            var s = WorkspaceAutomationSettings.Create(_workspaceId);
-            s.Update(autoNextStage: true, mode, false, 24, null);
-            AutomationSettings.Add(s);
         }
 
         /// <summary>Sinh ô, chỉ giao Pencil cả 2 trang cho Artist rồi làm xong Pencil (không cổng: nộp là duyệt).</summary>
@@ -257,21 +241,10 @@ public class TaskGridHandlerTests
     // ── Assign Automation Bước 4 (R1) ──
 
     [Fact]
-    public async Task R1_Off_LeavesNextStageUnassigned()
-    {
-        var f = new Fixture();
-        await f.FinishPencilOnly();
-
-        f.Cell(f.Ink, 0).Status.Should().Be(StageTaskStatus.Unassigned);
-        f.Cell(f.Lettering, 0).Status.Should().Be(StageTaskStatus.Unassigned);
-    }
-
-    [Fact]
     public async Task R1_KeepPageOwner_GivesInkToPencilArtist_InOneLot_AndLetteringToLetterer()
     {
         var f = new Fixture();
         f.AddMember(Guid.NewGuid(), WorkspaceRole.Artist);
-        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
 
         await f.FinishPencilOnly();
 
@@ -289,25 +262,9 @@ public class TaskGridHandlerTests
     }
 
     [Fact]
-    public async Task R1_BalanceOnly_SpreadsPagesAcrossArtists()
-    {
-        var f = new Fixture();
-        var second = Guid.NewGuid();
-        f.AddMember(second, WorkspaceRole.Artist);
-        f.EnableAutoNextStage(AutoAssignMode.BalanceOnly);
-
-        await f.FinishPencilOnly();
-
-        new[] { f.LotOf(f.Cell(f.Ink, 0)).AssigneeUserId, f.LotOf(f.Cell(f.Ink, 1)).AssigneeUserId }
-            .Should().BeEquivalentTo([f.ArtistId, second]);
-        f.LotOf(f.Cell(f.Ink, 0)).AutoAssignReason.Should().StartWith("Cân tải");
-    }
-
-    [Fact]
     public async Task R1_NoLetterer_GivesLetteringToPageArtist_BR31()
     {
         var f = new Fixture();
-        f.EnableAutoNextStage(AutoAssignMode.BalanceOnly);
 
         await f.FinishPencilOnly(() => f.RemoveMember(f.LettererId));
 
@@ -321,7 +278,6 @@ public class TaskGridHandlerTests
     {
         var f = new Fixture();
         f.AddMember(f.ProducerId, WorkspaceRole.Producer);
-        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
 
         await f.FinishPencilOnly(() => { f.RemoveMember(f.ArtistId); f.RemoveMember(f.LettererId); });
 
@@ -337,8 +293,7 @@ public class TaskGridHandlerTests
     public async Task GridCommands_RecheckChapterAfterLock_WhenApprovedWhileWaiting()
     {
         var f = new Fixture();
-        await f.FinishPencilOnly();
-        (await f.Assign(false, f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)))).IsSuccess.Should().BeTrue();
+        await f.FinishPencilOnly(); // R1 tự giao Ink cho người làm Pencil
         var ink = f.Cell(f.Ink, 0);
 
         // Lượt duyệt chương chạy xong trong lúc lệnh lưới đứng chờ khoá chương (SELECT ... FOR UPDATE)
@@ -364,7 +319,6 @@ public class TaskGridHandlerTests
         var f = new Fixture();
         var second = Guid.NewGuid();
         f.AddMember(second, WorkspaceRole.Artist);
-        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
         var due = DateTime.UtcNow.Date.AddDays(9);
         SetPlan(f,
             new ProductionStageAssignmentRequest(f.Pencil.Id, f.ArtistId, 1, 2),
@@ -388,7 +342,6 @@ public class TaskGridHandlerTests
         var f = new Fixture();
         var second = Guid.NewGuid();
         f.AddMember(second, WorkspaceRole.Artist);
-        f.EnableAutoNextStage(AutoAssignMode.KeepPageOwner);
         SetPlan(f, new ProductionStageAssignmentRequest(f.Ink.Id, second, 1, 2));
 
         await f.FinishPencilOnly(() => f.RemoveMember(second));
@@ -396,24 +349,6 @@ public class TaskGridHandlerTests
         var lot = f.LotOf(f.Cell(f.Ink, 0));
         lot.AssigneeUserId.Should().Be(f.ArtistId);
         lot.AutoAssignReason.Should().Contain("Giữ người đã làm trang");
-    }
-
-    [Fact]
-    public async Task R1_KeepStageHolder_GivesRestOfStageToCurrentHolder()
-    {
-        var f = new Fixture();
-        var inker = Guid.NewGuid();
-        f.AddMember(inker, WorkspaceRole.Artist);
-        f.EnableAutoNextStage(AutoAssignMode.KeepStageHolder);
-        (await f.Generate()).IsSuccess.Should().BeTrue();
-        // Mode Theo công đoạn: Ink trang 1 đã giao cho người chuyên đi nét
-        (await f.Assign(false, f.Lot(f.Ink, inker, f.Cell(f.Ink, 0)))).IsSuccess.Should().BeTrue();
-
-        await f.FinishPencilOnly();
-
-        var lot = f.LotOf(f.Cell(f.Ink, 1));
-        lot.AssigneeUserId.Should().Be(inker, "không phải người vẽ Pencil trang 2");
-        lot.AutoAssignReason.Should().Contain("công đoạn này");
     }
 
     // ── Assign Automation Bước 2 (R2) và Bước 3 (N3) ──
@@ -424,7 +359,6 @@ public class TaskGridHandlerTests
         var f = new Fixture();
         var secondEditor = Guid.NewGuid();
         f.AddMember(secondEditor, WorkspaceRole.Editor);
-        f.EnableReviewRouting();
 
         var color = await f.SubmitColorBothPages();
 
@@ -436,18 +370,6 @@ public class TaskGridHandlerTests
         // Editor không được gợi ý vẫn duyệt được
         var other = color.First(c => c.ReviewerUserId != f.EditorId);
         (await f.Approve(other, f.EditorId)).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task R2_Off_KeepsBroadcastToEveryEditor_AndNoSuggestion()
-    {
-        var f = new Fixture();
-        f.AddMember(Guid.NewGuid(), WorkspaceRole.Editor);
-
-        var color = await f.SubmitColorBothPages();
-
-        color.Should().OnlyContain(c => c.ReviewerUserId == null);
-        f.Notifications.Count(n => n.Type == NotificationType.AssignmentSubmitted).Should().Be(2);
     }
 
     [Fact]

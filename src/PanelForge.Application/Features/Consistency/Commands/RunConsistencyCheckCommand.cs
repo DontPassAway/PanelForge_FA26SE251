@@ -171,12 +171,8 @@ public sealed class RunConsistencyCheckCommandHandler
                 detailsJson: BibleDetailsParser.DetailsJsonOf(e.DetailsJson, effectiveRev), code: e.Id.ToString("N")[..8].ToUpperInvariant(), isCrowd: e.IsCrowd);
         }
 
-        var rules = await _db.ConsistencyRules.AsNoTracking().Where(r => r.SeriesId == chapter.SeriesId && r.IsEnabled)
-            .Select(r => new CheckRule(r.Id, r.Name, r.RuleType, r.Pattern, r.Severity, r.ConfigurationJson))
-            .ToListAsync(ct);
-
         // ── Kiểm tra + ghép với finding cũ theo fingerprint ──
-        var detected = ConsistencyChecker.Check(chapter.ChapterNumber, lines, entries, rules)
+        var detected = ConsistencyChecker.Check(chapter.ChapterNumber, lines, entries)
             .GroupBy(d => d.Fingerprint).Select(g => g.First()).ToList();
         var existing = await _db.ConsistencyFindings.Where(f => f.ChapterId == chapter.Id).ToListAsync(ct);
         // Ghép theo khoá tính từ chính cột của finding (luật + dòng + mục Bible), nên finding tạo trước khi fingerprint

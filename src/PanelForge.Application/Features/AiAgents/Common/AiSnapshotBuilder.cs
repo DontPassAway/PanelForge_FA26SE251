@@ -173,11 +173,7 @@ internal static class AiSnapshotBuilder
                     p.CharacterIds.Where(validIds.Contains).ToList(), p.SourceScriptLineIds));
             }
 
-        var rules = await db.ConsistencyRules.AsNoTracking()
-            .Where(r => r.SeriesId == chapter.SeriesId && r.IsEnabled)
-            .OrderBy(r => r.Name).Take(20)
-            .Select(r => new StyleRuleContext(r.Name, r.RuleType, r.Description, r.Severity))
-            .ToListAsync(ct);
-        return new ArtistContext(layoutRevisionId, result.OrderBy(p => p.ReadingOrder).ToList(), rules);
+        // Luật nhất quán tự tạo đã bỏ (quyết định 2026-12-10): agent chỉ dựa vào Bible.
+        return new ArtistContext(layoutRevisionId, result.OrderBy(p => p.ReadingOrder).ToList(), []);
     }
 }

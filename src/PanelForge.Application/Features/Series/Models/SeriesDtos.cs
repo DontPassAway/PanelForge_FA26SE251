@@ -88,12 +88,6 @@ public sealed record SeriesDetailDto(
     ReaderLayout ReaderLayout = ReaderLayout.Paged
 );
 
-/// <param name="OriginalLanguage">Bỏ trống = 'vi'. Mọi giá trị khác 'vi' bị từ chối (Q49c).</param>
-public sealed record UpdateSeriesLanguagesRequest(
-    string? OriginalLanguage,
-    IReadOnlyList<string> ReleaseLanguages
-);
-
 public sealed record CreateSeriesRequest(
     string Title,
     string? Format = "MANGA",

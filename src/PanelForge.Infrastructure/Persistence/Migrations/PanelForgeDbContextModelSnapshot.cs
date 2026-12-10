@@ -4341,7 +4341,7 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("jsonb")
                         .HasColumnName("release_languages")
-                        .HasDefaultValueSql("'[\"vi\",\"en\"]'::jsonb");
+                        .HasDefaultValueSql("'[\"vi\",\"en\",\"ja\"]'::jsonb");
 
                     b.Property<string>("ReleaseScheduleJson")
                         .HasColumnType("jsonb")

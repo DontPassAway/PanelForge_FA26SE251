@@ -4,11 +4,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using PanelForge.API.Common.Attributes;
-using PanelForge.Application.Features.ConsistencyRules.Models;
-using PanelForge.Application.Features.ConsistencyRules.Commands.CreateConsistencyRule;
-using PanelForge.Application.Features.ConsistencyRules.Commands.UpdateConsistencyRule;
-using PanelForge.Application.Features.ConsistencyRules.Commands.DeleteConsistencyRule;
-using PanelForge.Application.Features.ConsistencyRules.Queries.GetConsistencyRules;
 using PanelForge.Application.Features.Series.Commands.CreateSeries;
 using PanelForge.Application.Features.Series.Commands.DeleteSeries;
 using PanelForge.Application.Features.Series.Commands.SetSeriesCover;
@@ -18,17 +13,10 @@ using PanelForge.Application.Features.Series.Commands.SetSeriesImage;
 using PanelForge.Application.Features.Series.Queries.GetSeriesImage;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Application.Features.Series.Commands.UpdateSeries;
-using PanelForge.Application.Features.Series.Commands.UpdateSeriesLanguages;
 using PanelForge.Application.Features.Series.Models;
-using PanelForge.Application.Features.Series.TranslationConfig;
 using PanelForge.Application.Features.Translation;
 using PanelForge.Application.Features.Series.Queries.GetSeriesById;
 using PanelForge.Application.Features.Series.Queries.GetSeriesList;
-using PanelForge.Application.Features.TypographyPresets.Commands.CreateTypographyPreset;
-using PanelForge.Application.Features.TypographyPresets.Commands.UpdateTypographyPreset;
-using PanelForge.Application.Features.TypographyPresets.Commands.DeleteTypographyPreset;
-using PanelForge.Application.Features.TypographyPresets.Models;
-using PanelForge.Application.Features.TypographyPresets.Queries.GetTypographyPresets;
 using PanelForge.Domain.Enums;
 using PanelForge.API.Common;
 using PanelForge.Application.Common;
@@ -44,31 +32,6 @@ public sealed class SeriesController : ControllerBase
     public SeriesController(IMediator mediator)
     {
         _mediator = mediator;
-    }
-
-    [HttpGet("api/series/{seriesId:guid}/translation-config")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    public async Task<IActionResult> ReadTranslationConfig(Guid seriesId, CancellationToken ct)
-    {
-        var result = await _mediator.Send(new GetSeriesTranslationSettingsQuery(seriesId), ct);
-        return result.IsSuccess ? Ok(result.Value) : NotFound(new { message = result.ErrorMessage });
-    }
-
-    public sealed record SaveTranslationConfigRequest(TranslationSettings Settings, uint? ExpectedVersion);
-
-    [HttpPut("api/series/{seriesId:guid}/translation-config")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    public async Task<IActionResult> SaveTranslationConfig(Guid seriesId, SaveTranslationConfigRequest request, CancellationToken ct)
-    {
-        var result = await _mediator.Send(new UpdateSeriesTranslationSettingsCommand(seriesId, request.Settings, request.ExpectedVersion), ct);
-        if (result.IsSuccess) return Ok(result.Value);
-        var body = new { message = result.ErrorMessage, code = result.ErrorCode };
-        return result.ErrorCode switch
-        {
-            ResultErrorCodes.Conflict => Conflict(body),
-            ResultErrorCodes.NotFound => NotFound(body),
-            _ => BadRequest(body)
-        };
     }
 
     private Guid GetCurrentUserId()
@@ -207,43 +170,6 @@ public sealed class SeriesController : ControllerBase
                 return Conflict(new { error = result.ErrorMessage });
 
             return BadRequest(new { error = result.ErrorMessage });
-        }
-
-        return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// PUT /api/series/{seriesId}/languages
-    /// Cập nhật ngôn ngữ gốc và danh sách ngôn ngữ phát hành của Series (BR-34). Chỉ Producer sửa.
-    /// </summary>
-    [HttpPut("api/series/{seriesId:guid}/languages")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(SeriesDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> UpdateSeriesLanguages(
-        [FromRoute] Guid seriesId,
-        [FromBody] UpdateSeriesLanguagesRequest body,
-        CancellationToken cancellationToken)
-    {
-        var command = new UpdateSeriesLanguagesCommand(
-            SeriesId: seriesId,
-            UserId: GetCurrentUserId(),
-            OriginalLanguage: body.OriginalLanguage,
-            ReleaseLanguages: body.ReleaseLanguages
-        );
-
-        var result = await _mediator.Send(command, cancellationToken);
-        if (!result.IsSuccess)
-        {
-            if (result.ErrorCode == ResultErrorCodes.Forbidden)
-                return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
-            if (result.ErrorCode == ResultErrorCodes.Conflict)
-                return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode });
-            if (result.ErrorMessage?.Contains("không tồn tại") == true)
-                return NotFound(new { error = result.ErrorMessage });
-            return BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
         }
 
         return Ok(result.Value);
@@ -422,188 +348,8 @@ public sealed class SeriesController : ControllerBase
 
     // ─── Task 8: Typography Presets (replaces old SeriesPreset JSON endpoint) ──
 
-    /// <summary>
-    /// GET /api/series/{seriesId}/presets
-    /// Lấy danh sách TypographyPresets của Series (Task 8, NFR-08).
-    /// </summary>
-    [HttpGet("api/series/{seriesId:guid}/presets")]
-    [RequireWorkspaceRole]
-    [ProducesResponseType(typeof(IReadOnlyList<TypographyPresetDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetTypographyPresets(
-        [FromRoute] Guid seriesId,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetTypographyPresetsQuery(seriesId), cancellationToken);
-        return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// POST /api/series/{seriesId}/presets
-    /// </summary>
-    [HttpPost("api/series/{seriesId:guid}/presets")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(TypographyPresetDto), StatusCodes.Status201Created)]
-    public async Task<IActionResult> CreateTypographyPreset(
-        [FromRoute] Guid seriesId,
-        [FromBody] CreateTypographyPresetRequest body,
-        CancellationToken cancellationToken)
-    {
-        var command = new CreateTypographyPresetCommand(
-            SeriesId: seriesId,
-            RequestingUserId: GetCurrentUserId(),
-            Name: body.Name,
-            FontFamily: body.FontFamily,
-            FontSize: body.FontSize,
-            FontWeight: body.FontWeight,
-            FontStyle: body.FontStyle,
-            LineHeight: body.LineHeight,
-            LetterSpacing: body.LetterSpacing,
-            TextAlign: body.TextAlign,
-            UsageType: body.UsageType,
-            IsDefault: body.IsDefault
-        );
-        var result = await _mediator.Send(command, cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { error = result.ErrorMessage });
-        return StatusCode(StatusCodes.Status201Created, result.Value);
-    }
-
-    /// <summary>
-    /// PUT /api/series/{seriesId}/presets/{presetId}
-    /// </summary>
-    [HttpPut("api/series/{seriesId:guid}/presets/{presetId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(TypographyPresetDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateTypographyPreset(
-        [FromRoute] Guid seriesId,
-        [FromRoute] Guid presetId,
-        [FromBody] UpdateTypographyPresetRequest body,
-        CancellationToken cancellationToken)
-    {
-        var command = new UpdateTypographyPresetCommand(
-            PresetId: presetId,
-            SeriesId: seriesId,
-            RequestingUserId: GetCurrentUserId(),
-            Name: body.Name,
-            FontFamily: body.FontFamily,
-            FontSize: body.FontSize,
-            FontWeight: body.FontWeight,
-            FontStyle: body.FontStyle,
-            LineHeight: body.LineHeight,
-            LetterSpacing: body.LetterSpacing,
-            TextAlign: body.TextAlign,
-            UsageType: body.UsageType,
-            IsDefault: body.IsDefault
-        );
-        var result = await _mediator.Send(command, cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { error = result.ErrorMessage });
-        return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// DELETE /api/series/{seriesId}/presets/{presetId}
-    /// </summary>
-    [HttpDelete("api/series/{seriesId:guid}/presets/{presetId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> DeleteTypographyPreset(
-        [FromRoute] Guid seriesId,
-        [FromRoute] Guid presetId,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new DeleteTypographyPresetCommand(presetId, seriesId, GetCurrentUserId()), cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { error = result.ErrorMessage });
-        return Ok(new { message = result.Value });
-    }
-
     // ─── Task 9: Consistency Rules (replaces old SeriesPreset JSON endpoint) ───
 
-    /// <summary>
-    /// GET /api/series/{seriesId}/consistency-rules
-    /// </summary>
-    [HttpGet("api/series/{seriesId:guid}/consistency-rules")]
-    [RequireWorkspaceRole]
-    [ProducesResponseType(typeof(IReadOnlyList<ConsistencyRuleDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetConsistencyRules(
-        [FromRoute] Guid seriesId,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetConsistencyRulesQuery(seriesId), cancellationToken);
-        return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// POST /api/series/{seriesId}/consistency-rules
-    /// </summary>
-    [HttpPost("api/series/{seriesId:guid}/consistency-rules")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(ConsistencyRuleDto), StatusCodes.Status201Created)]
-    public async Task<IActionResult> CreateConsistencyRule(
-        [FromRoute] Guid seriesId,
-        [FromBody] CreateConsistencyRuleRequest body,
-        CancellationToken cancellationToken)
-    {
-        var command = new CreateConsistencyRuleCommand(
-            SeriesId: seriesId,
-            RequestingUserId: GetCurrentUserId(),
-            Name: body.Name,
-            RuleType: body.RuleType,
-            Description: body.Description,
-            IsEnabled: body.IsEnabled,
-            Pattern: body.Pattern,
-            Severity: body.Severity,
-            ConfigurationJson: body.ConfigurationJson
-        );
-        var result = await _mediator.Send(command, cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { error = result.ErrorMessage });
-        return StatusCode(StatusCodes.Status201Created, result.Value);
-    }
-
-    /// <summary>
-    /// PUT /api/series/{seriesId}/consistency-rules/{ruleId}
-    /// </summary>
-    [HttpPut("api/series/{seriesId:guid}/consistency-rules/{ruleId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(ConsistencyRuleDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateConsistencyRule(
-        [FromRoute] Guid seriesId,
-        [FromRoute] Guid ruleId,
-        [FromBody] UpdateConsistencyRuleRequest body,
-        CancellationToken cancellationToken)
-    {
-        var command = new UpdateConsistencyRuleCommand(
-            RuleId: ruleId,
-            SeriesId: seriesId,
-            RequestingUserId: GetCurrentUserId(),
-            Name: body.Name,
-            RuleType: body.RuleType,
-            Description: body.Description,
-            IsEnabled: body.IsEnabled,
-            Pattern: body.Pattern,
-            Severity: body.Severity,
-            ConfigurationJson: body.ConfigurationJson
-        );
-        var result = await _mediator.Send(command, cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { error = result.ErrorMessage });
-        return Ok(result.Value);
-    }
-
-    /// <summary>
-    /// DELETE /api/series/{seriesId}/consistency-rules/{ruleId}
-    /// </summary>
-    [HttpDelete("api/series/{seriesId:guid}/consistency-rules/{ruleId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> DeleteConsistencyRule(
-        [FromRoute] Guid seriesId,
-        [FromRoute] Guid ruleId,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new DeleteConsistencyRuleCommand(ruleId, seriesId, GetCurrentUserId()), cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { error = result.ErrorMessage });
-        return Ok(new { message = result.Value });
-    }
 }
 
 public sealed record SetSeriesStoryArcRequest(string? StoryArc);
