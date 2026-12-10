@@ -7,7 +7,6 @@ using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
-using PanelForge.Application.Features.Series.TranslationConfig;
 using PanelForge.Application.Features.Translation;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceUsage;
@@ -45,7 +44,7 @@ public sealed class TranslationGovernancePostgresTests
             var clock = new TestClock(DateTimeOffset.UtcNow);
             var ledger = new TranslationUsageLedger(db, new UnitOfWork(db), clock);
             var allocation = new UpdateWorkspaceResourcesCommandHandler(db, new WorkspaceDefaultsSettings());
-            var quotas = new UpdateWorkspaceResourcesCommand(workspace.Id, owner.Id, null, null, null, null,
+            var quotas = new UpdateWorkspaceResourcesCommand(workspace.Id, owner.Id, null, null, null,
                 "Test translation quotas", MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 25);
             var first = new TranslationReservation(workspace.Id, series.Id, chapter.Id, Guid.NewGuid(), 1,
                 TranslationProvider.Gemini, QuotaResourceType.TranslationTokens, 20, TimeSpan.FromMinutes(1));
@@ -103,29 +102,6 @@ public sealed class TranslationGovernancePostgresTests
             (await ledger.ReserveAsync(nextMonth)).Should().Be(TranslationReservationResult.Acquired);
             (await ledger.CompleteAsync(workspace.Id, nextMonth.RequestId, 1, TranslationUsageStatus.Failed, 10, 0, 15))
                 .Should().BeTrue();
-
-            var read = new GetSeriesTranslationSettingsHandler(db);
-            var defaults = await read.Handle(new(series.Id), default);
-            defaults.Value!.Version.Should().BeNull();
-            var command = new UpdateSeriesTranslationSettingsCommand(series.Id,
-                new(TranslationStrategy.Ai, UseBibleContext: true), null);
-            var saved = await new UnitOfWork(db).ExecuteInTransactionAsync(ct =>
-                new UpdateSeriesTranslationSettingsHandler(db).Handle(command, ct));
-            saved.Value!.Version.Should().NotBeNull();
-            (await read.Handle(new(series.Id), default)).Value!.Settings.Should().Be(command.Settings);
-            var updated = await new UnitOfWork(db).ExecuteInTransactionAsync(ct =>
-                new UpdateSeriesTranslationSettingsHandler(db).Handle(command with
-                {
-                    ExpectedVersion = saved.Value.Version,
-                    Settings = command.Settings with { EnforceBalloonFit = false }
-                }, ct));
-            updated.Value!.Version.Should().NotBe(saved.Value.Version);
-            var stale = await new UnitOfWork(parallelDb).ExecuteInTransactionAsync(ct =>
-                new UpdateSeriesTranslationSettingsHandler(parallelDb).Handle(command with
-                {
-                    ExpectedVersion = saved.Value.Version
-                }, ct));
-            stale.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
             var (geminiApi, openAiApi) = TranslationRouteFixture.Seed(db);
             var geminiProvider = new Mock<ITranslationProvider>();

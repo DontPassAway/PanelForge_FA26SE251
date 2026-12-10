@@ -8,7 +8,6 @@ using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.AiConfig.Queries.GetWorkspaceAiConfig;
-using PanelForge.Application.Features.AiConfig.Commands.SetAiImageBlockedTerms;
 using PanelForge.Application.Features.Audit.Queries.GetAuditLogs;
 using PanelForge.Application.Features.Workspaces.Commands.AddMember;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
@@ -16,9 +15,7 @@ using PanelForge.Application.Features.Workspaces.Commands.DeleteWorkspace;
 using PanelForge.Application.Features.Workspaces.Commands.RemoveMember;
 using PanelForge.Application.Features.Workspaces.Commands.ResendInvitation;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateMemberRole;
-using PanelForge.Application.Features.Workspaces.Commands.UpdateAutomationSettings;
 using PanelForge.Application.Features.Workspaces.Queries.GetAutomationActivity;
-using PanelForge.Application.Features.Workspaces.Queries.GetAutomationSettings;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateWorkspace;
 using PanelForge.Application.Features.Workspaces.Queries.GetMyWorkspaces;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceById;
@@ -66,7 +63,7 @@ public class WorkspacesController : ControllerBase
             return UnknownUser();
 
         var result = await _mediator.Send(
-            new CreateWorkspaceCommand(userId, request.Name, request.StorageQuotaBytes, request.TokenQuota), cancellationToken);
+            new CreateWorkspaceCommand(userId, request.Name, request.StorageQuotaBytes), cancellationToken);
         return result.IsSuccess
             ? CreatedAtAction(nameof(GetWorkspaceById), new { id = result.Value!.Id }, result.Value)
             : ToError(result);
@@ -87,7 +84,7 @@ public class WorkspacesController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>PUT /api/workspaces/{id}/resources — chủ Studio chia lại dung lượng / token từ kho cho Studio này (D12).</summary>
+    /// <summary>PUT /api/workspaces/{id}/resources — chủ Studio chia lại dung lượng từ kho cho Studio này (D12). Token dùng chung kho.</summary>
     [HttpPut("{id:guid}/resources")]
     [ProducesResponseType(typeof(StudioResourcesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -99,7 +96,7 @@ public class WorkspacesController : ControllerBase
             return UnknownUser();
 
         var result = await _mediator.Send(
-            new AllocateStudioResourcesCommand(userId, id, request.StorageQuotaBytes, request.TokenQuota), cancellationToken);
+            new AllocateStudioResourcesCommand(userId, id, request.StorageQuotaBytes), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -346,33 +343,6 @@ public class WorkspacesController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/workspaces/{id}/ai-config
-    /// UC-02: Chỉ Administrator mới có quyền cấu hình AI Provider và Token Quota cho Workspace.
-    /// Endpoint này từ chối quyền thao tác của Producer/Member và yêu cầu thực hiện qua /api/admin/workspaces/{id}/ai-config.
-    /// </summary>
-    [HttpPut("{id:guid}/ai-config")]
-    public IActionResult UpdateAiConfig(Guid id)
-    {
-        return StatusCode(StatusCodes.Status403Forbidden, new
-        {
-            message = "Theo quy định nghiệp vụ (UC-02), chỉ Administrator mới có quyền cấu hình AI Provider và hạn mức Token cho Workspace. Producer chỉ có quyền xem (Read-Only)."
-        });
-    }
-
-    /// <summary>
-    /// PUT /api/workspaces/{id}/ai-image-blocked-terms — Producer đặt lại danh sách từ cấm cho prompt sinh ảnh (tên hoạ sĩ...),
-    /// TASK-425.32. Đọc lại qua GET ai-config (imageBlockedTerms). Mẫu "theo phong cách hoạ sĩ X" cài sẵn luôn áp dụng.
-    /// </summary>
-    [HttpPut("{id:guid}/ai-image-blocked-terms")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(IReadOnlyList<string>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> SetAiImageBlockedTerms(Guid id, [FromBody] SetAiImageBlockedTermsRequest body, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new SetAiImageBlockedTermsCommand(id, body.Terms), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>
     /// GET /api/workspaces/{id}/usage
     /// Mức dùng storage và token AI so với giới hạn của Workspace (NFR Workspace Resource Governance).
     /// </summary>
@@ -513,19 +483,6 @@ public class WorkspacesController : ControllerBase
         return Ok(result.Value);
     }
 
-    /// <summary>Assign Automation: xem cấu hình (Producer, Editor). Chưa lưu lần nào thì trả mặc định, rowVersion = null.</summary>
-    [HttpGet("{workspaceId:guid}/automation-settings")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
-    [ProducesResponseType(typeof(AutomationSettingsDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetAutomationSettings(Guid workspaceId, CancellationToken cancellationToken)
-    {
-        if (GetCurrentUserId() is not { } userId)
-            return UnknownUser();
-
-        var result = await _mediator.Send(new GetAutomationSettingsQuery(userId, workspaceId), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
     /// <summary>Assign Automation: nhật ký gần đây (lô tự giao, ô bỏ qua, lô báo trễ) + số đếm 7 ngày (Producer, Editor).</summary>
     [HttpGet("{workspaceId:guid}/automation-activity")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
@@ -539,54 +496,10 @@ public class WorkspacesController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>Assign Automation: lưu cấu hình (Owner, Producer). Gửi lại rowVersion từ GET; lệch thì 409.</summary>
-    [HttpPut("{workspaceId:guid}/automation-settings")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(AutomationSettingsDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> UpdateAutomationSettings(
-        Guid workspaceId, [FromBody] UpdateAutomationSettingsRequest request, CancellationToken cancellationToken)
-    {
-        if (GetCurrentUserId() is not { } userId)
-            return UnknownUser();
-
-        var result = await _mediator.Send(new UpdateAutomationSettingsCommand(userId, workspaceId, request), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : this.ConflictOrNull(result) ?? ToError(result);
-    }
-
     private Guid? GetCurrentUserId()
     {
         var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
         return Guid.TryParse(userIdStr, out var userId) ? userId : null;
-    }
-
-    /// <summary>GET /api/workspaces/{id}/quota-requests — Producer xem các yêu cầu tăng hạn mức của Studio (OPS-21).</summary>
-    [HttpGet("{id:guid}/quota-requests")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(IReadOnlyList<QuotaIncreaseRequestDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetQuotaRequests(Guid id, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetQuotaIncreaseRequestsQuery(id, null, 50), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>POST /api/workspaces/{id}/quota-requests — Producer xin Admin tăng hạn mức (OPS-21). 409 nếu đã có yêu cầu cùng loại đang chờ.</summary>
-    [HttpPost("{id:guid}/quota-requests")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(QuotaIncreaseRequestDto), StatusCodes.Status201Created)]
-    public async Task<IActionResult> SubmitQuotaRequest(
-        Guid id, [FromBody] SubmitQuotaIncreaseRequestBody request, CancellationToken cancellationToken)
-    {
-        if (GetCurrentUserId() is not { } producerId)
-            return UnknownUser();
-
-        var result = await _mediator.Send(new SubmitQuotaIncreaseRequestCommand(
-            id, producerId, request.ResourceType, request.RequestedQuota, request.Reason), cancellationToken);
-        if (result.IsSuccess)
-            return CreatedAtAction(nameof(GetQuotaRequests), new { id }, result.Value);
-        return result.ErrorCode == ResultErrorCodes.Conflict
-            ? Conflict(new { message = result.ErrorMessage })
-            : ToError(result);
     }
 
     private IActionResult UnknownUser()

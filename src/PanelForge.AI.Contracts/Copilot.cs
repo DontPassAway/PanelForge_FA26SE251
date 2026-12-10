@@ -11,7 +11,7 @@ public static class CopilotTasks
     public const string PublisherMetadata = "publisher.metadata";
     public const string BibleStubDraft = "bible.stub_draft";
     public const string ImpactRipple = "impact.ripple";
-    /// <summary>TASK-358: viết MỘT dòng kịch bản mới (thoại / SFX / hành động) chèn sau một dòng trong Scene.</summary>
+    /// <summary>TASK-358: viết MỘT dòng kịch bản mới (thoại / SFX / hành động) chèn sau một dòng trong kịch bản chương.</summary>
     public const string WriterNextLine = "writer.next_line";
 
     public static readonly string[] All = [WriterRewrite, LettererShorten, LettererTranslate, PublisherMetadata, BibleStubDraft, ImpactRipple, WriterNextLine];
@@ -45,7 +45,7 @@ public sealed record CopilotRequest(
     }
 }
 
-public sealed record TranslationContext(string SourceLanguage, string TargetLanguage, string? SceneHeading, string? SceneSummary);
+public sealed record TranslationContext(string SourceLanguage, string TargetLanguage, string? ChapterTitle);
 
 /// <summary>Dòng thoại cần xử lý + vài dòng xung quanh (chỉ để giữ mạch, không được sửa).</summary>
 public sealed record CopilotLine(
@@ -123,7 +123,7 @@ public sealed record SeriesMetadataSuggestion(
 public sealed record BubbleShortenSuggestion(
     int SchemaVersion,
     Guid RunId,
-    Guid SceneId,
+    Guid ChapterId,
     string Task,
     Guid PageId,
     Guid ElementId,
@@ -136,7 +136,7 @@ public sealed record BubbleShortenSuggestion(
 public sealed record LineRewriteSuggestion(
     int SchemaVersion,
     Guid RunId,
-    Guid SceneId,
+    Guid ChapterId,
     string Task,
     Guid SourceScriptLineId,
     string OriginalText,
@@ -228,16 +228,15 @@ public static class CopilotRules
 public sealed record NextLineContext(
     string Kind,
     IReadOnlyList<string> AllowedSpeakers,
-    string SceneHeading,
-    string? SceneSummary,
+    string ChapterTitle,
     IReadOnlyList<string> Before,
     IReadOnlyList<string> After);
 
-/// <summary>Payload của AiSuggestion kind ScriptLineInsert. Accept tạo một ScriptLine mới sau AfterLineId (null = cuối Scene).</summary>
+/// <summary>Payload của AiSuggestion kind ScriptLineInsert. Accept tạo một ScriptLine mới sau AfterLineId (null = cuối chương).</summary>
 public sealed record NextLineSuggestion(
     int SchemaVersion,
     Guid RunId,
-    Guid SceneId,
+    Guid ChapterId,
     Guid? AfterLineId,
     string Kind,
     string? Speaker,

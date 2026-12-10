@@ -27,12 +27,15 @@ public class PipelineStage : BaseEntity
     /// <summary>
     /// Vai trò Workspace được giữ việc của stage có <paramref name="allowedRole"/>.
     /// BR-31: Lettering mặc định do Artist của trang làm; Letterer chỉ là phụ việc tuỳ chọn,
-    /// nên stage dành cho Letterer cũng nhận Artist.
+    /// nên stage dành cho Letterer cũng nhận Artist. Stage dành cho Editor (duyệt cả chương) cũng nhận Producer:
+    /// Producer giao cho Editor hoặc tự duyệt (quyết định 2026-12-10).
     /// </summary>
-    public static IReadOnlyList<WorkspaceRole> RolesAllowedFor(WorkspaceRole allowedRole) =>
-        allowedRole == WorkspaceRole.Letterer
-            ? [WorkspaceRole.Letterer, WorkspaceRole.Artist]
-            : [allowedRole];
+    public static IReadOnlyList<WorkspaceRole> RolesAllowedFor(WorkspaceRole allowedRole) => allowedRole switch
+    {
+        WorkspaceRole.Letterer => [WorkspaceRole.Letterer, WorkspaceRole.Artist],
+        WorkspaceRole.Editor => [WorkspaceRole.Editor, WorkspaceRole.Producer],
+        _ => [allowedRole]
+    };
 
     /// <summary>Người có vai trò <paramref name="role"/> có được giữ việc của stage này không (BR-31).</summary>
     public bool CanBeHeldBy(WorkspaceRole role) =>
@@ -51,7 +54,6 @@ public class PipelineStage : BaseEntity
     public PipelineDefinition PipelineDefinition { get; private set; } = default!;
     public ICollection<StageTransition> OutgoingTransitions { get; private set; } = [];
     public ICollection<StageTransition> IncomingTransitions { get; private set; } = [];
-    public ICollection<Assignment> Assignments { get; private set; } = [];
 
     private PipelineStage() { }
 

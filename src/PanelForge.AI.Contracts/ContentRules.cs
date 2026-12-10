@@ -12,11 +12,11 @@ public static class ContentRules
     public const int MaxReasonLength = 500;
 
     public static IReadOnlyList<string> ValidateScript(
-        ScriptDraft draft, Guid runId, Guid sceneId, ISet<Guid> validSpeakerIds, ISet<Guid> bibleRevisionIds)
+        ScriptDraft draft, Guid runId, Guid chapterId, ISet<Guid> validSpeakerIds, ISet<Guid> bibleRevisionIds)
     {
         var errors = new List<string>();
         CheckHeader(errors, draft.SchemaVersion, draft.RunId, runId);
-        if (draft.SceneId != sceneId) errors.Add("sceneId không thuộc phạm vi của run.");
+        if (draft.ChapterId != chapterId) errors.Add("chapterId không thuộc phạm vi của run.");
         if (draft.Lines.Count == 0) errors.Add("Script phải có ít nhất một dòng.");
 
         var ids = new HashSet<Guid>();
@@ -103,12 +103,12 @@ public static class ContentRules
     }
 
     public static IReadOnlyList<string> ValidateLayout(
-        StoryboardLayout layout, Guid runId, Guid sceneId, ScriptDraft script, string readingDirection,
+        StoryboardLayout layout, Guid runId, Guid chapterId, ScriptDraft script, string readingDirection,
         ISet<Guid> validCharacterIds)
     {
         var errors = new List<string>();
         CheckHeader(errors, layout.SchemaVersion, layout.RunId, runId);
-        if (layout.SceneId != sceneId) errors.Add("sceneId không thuộc phạm vi của run.");
+        if (layout.ChapterId != chapterId) errors.Add("chapterId không thuộc phạm vi của run.");
         if (!string.Equals(layout.ReadingDirection, readingDirection, StringComparison.OrdinalIgnoreCase))
             errors.Add($"readingDirection phải là {readingDirection}.");
         if (layout.Pages.Count == 0) errors.Add("Layout phải có ít nhất một trang.");
@@ -188,11 +188,11 @@ public static class ContentRules
     /// <paramref name="validReferenceIds"/> (Bible hiệu lực tại chương); mọi nhân vật xuất hiện trong panel phải được tham chiếu.
     /// </summary>
     public static IReadOnlyList<string> ValidateArtist(
-        ArtistPromptSet set, Guid runId, Guid sceneId, ArtistContext ctx, ISet<Guid> validReferenceIds)
+        ArtistPromptSet set, Guid runId, Guid chapterId, ArtistContext ctx, ISet<Guid> validReferenceIds)
     {
         var errors = new List<string>();
         CheckHeader(errors, set.SchemaVersion, set.RunId, runId);
-        if (set.SceneId != sceneId) errors.Add("sceneId không thuộc phạm vi của run.");
+        if (set.ChapterId != chapterId) errors.Add("chapterId không thuộc phạm vi của run.");
         if (set.LayoutRevisionId != ctx.LayoutRevisionId) errors.Add("layoutRevisionId không khớp layout nền của run.");
 
         var expected = ctx.Panels.ToDictionary(p => p.PanelId);
@@ -234,7 +234,7 @@ public static class ContentRules
     }
 
     /// <summary>
-    /// readingOrder duy nhất, liên tục từ 1 trên toàn scene; trang tăng dần; trong cùng trang thứ tự phải khớp hướng đọc:
+    /// readingOrder duy nhất, liên tục từ 1 trên toàn chương; trang tăng dần; trong cùng trang thứ tự phải khớp hướng đọc:
     /// cùng hàng (tâm y lệch nhỏ hơn nửa chiều cao panel thấp hơn) → LTR tâm x tăng, RTL tâm x giảm; khác hàng → hàng dưới đọc sau.
     /// </summary>
     public static IReadOnlyList<string> ValidateReadingOrder(StoryboardLayout layout, string readingDirection)
@@ -244,13 +244,12 @@ public static class ContentRules
         var orders = all.Select(x => x.Panel.ReadingOrder).OrderBy(o => o).ToList();
         if (!orders.SequenceEqual(Enumerable.Range(1, all.Count)))
         {
-            errors.Add("readingOrder phải duy nhất và liên tục từ 1 trên toàn scene.");
+            errors.Add("readingOrder phải duy nhất và liên tục từ 1 trên toàn chương.");
             return errors;
         }
 
         var seq = all.OrderBy(x => x.Panel.ReadingOrder).ToList();
         var rtl = string.Equals(readingDirection, "RightToLeft", StringComparison.OrdinalIgnoreCase);
-        var vertical = string.Equals(readingDirection, "Vertical", StringComparison.OrdinalIgnoreCase);
 
         for (var i = 1; i < seq.Count; i++)
         {
@@ -261,7 +260,7 @@ public static class ContentRules
 
             var (acx, acy) = (a.Bbox.X + a.Bbox.W / 2, a.Bbox.Y + a.Bbox.H / 2);
             var (bcx, bcy) = (b.Bbox.X + b.Bbox.W / 2, b.Bbox.Y + b.Bbox.H / 2);
-            var sameRow = !vertical && Math.Abs(acy - bcy) < Math.Min(a.Bbox.H, b.Bbox.H) / 2;
+            var sameRow = Math.Abs(acy - bcy) < Math.Min(a.Bbox.H, b.Bbox.H) / 2;
             var ok = sameRow ? (rtl ? bcx < acx : bcx > acx) : bcy > acy;
             if (!ok)
                 errors.Add($"readingOrder sai hướng {readingDirection}: panel {pb}.{b.PanelNumber} đọc sau panel {pa}.{a.PanelNumber}.");

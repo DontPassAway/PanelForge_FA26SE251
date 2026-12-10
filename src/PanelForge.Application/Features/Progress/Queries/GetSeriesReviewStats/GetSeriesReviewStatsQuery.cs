@@ -58,7 +58,7 @@ public sealed record SeriesReviewStatsDto(
 /// <summary>
 /// Tổng quan Series cho Editor (CF3): kịch bản, việc sản xuất, hàng chờ duyệt, yêu cầu sửa, phát hiện nhất quán
 /// và kết quả duyệt theo chương, cùng trạng thái thiết kế Series Bible.
-/// Gộp việc V2 (Assignment/Submission) và ô lưới V3 (StageTask/StageTaskSubmission). Chỉ đọc.
+/// Đọc từ ô lưới (StageTask/StageTaskSubmission). Chỉ đọc.
 /// </summary>
 public sealed record GetSeriesReviewStatsQuery(Guid SeriesId) : IRequest<Result<SeriesReviewStatsDto>>;
 

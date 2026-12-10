@@ -18,7 +18,6 @@ public interface IPanelForgeDbContext
     DbSet<User> Users { get; }
     DbSet<StudioWorkspace> StudioWorkspaces { get; }
     DbSet<WorkspaceMember> WorkspaceMembers { get; }
-    DbSet<WorkspaceAutomationSettings> WorkspaceAutomationSettings { get; }
     DbSet<UserRememberedDevice> UserRememberedDevices { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
     DbSet<WorkspaceAiConfig> WorkspaceAiConfigs { get; }
@@ -53,8 +52,6 @@ public interface IPanelForgeDbContext
 
     DbSet<Series> Series { get; }
     DbSet<SeriesMember> SeriesMembers { get; }
-    DbSet<TypographyPreset> TypographyPresets { get; }
-    DbSet<ConsistencyRule> ConsistencyRules { get; }
     DbSet<SeriesBible> SeriesBibles { get; }
     DbSet<BibleEntry> BibleEntries { get; }
     DbSet<BibleEntryRevision> BibleEntryRevisions { get; }
@@ -66,13 +63,10 @@ public interface IPanelForgeDbContext
     DbSet<PipelineDefinition> PipelineDefinitions { get; }
     DbSet<PipelineStage> PipelineStages { get; }
     DbSet<StageTransition> StageTransitions { get; }
-    DbSet<Assignment> Assignments { get; }
-    DbSet<StageProgress> StageProgresses { get; }
     DbSet<StageTask> StageTasks { get; }
     DbSet<StageTaskLot> StageTaskLots { get; }
     DbSet<StageTaskSubmission> StageTaskSubmissions { get; }
     DbSet<Notification> Notifications { get; }
-    DbSet<Submission> Submissions { get; }
     DbSet<ChangeRequest> ChangeRequests { get; }
     DbSet<ConsistencyFinding> ConsistencyFindings { get; }
     DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks { get; }
@@ -84,9 +78,7 @@ public interface IPanelForgeDbContext
     DbSet<AssetReference> AssetReferences { get; }
     DbSet<AssetAccessLog> AssetAccessLogs { get; }
     DbSet<Chapter> Chapters { get; }
-    DbSet<ChapterScript> ChapterScripts { get; }
     DbSet<ChapterReview> ChapterReviews { get; }
-    DbSet<Scene> Scenes { get; }
     DbSet<ScriptLine> ScriptLines { get; }
     DbSet<ScriptComment> ScriptComments { get; }
     DbSet<ScriptVersion> ScriptVersions { get; }
@@ -100,11 +92,13 @@ public interface IPanelForgeDbContext
     // Payments & Monetization
     DbSet<ReaderWallet> ReaderWallets { get; }
     DbSet<PaymentTransaction> PaymentTransactions { get; }
+    DbSet<PaymentException> PaymentExceptions { get; }
+    DbSet<SepayReconciliationDay> SepayReconciliationDays { get; }
     DbSet<PlatformBankAccount> PlatformBankAccounts { get; }
+    DbSet<StorageUsageSnapshot> StorageUsageSnapshots { get; }
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings { get; }
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates { get; }
     DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs { get; }
-    DbSet<StudioPackagePrice> StudioPackagePrices { get; }
     DbSet<StudioPlan> StudioPlans { get; }
     DbSet<StudioResourcePrice> StudioResourcePrices { get; }
     DbSet<ChapterEntitlement> ChapterEntitlements { get; }
@@ -123,8 +117,6 @@ public interface IPanelForgeDbContext
     /// <summary>Xếp hàng các thao tác trên phiên đăng nhập của một user (xoay vòng token ↔ thu hồi). Cần transaction như LockChapterAsync.</summary>
     Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default);
     DbSet<TranslationUsageEntry> TranslationUsageEntries { get; }
-    DbSet<SeriesTranslationConfig> SeriesTranslationConfigs { get; }
-    DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

@@ -15,13 +15,12 @@ namespace PanelForge.UnitTests.Integration.Http.Api;
 [Collection(ApiTestCollection.Name)]
 public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
 {
-    private async Task<(Guid SeriesId, Guid ChapterId, Guid SceneId)> SeedChapterWithPipelineAsync(
+    private async Task<(Guid SeriesId, Guid ChapterId)> SeedChapterWithPipelineAsync(
         bool addInitialLine = false,
         bool submitScript = false,
         bool freezeScript = false)
     {
         Guid chapterId = Guid.Empty;
-        Guid sceneId = Guid.Empty;
 
         var (_, series) = await fx.SeedStudioAndSeriesAsync(extra: (db, studio, s) =>
         {
@@ -33,10 +32,9 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
             s.SetPipelineDefinition(pipeline.Id);
 
             var chapter = Chapter.Create(s.Id, 1, "Chương 1");
-            var scene = Scene.Create(chapter.Id, 1, "Cảnh mở đầu");
             if (addInitialLine)
             {
-                var line = ScriptLine.Create(scene.Id, 1, stageDirection: "Minh bước vào phố cổ.");
+                var line = ScriptLine.Create(chapter.Id, 1, stageDirection: "Minh bước vào phố cổ.");
                 db.ScriptLines.Add(line);
             }
 
@@ -47,13 +45,11 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
 
             db.PipelineDefinitions.Add(pipeline);
             db.Chapters.Add(chapter);
-            db.Scenes.Add(scene);
 
             chapterId = chapter.Id;
-            sceneId = scene.Id;
         });
 
-        return (series.Id, chapterId, sceneId);
+        return (series.Id, chapterId);
     }
 
     private static ChapterScriptBody ValidScriptBody(string text = "Minh bước vào quán trọ.") => new(
@@ -80,7 +76,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_F04_06_SaveScriptWithBibleRefOnDialogue_Returns400_AndRollsBack()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync();
+        var (_, chapterId) = await SeedChapterWithPipelineAsync();
 
         var body = new ChapterScriptBody(
             ExpectedRevisionId: null,
@@ -111,7 +107,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
 
         var (pageCount, lineCount) = await fx.WithDbAsync(async db => (
             await db.Pages.CountAsync(p => p.ChapterId == chapterId),
-            await db.ScriptLines.CountAsync(l => l.Scene.ChapterId == chapterId)));
+            await db.ScriptLines.CountAsync(l => l.ChapterId == chapterId)));
         pageCount.Should().Be(0);
         lineCount.Should().Be(0);
     }
@@ -119,7 +115,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_F04_07_ProducerSaveChapterScript_Returns403_AndCreatesNoVersion()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync();
+        var (_, chapterId) = await SeedChapterWithPipelineAsync();
 
         var response = await ApiTestSuiteFixture.PutJsonAsync(
             fx.ProducerClient, $"/api/chapters/{chapterId}/script", ValidScriptBody());
@@ -140,12 +136,10 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
             var mira = bible.AddEntry(BibleEntryCategory.Character, "MIRA", "Mira", "Nhân vật chính");
             mira.AddRevision("v1", "{}", "h1", isInitialVersion: true).Lock(fx.Editor.Id);
             var chapter = Chapter.Create(s.Id, 1, "Chương 1");
-            var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-            var missingSpeakerLine = ScriptLine.Create(scene.Id, 1, dialogueText: "Ai đó?");
+            var missingSpeakerLine = ScriptLine.Create(chapter.Id, 1, dialogueText: "Ai đó?");
 
             db.SeriesBibles.Add(bible);
             db.Chapters.Add(chapter);
-            db.Scenes.Add(scene);
             db.ScriptLines.Add(missingSpeakerLine);
             chapterId = chapter.Id;
         });
@@ -185,7 +179,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_F12_06_WriterEditsFrozenScript_Returns409WithFrozenMessage()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync(addInitialLine: true, freezeScript: true);
+        var (_, chapterId) = await SeedChapterWithPipelineAsync(addInitialLine: true, freezeScript: true);
 
         var response = await ApiTestSuiteFixture.PutJsonAsync(
             fx.WriterClient, $"/api/chapters/{chapterId}/script", ValidScriptBody("Sửa trái phép sau khi đóng băng."));
@@ -200,7 +194,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_F12_07_EditorAndProducerCannotSubmitOrRecallScript_Returns403_AndKeepsInReview()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync(addInitialLine: true);
+        var (_, chapterId) = await SeedChapterWithPipelineAsync(addInitialLine: true);
 
         // Editor & Producer thử submit -> 403
         foreach (var client in new[] { fx.EditorClient, fx.ProducerClient })
@@ -230,7 +224,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_TR21_ProducerStartProductionFreezesSubmittedScript_MovesToFrozen()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync();
+        var (_, chapterId) = await SeedChapterWithPipelineAsync();
 
         // Writer lưu & gửi duyệt kịch bản (tạo Trang 1 + Panel 1 + dòng và đưa ScriptStatus -> InReview)
         var submitRes = await ApiTestSuiteFixture.PostJsonAsync(
@@ -253,9 +247,9 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_TR25_WriterEditsFrozenScript_Returns409_AndContentUnchanged()
     {
-        var (_, chapterId, sceneId) = await SeedChapterWithPipelineAsync(addInitialLine: true, freezeScript: true);
+        var (_, chapterId) = await SeedChapterWithPipelineAsync(addInitialLine: true, freezeScript: true);
         var beforeTexts = await fx.WithDbAsync(db =>
-            db.ScriptLines.AsNoTracking().Where(l => l.SceneId == sceneId).Select(l => l.StageDirection).ToListAsync());
+            db.ScriptLines.AsNoTracking().Where(l => l.ChapterId == chapterId).Select(l => l.StageDirection).ToListAsync());
 
         var response = await ApiTestSuiteFixture.PutJsonAsync(
             fx.WriterClient, $"/api/chapters/{chapterId}/script", ValidScriptBody("Nội dung sửa bị từ chối."));
@@ -263,14 +257,14 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
 
         var afterTexts = await fx.WithDbAsync(db =>
-            db.ScriptLines.AsNoTracking().Where(l => l.SceneId == sceneId).Select(l => l.StageDirection).ToListAsync());
+            db.ScriptLines.AsNoTracking().Where(l => l.ChapterId == chapterId).Select(l => l.StageDirection).ToListAsync());
         afterTexts.Should().Equal(beforeTexts);
     }
 
     [Fact]
     public async Task TC_TR26_FrozenScriptRejectsRecallAndSubmit_Returns409_AndStaysFrozen()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync(addInitialLine: true, freezeScript: true);
+        var (_, chapterId) = await SeedChapterWithPipelineAsync(addInitialLine: true, freezeScript: true);
 
         var recallRes = await fx.WriterClient.PostAsync($"/api/chapters/{chapterId}/recall-script", null);
         recallRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -304,8 +298,6 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
         var submitted = await fx.WithDbAsync(db => db.Chapters.AsNoTracking()
             .Where(c => c.Id == chapterId).Select(c => c.LastSubmittedVersionId).SingleAsync());
         return new(
-            PageAssignments: [new ProductionPageAssignmentRequest(fx.Artist.Id, 1, 1)],
-            LettererAssignments: [new ProductionPageAssignmentRequest(fx.Letterer.Id, 1, 1)],
             ExpectedSubmittedVersionId: submitted);
     }
 
@@ -313,7 +305,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_TR22_SecondStartProductionOnFrozenScript_Returns409_AndKeepsFreezeUnchanged()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync();
+        var (_, chapterId) = await SeedChapterWithPipelineAsync();
         await SubmitAndStartProductionViaApiAsync(chapterId);
         var before = await fx.WithDbAsync(db => db.Chapters.AsNoTracking().SingleAsync(c => c.Id == chapterId));
 
@@ -332,7 +324,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     [Fact]
     public async Task TC_TR23_WriterRestoresOldVersionOfFrozenScript_Returns409_AndAddsNoVersion()
     {
-        var (_, chapterId, _) = await SeedChapterWithPipelineAsync();
+        var (_, chapterId) = await SeedChapterWithPipelineAsync();
         // Bản nháp đầu khác bản nộp để có phiên bản cũ thật sự khác kịch bản đã chốt
         var draft = await ApiTestSuiteFixture.PutJsonAsync(
             fx.WriterClient, $"/api/chapters/{chapterId}/script", ValidScriptBody("Bản nháp đầu tiên."));

@@ -12,12 +12,12 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 
 /// <summary>
-/// UC-19 / CF4 bước 3 và 8: Provenance Report của một Chapter (lọc thêm theo Scene nếu cần). Dựng chuỗi
+/// UC-19 / CF4 bước 3 và 8: Provenance Report của một Chapter. Dựng chuỗi
 /// Run → Step (agent, model, prompt version, tham số) → Suggestion (revision script/Bible đầu vào) → Decision (ai quyết, mức sửa)
 /// → Content Revision → Snapshot đã duyệt, để trả lời "agent nào, từ revision nào, tạo ra nội dung này và ai duyệt" (BR-10).
 /// Producer, Editor và Writer xem (chỉ đọc; F-19 / DS-04a bước 5: Writer mở provenance view). Chỉ đọc dữ liệu append-only, không ghi gì.
 /// </summary>
-public sealed record GetProvenanceReportQuery(Guid SeriesId, Guid ChapterId, Guid? SceneId, Guid UserId)
+public sealed record GetProvenanceReportQuery(Guid SeriesId, Guid ChapterId, Guid UserId)
     : IRequest<Result<ProvenanceReportResponse>>;
 
 /// <param name="NodeType">
@@ -61,7 +61,6 @@ public sealed record ProvenanceTimelineEntry(DateTime Timestamp, string EventTyp
 /// <param name="Timeline">Mọi sự kiện sắp theo thời gian, cũ nhất trước — FE dùng để render dòng thời gian.</param>
 public sealed record ProvenanceReportResponse(
     Guid ChapterId,
-    Guid? SceneId,
     DateTime GeneratedAtUtc,
     ProvenanceStats Stats,
     IReadOnlyList<ProvenanceNode> Nodes,
@@ -92,21 +91,13 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
             return AiRunHelpers.Fail<ProvenanceReportResponse>(
                 "Chỉ Producer, Editor hoặc Writer của Workspace xem được Provenance Report.", ResultErrorCodes.Forbidden);
 
-        // BR-03: Chapter thuộc Series, Scene (nếu lọc) thuộc Chapter
+        // BR-03: Chapter thuộc Series
         if (!await _db.Chapters.AsNoTracking().AnyAsync(c => c.Id == q.ChapterId && c.SeriesId == q.SeriesId, ct))
             return AiRunHelpers.Fail<ProvenanceReportResponse>("Chapter không thuộc Series.", ResultErrorCodes.NotFound);
-        if (q.SceneId is { } sceneId &&
-            !await _db.Scenes.AsNoTracking().AnyAsync(s => s.Id == sceneId && s.ChapterId == q.ChapterId, ct))
-            return AiRunHelpers.Fail<ProvenanceReportResponse>("Scene không thuộc Chapter.", ResultErrorCodes.NotFound);
 
         // ── Dữ liệu (append-only, chỉ đọc) ──
         var runsQuery = _db.AiWorkflowRuns.AsNoTracking().Where(r => r.ChapterId == q.ChapterId);
         var revisionsQuery = _db.ContentRevisions.AsNoTracking().Where(r => r.ChapterId == q.ChapterId);
-        if (q.SceneId is { } sid)
-        {
-            runsQuery = runsQuery.Where(r => r.SceneId == sid);
-            revisionsQuery = revisionsQuery.Where(r => r.SceneId == sid);
-        }
 
         var runs = await runsQuery.OrderBy(r => r.CreatedAt).ToListAsync(ct);
         var runIds = runs.Select(r => r.Id).ToList();
@@ -121,10 +112,8 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
         var snapshots = await _db.ChapterSnapshots.AsNoTracking()
             .Where(s => s.ChapterId == q.ChapterId).OrderBy(s => s.SnapshotNumber).ToListAsync(ct);
 
-        // Lịch sử sản xuất theo trang (Artist / Letterer / Editor) — chỉ khi xem cả chương (không lọc Scene)
-        var production = q.SceneId is null
-            ? await ProductionHistory.LoadAsync(_db, _pages, q.ChapterId, ct)
-            : ProductionHistory.Empty;
+        // Lịch sử sản xuất theo trang (Artist / Letterer / Editor)
+        var production = await ProductionHistory.LoadAsync(_db, _pages, q.ChapterId, ct);
 
         var userIds = runs.Select(r => r.RequestedByUserId)
             .Concat(decisions.Select(d => d.DecidedByUserId))
@@ -143,7 +132,7 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
         {
             nodes.Add(new ProvenanceNode("Run", run.Id, run.CreatedAt, $"[{run.WorkflowType}] {run.Brief}", new
             {
-                run.WorkflowType, run.Status, run.Provider, run.Model, run.SceneId,
+                run.WorkflowType, run.Status, run.Provider, run.Model,
                 requestedBy = Name(run.RequestedByUserId),
                 run.BaseChapterVersion, run.BaseScriptRevisionId,
                 bibleRevisionIds = AiRunHelpers.ReadGuidList(run.BibleRevisionIdsJson),
@@ -175,7 +164,7 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
         {
             nodes.Add(new ProvenanceNode("Suggestion", sug.Id, sug.CreatedAt, $"[{sug.Kind}] {sug.Summary}", new
             {
-                sug.Kind, sug.Status, sug.SceneId, sug.PayloadHash, sug.BaseChapterVersion, sug.BaseScriptRevisionId,
+                sug.Kind, sug.Status, sug.PayloadHash, sug.BaseChapterVersion, sug.BaseScriptRevisionId,
                 bibleRevisionIds = AiRunHelpers.ReadGuidList(sug.BibleRevisionIdsJson), sug.HasBlockingFindings
             }));
             edges.Add(new ProvenanceEdge(sug.StepId, sug.Id, "produced"));
@@ -205,12 +194,12 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
             var mapping = AiRunHelpers.ToElement(rev.MappingJson);
             nodes.Add(new ProvenanceNode("Revision", rev.Id, rev.CreatedAt, $"v{rev.VersionNumber} [{rev.Kind}] {rev.Summary}", new
             {
-                rev.Kind, rev.VersionNumber, rev.SceneId, rev.ContentHash, rev.CreatedBy,
+                rev.Kind, rev.VersionNumber, rev.ContentHash, rev.CreatedBy,
                 origin = rev.SourceSuggestionId is null ? "Human" : "AI", rev.SourceSuggestionId, mapping
             }));
             if (rev.PreviousRevisionId is { } previous) edges.Add(new ProvenanceEdge(previous, rev.Id, "previousVersion"));
             if (rev.SourceSuggestionId is { } source) edges.Add(new ProvenanceEdge(source, rev.Id, "originatedFrom"));
-            // RestoreScriptRevisionCommand ghi nguồn khôi phục vào mapping
+            // Revision khôi phục cũ ghi nguồn khôi phục vào mapping
             if (mapping is { ValueKind: JsonValueKind.Object } m &&
                 m.TryGetProperty("restoredFromRevisionId", out var from) && from.TryGetGuid(out var fromId))
                 edges.Add(new ProvenanceEdge(fromId, rev.Id, "restoredFrom"));
@@ -255,6 +244,6 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
             AiArtworkVersions: production.AiArtworkVersions);
 
         return Result<ProvenanceReportResponse>.Success(new ProvenanceReportResponse(
-            q.ChapterId, q.SceneId, DateTime.UtcNow, stats, nodes, edges, timeline));
+            q.ChapterId, DateTime.UtcNow, stats, nodes, edges, timeline));
     }
 }

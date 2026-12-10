@@ -83,7 +83,6 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             CurrentUserRole: query.UserId is { } uid
                 ? await _authorizationService.GetSeriesMemberRoleAsync(uid, series.Id, cancellationToken)
                 : null,
-            DefaultSplitMode: series.DefaultSplitMode,
             AiImageKeyDataUse: imageKey.DataUse,
             AiImageKeyLogRetentionDays: imageKey.LogRetentionDays,
             AiImageDisabledByAdmin: await AiRoutes.IsDisabledAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken),
@@ -91,7 +90,8 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             AiImageModel: series.AiImageModel,
             AiImageFallbackModel: series.AiImageFallbackModel,
             ColorMode: series.ColorMode,
-            ColorFirstPageCount: series.ColorFirstPageCount
+            ColorFirstPageCount: series.ColorFirstPageCount,
+            ReaderLayout: series.ReaderLayout
         );
 
         return Result<SeriesDetailDto>.Success(detail);

@@ -3,6 +3,7 @@ using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -18,16 +19,42 @@ public static class TaskGridAutomation
 {
     /// <summary>
     /// G3: sau khi duyệt/nộp, chương đang sản xuất không còn điều kiện chặn nào của <see cref="Chapters.Common.ChapterLockGate"/>
-    /// thì nhắc Producer + Owner chốt chương (một lần). Không tự chốt. Chạy khi Studio bật auto_next_stage.
+    /// thì nhắc Producer + Owner chốt chương (một lần). Không tự chốt.
     /// Gọi SAU SaveChanges và trước commit: ChapterLockGate đếm thẳng từ DB nên phải thấy trạng thái vừa ghi. Tự lưu thông báo.
     /// </summary>
     public static async Task NudgeChapterLockAsync(IPanelForgeDbContext db, Chapter chapter, CancellationToken ct)
     {
         if (chapter.Status != ChapterStatus.InProduction) return;
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        if (!await db.WorkspaceAutomationSettings.AsNoTracking().AnyAsync(s => s.WorkspaceId == workspaceId && s.AutoNextStage, ct)) return;
+        if (await ChapterReviewWaitingForAssigneeAsync(db, chapter, ct))
+        {
+            await NotifyProducersOnceAsync(db, workspaceId, chapter,
+                p => TaskGridNotifications.ChapterReadyForReview(p, chapter.Id, chapter.ChapterNumber), ct);
+            return;
+        }
         if ((await Chapters.Common.ChapterLockGate.EvaluateAsync(db, chapter, ct)).Any(i => i.Blocking)) return;
 
+        await NotifyProducersOnceAsync(db, workspaceId, chapter,
+            p => TaskGridNotifications.ChapterReadyToLock(p, chapter.Id, chapter.ChapterNumber), ct);
+    }
+
+    /// <summary>
+    /// Quyết định 2026-12-10: mọi trang đã qua duyệt Final mà ô duyệt cả chương chưa có người thì Producer phải giao cho Editor
+    /// hoặc tự duyệt. Ô đã giao thì người nhận đã được báo qua <see cref="TaskGridNotifications.AddReadyAsync"/>.
+    /// </summary>
+    private static async Task<bool> ChapterReviewWaitingForAssigneeAsync(IPanelForgeDbContext db, Chapter chapter, CancellationToken ct)
+    {
+        var stages = await TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct);
+        var reviewStageIds = stages.Where(s => s.IsEnabled && s.AllowedRole == WorkspaceRole.Editor).Select(s => s.Id).ToHashSet();
+        if (reviewStageIds.Count == 0) return false;
+        var chapterTasks = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
+        return chapterTasks.Any(t => t.PageId is null && t.LotId is null && reviewStageIds.Contains(t.PipelineStageId)
+            && t.Status == StageTaskStatus.Unassigned && TaskGridRules.PrerequisitesApproved(t, stages, chapterTasks));
+    }
+
+    private static async Task NotifyProducersOnceAsync(IPanelForgeDbContext db, Guid workspaceId, Chapter chapter,
+        Func<Guid, Notification> build, CancellationToken ct)
+    {
         var ownerId = await db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).FirstOrDefaultAsync(ct);
         var producers = (await db.WorkspaceMembers.AsNoTracking()
                 .Where(m => m.WorkspaceId == workspaceId && m.Status == WorkspaceMemberStatus.Active && m.Role == WorkspaceRole.Producer)
@@ -36,7 +63,7 @@ public static class TaskGridAutomation
         var added = false;
         foreach (var producer in producers)
         {
-            var note = TaskGridNotifications.ChapterReadyToLock(producer, chapter.Id, chapter.ChapterNumber);
+            var note = build(producer);
             if (await db.Notifications.AnyAsync(n => n.UserId == producer && n.ChapterId == chapter.Id && n.Message == note.Message, ct)) continue;
             db.Notifications.Add(note);
             added = true;
@@ -49,8 +76,6 @@ public static class TaskGridAutomation
     {
         if (approved.Count == 0) return;
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        var settings = await db.WorkspaceAutomationSettings.AsNoTracking().FirstOrDefaultAsync(s => s.WorkspaceId == workspaceId, ct);
-        if (settings is not { AutoNextStage: true }) return;
 
         // Ô trống cấp Trang, hạ nguồn trực tiếp của ô vừa duyệt (cùng trang), giờ đã đủ tiền đề. MVP: không làm stage cấp Chương.
         var approvedStageIds = approved.Select(t => t.PipelineStageId).ToHashSet();
@@ -92,8 +117,6 @@ public static class TaskGridAutomation
         foreach (var c in otherOpen.Concat(thisOpen).Where(c => load.ContainsKey(c.AssigneeUserId))) load[c.AssigneeUserId] += Weight(c.PageId);
 
         var generated = stages.Where(s => s.IsEnabled && !(s.IsTerminal && !s.IsApprovalGate)).ToList();
-        // ASG-10: kế hoạch chia việc lưu ở Gate 1 đi trước mọi chế độ của Studio.
-        var plan = ChapterSplitPlan.Read(chapter.SplitPlanJson);
         var skipped = new List<string>();
         var now = DateTime.UtcNow;
 
@@ -116,18 +139,10 @@ public static class TaskGridAutomation
                 .OrderByDescending(g => g.Count()).ThenBy(g => g.Key)
                 .Select(g => (Guid?)g.Key).FirstOrDefault();
 
-            var picks = new List<(StageTask Cell, Guid UserId, string Reason, DateTime? Due)>();
+            var picks = new List<(StageTask Cell, Guid UserId, string Reason)>();
             var noOne = 0;
             foreach (var cell in ordered)
             {
-                var planned = ChapterSplitPlan.For(plan, stage.Id, pageNumbers.GetValueOrDefault(cell.PageId!.Value));
-                if (planned is not null && members.TryGetValue(planned.AssigneeId, out var plannedRole) && stage.CanBeHeldBy(plannedRole))
-                {
-                    picks.Add((cell, planned.AssigneeId, "Theo kế hoạch chia việc của chương ở Gate 1", planned.DueDate));
-                    load[planned.AssigneeId] += Weight(cell.PageId);
-                    continue;
-                }
-
                 // Người làm trang này ở công đoạn tiền đề (Active, đủ vai trò giữ stage)
                 var pageOwner = StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(cell.PageId, stages, chapterTasks))
                     .SelectMany(p => chapterTasks.Where(t => t.PipelineStageId == p.Id && t.PageId == cell.PageId))
@@ -135,17 +150,17 @@ public static class TaskGridAutomation
                     .Select(t => (Guid?)chapterLots[t.LotId!.Value])
                     .FirstOrDefault(id => id is { } u && members.TryGetValue(u, out var r) && stage.CanBeHeldBy(r));
 
-                if (settings.AssignMode == AutoAssignMode.KeepStageHolder && stageHolder is { } holder)
-                    picks.Add((cell, holder, "Giữ người đang làm công đoạn này trong chương", null));
-                else if (settings.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && members[keep] == role)
-                    picks.Add((cell, keep, "Giữ người đã làm trang này ở công đoạn trước", null));
+                if (SystemFlowPolicy.AssignMode == AutoAssignMode.KeepStageHolder && stageHolder is { } holder)
+                    picks.Add((cell, holder, "Giữ người đang làm công đoạn này trong chương"));
+                else if (SystemFlowPolicy.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && members[keep] == role)
+                    picks.Add((cell, keep, "Giữ người đã làm trang này ở công đoạn trước"));
                 else if (exact.Count > 0)
                 {
                     var pick = exact.OrderBy(id => load[id]).ThenBy(id => id).First();
-                    picks.Add((cell, pick, $"Cân tải: {names.GetValueOrDefault(pick, "thành viên")} đang ít panel chưa xong nhất", null));
+                    picks.Add((cell, pick, $"Cân tải: {names.GetValueOrDefault(pick, "thành viên")} đang ít panel chưa xong nhất"));
                 }
                 else if (pageOwner is { } artist)
-                    picks.Add((cell, artist, $"Không có {role} Active: giao người đã làm trang này (BR-31)", null));
+                    picks.Add((cell, artist, $"Không có {role} Active: giao người đã làm trang này (BR-31)"));
                 else
                 {
                     noOne++;
@@ -162,11 +177,11 @@ public static class TaskGridAutomation
                 : byEstimate;
 
             // Gom trang liền nhau của cùng người, cùng hạn thành một lô
-            var runs = new List<List<(StageTask Cell, Guid UserId, string Reason, DateTime? Due)>>();
+            var runs = new List<List<(StageTask Cell, Guid UserId, string Reason)>>();
             foreach (var p in picks)
             {
                 var last = runs.LastOrDefault();
-                if (last is not null && last[^1].UserId == p.UserId && last[^1].Due == p.Due
+                if (last is not null && last[^1].UserId == p.UserId
                     && pageNumbers.GetValueOrDefault(p.Cell.PageId!.Value) == pageNumbers.GetValueOrDefault(last[^1].Cell.PageId!.Value) + 1)
                     last.Add(p);
                 else runs.Add([p]);
@@ -178,11 +193,11 @@ public static class TaskGridAutomation
                 var from = pageNumbers.GetValueOrDefault(run[0].Cell.PageId!.Value);
                 var to = pageNumbers.GetValueOrDefault(run[^1].Cell.PageId!.Value);
                 var lot = StageTaskLot.Create(chapter.SeriesId, chapter.Id, stage.Id, userId, actualRole, ownerId,
-                    from == to ? $"Tự động giao trang {from}" : $"Tự động giao trang {from}-{to}", run[0].Due ?? due);
+                    from == to ? $"Tự động giao trang {from}" : $"Tự động giao trang {from}-{to}", due);
                 lot.MarkAutoAssigned(run[0].Reason);
                 lot.CreatedBy = ownerId.ToString();
                 db.StageTaskLots.Add(lot);
-                foreach (var (cell, _, _, _) in run) cell.AssignTo(lot.Id, prerequisitesApproved: true);
+                foreach (var (cell, _, _) in run) cell.AssignTo(lot.Id, prerequisitesApproved: true);
                 db.Notifications.Add(TaskGridNotifications.Assigned(lot, run.Count, stage.Name));
                 await AssignmentRules.EnsureSeriesMemberAsync(db, chapter.SeriesId, userId, actualRole, ct);
             }

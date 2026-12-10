@@ -23,7 +23,6 @@ public class CoreFlow1SetupTests
         config.WorkspaceId.Should().Be(workspaceId);
         config.MonthlyTokenQuota.Should().Be(500_000);
         config.UsedTokensCurrentMonth.Should().Be(0);
-        config.IsEnabled.Should().BeTrue();
         config.HasQuotaRemaining().Should().BeTrue();
     }
 

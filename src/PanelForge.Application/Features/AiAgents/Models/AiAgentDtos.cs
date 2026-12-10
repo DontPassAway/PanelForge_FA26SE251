@@ -9,11 +9,11 @@ public sealed record RunCopilotRequest(
     Guid? PageId = null, Guid? ElementId = null, Guid? RevisionOfSuggestionId = null);
 
 /// <summary>
-/// TASK-358: body POST /ai/copilot/next-line. Kind: Dialogue | Sfx | Action; AfterLineId null = cuối Scene;
+/// TASK-358: body POST /ai/copilot/next-line. Kind: Dialogue | Sfx | Action; AfterLineId null = cuối kịch bản chương;
 /// Speaker (chỉ Dialogue, tuỳ chọn) phải là tên nhân vật trong Series Bible, bỏ trống để AI chọn.
 /// </summary>
 public sealed record RunNextLineRequest(
-    Guid SceneId, string Kind, Guid? AfterLineId = null, string? Speaker = null, string? Instruction = null,
+    Guid ChapterId, string Kind, Guid? AfterLineId = null, string? Speaker = null, string? Instruction = null,
     Guid? RevisionOfSuggestionId = null);
 
 /// <summary>Body POST /ai/copilot/publisher-metadata: chapter đang phát hành + chỉ dẫn tuỳ chọn (≤500 ký tự).</summary>
@@ -23,13 +23,11 @@ public sealed record RunThumbnailRequest(Guid PanelId, string? Instruction = nul
 
 public sealed record RunWorkflowRequest(
     Guid ChapterId,
-    /// <summary>Bắt buộc với mọi workflow nội dung; bỏ trống với Producer (báo cáo cấp Chapter).</summary>
-    Guid? SceneId,
     string Brief,
     ReadingDirection ReadingDirection,
     /// <summary>Chapter.VersionVector mà client đang thấy (cơ chế version nguồn thực tế của Chapter).</summary>
     long ChapterVersion,
-    /// <summary>Id ContentRevision script mới nhất client thấy; null nếu Scene chưa có revision.</summary>
+    /// <summary>Id ContentRevision script mới nhất client thấy; null nếu chương chưa có revision.</summary>
     Guid? BaseScriptRevisionId = null,
     /// <summary>Nhiệm vụ cần chạy. Không gửi = FullScene (hành vi của API demo cũ). Quyền KHÔNG lấy từ client: Backend tự xác định.</summary>
     AiWorkflowType WorkflowType = AiWorkflowType.FullScene,
@@ -84,7 +82,7 @@ public sealed record AiSuggestionDto(
     Guid Id,
     Guid RunId,
     Guid StepId,
-    Guid SceneId,
+    Guid ChapterId,
     AiSuggestionKind Kind,
     AiSuggestionStatus Status,
     string Summary,
@@ -120,7 +118,6 @@ public sealed record AiRunDto(
     Guid Id,
     Guid SeriesId,
     Guid ChapterId,
-    Guid? SceneId,
     Guid RequestedByUserId,
     AiRunStatus Status,
     string Provider,
@@ -159,5 +156,4 @@ public sealed record AiWorkflowAvailabilityDto(
 public sealed record AiWorkflowAvailabilityResponse(
     WorkspaceRole? YourRole,
     Guid ChapterId,
-    Guid? SceneId,
     IReadOnlyList<AiWorkflowAvailabilityDto> Workflows);

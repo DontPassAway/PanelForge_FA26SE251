@@ -19,8 +19,6 @@ public class ChapterCommandTests
     public ChapterCommandTests()
     {
         _dbContextMock = new Mock<IPanelForgeDbContext>();
-        // SCR-05: tạo chương kèm Scene mặc định ẩn
-        _dbContextMock.Setup(db => db.Scenes).Returns(DbSetMockHelper.CreateDbSetMock(new List<Scene>()));
         // BR-34: ChapterEditions
         _dbContextMock.Setup(db => db.ChapterEditions).Returns(DbSetMockHelper.CreateDbSetMock(new List<ChapterEdition>()));
     }
@@ -168,10 +166,9 @@ public class ChapterCommandTests
     private void SetupEmptyChapterData()
     {
         _dbContextMock.Setup(db => db.Pages).Returns(DbSetMockHelper.CreateDbSetMock(new List<Page>()));
-        _dbContextMock.Setup(db => db.Scenes).Returns(DbSetMockHelper.CreateDbSetMock(new List<Scene>()));
         _dbContextMock.Setup(db => db.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptLine>()));
         _dbContextMock.Setup(db => db.ScriptVersions).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptVersion>()));
-        _dbContextMock.Setup(db => db.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Workflow.Assignment>()));
+        _dbContextMock.Setup(db => db.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Workflow.StageTask>()));
     }
 
     [Fact]

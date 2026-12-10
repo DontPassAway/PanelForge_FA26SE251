@@ -54,12 +54,8 @@ using PanelForge.Application.Features.MasterData.ExportPresets.Commands.Deactiva
 using PanelForge.Application.Features.MasterData.ExportPresets.Queries.GetExportPresets;
 using PanelForge.Application.Features.MasterData.ExportPresets.Queries.GetExportPresetById;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Models;
-using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.CreatePipelineTemplate;
-using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.UpdatePipelineTemplate;
-using PanelForge.Application.Features.MasterData.PipelineTemplates.Commands.DeactivatePipelineTemplate;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Queries.GetPipelineTemplates;
 using PanelForge.Application.Features.MasterData.PipelineTemplates.Queries.GetPipelineTemplateById;
-using PanelForge.Application.Features.AiConfig.Commands.UpdateWorkspaceAiConfig;
 using PanelForge.Application.Features.AiConfig.Queries.GetWorkspaceAiConfig;
 using PanelForge.Application.Features.AiConfig.Models;
 using PanelForge.Application.Features.AiConfig.Commands.CreateAiProviderCredential;
@@ -88,6 +84,12 @@ using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
 using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.Quotas.Commands.ReconcileStorage;
 using PanelForge.Application.Features.Quotas.Commands.DeleteOrphanFiles;
+using PanelForge.Application.Features.Admin.Queries.GetAdminStudioRevenue;
+using PanelForge.Application.Features.Admin.Queries.GetStorageUsage;
+using PanelForge.Application.Features.Payments.Commands.AdminRefundWallet;
+using PanelForge.Application.Features.Payments.Commands.ResolvePaymentException;
+using PanelForge.Application.Features.Payments.Queries.GetPaymentExceptions;
+using PanelForge.Application.Features.Payments.Queries.GetSepayReconciliation;
 using PanelForge.API.Common;
 using PanelForge.Application.Features.AiUsage.Models;
 using PanelForge.Application.Features.Audit.Models;
@@ -459,32 +461,6 @@ public class AdminController : ControllerBase
         return Ok(result.Value);
     }
 
-    /// <summary>
-    /// PUT /api/admin/workspaces/{workspaceId}/ai-config
-    /// Bật/tắt AI và quota theo Workspace (UC-02). API theo tuyến nền tảng ở /api/admin/ai-routes (plan 24).
-    /// </summary>
-    [HttpPut("workspaces/{workspaceId:guid}/ai-config")]
-    [ProducesResponseType(typeof(WorkspaceAiConfigDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateWorkspaceAiConfig(
-        Guid workspaceId,
-        [FromBody] UpdateWorkspaceAiConfigRequest request,
-        CancellationToken cancellationToken)
-    {
-        var command = new UpdateWorkspaceAiConfigCommand(
-            WorkspaceId: workspaceId,
-            IsEnabled: request.IsEnabled,
-            MonthlyTokenQuota: request.MonthlyTokenQuota,
-            MonthlyImageQuota: request.MonthlyImageQuota,
-            DailyImageQuota: request.DailyImageQuota
-        );
-
-        var result = await _mediator.Send(command, cancellationToken);
-        if (!result.IsSuccess)
-            return BadRequest(new { message = result.ErrorMessage });
-
-        return Ok(result.Value);
-    }
-
     // ─── UC-02 mở rộng: nhiều API AI (Gemini / OpenAI) ─────────
 
     /// <summary>GET /api/admin/ai-providers — danh sách API AI đã khai báo (không trả key, chỉ KeyHint).</summary>
@@ -624,30 +600,6 @@ public class AdminController : ControllerBase
         return Ok(new
         {
             message = $"Đã cấp quyền tạo Studio cho người dùng {result.Value!.Email}.",
-            result.Value.UserId,
-            result.Value.Email,
-            result.Value.CanCreateStudio
-        });
-    }
-
-    /// <summary>
-    /// POST /api/admin/users/{id}/revoke-studio-permission
-    /// Revoke CanCreateStudio permission from a User (BR-22).
-    /// </summary>
-    [HttpPost("users/{id:guid}/revoke-studio-permission")]
-    public async Task<IActionResult> RevokeStudioPermission(
-        Guid id,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new RevokeStudioCreationPermissionCommand(id), cancellationToken);
-
-        if (!result.IsSuccess)
-            return BadRequest(new { message = result.ErrorMessage });
-
-        return Ok(new
-        {
-            message = $"Đã thu hồi quyền tạo Studio của người dùng {result.Value!.Email}.",
             result.Value.UserId,
             result.Value.Email,
             result.Value.CanCreateStudio
@@ -841,34 +793,6 @@ public class AdminController : ControllerBase
             : BadRequest(new { message = result.ErrorMessage });
     }
 
-    // ─── D12: Tài nguyên Studio bán cho Producer ───────────────────────────────
-
-    /// <summary>GET /api/admin/studio-resources/price — đơn giá mỗi GB và mỗi 1 triệu token đang bán.</summary>
-    [HttpGet("studio-resources/price")]
-    [ProducesResponseType(typeof(AdminStudioResourcePriceDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetStudioResourcePrice(CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetAdminStudioResourcePriceQuery(), cancellationToken);
-        return Ok(result.Value);
-    }
-
-    /// <summary>PUT /api/admin/studio-resources/price — đặt đơn giá tài nguyên Studio (append-only, có audit).</summary>
-    [HttpPut("studio-resources/price")]
-    [ProducesResponseType(typeof(AdminStudioResourcePriceDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> SetStudioResourcePrice(
-        [FromBody] SetStudioResourcePriceRequest request,
-        CancellationToken cancellationToken)
-    {
-        var adminId = CurrentUserId();
-        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
-
-        var result = await _mediator.Send(
-            new SetStudioResourcePriceCommand(adminId.Value, request.PricePerGbVnd, request.PricePerMillionTokensVnd),
-            cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
-    }
-
     // ─── Element Type Master Data ──────────────────────────────────────────────
 
     [HttpGet("element-types")]
@@ -974,6 +898,7 @@ public class AdminController : ControllerBase
     }
 
     // ─── Pipeline Template Master Data ────────────────────────────────────────
+    // Chỉ đọc: mọi Series dùng chung mẫu STANDARD_MANGA từ seeder, không sửa qua API (quyết định 2026-12-10).
 
     [HttpGet("pipeline-templates")]
     [ProducesResponseType(typeof(IReadOnlyList<PipelineTemplateDto>), StatusCodes.Status200OK)]
@@ -992,39 +917,6 @@ public class AdminController : ControllerBase
         return Ok(result.Value);
     }
 
-    [HttpPost("pipeline-templates")]
-    [ProducesResponseType(typeof(PipelineTemplateDto), StatusCodes.Status201Created)]
-    public async Task<IActionResult> CreatePipelineTemplate(
-        [FromBody] CreatePipelineTemplateRequest request, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new CreatePipelineTemplateCommand(request.Code, request.Name, request.Description, request.IsDefault, request.Stages),
-            cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
-        return StatusCode(StatusCodes.Status201Created, result.Value);
-    }
-
-    [HttpPut("pipeline-templates/{id:guid}")]
-    [ProducesResponseType(typeof(PipelineTemplateDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdatePipelineTemplate(
-        Guid id, [FromBody] UpdatePipelineTemplateRequest request, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new UpdatePipelineTemplateCommand(id, request.Name, request.Description, request.IsDefault, request.IsActive, request.Stages),
-            cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
-        return Ok(result.Value);
-    }
-
-    [HttpDelete("pipeline-templates/{id:guid}")]
-    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> DeletePipelineTemplate(Guid id, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new DeactivatePipelineTemplateCommand(id), cancellationToken);
-        if (!result.IsSuccess) return BadRequest(new { message = result.ErrorMessage });
-        return Ok(new { message = result.Value });
-    }
-
     /// <summary>
     /// GET /api/admin/workspaces
     /// Danh sách tất cả Studio Workspaces trong hệ thống cho Administrator (BR-16).
@@ -1037,21 +929,7 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>
-    /// PUT /api/admin/workspaces/{id}/quota
-    /// Cập nhật dung lượng lưu trữ (Storage Quota) của Studio Workspace bởi Administrator (BR-16).
-    /// </summary>
-    [HttpPut("workspaces/{id:guid}/quota")]
-    [ProducesResponseType(typeof(AdminWorkspaceDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateWorkspaceQuota(
-        Guid id,
-        [FromBody] UpdateWorkspaceQuotaRequest request,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new UpdateWorkspaceQuotaCommand(id, request.StorageQuotaBytes), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-    // ─── OPS-20..23: chính sách hạn mức, yêu cầu tăng hạn mức, màn Tài nguyên ───
+    // ─── OPS-20, 22, 23: chính sách hạn mức, màn Tài nguyên ────────────────────
 
     /// <summary>GET /api/admin/quota-policy — hạn mức cấp cho Studio mới (OPS-20).</summary>
     [HttpGet("quota-policy")]
@@ -1070,7 +948,7 @@ public class AdminController : ControllerBase
         if (CurrentUserId() is not { } adminId) return Unauthorized();
         var result = await _mediator.Send(new UpdateQuotaPolicyCommand(
             adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
-            request.AiEnabledByDefault, request.WarningThresholdPercent,
+            request.WarningThresholdPercent,
             request.MonthlyRequestQuota, request.RequestsPerMinute), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
@@ -1090,41 +968,6 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>GET /api/admin/quota-requests?status=Pending — yêu cầu tăng hạn mức của mọi Studio (OPS-21).</summary>
-    [HttpGet("quota-requests")]
-    [ProducesResponseType(typeof(IReadOnlyList<QuotaIncreaseRequestDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetQuotaRequests(
-        [FromQuery] QuotaIncreaseRequestStatus? status, [FromQuery] QuotaResourceType? resourceType, [FromQuery] string? search,
-        CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(
-            new GetQuotaIncreaseRequestsQuery(null, status, ResourceType: resourceType, Search: search), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>POST /api/admin/quota-requests/{id}/approve — duyệt, cấp mức xin hoặc mức Admin chọn (OPS-21).</summary>
-    [HttpPost("quota-requests/{id:guid}/approve")]
-    [ProducesResponseType(typeof(QuotaIncreaseRequestDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ApproveQuotaRequest(
-        Guid id, [FromBody] ApproveQuotaIncreaseRequestBody request, CancellationToken cancellationToken)
-    {
-        if (CurrentUserId() is not { } adminId) return Unauthorized();
-        var result = await _mediator.Send(
-            new ApproveQuotaIncreaseRequestCommand(id, adminId, request.GrantedQuota, request.Note), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>POST /api/admin/quota-requests/{id}/reject — từ chối kèm lý do (OPS-21).</summary>
-    [HttpPost("quota-requests/{id:guid}/reject")]
-    [ProducesResponseType(typeof(QuotaIncreaseRequestDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> RejectQuotaRequest(
-        Guid id, [FromBody] RejectQuotaIncreaseRequestBody request, CancellationToken cancellationToken)
-    {
-        if (CurrentUserId() is not { } adminId) return Unauthorized();
-        var result = await _mediator.Send(new RejectQuotaIncreaseRequestCommand(id, adminId, request.Note), cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
     /// <summary>GET /api/admin/resources — mức dùng và mức cấp của mọi Studio (OPS-23).</summary>
     [HttpGet("resources")]
     [ProducesResponseType(typeof(AdminResourceOverviewDto), StatusCodes.Status200OK)]
@@ -1134,21 +977,11 @@ public class AdminController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>
-    /// PUT /api/admin/workspaces/{id}/resources — chỉnh cấp phát một Studio (OPS-23); null = giữ, 0 = không giới hạn.
-    /// Bắt buộc lý do; Nhật ký hệ thống ghi giá trị cũ, mới và lý do.
-    /// </summary>
-    [HttpPut("workspaces/{id:guid}/resources")]
-    [ProducesResponseType(typeof(AdminWorkspaceResourceDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateWorkspaceResources(
-        Guid id, [FromBody] UpdateWorkspaceResourcesRequest request, CancellationToken cancellationToken)
+    [HttpGet("resources/summary")]
+    [ProducesResponseType(typeof(AdminResourceSummaryDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetResourceSummary(CancellationToken cancellationToken)
     {
-        if (CurrentUserId() is not { } adminId) return Unauthorized();
-        var result = await _mediator.Send(new UpdateWorkspaceResourcesCommand(
-            id, adminId, request.StorageQuotaBytes, request.MonthlyTokenQuota, request.MonthlyImageQuota,
-            request.AiEnabled, request.Reason ?? string.Empty,
-            request.MonthlyRequestQuota, request.RequestsPerMinute,
-            request.MonthlyTranslationCharacterQuota, request.MonthlyTranslationTokenQuota), cancellationToken);
+        var result = await _mediator.Send(new GetAdminResourceSummaryQuery(), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -1177,6 +1010,99 @@ public class AdminController : ControllerBase
     {
         if (CurrentUserId() is not { } adminId) return Unauthorized();
         var result = await _mediator.Send(new DeleteOrphanFilesCommand(adminId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpGet("payment-exceptions")]
+    [ProducesResponseType(typeof(IReadOnlyList<PaymentExceptionDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetPaymentExceptions([FromQuery] string? status, CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetPaymentExceptionsQuery(status), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("payment-exceptions/{id:guid}/resolve")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ResolvePaymentException(
+        Guid id,
+        [FromBody] ResolvePaymentExceptionRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(new ResolvePaymentExceptionCommand(id, adminId, request?.Note), cancellationToken);
+        return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
+    }
+
+    [HttpPost("users/{id:guid}/wallet-refund")]
+    [ProducesResponseType(typeof(AdminRefundWalletResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RefundUserWallet(
+        Guid id,
+        [FromBody] AdminRefundWalletRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } adminId) return Unauthorized();
+        var result = await _mediator.Send(
+            new AdminRefundWalletCommand(adminId, id, request.AmountVnd, request.Reason, request.ReferenceOrderCode, request.PaymentExceptionId),
+            cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpGet("studio-revenue")]
+    [ProducesResponseType(typeof(AdminStudioRevenueResponseDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStudioRevenue(
+        [FromQuery] string? month,
+        [FromQuery] Guid? ownerId,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetAdminStudioRevenueQuery(month, ownerId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpGet("studio-revenue/export")]
+    public async Task<IActionResult> ExportStudioRevenue(
+        [FromQuery] string? month,
+        [FromQuery] Guid? ownerId,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new ExportAdminStudioRevenueQuery(month, ownerId), cancellationToken);
+        if (!result.IsSuccess) return ToError(result);
+        return File(result.Value!.Content, "text/csv; charset=utf-8", result.Value.FileName);
+    }
+
+    [HttpGet("storage/usage")]
+    [ProducesResponseType(typeof(StorageUsageDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetStorageUsage(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetStorageUsageQuery(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("storage/usage/refresh")]
+    [ProducesResponseType(typeof(StorageUsageDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RefreshStorageUsage(CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new RefreshStorageUsageCommand(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpGet("payment-reconciliation")]
+    [ProducesResponseType(typeof(IReadOnlyList<SepayReconciliationDayDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetPaymentReconciliation(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new GetSepayReconciliationQuery(from, to), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("payment-reconciliation/run")]
+    [ProducesResponseType(typeof(SepayReconciliationDayDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RunPaymentReconciliation(
+        [FromQuery] DateOnly? date,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(new RunSepayReconciliationCommand(date), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

@@ -24,7 +24,7 @@ public class AiRunNotificationTests
     }
 
     private AiWorkflowRun NewRun() => AiWorkflowRun.Create(
-        Guid.NewGuid(), Guid.NewGuid(), _chapterId, null, _requester,
+        Guid.NewGuid(), Guid.NewGuid(), _chapterId, _requester,
         "gemini", "model", "brief", ReadingDirection.RightToLeft, 2, 0, null, "{}", "[]",
         AiWorkflowType.Copilot);
 

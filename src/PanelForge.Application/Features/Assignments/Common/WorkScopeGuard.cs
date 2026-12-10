@@ -82,8 +82,7 @@ internal static class WorkScopeGuard
                            select new { t.Status, t.IsInputOutdated, t.PipelineStageId, l.AssigneeUserId }).ToListAsync(ct);
         if (cells.Count == 0)
         {
-            // Chương đã dùng lưới (kể cả mới sinh ô, chưa giao lô): không có ô mở của vai trò này trên trang thì từ chối,
-            // không rơi về luật V2 (bảng Assignments rỗng → mở cho mọi Artist/Letterer sửa).
+            // Chương đã dùng lưới (kể cả mới sinh ô, chưa giao lô): không có ô mở của vai trò này trên trang thì từ chối.
             return await UsesGridAsync(db, chapterId, ct)
                 ? "Trang này không có ô việc đang mở của bạn trên lưới giao việc (chưa giao hoặc đã duyệt); không sửa được."
                 : null;

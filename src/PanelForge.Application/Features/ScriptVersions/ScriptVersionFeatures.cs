@@ -54,7 +54,7 @@ public sealed record ScriptVersionDetailDto(ScriptVersionSummaryDto Version, IRe
 /// <summary>Bản kịch bản hiện tại (chưa commit) — "working copy" để so với một phiên bản.</summary>
 public sealed record ScriptWorkingCopyDto(string ContentHash, int LineCount, IReadOnlyList<ScriptVersionRow> Rows);
 
-/// <summary>Dựng ảnh chụp kịch bản cấp chương: Trang → Panel (Direction) → dòng, không phụ thuộc Scene.</summary>
+/// <summary>Dựng ảnh chụp kịch bản cấp chương: Trang → Panel (Direction) → dòng.</summary>
 public static class ScriptSnapshotBuilder
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -73,9 +73,9 @@ public static class ScriptSnapshotBuilder
             .Select(p => new { p.Id, p.PageId, p.PanelNumber, p.Direction, p.BoundingBox })
             .ToListAsync(ct);
 
-        // Dòng thuộc chương qua Panel → Page; dòng chưa neo Panel lấy qua Scene khi còn Scene
+        // Dòng thuộc chương (kể cả dòng chưa neo Panel)
         var lines = await db.ScriptLines.AsNoTracking()
-            .Where(l => (l.PanelId != null && l.Panel!.Page.ChapterId == chapterId) || l.Scene.ChapterId == chapterId)
+            .Where(l => l.ChapterId == chapterId)
             .Select(l => new
             {
                 l.Id, l.PanelId, l.LineOrder, l.Kind, l.SpeakerLabel,

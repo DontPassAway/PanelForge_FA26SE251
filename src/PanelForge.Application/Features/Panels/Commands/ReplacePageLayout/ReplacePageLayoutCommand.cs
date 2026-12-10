@@ -49,26 +49,25 @@ public sealed class ReplacePageLayoutCommandHandler : IRequestHandler<ReplacePag
         if (page is null)
             return Result<PageLayoutDto>.Failure($"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
 
+        // Thứ tự đọc do PageLayoutReplacer tính theo vị trí khung và hướng của Series (ART-01)
         var panels = command.Panels.Select((item, index) =>
         {
-            var order = item.ReadingOrder is > 0 ? item.ReadingOrder.Value : index + 1;
             var number = item.PanelNumber is > 0 ? item.PanelNumber.Value : index + 1;
-            var panel = Panel.Create(command.PageId, number, order, item.BoundingBox ?? "{}", direction: item.Direction);
+            var panel = Panel.Create(command.PageId, number, index + 1, item.BoundingBox ?? "{}", direction: item.Direction);
             panel.CreatedBy = command.UserId.ToString();
             return panel;
-        }).OrderBy(p => p.ReadingOrder).ToList();
+        }).ToList();
 
-        if (panels.Select(p => p.PanelNumber).Distinct().Count() != panels.Count ||
-            panels.Select(p => p.ReadingOrder).Distinct().Count() != panels.Count)
-            return Result<PageLayoutDto>.Failure("PanelNumber và ReadingOrder không được trùng nhau.", ResultErrorCodes.Validation);
+        if (panels.Select(p => p.PanelNumber).Distinct().Count() != panels.Count)
+            return Result<PageLayoutDto>.Failure("PanelNumber không được trùng nhau.", ResultErrorCodes.Validation);
         if (await ScriptLayoutLock.PanelSetMismatchAsync(_db, command.PageId, panels.Select(p => p.PanelNumber), ct) is { } mismatch)
             return Result<PageLayoutDto>.Failure(mismatch.Message, mismatch.Code);
 
         var replacement = await _replacer.ReplaceAsync(page, panels, command.UserId, ct);
         return Result<PageLayoutDto>.Success(new PageLayoutDto(
-            replacement.Panels.Select(p => new PanelDto(
+            replacement.Panels.OrderBy(p => p.ReadingOrder).Select(p => new PanelDto(
                 p.Id, p.PageId, p.PanelNumber, p.BoundingBox, p.ReadingOrder, p.CurrentStageId,
-                p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.SceneId, p.Version, p.Direction)).ToList(),
+                p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.Version, p.Direction)).ToList(),
             replacement.UnassignedArtworkCount));
     }
 }

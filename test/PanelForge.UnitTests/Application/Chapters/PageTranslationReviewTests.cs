@@ -24,7 +24,6 @@ using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Application.Features.Publisher.Monetization;
 using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.ScriptLines.Common;
-using PanelForge.Application.Features.Series.TranslationConfig;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Ai;
@@ -201,9 +200,6 @@ public class PageTranslationReviewTests
         _page1.AddElement("SPEECH_BALLOON", 150, 150, 200, 100, 2, _lettererId, content: "Vé đâu rồi?");
         var second = _page1.Elements.Values.Single(e => e.ElementId != first.ElementId);
         var target = _page1.ActiveTranslationLayer("en").Single();
-        var config = SeriesTranslationConfig.Create(_series.Id);
-        config.Update(new(TranslationStrategy.Ai));
-        _db.Add(config);
         TranslationRouteFixture.Seed(_db);
         await _db.SaveChangesAsync();
 
@@ -289,7 +285,7 @@ public class PageTranslationReviewTests
         TranslationRouteFixture.Seed(_db);
 
         var allocation = await new UpdateWorkspaceResourcesCommandHandler(_db, new WorkspaceDefaultsSettings()).Handle(
-            new(_series.WorkspaceId, adminId, null, null, null, null, "Translation QA",
+            new(_series.WorkspaceId, adminId, null, null, null, "Translation QA",
                 MonthlyTranslationCharacterQuota: 100, MonthlyTranslationTokenQuota: 5_000), default);
         allocation.IsSuccess.Should().BeTrue(allocation.ErrorMessage);
 
@@ -300,9 +296,6 @@ public class PageTranslationReviewTests
         var opened = await new OpenEditionCommandHandler(_db, _pages.Object)
             .Handle(new(_chapter.Id, "en", _lettererId, _producerId), default);
         opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
-        var settings = await new UpdateSeriesTranslationSettingsHandler(_db).Handle(new(_series.Id,
-            new(TranslationStrategy.Ai), null), default);
-        settings.IsSuccess.Should().BeTrue(settings.ErrorMessage);
 
         var tokens = new TranslationSuggestionTokens(new EphemeralDataProtectionProvider());
         var ledger = new TranslationUsageLedger(_db, new InMemoryUnitOfWork(), TimeProvider.System);
@@ -396,13 +389,12 @@ public class PageTranslationReviewTests
     [InlineData(false)]
     public async Task SubmitEmptyPage_OnlyBlocksWhenScriptHasDialogue(bool hasDialogue)
     {
-        var scene = Scene.Create(_chapter.Id, 1);
-        var panel = Panel.Create(_page1.Id, 1, 1, sceneId: scene.Id);
+        var panel = Panel.Create(_page1.Id, 1, 1);
         var line = hasDialogue
-            ? ScriptLine.Create(scene.Id, 1, dialogueText: "Ai đó?")
-            : ScriptLine.Create(scene.Id, 1, stageDirection: "Cửa mở.");
+            ? ScriptLine.Create(_chapter.Id, 1, dialogueText: "Ai đó?")
+            : ScriptLine.Create(_chapter.Id, 1, stageDirection: "Cửa mở.");
         line.AssignToPanel(panel.Id);
-        _db.AddRange(scene, panel, line);
+        _db.AddRange(panel, line);
         await _db.SaveChangesAsync();
 
         _page1.RemoveElement(_page1.Elements.Values.Single().ElementId, "test", _lettererId);

@@ -64,7 +64,7 @@ public class ScriptCommentNotificationTests
     public async Task AddScriptComment_NotifiesWritersOnly_WithDedicatedType()
     {
         var handler = new ScriptCommentHandlers(_db.Object, _auth.Object);
-        var cmd = new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, null, "Lời thoại dòng 3 cần ngắn hơn");
+        var cmd = new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Lời thoại dòng 3 cần ngắn hơn");
 
         var result = await handler.Handle(cmd, CancellationToken.None);
 
@@ -77,7 +77,7 @@ public class ScriptCommentNotificationTests
     public async Task AddScriptComment_ByWriter_IsForbidden_AndNotifiesNobody()
     {
         var handler = new ScriptCommentHandlers(_db.Object, _auth.Object);
-        var cmd = new AddScriptCommentCommand(_chapter.Id, _writerId, null, null, null, "Tự góp ý");
+        var cmd = new AddScriptCommentCommand(_chapter.Id, _writerId, null, null, "Tự góp ý");
 
         var result = await handler.Handle(cmd, CancellationToken.None);
 

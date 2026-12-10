@@ -31,7 +31,6 @@ public class SaveChapterScriptTests
     private readonly StudioWorkspace _studio;
     private readonly DomainSeries _series;
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
 
     private readonly Guid _writerId = Guid.NewGuid();
     private readonly Guid _producerId = Guid.NewGuid();
@@ -47,8 +46,6 @@ public class SaveChapterScriptTests
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(_chapter);
 
-        _scene = Scene.Create(_chapter.Id, 1, "Cảnh mở đầu");
-        _db.Scenes.Add(_scene);
 
         var resolver = new ChapterCastInheritanceResolver(_db);
         _castService = new ChapterCastService(_db, resolver);
@@ -282,7 +279,7 @@ public class SaveChapterScriptTests
 
         var pagesInDb = await _db.Pages.Where(p => p.ChapterId == _chapter.Id).ToListAsync();
         pagesInDb.Should().BeEmpty();
-        var linesInDb = await _db.ScriptLines.Where(l => l.Scene.ChapterId == _chapter.Id).ToListAsync();
+        var linesInDb = await _db.ScriptLines.Where(l => l.ChapterId == _chapter.Id).ToListAsync();
         linesInDb.Should().BeEmpty();
     }
 
@@ -328,12 +325,12 @@ public class SaveChapterScriptTests
         var removedPanel = Panel.Create(page.Id, 1, 1, "0,0,600,900");
         var remainingPanel = Panel.Create(page.Id, 2, 2, "600,0,600,900", direction: "Khung cần giữ");
         var remainingLine = ScriptLine.Create(
-            _scene.Id,
+            _chapter.Id,
             1,
             null,
             null,
             Guid.NewGuid(),
-            _scene.DefaultNarrationMode,
+            NarrationMode.Present,
             ScriptLineKind.Action,
             null,
             "Nội dung của panel thứ hai");

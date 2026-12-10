@@ -47,7 +47,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<User> Users => Set<User>();
     public DbSet<StudioWorkspace> StudioWorkspaces => Set<StudioWorkspace>();
     public DbSet<WorkspaceMember> WorkspaceMembers => Set<WorkspaceMember>();
-    public DbSet<WorkspaceAutomationSettings> WorkspaceAutomationSettings => Set<WorkspaceAutomationSettings>();
     public DbSet<UserRememberedDevice> UserRememberedDevices => Set<UserRememberedDevice>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<WorkspaceAiConfig> WorkspaceAiConfigs => Set<WorkspaceAiConfig>();
@@ -82,8 +81,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
 
     public DbSet<Series> Series => Set<Series>();
     public DbSet<SeriesMember> SeriesMembers => Set<SeriesMember>();
-    public DbSet<TypographyPreset> TypographyPresets => Set<TypographyPreset>();
-    public DbSet<ConsistencyRule> ConsistencyRules => Set<ConsistencyRule>();
     public DbSet<SeriesBible> SeriesBibles => Set<SeriesBible>();
     public DbSet<BibleEntry> BibleEntries => Set<BibleEntry>();
     public DbSet<BibleEntryRevision> BibleEntryRevisions => Set<BibleEntryRevision>();
@@ -95,13 +92,10 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<PipelineDefinition> PipelineDefinitions => Set<PipelineDefinition>();
     public DbSet<PipelineStage> PipelineStages => Set<PipelineStage>();
     public DbSet<StageTransition> StageTransitions => Set<StageTransition>();
-    public DbSet<Assignment> Assignments => Set<Assignment>();
-    public DbSet<StageProgress> StageProgresses => Set<StageProgress>();
     public DbSet<StageTask> StageTasks => Set<StageTask>();
     public DbSet<StageTaskLot> StageTaskLots => Set<StageTaskLot>();
     public DbSet<StageTaskSubmission> StageTaskSubmissions => Set<StageTaskSubmission>();
     public DbSet<Notification> Notifications => Set<Notification>();
-    public DbSet<Submission> Submissions => Set<Submission>();
     public DbSet<ChangeRequest> ChangeRequests => Set<ChangeRequest>();
     public DbSet<ConsistencyFinding> ConsistencyFindings => Set<ConsistencyFinding>();
     public DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks => Set<PanelForge.Domain.Entities.Preview.PreviewLink>();
@@ -113,9 +107,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<AssetReference> AssetReferences => Set<AssetReference>();
     public DbSet<AssetAccessLog> AssetAccessLogs => Set<AssetAccessLog>();
     public DbSet<Chapter> Chapters => Set<Chapter>();
-    public DbSet<ChapterScript> ChapterScripts => Set<ChapterScript>();
     public DbSet<ChapterReview> ChapterReviews => Set<ChapterReview>();
-    public DbSet<Scene> Scenes => Set<Scene>();
     public DbSet<ScriptLine> ScriptLines => Set<ScriptLine>();
     public DbSet<ScriptComment> ScriptComments => Set<ScriptComment>();
     public DbSet<ScriptVersion> ScriptVersions => Set<ScriptVersion>();
@@ -129,11 +121,13 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     // Payments & Monetization
     public DbSet<ReaderWallet> ReaderWallets => Set<ReaderWallet>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<PaymentException> PaymentExceptions => Set<PaymentException>();
+    public DbSet<SepayReconciliationDay> SepayReconciliationDays => Set<SepayReconciliationDay>();
     public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
+    public DbSet<StorageUsageSnapshot> StorageUsageSnapshots => Set<StorageUsageSnapshot>();
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings => Set<PanelForge.Domain.Entities.Platform.PlatformEmailSettings>();
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates => Set<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate>();
     public DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs => Set<PanelForge.Domain.Entities.Platform.EmailDeliveryLog>();
-    public DbSet<StudioPackagePrice> StudioPackagePrices => Set<StudioPackagePrice>();
     public DbSet<StudioPlan> StudioPlans => Set<StudioPlan>();
     public DbSet<StudioResourcePrice> StudioResourcePrices => Set<StudioResourcePrice>();
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
@@ -181,9 +175,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
             : Task.CompletedTask;
 
     public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
-    public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
-    public DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags =>
-        Set<PanelForge.Domain.Entities.Platform.TranslationProviderFlag>();
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

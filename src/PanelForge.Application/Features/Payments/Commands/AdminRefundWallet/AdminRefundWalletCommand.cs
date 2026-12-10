@@ -9,10 +9,10 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Payments.Commands.AdminRefundWallet;
 
 public sealed record AdminRefundWalletRequest(
-    Guid TargetUserId,
     int AmountVnd,
     string Reason,
-    string? ReferenceOrderCode = null);
+    string? ReferenceOrderCode = null,
+    Guid? PaymentExceptionId = null);
 
 public sealed record AdminRefundWalletResponse(
     string RefundOrderCode,
@@ -24,7 +24,8 @@ public sealed record AdminRefundWalletCommand(
     Guid TargetUserId,
     int AmountVnd,
     string Reason,
-    string? ReferenceOrderCode = null)
+    string? ReferenceOrderCode = null,
+    Guid? PaymentExceptionId = null)
     : IRequest<Result<AdminRefundWalletResponse>>;
 
 public sealed class AdminRefundWalletCommandHandler
@@ -46,6 +47,16 @@ public sealed class AdminRefundWalletCommandHandler
         var userExists = await _db.Users.AsNoTracking().AnyAsync(u => u.Id == command.TargetUserId, ct);
         if (!userExists)
             return Result<AdminRefundWalletResponse>.Failure("Không tìm thấy người dùng cần hoàn tiền.", ResultErrorCodes.NotFound);
+
+        PaymentException? exception = null;
+        if (command.PaymentExceptionId is { } exceptionId)
+        {
+            exception = await _db.PaymentExceptions.FirstOrDefaultAsync(e => e.Id == exceptionId, ct);
+            if (exception is null)
+                return Result<AdminRefundWalletResponse>.Failure("Không tìm thấy ca ngoại lệ tiền vào.", ResultErrorCodes.NotFound);
+            if (exception.Status == PaymentExceptionStatus.Resolved || exception.RefundOrderCode is not null)
+                return Result<AdminRefundWalletResponse>.Failure("Ngoại lệ này đã được hoàn tiền hoặc xử lý trước đó.", ResultErrorCodes.Conflict);
+        }
 
         var wallet = await _db.ReaderWallets
             .FirstOrDefaultAsync(w => w.UserId == command.TargetUserId && !w.IsDeleted, ct);
@@ -69,6 +80,7 @@ public sealed class AdminRefundWalletCommandHandler
         _db.PaymentTransactions.Add(tx);
 
         wallet.AddBalance(command.AmountVnd);
+        exception?.Resolve(command.AdminUserId, reason, refundCode);
 
         _db.AuditLogs.Add(AuditLog.Create(
             action: "ADMIN_WALLET_REFUND",

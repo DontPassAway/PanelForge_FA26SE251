@@ -140,15 +140,6 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
                .HasColumnName("target_release_date")
                .HasColumnType("date");
 
-        builder.Property(c => c.SplitMode)
-               .HasColumnName("split_mode")
-               .HasColumnType("varchar(20)")
-               .HasConversion<string>();
-
-        builder.Property(c => c.SplitPlanJson)
-               .HasColumnName("split_plan")
-               .HasColumnType("jsonb");
-
         builder.Property(c => c.VersionVector)
                .HasColumnName("version_vector")
                .HasColumnType("bigint")
@@ -161,14 +152,10 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
                .HasColumnType("timestamptz")
                .IsRequired();
 
-        builder.HasOne(c => c.Script)
-               .WithOne(s => s.Chapter)
-               .HasForeignKey<ChapterScript>(s => s.ChapterId)
-               .OnDelete(DeleteBehavior.Cascade);
 
-        builder.HasMany(c => c.Scenes)
-               .WithOne(s => s.Chapter)
-               .HasForeignKey(s => s.ChapterId)
+        builder.HasMany(c => c.ScriptLines)
+               .WithOne(l => l.Chapter)
+               .HasForeignKey(l => l.ChapterId)
                .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasMany(c => c.Pages)

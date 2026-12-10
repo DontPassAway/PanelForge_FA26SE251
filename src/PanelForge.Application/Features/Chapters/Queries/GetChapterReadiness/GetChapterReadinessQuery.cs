@@ -56,7 +56,6 @@ public sealed record ChapterScriptSummaryDto(
     string ScriptStatus,
     bool IsScriptFrozen,
     bool HasUnpushedDraftChanges,
-    int SceneCount,
     int PageCount,
     int PanelCount,
     int LineCount,
@@ -159,7 +158,6 @@ public sealed class GetChapterReadinessQueryHandler
     public async Task<Result<ChapterReadinessDto>> Handle(GetChapterReadinessQuery q, CancellationToken ct)
     {
         var chapter = await _db.Chapters.AsNoTracking()
-            .Include(c => c.Scenes)
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
@@ -281,21 +279,19 @@ public sealed class GetChapterReadinessQueryHandler
             list.All(t => t.Status == StageTaskStatus.Approved));
         var pageProgressPercent = pageIds.Count > 0 ? (int)Math.Round(100.0 * completedPages / pageIds.Count) : 0;
 
-        // Panel progress: from StageProgresses on the final enabled stage (distinct from Task Progress!)
+        // Panel progress: Panel đã duyệt ở stage cuối. Ô lưới là việc cấp trang (PageId null = cả chương), nên Panel tính là
+        // duyệt khi ô của trang nó ở stage cuối đã Approved. Chương chưa có lưới: 0.
         var finalStageId = enabledStages.LastOrDefault()?.Id;
         var approvedPanels = 0;
-        if (finalStageId.HasValue && panelCount > 0)
+        if (finalStageId.HasValue && stageTasks.Count > 0 && panelCount > 0)
         {
-            var panelIds = await _db.Panels.AsNoTracking()
-                .Where(p => pageIds.Contains(p.PageId))
-                .Select(p => p.Id)
-                .ToListAsync(ct);
-            approvedPanels = await _db.StageProgresses.AsNoTracking()
-                .CountAsync(sp =>
-                    sp.PanelId.HasValue &&
-                    panelIds.Contains(sp.PanelId.Value) &&
-                    sp.PipelineStageId == finalStageId.Value &&
-                    sp.Status == StageProgressStatus.Approved, ct);
+            var finalApproved = stageTasks
+                .Where(t => t.PipelineStageId == finalStageId.Value && t.Status == StageTaskStatus.Approved)
+                .ToList();
+            var approvedPageIds = finalApproved.Any(t => t.PageId is null)
+                ? pageIds
+                : finalApproved.Select(t => t.PageId!.Value).ToList();
+            approvedPanels = await _db.Panels.AsNoTracking().CountAsync(p => approvedPageIds.Contains(p.PageId), ct);
         }
         var panelProgressPercent = panelCount > 0 ? (int)Math.Round(100.0 * approvedPanels / panelCount) : 0;
 
@@ -537,7 +533,6 @@ public sealed class GetChapterReadinessQueryHandler
                 ScriptStatus: chapter.ScriptStatus.ToString(),
                 IsScriptFrozen: chapter.IsScriptFrozen,
                 HasUnpushedDraftChanges: hasUnpushedDraftChanges,
-                SceneCount: chapter.Scenes.Count,
                 PageCount: chapter.Pages.Count,
                 PanelCount: panelCount,
                 LineCount: currentSnapshot.LineCount,

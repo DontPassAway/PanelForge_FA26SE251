@@ -227,11 +227,12 @@ internal static class AiImageDraftRules
 
     private static string Clip(string s, int max) => (s = s.Trim()).Length <= max ? s : s[..max];
 
-    /// <summary>Mô tả cảnh: prompt ảnh đã duyệt của Artist Agent (ImagePrompt mới nhất của Scene); chưa có thì hướng dẫn của panel.</summary>
+    /// <summary>Mô tả cảnh: prompt ảnh đã duyệt của Artist Agent (ImagePrompt mới nhất của chương); chưa có thì hướng dẫn của panel.</summary>
     public static async Task<SceneContext> LoadSceneAsync(IPanelForgeDbContext db, Panel panel, CancellationToken ct)
     {
-        var revision = panel.SceneId is null ? null : await db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == panel.SceneId && r.Kind == ContentRevisionKind.ImagePrompt)
+        var chapterId = await db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstAsync(ct);
+        var revision = await db.ContentRevisions.AsNoTracking()
+            .Where(r => r.ChapterId == chapterId && r.Kind == ContentRevisionKind.ImagePrompt)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
         var panelPrompt = revision is null ? null
             : AiContentValidator.TryParse<ArtistPromptSet>(revision.PayloadJson, out _)?.Panels.FirstOrDefault(p => p.PanelId == panel.Id);
@@ -418,16 +419,8 @@ internal static class AiImageDraftRules
             .OrderByDescending(s => s.StageOrder).FirstOrDefaultAsync(ct);
         if (prior is null) return null;
 
-        var approved = await WorkScopeGuard.UsesGridAsync(db, chapterId, ct)
-            ? await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
-                && t.PipelineStageId == prior.Id && t.Status == StageTaskStatus.Approved, ct)
-            : await db.Assignments.AsNoTracking().AnyAsync(a => a.ChapterId == chapterId && a.PipelineStageId == prior.Id
-                  && a.Status == AssignmentStatus.Approved
-                  && (a.EntityType == WorkflowEntityType.Chapter
-                      || (a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId)
-                      || (a.EntityType == WorkflowEntityType.Panel && a.TargetEntityId == panelId)), ct)
-              || await db.StageProgresses.AsNoTracking().AnyAsync(s => s.PipelineStageId == prior.Id && s.PanelId == panelId
-                  && s.Status == StageProgressStatus.Approved, ct);
+        var approved = await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
+            && t.PipelineStageId == prior.Id && t.Status == StageTaskStatus.Approved, ct);
         if (!approved) return null;
 
         return await db.AssetReferences.AsNoTracking()
@@ -437,7 +430,7 @@ internal static class AiImageDraftRules
 
     /// <summary>
     /// Mục 12 bậc 8: version đã duyệt mới nhất của panel liền trước (cùng trang theo thứ tự đọc, hoặc khung cuối của trang trước)
-    /// nếu cùng cảnh, ưu tiên bước muộn nhất đã duyệt. null = không có panel trước cùng cảnh hoặc chưa duyệt bước nào.
+    /// trong chương, ưu tiên bước muộn nhất đã duyệt. null = không có panel trước hoặc chưa duyệt bước nào.
     /// </summary>
     public static async Task<AssetReference?> PreviousPanelArtworkAsync(
         IPanelForgeDbContext db, Guid chapterId, Panel panel, Page page, CancellationToken ct)
@@ -452,13 +445,10 @@ internal static class AiImageDraftRules
                 prev = await db.Panels.AsNoTracking().Where(p => p.PageId == prevPageId)
                     .OrderByDescending(p => p.ReadingOrder).FirstOrDefaultAsync(ct);
         }
-        if (prev is null || (panel.SceneId is not null && prev.SceneId != panel.SceneId)) return null;
+        if (prev is null) return null;
 
-        var approvedStages = await WorkScopeGuard.UsesGridAsync(db, chapterId, ct)
-            ? await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapterId && t.PageId == prev.PageId
-                && t.Status == StageTaskStatus.Approved).Select(t => t.PipelineStageId).ToListAsync(ct)
-            : await db.StageProgresses.AsNoTracking().Where(s => s.PanelId == prev.Id && s.Status == StageProgressStatus.Approved)
-                .Select(s => s.PipelineStageId).ToListAsync(ct);
+        var approvedStages = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapterId && t.PageId == prev.PageId
+            && t.Status == StageTaskStatus.Approved).Select(t => t.PipelineStageId).ToListAsync(ct);
         if (approvedStages.Count == 0) return null;
         var order = await db.PipelineStages.AsNoTracking().Where(s => approvedStages.Contains(s.Id))
             .ToDictionaryAsync(s => s.Id, s => s.StageOrder, ct);

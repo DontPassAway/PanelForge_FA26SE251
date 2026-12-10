@@ -36,6 +36,7 @@ using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 using PanelForge.Application.Features.ScriptComments;
 using PanelForge.Application.Features.ScriptVersions;
+using PanelForge.Application.Features.ScriptLines.Queries.GetChapterScriptLines;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Bible.Models;
@@ -120,7 +121,7 @@ public sealed class ChaptersController : ControllerBase
 
     /// <summary>
     /// GET /api/chapters/{chapterId}
-    /// Lấy thông tin chi tiết của một chương kèm danh sách Scene và Page.
+    /// Lấy thông tin chi tiết của một chương kèm danh sách Page.
     /// </summary>
     [HttpGet("api/chapters/{chapterId:guid}")]
     [RequireWorkspaceRole]
@@ -375,6 +376,13 @@ public sealed class ChaptersController : ControllerBase
         ToActionResult(await _mediator.Send(
             new SubmitChapterScriptCommand(chapterId, GetCurrentUserId(), body, message), cancellationToken));
 
+    /// <summary>GET /api/chapters/{chapterId}/script-lines — toàn bộ dòng kịch bản của chương theo thứ tự (TASK-74.4, thay GET scenes/{id}).</summary>
+    [HttpGet("api/chapters/{chapterId:guid}/script-lines")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<ChapterScriptLineDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetChapterScriptLines([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new GetChapterScriptLinesQuery(chapterId, GetCurrentUserId()), cancellationToken));
+
     /// <summary>GET /api/chapters/{chapterId}/script-versions — phiên bản kịch bản (lưu = commit, gửi duyệt = push), mới nhất trước.</summary>
     [HttpGet("api/chapters/{chapterId:guid}/script-versions")]
     [RequireWorkspaceRole]
@@ -437,7 +445,7 @@ public sealed class ChaptersController : ControllerBase
         [FromBody] AddScriptCommentRequest body,
         CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(new AddScriptCommentCommand(
-            chapterId, GetCurrentUserId(), body.SceneId, body.ScriptLineId, body.QuotedText, body.Body), cancellationToken));
+            chapterId, GetCurrentUserId(), body.ScriptLineId, body.QuotedText, body.Body), cancellationToken));
 
     /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/close — BR-37.4: Writer đóng góp ý (Fixed / Kept).</summary>
     [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/close")]
@@ -464,7 +472,8 @@ public sealed class ChaptersController : ControllerBase
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/start-production — Gate 1 one action:
-    /// kiểm Bible, đóng băng script, giao trang và chuyển chương sang InProduction trong một transaction.
+    /// kiểm Bible, đóng băng script, sinh lưới và chuyển chương sang InProduction trong một transaction.
+    /// Không giao việc: Producer giao trên Lưới V3 sau đó.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/start-production")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
@@ -477,8 +486,7 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new StartChapterProductionCommand(
-            chapterId, GetCurrentUserId(), body.PageAssignments ?? [], body.LettererAssignments, body.FirstStageOnly,
-            body.ExpectedSubmittedVersionId, body.StageAssignments, body.SplitMode, body.SaveSplitModeAsSeriesDefault),
+            chapterId, GetCurrentUserId(), body.ExpectedSubmittedVersionId),
             cancellationToken);
         if (!result.IsSuccess && result.ErrorCode == ResultErrorCodes.Conflict &&
             result.ErrorDetails is IReadOnlyList<ChapterCastBlockerDto> blockers)
@@ -608,7 +616,7 @@ public sealed class ChaptersController : ControllerBase
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/consistency-check — CF3: chạy kiểm tra nhất quán bằng code trên script của chương
-    /// (so với Series Bible hiệu lực ở chương + ConsistencyRule đang bật). Producer, Editor, Writer.
+    /// (so với Series Bible hiệu lực ở chương). Producer, Editor, Writer.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/consistency-check")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer)]
@@ -684,7 +692,7 @@ public sealed record SubmitScriptRequest(string? Message);
 
 /// <param name="ExpectedRevisionId">Phiên bản kịch bản mới nhất client đang thấy (null khi chương chưa có phiên bản).</param>
 public sealed record RestoreScriptVersionRequest(Guid? ExpectedRevisionId);
-public sealed record AddScriptCommentRequest(Guid? SceneId, Guid? ScriptLineId, string? QuotedText, string Body);
+public sealed record AddScriptCommentRequest(Guid? ScriptLineId, string? QuotedText, string Body);
 
 public sealed record CloseScriptCommentRequest(
     [property: JsonConverter(typeof(JsonStringEnumConverter))]

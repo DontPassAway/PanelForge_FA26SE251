@@ -6,6 +6,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Admin.Models;
+using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Admin.Queries.GetSystemHealth;
@@ -21,8 +22,6 @@ public sealed class GetSystemHealthQueryHandler(IPanelForgeDbContext db, ISystem
 {
     internal static readonly TimeSpan AiRunStuckAfter = TimeSpan.FromMinutes(15);
     internal static readonly TimeSpan ExportStuckAfter = TimeSpan.FromMinutes(30);
-    internal static readonly TimeSpan PackageWaitWarning = TimeSpan.FromHours(24);
-    internal static readonly TimeSpan QuotaRequestWaitWarning = TimeSpan.FromDays(3);
 
     private static readonly DateTime ServerStartedAt = Process.GetCurrentProcess().StartTime.ToUniversalTime();
     private static readonly string? Version = Assembly.GetEntryAssembly()
@@ -65,15 +64,37 @@ public sealed class GetSystemHealthQueryHandler(IPanelForgeDbContext db, ISystem
                 .Where(j => j.Status == ExportJobStatus.Failed && (j.CompletedAt ?? j.CreatedAt) >= dayAgo);
             signals.Add(await CountAsync("exportsFailed24h", failedExports.Select(j => j.CreatedAt), _ => true, ct));
 
-            var pendingPackages = db.PaymentTransactions.AsNoTracking()
-                .Where(t => (t.Type == PaymentTransactionType.StudioPackage || t.Type == PaymentTransactionType.StudioResources) && t.Status == PaymentTransactionStatus.Pending);
-            signals.Add(await CountAsync("pendingPackages", pendingPackages.Select(t => t.CreatedAt),
-                oldest => now - oldest > PackageWaitWarning, ct));
+            var openExceptions = db.PaymentExceptions.AsNoTracking()
+                .Where(e => e.Status == PaymentExceptionStatus.Open && e.Reason != PaymentExceptionReason.ReaderDispute);
+            signals.Add(await CountAsync("paymentExceptions", openExceptions.Select(e => e.CreatedAt), _ => true, ct));
 
-            var pendingRequests = db.QuotaIncreaseRequests.AsNoTracking()
-                .Where(r => r.Status == QuotaIncreaseRequestStatus.Pending);
-            signals.Add(await CountAsync("pendingQuotaRequests", pendingRequests.Select(r => r.CreatedAt),
-                oldest => now - oldest > QuotaRequestWaitWarning, ct));
+            var openDisputes = db.PaymentExceptions.AsNoTracking()
+                .Where(e => e.Status == PaymentExceptionStatus.Open && e.Reason == PaymentExceptionReason.ReaderDispute);
+            signals.Add(await CountAsync("paymentDisputes", openDisputes.Select(e => e.CreatedAt), _ => true, ct));
+
+            var configuredCapabilities = await db.AiRoutes.AsNoTracking()
+                .Where(r => r.IsEnabled)
+                .Select(r => r.Capability)
+                .Distinct()
+                .CountAsync(ct);
+            var totalCapabilities = Enum.GetValues<AiCapability>().Length;
+            var missingRoutes = Math.Max(0, totalCapabilities - configuredCapabilities);
+            signals.Add(new OperationalSignalDto("aiRoutesMissing", missingRoutes, missingRoutes > 0, null));
+
+            var authFailing = db.AiUsageRecords.AsNoTracking()
+                .Where(r => r.OccurredAtUtc >= dayAgo
+                    && r.Status == AiUsageStatus.ProviderUnavailable
+                    && r.ErrorMessage != null
+                    && (r.ErrorMessage.Contains("401") || r.ErrorMessage.Contains("403")));
+            signals.Add(await CountAsync("aiAuthFailing", authFailing.Select(r => r.OccurredAtUtc), _ => true, ct));
+
+            var fallback24h = db.AiUsageRecords.AsNoTracking()
+                .Where(r => r.IsFallback && r.OccurredAtUtc >= dayAgo);
+            signals.Add(await CountAsync("aiFallback24h", fallback24h.Select(r => r.OccurredAtUtc), _ => false, ct));
+
+            var reconciliationMismatch = db.SepayReconciliationDays.AsNoTracking()
+                .Where(d => d.Status != SepayReconciliationStatus.Matched);
+            signals.Add(await CountAsync("sepayReconciliationMismatch", reconciliationMismatch.Select(d => d.CheckedAtUtc), _ => true, ct));
         }
 
         var status = dependencies.Count == 0 ? HealthStatus.Healthy : dependencies.Max(d => d.Status);

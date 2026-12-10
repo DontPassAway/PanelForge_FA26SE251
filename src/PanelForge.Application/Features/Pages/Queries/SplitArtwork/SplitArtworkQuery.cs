@@ -6,27 +6,21 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Services;
 
 namespace PanelForge.Application.Features.Pages.Queries.SplitArtwork;
 
 /// <summary>
 /// Gợi ý tách panel + bong bóng từ ảnh vẽ cả trang. Chỉ trả toạ độ, không lưu gì.
+/// Thứ tự đọc của gợi ý tính theo hướng của Series bằng <see cref="PanelReadingOrder"/>, không theo hướng client gửi.
 /// Quyền Workspace/Series (Producer, Artist) kiểm ở controller qua RequireWorkspaceRole theo pageId.
 /// </summary>
 public sealed record SplitArtworkQuery(
     Guid PageId,
     Stream ImageStream,
     string FileName,
-    bool RightToLeft = false,
-    long? SizeBytes = null,
-    ReadingDirection? ReadingDirection = null)
-    : IRequest<Result<PanelSplitResult>>
-{
-    public ReadingDirection EffectiveReadingDirection =>
-        ReadingDirection ?? (RightToLeft
-            ? Domain.Enums.ReadingDirection.RightToLeft
-            : Domain.Enums.ReadingDirection.LeftToRight);
-}
+    long? SizeBytes = null)
+    : IRequest<Result<PanelSplitResult>>;
 
 public sealed class SplitArtworkQueryHandler : IRequestHandler<SplitArtworkQuery, Result<PanelSplitResult>>
 {
@@ -43,7 +37,14 @@ public sealed class SplitArtworkQueryHandler : IRequestHandler<SplitArtworkQuery
     public async Task<Result<PanelSplitResult>> Handle(SplitArtworkQuery query, CancellationToken ct)
     {
         // Bảng quan hệ đủ để biết Page tồn tại; không dựng lại event stream Marten chỉ để kiểm
-        if (!await _db.Pages.AsNoTracking().AnyAsync(p => p.Id == query.PageId, ct))
+        var direction = await (
+                from p in _db.Pages.AsNoTracking()
+                join c in _db.Chapters on p.ChapterId equals c.Id
+                join s in _db.Series on c.SeriesId equals s.Id
+                where p.Id == query.PageId
+                select (ReadingDirection?)s.ReadingDirection)
+            .FirstOrDefaultAsync(ct);
+        if (direction is null)
             return Result<PanelSplitResult>.Failure($"Page {query.PageId} không tồn tại.", ResultErrorCodes.NotFound);
 
         // Cùng giới hạn với artwork: đây là ảnh trang Artist sắp tải lên
@@ -59,14 +60,28 @@ public sealed class SplitArtworkQueryHandler : IRequestHandler<SplitArtworkQuery
 
         try
         {
-            return Result<PanelSplitResult>.Success(
-                await _splitter.SplitAsync(splitterStream, query.FileName, query.EffectiveReadingDirection, ct));
+            var split = await _splitter.SplitAsync(splitterStream, query.FileName, ct);
+            return Result<PanelSplitResult>.Success(OrderForReading(split, direction.Value));
         }
         catch (InvalidImageException ex)
         {
             // Chỉ lỗi đầu vào; lỗi native thật nổi lên middleware (500) và được log
             return Result<PanelSplitResult>.Failure(ex.Message, ResultErrorCodes.Validation);
         }
+    }
+
+    private static PanelSplitResult OrderForReading(PanelSplitResult split, ReadingDirection direction)
+    {
+        var orders = PanelReadingOrder.Compute(
+            split.Panels.Select(p => new PanelReadingOrder.Box(p.Bbox[0], p.Bbox[1], p.Bbox[2], p.Bbox[3])).ToList(),
+            direction);
+        var byOldOrder = split.Panels.Select((p, i) => (p.Order, New: orders[i])).ToDictionary(x => x.Order, x => x.New);
+        var panels = split.Panels.Select((p, i) => p with { Order = orders[i] }).OrderBy(p => p.Order).ToList();
+        var bubbles = split.Bubbles
+            .Select(b => b with { PanelOrder = byOldOrder.GetValueOrDefault(b.PanelOrder, b.PanelOrder) })
+            .OrderBy(b => b.PanelOrder).ThenBy(b => b.Bbox[1])
+            .ToList();
+        return split with { Panels = panels, Bubbles = bubbles };
     }
 
     private static async Task<(bool IsValid, Stream Stream, MemoryStream? OwnedStream)> ValidateImageMagicBytesAsync(

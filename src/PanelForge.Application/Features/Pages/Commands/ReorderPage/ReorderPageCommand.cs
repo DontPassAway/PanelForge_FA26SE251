@@ -59,11 +59,7 @@ public sealed class ReorderPageCommandHandler : IRequestHandler<ReorderPageComma
         order.Insert(Math.Min(command.NewPageNumber, order.Count + 1) - 1, page.Id);
         var newNumbers = order.Select((id, i) => (id, n: i + 1)).ToDictionary(x => x.id, x => x.n);
 
-        // 3. Không cho đảo/cắt thứ tự Scene
-        if (await PageOrdering.SceneOrderViolationAsync(_dbContext, page.ChapterId, newNumbers, cancellationToken) is { } violation)
-            return Result<PageDto>.Failure(violation, ResultErrorCodes.Conflict);
-
-        // 4. Append event vào Marten + cập nhật read model cho mọi trang đổi số
+        // 3. Append event vào Marten + cập nhật read model cho mọi trang đổi số
         if (await PageOrdering.ApplyAsync(_dbContext, _pageRepository, page.ChapterId, newNumbers,
                 command.UserId.ToString(), cancellationToken) is { } error)
             return Result<PageDto>.Failure(error);

@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Auth.Common;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -194,7 +195,7 @@ public class WorkspaceInvitationTests
         pending.PasswordResetTokenExpiresAt.Should().BeAfter(DateTime.UtcNow);
         _emailServiceMock.Verify(e => e.SendWorkspaceInvitationAsync(
             pending.Email, It.IsAny<string>(), "Test Studio", "Member",
-            It.Is<string>(otp => AuthSecrets.HashOtp(otp) == pending.PasswordResetToken), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<string?>(otp => otp != null && AuthSecrets.HashOtp(otp) == pending.PasswordResetToken), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -253,7 +254,7 @@ public class WorkspaceInvitationTests
         pending.PasswordResetTokenExpiresAt.Should().BeAfter(DateTime.UtcNow);
         _emailServiceMock.Verify(e => e.SendWorkspaceInvitationAsync(
             pending.Email, It.IsAny<string>(), "Test Studio", "Artist",
-            It.Is<string>(otp => AuthSecrets.HashOtp(otp) == pending.PasswordResetToken), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<string?>(otp => otp != null && AuthSecrets.HashOtp(otp) == pending.PasswordResetToken), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

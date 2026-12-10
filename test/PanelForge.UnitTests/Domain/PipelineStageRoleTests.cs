@@ -31,6 +31,17 @@ public class PipelineStageRoleTests
         pencil.CanBeHeldBy(WorkspaceRole.Letterer).Should().BeFalse();
     }
 
+    /// <summary>Quyết định 2026-12-10: ô duyệt cả chương (Editor) Producer cũng giữ được để tự duyệt.</summary>
+    [Fact]
+    public void Editor_stage_accepts_Producer()
+    {
+        var review = Stage(WorkspaceRole.Editor);
+
+        review.CanBeHeldBy(WorkspaceRole.Editor).Should().BeTrue();
+        review.CanBeHeldBy(WorkspaceRole.Producer).Should().BeTrue();
+        review.CanBeHeldBy(WorkspaceRole.Artist).Should().BeFalse();
+    }
+
     [Fact]
     public void Stage_without_role_accepts_anyone()
     {

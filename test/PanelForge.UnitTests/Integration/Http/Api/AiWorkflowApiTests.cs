@@ -146,10 +146,10 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
         return await action(db);
     }
 
-    public sealed record AiSceneSeed(Guid WorkspaceId, Guid SeriesId, Guid ChapterId, Guid SceneId, Guid CredentialId);
+    public sealed record AiSceneSeed(Guid WorkspaceId, Guid SeriesId, Guid ChapterId, Guid CredentialId);
 
     /// <summary>
-    /// Dựng Studio + Series + Chapter 3 + Scene 1 + SeriesBible khớp MockChatClient + WorkspaceAiConfig + AiProviderCredential thật.
+    /// Dựng Studio + Series + Chapter 3 + SeriesBible khớp MockChatClient + WorkspaceAiConfig + AiProviderCredential thật.
     /// </summary>
     public async Task<AiSceneSeed> SeedAiSceneAsync(long monthlyTokenQuota = 1_000_000, long usedTokens = 0)
     {
@@ -160,7 +160,6 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
         var studio = StudioWorkspace.Create($"AI Studio {Guid.NewGuid():N}", Producer.Id);
         var series = Series.Create(studio.Id, $"AI Manga {Guid.NewGuid():N}", ReadingDirection.RightToLeft);
         var chapter = Chapter.Create(series.Id, 3, "Đêm ở tiệm đồng hồ");
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1 — Tiệm đồng hồ lúc nửa đêm");
 
         var cred = AiProviderCredential.Create(
             $"Gemini Test {Guid.NewGuid():N}", AiProviderCredential.Gemini, null,
@@ -197,7 +196,6 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
         db.StudioWorkspaces.Add(studio);
         db.Series.Add(series);
         db.Chapters.Add(chapter);
-        db.Scenes.Add(scene);
         db.AiProviderCredentials.Add(cred);
         db.WorkspaceAiConfigs.Add(aiConfig);
         // Spec Q50: tuyến AI dùng chung cả nền tảng, mỗi loại việc một dòng; seed sau ghi đè tuyến Text về credential của mình
@@ -222,7 +220,7 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
             SeriesMember.Create(series.Id, Letterer.Id, WorkspaceRole.Letterer));
 
         await db.SaveChangesAsync();
-        return new AiSceneSeed(studio.Id, series.Id, chapter.Id, scene.Id, cred.Id);
+        return new AiSceneSeed(studio.Id, series.Id, chapter.Id, cred.Id);
     }
 
     public async Task ExecuteWorkflowOverHttpAsync(AiRunJob job, IChatClient? chat = null)
@@ -301,7 +299,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var startRes = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed.ChapterId, seed.SceneId, brief, ReadingDirection.RightToLeft, 0, null, workflowType));
+            new RunWorkflowRequest(seed.ChapterId, brief, ReadingDirection.RightToLeft, 0, null, workflowType));
         startRes.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var started = (await ApiTestSuiteFixture.ReadJsonAsync<RunWorkflowResponse>(startRes))!;
         fx.StubAi.LastJob.Should().NotBeNull();
@@ -383,8 +381,8 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         (await res.Content.ReadAsStringAsync()).Should().Contain("ChapterApproved");
 
         var (revCount, lineCount, status) = await fx.WithDbAsync(async db => (
-            await db.ContentRevisions.CountAsync(r => r.SceneId == seed.SceneId),
-            await db.ScriptLines.CountAsync(l => l.SceneId == seed.SceneId),
+            await db.ContentRevisions.CountAsync(r => r.ChapterId == seed.ChapterId),
+            await db.ScriptLines.CountAsync(l => l.ChapterId == seed.ChapterId),
             await db.AiSuggestions.AsNoTracking().Where(s => s.Id == script.Id).Select(s => s.Status).SingleAsync()));
         revCount.Should().Be(0);
         lineCount.Should().Be(0);
@@ -425,7 +423,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var start1 = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed1.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed1.ChapterId, seed1.SceneId, DefaultBrief + " [mock:stubborn]", ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
+            new RunWorkflowRequest(seed1.ChapterId, DefaultBrief + " [mock:stubborn]", ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
         start1.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var run1Id = (await ApiTestSuiteFixture.ReadJsonAsync<RunWorkflowResponse>(start1))!.RunId;
 
@@ -446,7 +444,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var start2 = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed2.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed2.ChapterId, seed2.SceneId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
+            new RunWorkflowRequest(seed2.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
         start2.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var run2Id = (await ApiTestSuiteFixture.ReadJsonAsync<RunWorkflowResponse>(start2))!.RunId;
         await fx.WithDbAsync(db =>
@@ -468,7 +466,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var start3 = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed2.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed2.ChapterId, seed2.SceneId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
+            new RunWorkflowRequest(seed2.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
         start3.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var run3Id = (await ApiTestSuiteFixture.ReadJsonAsync<RunWorkflowResponse>(start3))!.RunId;
         await fx.WithDbAsync(db =>
@@ -506,7 +504,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
     {
         fx.StubAi.Reset();
         var seed = await fx.SeedAiSceneAsync();
-        var req = new RunWorkflowRequest(seed.ChapterId, seed.SceneId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene);
+        var req = new RunWorkflowRequest(seed.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene);
 
         (await ApiTestSuiteFixture.PostJsonAsync(fx.ArtistClient, $"/api/series/{seed.SeriesId}/ai/workflows/run", req))
             .StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -531,7 +529,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var res = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed.ChapterId, seed.SceneId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.Script));
+            new RunWorkflowRequest(seed.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.Script));
 
         res.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
         (await res.Content.ReadAsStringAsync()).Should().Contain("AI_QUOTA_EXCEEDED");
@@ -545,13 +543,6 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
     public async Task TC_F18_07_ProducerCannotChangeAiQuotaOrProvider_Returns403_OnlyAdminAllowed()
     {
         var seed = await fx.SeedAiSceneAsync(monthlyTokenQuota: 1_000_000);
-
-        // Producer thử sửa quota AI Studio -> 403
-        var producerQuotaRes = await ApiTestSuiteFixture.PutJsonAsync(
-            fx.ProducerClient,
-            $"/api/admin/workspaces/{seed.WorkspaceId}/resources",
-            new { monthlyTokenQuota = 5_000_000L, reason = "Producer thử tự tăng quota" });
-        producerQuotaRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         // Producer thử đổi tuyến AI (API chính dùng chung nền tảng, spec Q50) -> 403, tuyến giữ nguyên
         var producerProviderRes = await ApiTestSuiteFixture.PutJsonAsync(
@@ -577,16 +568,6 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
             db.WorkspaceAiConfigs.AsNoTracking().Where(c => c.WorkspaceId == seed.WorkspaceId).Select(c => c.MonthlyTokenQuota).SingleAsync());
         quotaBeforeAdmin.Should().Be(1_000_000);
 
-        // Admin được phép cập nhật quota AI -> 200
-        var adminQuotaRes = await ApiTestSuiteFixture.PutJsonAsync(
-            fx.AdminClient,
-            $"/api/admin/workspaces/{seed.WorkspaceId}/resources",
-            new { monthlyTokenQuota = 2_500_000L, reason = "Admin cấp thêm hạn mức AI" });
-        adminQuotaRes.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var quotaAfterAdmin = await fx.WithDbAsync(db =>
-            db.WorkspaceAiConfigs.AsNoTracking().Where(c => c.WorkspaceId == seed.WorkspaceId).Select(c => c.MonthlyTokenQuota).SingleAsync());
-        quotaAfterAdmin.Should().Be(2_500_000);
     }
 
     [Fact]
@@ -596,15 +577,15 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
 
         var (scriptRevId, layoutRevId) = await fx.WithDbAsync(async db =>
         {
-            var sRev = ContentRevision.Create(seed.ChapterId, seed.SceneId, ContentRevisionKind.Script, 1, "s1", "[]", "hash-script-1", null, null);
-            var lRev = ContentRevision.Create(seed.ChapterId, seed.SceneId, ContentRevisionKind.Layout, 1, "l1", "{}", "hash-layout-1", null, null);
+            var sRev = ContentRevision.Create(seed.ChapterId, ContentRevisionKind.Script, 1, "s1", "[]", "hash-script-1", null, null);
+            var lRev = ContentRevision.Create(seed.ChapterId, ContentRevisionKind.Layout, 1, "l1", "{}", "hash-layout-1", null, null);
             db.ContentRevisions.AddRange(sRev, lRev);
             await db.SaveChangesAsync();
             return (sRev.Id, lRev.Id);
         });
 
         var res = await fx.ProducerClient.GetAsync(
-            $"/api/series/{seed.SeriesId}/ai/scenes/{seed.SceneId}/revisions/compare?left={scriptRevId}&right={layoutRevId}");
+            $"/api/series/{seed.SeriesId}/ai/chapters/{seed.ChapterId}/revisions/compare?left={scriptRevId}&right={layoutRevId}");
 
         res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var body = await res.Content.ReadAsStringAsync();
@@ -637,7 +618,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var startRes = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed.ChapterId, seed.SceneId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.Script));
+            new RunWorkflowRequest(seed.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.Script));
         startRes.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var runId = (await ApiTestSuiteFixture.ReadJsonAsync<RunWorkflowResponse>(startRes))!.RunId;
 
@@ -682,7 +663,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var startRes = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed.ChapterId, seed.SceneId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
+            new RunWorkflowRequest(seed.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.FullScene));
         startRes.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var runId = (await ApiTestSuiteFixture.ReadJsonAsync<RunWorkflowResponse>(startRes))!.RunId;
 
@@ -706,7 +687,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var seed = await fx.SeedAiSceneAsync();
         var lineId = await fx.WithDbAsync(async db =>
         {
-            var line = ScriptLine.Create(seed.SceneId, 1, LongDialogue);
+            var line = ScriptLine.Create(seed.ChapterId, 1, LongDialogue);
             db.ScriptLines.Add(line);
             await db.SaveChangesAsync();
             return line.Id;
@@ -725,7 +706,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         // Trước khi Accept: dòng thoại gốc chưa đổi, chưa có ContentRevision
         var (textBefore, revBefore) = await fx.WithDbAsync(async db => (
             await db.ScriptLines.AsNoTracking().Where(l => l.Id == lineId).Select(l => l.DialogueText).SingleAsync(),
-            await db.ContentRevisions.CountAsync(r => r.SceneId == seed.SceneId)));
+            await db.ContentRevisions.CountAsync(r => r.ChapterId == seed.ChapterId)));
         textBefore.Should().Be(LongDialogue);
         revBefore.Should().Be(0);
 
@@ -741,7 +722,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
 
         var (textAfter, revCountAfter, dbSuggestionStatus) = await fx.WithDbAsync(async db => (
             await db.ScriptLines.AsNoTracking().Where(l => l.Id == lineId).Select(l => l.DialogueText).SingleAsync(),
-            await db.ContentRevisions.CountAsync(r => r.SceneId == seed.SceneId && r.Kind == ContentRevisionKind.Script),
+            await db.ContentRevisions.CountAsync(r => r.ChapterId == seed.ChapterId && r.Kind == ContentRevisionKind.Script),
             await db.AiSuggestions.AsNoTracking().Where(s => s.Id == suggestion.Id).Select(s => s.Status).SingleAsync()));
         textAfter!.Length.Should().BeLessThanOrEqualTo(40);
         revCountAfter.Should().Be(2, "baseline + revision mới (append-only)");
@@ -764,8 +745,8 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         rejected.ChapterVersion.Should().Be(0);
 
         var (revCount, lineCount, chapterVer, status) = await fx.WithDbAsync(async db => (
-            await db.ContentRevisions.CountAsync(r => r.SceneId == seed.SceneId),
-            await db.ScriptLines.CountAsync(l => l.SceneId == seed.SceneId),
+            await db.ContentRevisions.CountAsync(r => r.ChapterId == seed.ChapterId),
+            await db.ScriptLines.CountAsync(l => l.ChapterId == seed.ChapterId),
             await db.Chapters.AsNoTracking().Where(c => c.Id == seed.ChapterId).Select(c => c.VersionVector).SingleAsync(),
             await db.AiSuggestions.AsNoTracking().Where(s => s.Id == script.Id).Select(s => s.Status).SingleAsync()));
         revCount.Should().Be(0);
@@ -793,8 +774,8 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         run.Suggestions.Should().ContainSingle(s => s.Kind == AiSuggestionKind.Layout && s.Status == AiSuggestionStatus.Pending);
 
         var (lineCount, revCount, chapterStatus) = await fx.WithDbAsync(async db => (
-            await db.ScriptLines.CountAsync(l => l.SceneId == seed.SceneId),
-            await db.ContentRevisions.CountAsync(r => r.SceneId == seed.SceneId),
+            await db.ScriptLines.CountAsync(l => l.ChapterId == seed.ChapterId),
+            await db.ContentRevisions.CountAsync(r => r.ChapterId == seed.ChapterId),
             await db.Chapters.AsNoTracking().Where(c => c.Id == seed.ChapterId).Select(c => c.Status).SingleAsync()));
         lineCount.Should().Be(0);
         revCount.Should().Be(0);
@@ -833,7 +814,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var (status, decisionCount, revCount) = await fx.WithDbAsync(async db => (
             await db.AiSuggestions.AsNoTracking().Where(s => s.Id == script.Id).Select(s => s.Status).SingleAsync(),
             await db.AiSuggestionDecisions.CountAsync(d => d.SuggestionId == script.Id),
-            await db.ContentRevisions.CountAsync(r => r.SceneId == seed.SceneId)));
+            await db.ContentRevisions.CountAsync(r => r.ChapterId == seed.ChapterId)));
         status.Should().Be(AiSuggestionStatus.Rejected);
         decisionCount.Should().Be(1);
         revCount.Should().Be(0);
@@ -848,7 +829,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
         var startRes = await ApiTestSuiteFixture.PostJsonAsync(
             fx.WriterClient,
             $"/api/series/{seed.SeriesId}/ai/workflows/run",
-            new RunWorkflowRequest(seed.ChapterId, seed.SceneId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.Script));
+            new RunWorkflowRequest(seed.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.Script));
         startRes.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var runId = (await ApiTestSuiteFixture.ReadJsonAsync<RunWorkflowResponse>(startRes))!.RunId;
 

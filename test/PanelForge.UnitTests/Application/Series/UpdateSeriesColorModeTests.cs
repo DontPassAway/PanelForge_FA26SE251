@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Series.Commands.UpdateSeries;
 using PanelForge.Application.Features.Series.Models;
-using PanelForge.Application.Features.SeriesPipeline.Commands.UpdatePipelineStage;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -61,7 +60,7 @@ public class UpdateSeriesColorModeTests
     {
         await using var db = NewDb();
         return await new UpdateSeriesCommandHandler(db).Handle(new UpdateSeriesCommand(
-            _seriesId, Guid.NewGuid(), "Series", null, ReadingDirection.RightToLeft, null,
+            _seriesId, Guid.NewGuid(), "Series", null, ReadingDirection.RightToLeft,
             ColorMode: mode, ColorFirstPageCount: count), default);
     }
 
@@ -139,22 +138,4 @@ public class UpdateSeriesColorModeTests
         (await UpdateColor(SeriesColorMode.Monochrome)).IsSuccess.Should().BeTrue();
     }
 
-    [Fact]
-    public async Task TogglingColorStage_InPipelineConfig_UpdatesSeriesColorMode()
-    {
-        async Task<SeriesColorMode> Toggle(bool enabled)
-        {
-            await using (var db = NewDb())
-            {
-                var result = await new UpdatePipelineStageCommandHandler(db).Handle(new UpdatePipelineStageCommand(
-                    _seriesId, _colorStageId, "Color", null, WorkspaceRole.Artist, false, null, IsEnabled: enabled), default);
-                result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-            }
-            await using var verify = NewDb();
-            return (await verify.Series.SingleAsync(s => s.Id == _seriesId)).ColorMode;
-        }
-
-        (await Toggle(false)).Should().Be(SeriesColorMode.Monochrome);
-        (await Toggle(true)).Should().Be(SeriesColorMode.FullColor);
-    }
 }

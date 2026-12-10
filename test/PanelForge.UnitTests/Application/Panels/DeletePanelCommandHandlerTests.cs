@@ -42,7 +42,6 @@ public class DeletePanelCommandHandlerTests
 
         (await Delete()).IsSuccess.Should().BeTrue();
 
-        // Dòng phải về trạng thái chưa gắn khung để cổng nộp Pencil (ART-03) còn đếm được
         _db.ScriptLines.Should().ContainSingle(l => l.Id == line.Id && l.PanelId == null);
     }
 }

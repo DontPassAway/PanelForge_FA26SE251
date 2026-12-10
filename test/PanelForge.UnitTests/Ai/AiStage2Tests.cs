@@ -121,7 +121,7 @@ public sealed class AiStage2Tests
     {
         CopilotRequest? sent = null;
         var h = await HarnessAsync(r => sent = r);
-        var line = ScriptLine.Create(AiDemoSeeder.SceneId, 99, LongText, speakerLabel: "An");
+        var line = ScriptLine.Create(AiDemoSeeder.ChapterId, 99, LongText, speakerLabel: "An");
         h.Db.ScriptLines.Add(line);
         await h.Db.SaveChangesAsync();
 

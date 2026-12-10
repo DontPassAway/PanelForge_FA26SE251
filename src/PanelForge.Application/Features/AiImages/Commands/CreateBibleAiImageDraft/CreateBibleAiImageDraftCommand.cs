@@ -74,15 +74,9 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
         }
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();
 
-        var studioTerms = await _db.WorkspaceAiConfigs.AsNoTracking().Where(c => c.WorkspaceId == series.WorkspaceId)
-            .Select(c => c.ImageBlockedTerms).FirstOrDefaultAsync(ct) ?? [];
-        if (AiPromptBlocklist.FindBlocked([instruction], studioTerms) is { } blocked)
-            return Fail($"Yêu cầu có từ bị chặn: \"{blocked}\". Không mô tả theo tên hay phong cách của hoạ sĩ cụ thể. "
-                        + "Sửa yêu cầu rồi thử lại (không trừ quota).", ResultErrorCodes.AiPromptBlocked);
-
         var config = await _db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, ct);
-        if (config is null || !config.IsEnabled)
-            return Fail("Tính năng AI chưa được bật cho Workspace này.", ResultErrorCodes.AiDisabled);
+        if (config is null)
+            return Fail("Studio chưa có cấu hình AI.", ResultErrorCodes.AiDisabled);
         var pendingInWorkspace = await _db.AiImageDrafts.AsNoTracking().CountAsync(d => d.WorkspaceId == series.WorkspaceId
             && (d.Status == AiImageDraftStatus.Queued || d.Status == AiImageDraftStatus.Running), ct);
         if (!config.HasImageQuotaFor(pendingInWorkspace + 1))

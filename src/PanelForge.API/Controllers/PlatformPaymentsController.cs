@@ -3,11 +3,11 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.Payments.Commands.ApprovePayment;
-using PanelForge.Application.Features.Payments.Commands.RejectPayment;
 using PanelForge.Application.Features.Payments.Commands.UpdatePlatformBankAccount;
 using PanelForge.Application.Features.Payments.Models;
+using PanelForge.Application.Features.Payments.Queries.ExportPlatformPayments;
 using PanelForge.Application.Features.Payments.Queries.GetPlatformBankAccount;
+using PanelForge.Application.Features.Payments.Queries.GetPlatformMonthlyRevenue;
 using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 
 namespace PanelForge.API.Controllers;
@@ -30,7 +30,7 @@ public class PlatformPaymentsController : ControllerBase
         return Guid.TryParse(claim, out var userId) ? userId : Guid.Empty;
     }
 
-    /// <summary>GET /api/platform/payments — KPI và danh sách giao dịch mua gói.</summary>
+    /// <summary>GET /api/platform/payments — KPI và danh sách giao dịch nền tảng (mọi loại).</summary>
     [HttpGet]
     [Authorize(Roles = "Admin")]
     [ProducesResponseType(typeof(WorkspacePaymentsResponseDto), StatusCodes.Status200OK)]
@@ -42,31 +42,33 @@ public class PlatformPaymentsController : ControllerBase
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default,
         [FromQuery] string? packageType = null,
+        [FromQuery] string? type = null,
         [FromQuery] DateTime? from = null,
         [FromQuery] DateTime? to = null)
         => ToActionResult(await _mediator.Send(
-            new GetWorkspacePaymentsQuery(null, status, seriesId, search, pageIndex, pageSize, PackageType: packageType, From: from, To: to), cancellationToken));
+            new GetWorkspacePaymentsQuery(null, status, seriesId, search, pageIndex, pageSize, PackageType: type ?? packageType, From: from, To: to), cancellationToken));
 
-    /// <summary>POST /api/platform/payments/{transactionId}/approve — Admin duyệt tay (Q44) giao dịch VietQR đã nhận tiền.</summary>
-    [HttpPost("{transactionId:guid}/approve")]
+    /// <summary>GET /api/platform/payments/monthly?months=12 — doanh thu theo tháng.</summary>
+    [HttpGet("monthly")]
     [Authorize(Roles = "Admin")]
-    public async Task<IActionResult> Approve([FromRoute] Guid transactionId, CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new ApprovePaymentCommand(null, transactionId, GetCurrentUserId()), cancellationToken);
-        return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
-    }
+    [ProducesResponseType(typeof(IReadOnlyList<PlatformMonthlyRevenueDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMonthlyRevenue([FromQuery] int months = 12, CancellationToken cancellationToken = default)
+        => ToActionResult(await _mediator.Send(new GetPlatformMonthlyRevenueQuery(months), cancellationToken));
 
-    /// <summary>POST /api/platform/payments/{transactionId}/reject — Admin từ chối giao dịch kèm lý do.</summary>
-    [HttpPost("{transactionId:guid}/reject")]
+    /// <summary>GET /api/platform/payments/export — xuất CSV sổ giao dịch theo bộ lọc.</summary>
+    [HttpGet("export")]
     [Authorize(Roles = "Admin")]
-    public async Task<IActionResult> Reject(
-        [FromRoute] Guid transactionId,
-        [FromBody] RejectPaymentRequest request,
-        CancellationToken cancellationToken)
+    public async Task<IActionResult> ExportPayments(
+        [FromQuery] string? type = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? search = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        CancellationToken cancellationToken = default)
     {
-        var result = await _mediator.Send(
-            new RejectPaymentCommand(null, transactionId, GetCurrentUserId(), request.Reason), cancellationToken);
-        return result.IsSuccess ? Ok(new { message = result.Value }) : ToError(result);
+        var result = await _mediator.Send(new ExportPlatformPaymentsQuery(type, status, search, from, to), cancellationToken);
+        if (!result.IsSuccess) return ToError(result);
+        return File(result.Value!.Content, "text/csv; charset=utf-8", result.Value.FileName);
     }
 
     /// <summary>GET /api/platform/payments/bank-account — tài khoản nhận tiền đang dùng và lịch sử thay đổi.</summary>

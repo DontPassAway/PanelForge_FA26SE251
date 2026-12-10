@@ -58,9 +58,6 @@ public sealed class SuggestSfxCommandTests : IDisposable
             SeriesMember.Create(_series.Id, _lettererId, WorkspaceRole.Letterer),
             SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
 
-        var config = SeriesTranslationConfig.Create(_series.Id);
-        config.Update(new(TranslationStrategy.Ai));
-        _db.SeriesTranslationConfigs.Add(config);
         TranslationRouteFixture.Seed(_db, withFallback: false);
 
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1").InProduction();
@@ -71,13 +68,11 @@ public sealed class SuggestSfxCommandTests : IDisposable
         _db.Pages.Add(_page);
         _db.Panels.Add(_panel);
 
-        var scene = Scene.Create(_chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
-        var actionLine = ScriptLine.Create(scene.Id, 1, kind: ScriptLineKind.Action, text: "Kaito vung kiếm.");
+        var actionLine = ScriptLine.Create(_chapter.Id, 1, kind: ScriptLineKind.Action, text: "Kaito vung kiếm.");
         actionLine.AssignToPanel(_panel.Id);
-        var narrationLine = ScriptLine.Create(scene.Id, 2, kind: ScriptLineKind.Narration, text: "Gió rít qua hành lang.");
+        var narrationLine = ScriptLine.Create(_chapter.Id, 2, kind: ScriptLineKind.Narration, text: "Gió rít qua hành lang.");
         narrationLine.AssignToPanel(_panel.Id);
-        var dialogueLine = ScriptLine.Create(scene.Id, 3, kind: ScriptLineKind.Dialogue, speakerLabel: "Kaito", text: "Đứng lại!");
+        var dialogueLine = ScriptLine.Create(_chapter.Id, 3, kind: ScriptLineKind.Dialogue, speakerLabel: "Kaito", text: "Đứng lại!");
         dialogueLine.AssignToPanel(_panel.Id);
         _db.ScriptLines.AddRange(actionLine, narrationLine, dialogueLine);
 

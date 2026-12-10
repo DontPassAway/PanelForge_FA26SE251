@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Panels.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Services;
 
 namespace PanelForge.Application.Features.Panels.Services;
 
@@ -37,9 +39,6 @@ public sealed class PageLayoutReplacer
             var newByNumber = newPanels.GroupBy(p => p.PanelNumber).ToDictionary(g => g.Key, g => g.First());
             var replacements = oldPanels.ToDictionary(
                 p => p.Id, p => newByNumber.TryGetValue(p.PanelNumber, out var next) ? next.Id : (Guid?)null);
-            foreach (var old in oldPanels)
-                if (old.SceneId is { } sceneId && newByNumber.TryGetValue(old.PanelNumber, out var next))
-                    next.AssignToScene(sceneId);
             var oldPanelIds = replacements.Keys.ToList();
             // Nạp dòng trước khi xoá khung: dòng đang được theo dõi sẽ bị EF gán PanelId = null khi khung cũ bị xoá.
             var scriptLines = (await _db.ScriptLines
@@ -52,6 +51,7 @@ public sealed class PageLayoutReplacer
             _db.Panels.RemoveRange(oldPanels);
             await _db.SaveChangesAsync(ct);
 
+            PanelReadingOrder.Apply(newPanels, await PageReadingOrder.DirectionOfPageAsync(_db, page.Id, ct));
             _db.Panels.AddRange(newPanels);
             await _db.SaveChangesAsync(ct);
 
@@ -76,12 +76,6 @@ public sealed class PageLayoutReplacer
 
             foreach (var (line, oldPanelId) in scriptLines)
                 line.AssignToPanel(replacements[oldPanelId]);
-
-            var stageProgresses = await _db.StageProgresses
-                .Where(s => s.PanelId.HasValue && oldPanelIds.Contains(s.PanelId.Value))
-                .ToListAsync(ct);
-            foreach (var progress in stageProgresses)
-                progress.ReassignPanel(replacements[progress.PanelId!.Value]);
 
             var changeRequests = await _db.ChangeRequests
                 .Where(r => r.PanelId.HasValue && oldPanelIds.Contains(r.PanelId.Value))

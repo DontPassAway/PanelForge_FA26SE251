@@ -52,7 +52,7 @@ public sealed class TranslationGovernanceAuthorizationTests
     }
 
     [Theory]
-    [InlineData(typeof(AdminController), nameof(AdminController.UpdateWorkspaceResources))]
+    [InlineData(typeof(AdminController), nameof(AdminController.UpdateQuotaPolicy))]
     [InlineData(typeof(AdminController), nameof(AdminController.UpdateAiRoute))]
     public async Task ProducerCannotChangeQuotaOrProvider(Type controller, string method)
     {

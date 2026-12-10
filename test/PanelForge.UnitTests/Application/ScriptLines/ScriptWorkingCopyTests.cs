@@ -39,7 +39,7 @@ public class ScriptWorkingCopyTests
         var studio = StudioWorkspace.Create("Studio D9c", _producerId);
         var series = DomainSeries.Create(studio.Id, "Manga", ReadingDirection.RightToLeft);
         _chapter = Chapter.Create(series.Id, 1, "Chương 1");
-        _db.AddRange(studio, series, _chapter, Scene.Create(_chapter.Id, 1, "Cảnh"));
+        _db.AddRange(studio, series, _chapter);
         _castService = new ChapterCastService(_db, new ChapterCastInheritanceResolver(_db));
         _db.SaveChanges();
 

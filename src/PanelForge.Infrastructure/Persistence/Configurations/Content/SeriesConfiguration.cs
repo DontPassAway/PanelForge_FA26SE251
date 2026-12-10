@@ -49,10 +49,6 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
 
         builder.Property(s => s.IsCompleted).HasColumnName("is_completed").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
 
-        builder.Property(s => s.DefaultSplitMode)
-               .HasColumnName("default_split_mode")
-               .HasColumnType("varchar(20)")
-               .HasConversion<string>();
         builder.Property(s => s.AllowSoloCreatorReview).HasColumnName("allow_solo_creator_review").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
 
         builder.Property(s => s.OriginalLanguage)
@@ -64,7 +60,7 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
         builder.Property(s => s.ReleaseLanguages)
                .HasColumnName("release_languages")
                .HasColumnType("jsonb")
-               .HasDefaultValueSql("'[\"vi\",\"en\"]'::jsonb")
+               .HasDefaultValueSql("'[\"vi\",\"en\",\"ja\"]'::jsonb")
                .HasConversion(
                    v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
                    v => System.Text.Json.JsonSerializer.Deserialize<List<string>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new List<string>())
@@ -119,6 +115,14 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                    v => Enum.Parse<ReadingDirection>(v))
                .IsRequired();
 
+        builder.Property(s => s.ReaderLayout)
+               .HasColumnName("reader_layout")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<ReaderLayout>(v))
+               .IsRequired();
+
         builder.Property(s => s.Genre)
                .HasColumnName("genre")
                .HasColumnType("varchar(100)")
@@ -158,17 +162,5 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                .WithOne(p => p.Series)
                .HasForeignKey<PipelineDefinition>(p => p.SeriesId)
                .OnDelete(DeleteBehavior.SetNull);
-
-        // Task 8: Typography Presets — 1:N
-        builder.HasMany(s => s.TypographyPresets)
-               .WithOne(p => p.Series)
-               .HasForeignKey(p => p.SeriesId)
-               .OnDelete(DeleteBehavior.Cascade);
-
-        // Task 9: Consistency Rules — 1:N
-        builder.HasMany(s => s.ConsistencyRules)
-               .WithOne(r => r.Series)
-               .HasForeignKey(r => r.SeriesId)
-               .OnDelete(DeleteBehavior.Cascade);
     }
 }

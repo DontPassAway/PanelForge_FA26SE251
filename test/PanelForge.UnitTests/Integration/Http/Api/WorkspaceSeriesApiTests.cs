@@ -55,44 +55,6 @@ public sealed class WorkspaceSeriesApiTests(ApiTestSuiteFixture fx)
     }
 
     [Fact]
-    public async Task TC_F02_06_DeletePipelineStageWithTask_Returns409_AndKeepsAllFourStages()
-    {
-        Guid stage2Id = Guid.Empty;
-        var (_, series) = await fx.SeedStudioAndSeriesAsync(extra: (db, studio, s) =>
-        {
-            var pipeline = PipelineDefinition.Create(studio.Id, "Pipeline 4 Stages", seriesId: s.Id);
-            pipeline.InsertStage("Script", null, null, null, WorkspaceRole.Writer, false, null);
-            var stage2 = pipeline.InsertStage("Pencil", null, null, null, WorkspaceRole.Artist, false, null);
-            pipeline.InsertStage("Review", null, null, null, WorkspaceRole.Editor, true, null);
-            pipeline.InsertStage("Approved", null, null, null, WorkspaceRole.Editor, false, null);
-            pipeline.RebuildDefaultTransitions();
-            s.SetPipelineDefinition(pipeline.Id);
-
-            var chapter = Chapter.Create(s.Id, 1, "Chương 1");
-            var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
-
-            db.PipelineDefinitions.Add(pipeline);
-            db.Chapters.Add(chapter);
-            db.Pages.Add(page);
-            db.StageTasks.Add(StageTask.Create(s.Id, chapter.Id, stage2.Id, page.Id));
-            stage2Id = stage2.Id;
-        });
-
-        var response = await fx.ProducerClient.DeleteAsync($"/api/series/{series.Id}/pipeline/stages/{stage2Id}");
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-
-        var getResponse = await fx.ProducerClient.GetAsync($"/api/series/{series.Id}/pipeline");
-        getResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var pipelineDto = await ApiTestSuiteFixture.ReadJsonAsync<SeriesPipelineDto>(getResponse);
-        pipelineDto!.Stages.Should().HaveCount(4);
-
-        var dbCount = await fx.WithDbAsync(db =>
-            db.PipelineStages.CountAsync(st => st.PipelineDefinition!.SeriesId == series.Id));
-        dbCount.Should().Be(4);
-    }
-
-    [Fact]
     public async Task TC_F02_07_WriterCreateSeries_Returns403WithProducerMessage_AndCreatesNoSeries()
     {
         var studio = await fx.SeedStudioAsync();

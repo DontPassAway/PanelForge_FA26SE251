@@ -23,10 +23,10 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
             return Result<IReadOnlyList<ChapterEditionDto>>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
 
         // IMP-4.4: GET không ghi DB. Ngôn ngữ phát hành chưa có hàng được trả về dạng Draft chưa lưu
-        // (như GetTranslationWorkspaceQuery); hàng thật được tạo ở CreateChapter, UpdateSeriesLanguages
+        // (như GetTranslationWorkspaceQuery); hàng thật được tạo ở CreateChapter
         // hoặc lần đầu làm việc trên ấn bản (EditionWorkGuard).
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == chapter.SeriesId, ct);
-        var releaseLangs = series?.ReleaseLanguages ?? [ContentLanguages.Vietnamese, ContentLanguages.English];
+        var releaseLangs = series?.ReleaseLanguages ?? [.. ContentLanguages.All];
 
         var existing = await _db.ChapterEditions.AsNoTracking()
             .Include(e => e.TranslatorUser).Include(e => e.AssigneeUser)

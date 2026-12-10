@@ -49,7 +49,8 @@ public class AdminDetailPagesTests
         var dto = result.Value!;
         dto.ActiveSessions.Should().ContainSingle().Which.DeviceName.Should().Be("Chrome");
         dto.Memberships.Should().ContainSingle().Which.Should().Match<AdminUserMembershipDto>(m => m.IsOwner && m.WorkspaceName == "Studio A");
-        dto.Wallet.Should().BeNull();
+        dto.Wallet.Should().NotBeNull();
+        dto.Wallet!.BalanceVnd.Should().Be(50_000m);
         dto.AiUsageThisMonth.Should().Be(new AdminUserAiUsageDto(150, 2, 1));
         dto.RecentActivity.Should().Contain(a => a.Action == "LOGIN");
     }
@@ -92,7 +93,6 @@ public class AdminDetailPagesTests
         dto.Resources.PendingRequestCount.Should().Be(1);
         dto.Members.Select(m => m.Role).Should().BeEquivalentTo([WorkspaceRole.Producer, WorkspaceRole.Writer]);
         dto.Series.Should().ContainSingle().Which.ChapterCount.Should().Be(2);
-        dto.QuotaRequests.Should().ContainSingle();
     }
 
     [Fact]
@@ -107,12 +107,11 @@ public class AdminDetailPagesTests
     }
 
     [Fact]
-    public async Task SystemHealth_WorstDependencyWins_AndCountsPendingQuotaRequests_OPS32()
+    public async Task SystemHealth_WorstDependencyWins_AndCountsNewSignals_OPS32()
     {
         await using var db = InMemoryDb.Create();
         var ws = StudioWorkspace.Create("Studio A", Guid.NewGuid(), 5 * Gb);
         db.StudioWorkspaces.Add(ws);
-        db.QuotaIncreaseRequests.Add(QuotaIncreaseRequest.Submit(ws.Id, QuotaResourceType.Storage, 5 * Gb, 10 * Gb, "Thêm chương", Guid.NewGuid()));
         await db.SaveChangesAsync();
         var probe = new FakeProbe(
             new DependencyHealthDto("database", HealthStatus.Healthy, "PostgreSQL", 3, null, null),
@@ -121,9 +120,8 @@ public class AdminDetailPagesTests
         var dto = (await new GetSystemHealthQueryHandler(db, probe).Handle(new GetSystemHealthQuery(), CancellationToken.None)).Value!;
 
         dto.Status.Should().Be(HealthStatus.Degraded);
-        var pending = dto.Signals.Single(s => s.Key == "pendingQuotaRequests");
-        pending.Count.Should().Be(1);
-        pending.Warning.Should().BeFalse("yêu cầu vừa gửi chưa quá 3 ngày");
+        dto.Signals.Single(s => s.Key == "paymentExceptions").Count.Should().Be(0);
+        dto.Signals.Single(s => s.Key == "aiRoutesMissing").Count.Should().Be(3);
         dto.Signals.Single(s => s.Key == "aiRunsStuck").Count.Should().Be(0);
     }
 

@@ -228,7 +228,7 @@ public class EraFlowScenarioTests
         Guid? PageId(int page) => existingPanels.FirstOrDefault(p => p.Page.PageNumber == page)?.PageId;
         Guid? PanelId(int page, int panel) =>
             existingPanels.FirstOrDefault(p => p.Page.PageNumber == page && p.PanelNumber == panel)?.Id;
-        var lineIds = await _db.ScriptLines.Where(l => l.Scene.ChapterId == chapterId)
+        var lineIds = await _db.ScriptLines.Where(l => l.ChapterId == chapterId)
             .ToDictionaryAsync(l => l.Text ?? "", l => l.Id);
         ScriptTreeLine Line(string text) =>
             new(lineIds.TryGetValue(text, out var id) ? id : null, ScriptLineKind.Dialogue, "Naruto", text);

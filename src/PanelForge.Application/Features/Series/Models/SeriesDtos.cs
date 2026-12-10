@@ -28,7 +28,8 @@ public sealed record SeriesDto(
     AiImageLevel AiImageLevel = AiImageLevel.Off,
     AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
     SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
-    int? ColorFirstPageCount = null
+    int? ColorFirstPageCount = null,
+    ReaderLayout ReaderLayout = ReaderLayout.Paged
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -69,8 +70,6 @@ public sealed record SeriesDetailDto(
     AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
     /// <summary>Spec D10: vai trò của người gọi trong Series (Producer của Studio = Producer; chưa gán = null).</summary>
     WorkspaceRole? CurrentUserRole = null,
-    /// <summary>ASG-10: mode chia việc mặc định ở Gate 1 (null = chưa chọn).</summary>
-    ProductionSplitMode? DefaultSplitMode = null,
     /// <summary>TASK-425.33: loại gói và số ngày lưu log của khoá sinh ảnh Studio đang dùng, hiện cạnh công tắc AI của Series.</summary>
     AiKeyDataUse AiImageKeyDataUse = AiKeyDataUse.Unknown,
     int? AiImageKeyLogRetentionDays = null,
@@ -82,13 +81,9 @@ public sealed record SeriesDetailDto(
     string? AiImageFallbackModel = null,
     /// <summary>TASK-53: kiểu màu của Series; số trang màu đầu mỗi chương khi là ColorFirstPages.</summary>
     SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
-    int? ColorFirstPageCount = null
-);
-
-/// <param name="OriginalLanguage">Bỏ trống = 'vi'. Mọi giá trị khác 'vi' bị từ chối (Q49c).</param>
-public sealed record UpdateSeriesLanguagesRequest(
-    string? OriginalLanguage,
-    IReadOnlyList<string> ReleaseLanguages
+    int? ColorFirstPageCount = null,
+    /// <summary>Cách trình đọc hiển thị (trang | cuộn dọc); tách khỏi hướng sản xuất ReadingDirection.</summary>
+    ReaderLayout ReaderLayout = ReaderLayout.Paged
 );
 
 public sealed record CreateSeriesRequest(
@@ -98,17 +93,16 @@ public sealed record CreateSeriesRequest(
     string? Synopsis = null,
     string? Genre = null,
     string? StoryArc = null,
-    Guid? PipelineTemplateId = null,
     AiImageLevel AiImageLevel = AiImageLevel.Off,
     SeriesColorMode? ColorMode = null,
-    int? ColorFirstPageCount = null
+    int? ColorFirstPageCount = null,
+    ReaderLayout? ReaderLayout = null
 );
 
 public sealed record UpdateSeriesRequest(
     string Title,
     string? Synopsis,
     ReadingDirection ReadingDirection,
-    Guid? PipelineDefinitionId,
     string? Genre = null,
     string? Format = null,
     string? ReleaseScheduleJson = null,
@@ -123,5 +117,7 @@ public sealed record UpdateSeriesRequest(
     bool ResetAiImageModelPin = false,
     /// <summary>TASK-36: kiểu màu mới; null = giữ nguyên. ColorFirstPages cần ColorFirstPageCount 1..100.</summary>
     SeriesColorMode? ColorMode = null,
-    int? ColorFirstPageCount = null
+    int? ColorFirstPageCount = null,
+    /// <summary>Kiểu hiển thị cho người đọc; null = giữ nguyên.</summary>
+    ReaderLayout? ReaderLayout = null
 );

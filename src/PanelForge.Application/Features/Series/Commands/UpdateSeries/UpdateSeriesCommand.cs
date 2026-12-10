@@ -16,7 +16,6 @@ public sealed record UpdateSeriesCommand(
     string Title,
     string? Synopsis,
     ReadingDirection ReadingDirection,
-    Guid? PipelineDefinitionId,
     string? Genre = null,
     string? Format = null,
     string? ReleaseScheduleJson = null,
@@ -27,7 +26,8 @@ public sealed record UpdateSeriesCommand(
     AiReviewMode? AiReviewMode = null,
     bool ResetAiImageModelPin = false,
     SeriesColorMode? ColorMode = null,
-    int? ColorFirstPageCount = null
+    int? ColorFirstPageCount = null,
+    ReaderLayout? ReaderLayout = null
 ) : IRequest<Result<SeriesDto>>;
 
 public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCommand, Result<SeriesDto>>
@@ -48,6 +48,14 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
         if (series == null)
             return Result<SeriesDto>.Failure($"Series {command.SeriesId} không tồn tại.");
 
+        if (!Enum.IsDefined(command.ReadingDirection) || command.ReaderLayout is { } layout && !Enum.IsDefined(layout))
+            return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
+
+        // Hướng đọc quyết định thứ tự khung, bố cục chữ và bản xuất của mọi trang đã làm; đổi giữa chừng làm các trang cũ đọc ngược.
+        if (command.ReadingDirection != series.ReadingDirection && series.Chapters.Count > 0)
+            return Result<SeriesDto>.Failure(
+                "Series đã có chương nên không đổi được hướng đọc.", ResultErrorCodes.Conflict);
+
         try
         {
             series.UpdateDetails(
@@ -57,9 +65,9 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
                 command.Genre,
                 command.Format,
                 command.ReleaseScheduleJson,
-                command.StoryArc
+                command.StoryArc,
+                command.ReaderLayout
             );
-            series.SetPipelineDefinition(command.PipelineDefinitionId);
             if (command.IsCompleted is { } completed) series.SetCompleted(completed);
             if (command.AllowSoloCreatorReview is { } allowSolo) series.SetAllowSoloCreatorReview(allowSolo);
             if (command.AiImageLevel is { } aiLevel) series.SetAiImageLevel(aiLevel);
@@ -103,7 +111,8 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             AiImageLevel: series.AiImageLevel,
             AiReviewMode: series.AiReviewMode,
             ColorMode: series.ColorMode,
-            ColorFirstPageCount: series.ColorFirstPageCount
+            ColorFirstPageCount: series.ColorFirstPageCount,
+            ReaderLayout: series.ReaderLayout
         ));
     }
 

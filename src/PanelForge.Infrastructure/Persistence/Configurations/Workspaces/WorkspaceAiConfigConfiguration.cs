@@ -28,11 +28,6 @@ internal sealed class WorkspaceAiConfigConfiguration : IEntityTypeConfiguration<
                .IsUnique()
                .HasDatabaseName("ix_workspace_ai_configs_workspace_id");
 
-        builder.Property(c => c.IsEnabled)
-               .HasColumnName("is_enabled")
-               .HasColumnType("boolean")
-               .HasDefaultValue(true)
-               .IsRequired();
 
         builder.Property(c => c.MonthlyTokenQuota)
                .HasColumnName("monthly_token_quota")

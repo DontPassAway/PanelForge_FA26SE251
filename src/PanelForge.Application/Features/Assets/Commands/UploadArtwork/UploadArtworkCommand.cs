@@ -129,7 +129,7 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
             return Fail("Trang đã được duyệt ở công đoạn này. Cần Editor/Producer mở lại trang trước khi tải ảnh mới.",
                 ResultErrorCodes.PageApproved);
 
-        // ── Quyền (lưới V3 theo ô, hoặc luật V2 theo Assignment) — dùng chung với khôi phục bản cũ (ART-16) ──
+        // ── Quyền theo ô lưới — dùng chung với khôi phục bản cũ (ART-16) ──
         if (await ArtworkWriteRules.DeniedReasonAsync(_db, chapter, workspaceId, stageId, cmd.PageId, cmd.PanelId, cmd.UserId, ct) is { } denied)
             return Fail(denied, ResultErrorCodes.Forbidden);
         // KE_HOACH mục 7 "chặn nộp nguyên xi": file trùng hash bất kỳ ảnh AI nào bị chặn. Ảnh tham khảo chỉ để xem (TASK-425.6);

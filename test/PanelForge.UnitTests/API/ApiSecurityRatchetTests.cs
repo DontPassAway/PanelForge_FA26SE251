@@ -53,10 +53,6 @@ public class ApiSecurityRatchetTests
     [
         // Rà 2026-12-09: StudioLedgerAccess kiểm quyền theo Studio trong handler (chỉ xem)
         "WorkspacePaymentsController.GetWorkspacePayments", // handler: Producer/Owner hoặc Publisher của Studio
-        // Rà 2026-12-07: handler kiểm AiSeriesAccess.CanView/LoadForEditor hoặc IsOwnerOrProducer, và BR-06 (không tự duyệt)
-        "AiImageDraftsController.AiSubmission", "AiImageDraftsController.ApproveAllAiPages", "AiImageDraftsController.ChapterAiReview",
-        "AiImageDraftsController.ReopenAiChapter", "AiImageDraftsController.ReviewAiPage", "AiImageDraftsController.SeriesAiProgress",
-        "AiImageDraftsController.SubmitAiChapter",
         // Đọc: IsSeriesMember; sửa: IsOwnerOrProducer
         "SeriesMembersController.AddSeriesMember", "SeriesMembersController.GetSeriesCandidates", "SeriesMembersController.GetSeriesMembers",
         "SeriesMembersController.RemoveSeriesMember", "SeriesMembersController.UpdateSeriesMemberRole",
@@ -68,7 +64,7 @@ public class ApiSecurityRatchetTests
     private static readonly string[] ScopedRouteParams =
     [
         "workspaceId", "seriesId", "chapterId", "pageId", "panelId", "editionId", "assignmentId", "taskId",
-        "sceneId", "lineId", "commentId", "elementId", "assetId", "exportId", "entityId", "bibleId", "memberId",
+        "lineId", "commentId", "elementId", "assetId", "exportId", "entityId", "bibleId", "memberId",
     ];
 
     // Endpoint theo ID không nằm trong ScopedRouteParams ({id}, {runId}, {userId}...), chỉ có [Authorize]. Mỗi dòng: "Controller.Action".
@@ -93,7 +89,6 @@ public class ApiSecurityRatchetTests
         "WorkspacesController.GetMembers",         // handler: IsMemberAsync (Owner hoặc thành viên Active); ẩn liên hệ người chưa tham gia
         "WorkspacesController.GetWorkspaceById",   // handler: IsMemberAsync (Owner hoặc thành viên Active)
         "WorkspacesController.RemoveMember",       // handler: tự rời hoặc IsOwnerOrProducerAsync(id); lọc m.WorkspaceId == id
-        "WorkspacesController.UpdateAiConfig",     // luôn trả 403 (chỉ Admin cấu hình AI)
     ];
 
     // Endpoint có từ 2 ID trên route: [RequireWorkspaceRole] chỉ kiểm 1 ID, ID còn lại handler phải tự kiểm thuộc cùng phạm vi.
@@ -106,29 +101,13 @@ public class ApiSecurityRatchetTests
     private static readonly HashSet<string> ReviewedMultiIdEndpoints =
     [
         "AiAgentsController.Accept",                          // lọc s.Id == suggestionId && s.SeriesId == seriesId
-        "AiAgentsController.CompareRevisions",                // scene phải thuộc chương của seriesId; revision lọc SceneId
+        "AiAgentsController.CompareRevisions",                // chương phải thuộc seriesId; revision lọc ChapterId
         "AiAgentsController.GetProvenanceReport",             // lọc c.Id == chapterId && c.SeriesId == seriesId
         "AiAgentsController.GetRun",                          // lọc r.Id == runId && r.SeriesId == seriesId
-        "AiAgentsController.GetSceneRevisions",               // scene lọc qua chương có SeriesId == seriesId
+        "AiAgentsController.GetChapterRevisions",             // chương lọc SeriesId == seriesId; revision lọc ChapterId
         "AiAgentsController.Reject",                          // ReviewSuggestionCommand lọc suggestion.SeriesId == seriesId
         "AiAgentsController.RequestChanges",                  // ReviewSuggestionCommand lọc suggestion.SeriesId == seriesId
         "AiAgentsController.RunBibleStubDraft",               // entry join bible, lọc b.SeriesId == seriesId
-        "AiImageDraftsController.CheckConsistency",           // lọc d.Id == draftId && d.SeriesId == seriesId
-        "AiImageDraftsController.Create",                     // panel -> page -> chương có SeriesId == seriesId, không thì 404
-        "AiImageDraftsController.CreateForBibleEntry",        // entry lọc theo bible của seriesId
-        "AiImageDraftsController.Discard",                    // lọc d.Id == draftId && d.SeriesId == seriesId
-        "AiImageDraftsController.Download",                   // lọc d.Id == draftId && d.SeriesId == seriesId
-        "AiImageDraftsController.DownloadPage",               // mỗi draft lọc SeriesId == seriesId và PageId == pageId
-        "AiImageDraftsController.Get",                        // lọc d.Id == draftId && d.SeriesId == seriesId
-        "AiImageDraftsController.Image",                      // lọc d.Id == draftId && d.SeriesId == seriesId
-        "AiImageDraftsController.List",                       // lọc d.SeriesId == seriesId && d.PanelId == panelId
-        "AiImageDraftsController.ListForBibleEntry",          // lọc d.SeriesId == seriesId && d.BibleEntryId == entryId
-        "AiImageDraftsController.Preview",                    // như Create: panel -> chương có SeriesId == seriesId
-        "AiImageDraftsController.Regenerate",                 // draft lọc SeriesId == seriesId; panel/entry lấy từ draft
-        "AiImageDraftsController.ReviewAiPage",               // kiểm Producer theo studio của chương; page lọc theo chương
-        "AiImageDraftsController.Use",                        // lọc d.Id == draftId && d.SeriesId == seriesId
-        "AiImageDraftsController.UseInBible",                 // draft lọc SeriesId; entry lọc theo bible của draft.SeriesId
-        "AiImageDraftsController.VersionGraph",               // panel -> page -> chương lọc SeriesId == seriesId
         "AssetsController.GetPageArtwork",                    // lọc p.Id == pageId && p.ChapterId == chapterId
         "AssetsController.IssueAccessLink",                   // lọc r.Id == assetRefId && r.ChapterId == chapterId
         "AssetsController.RestoreVersion",                    // lọc r.Id == assetRefId && r.ChapterId == chapterId
@@ -194,20 +173,8 @@ public class ApiSecurityRatchetTests
         "PreviewLinksController.Revoke",                      // lọc l.Id == linkId && l.ChapterId == chapterId
         "PreviewLinksController.Triage",                      // lọc f.Id == feedbackId && f.ChapterId == chapterId
         "PublisherMonetizationController.GetPageImage",       // [RequireStudioPublisher] kiểm studio của chapterId (Q44); page lọc theo chapterId
-        "ScriptLinesController.Create",                       // tạo mới và nhánh replay clientLineId đều kiểm Scene thuộc chapterId (TASK-63)
-        "ScriptLinesController.Delete",                       // line lọc qua Scene có ChapterId == chapterId
-        "ScriptLinesController.GetRevision",                  // lọc r.SceneId == sceneId && scene.ChapterId == chapterId
-        "ScriptLinesController.Reorder",                      // kiểm Scene.ChapterId == chapterId; line lấy theo SceneId đó
-        "ScriptLinesController.RestoreRevision",              // kiểm Scene thuộc chương; revision lọc SceneId
-        "ScriptLinesController.Update",                       // line lọc qua Scene có ChapterId == chapterId
-        "SeriesController.DeleteConsistencyRule",             // lọc rule.Id == ruleId && rule.SeriesId == seriesId
-        "SeriesController.DeleteTypographyPreset",            // lọc preset.Id == presetId && preset.SeriesId == seriesId
-        "SeriesController.UpdateConsistencyRule",             // lọc rule.Id == ruleId && rule.SeriesId == seriesId
-        "SeriesController.UpdateTypographyPreset",            // lọc preset.Id == presetId && preset.SeriesId == seriesId
         "SeriesMembersController.RemoveSeriesMember",         // kiểm Owner/Producer studio của series; lọc sm.SeriesId
         "SeriesMembersController.UpdateSeriesMemberRole",     // kiểm Owner/Producer studio của series; lọc sm.SeriesId
-        "SeriesPipelineController.DeleteStage",               // pipeline theo seriesId; stage phải thuộc pipeline.Stages
-        "SeriesPipelineController.UpdateStage",               // pipeline theo seriesId; stage lấy từ pipeline.Stages
         "TaskGridController.AcknowledgeBalloonCheck",         // kiểm Page.ChapterId == chapterId
         "TaskGridController.Approve",                         // task lọc ChapterId == chapterId
         "TaskGridController.OpenReview",                      // lọc t.Id == taskId && t.ChapterId == chapterId
@@ -247,12 +214,6 @@ public class ApiSecurityRatchetTests
         "PanelForge.Application/Features/Bible/Common/BibleNotifications.cs",  // chỉ "WorkspaceMembers is not null"; danh sách lấy qua SeriesRoles
         "PanelForge.Application/Features/Chapters/Commands/ReopenChapter/ReopenChapterCommand.cs", // [RequireWorkspaceRole(Producer)] đã đòi Active
         "PanelForge.Application/Features/Series/Commands/CreateSeries/CreateSeriesCommand.cs",     // [RequireWorkspaceRole(Producer)] đã đòi Active
-        "PanelForge.Application/Features/ConsistencyRules/Commands/CreateConsistencyRule/CreateConsistencyRuleCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/ConsistencyRules/Commands/UpdateConsistencyRule/UpdateConsistencyRuleCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/ConsistencyRules/Commands/DeleteConsistencyRule/DeleteConsistencyRuleCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/TypographyPresets/Commands/CreateTypographyPreset/CreateTypographyPresetCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/TypographyPresets/Commands/UpdateTypographyPreset/UpdateTypographyPresetCommand.cs", // [RequireWorkspaceRole(Producer)]
-        "PanelForge.Application/Features/TypographyPresets/Commands/DeleteTypographyPreset/DeleteTypographyPresetCommand.cs", // [RequireWorkspaceRole(Producer)]
         // Thống kê/chặn của Admin: đếm cả lời mời là cố ý (thận trọng hơn)
         "PanelForge.Application/Features/Admin/Common/AdminUserMapper.cs",                  // chặn nâng Admin khi còn hàng thành viên (BR-07)
         "PanelForge.Application/Features/Admin/Queries/GetSystemStats/GetSystemStatsQuery.cs", // đếm tổng số hàng
@@ -376,7 +337,7 @@ public class ApiSecurityRatchetTests
     {
         var multi = Endpoints().Where(e => !e.Anonymous && IdParams(e).Length >= 2).Select(e => e.Name);
         Diff(multi, ReviewedMultiIdEndpoints).Should().BeEmpty(
-            "RequireWorkspaceRole chỉ xác định phạm vi theo 1 ID (workspaceId > id > seriesId > chapterId > pageId > sceneId > panelId); "
+            "RequireWorkspaceRole chỉ xác định phạm vi theo 1 ID (workspaceId > id > seriesId > chapterId > pageId > panelId); "
             + "handler phải kiểm ID còn lại thuộc cùng studio/series/chương, nếu không có thể trỏ sang tài nguyên studio khác");
     }
 

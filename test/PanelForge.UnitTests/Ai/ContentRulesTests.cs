@@ -8,22 +8,22 @@ namespace PanelForge.UnitTests.Ai;
 public class ContentRulesTests
 {
     private static readonly Guid RunId = Guid.NewGuid();
-    private static readonly Guid SceneId = Guid.NewGuid();
+    private static readonly Guid ChapterId = Guid.NewGuid();
     private static readonly Guid L1 = Guid.NewGuid();
     private static readonly Guid L2 = Guid.NewGuid();
     private static readonly Guid An = Guid.NewGuid();
 
-    private static ScriptDraft Script() => new(1, RunId, SceneId, 0,
+    private static ScriptDraft Script() => new(1, RunId, ChapterId, 0,
         [new ScriptDraftLine(L1, 1, null, null, "Mở cảnh"), new ScriptDraftLine(L2, 2, An, "Xin chào", null)], [], null);
 
     private static LayoutPanel Panel(int n, int order, Bbox box, params Guid[] lines) =>
         new(n, order, box, AiProtocol.PagePixelSpace, "wide", "mô tả", [], lines);
 
     private static StoryboardLayout Layout(string dir, params LayoutPage[] pages) =>
-        new(1, RunId, SceneId, dir, pages, null);
+        new(1, RunId, ChapterId, dir, pages, null);
 
     private static IReadOnlyList<string> Validate(StoryboardLayout l, string dir = "RightToLeft") =>
-        ContentRules.ValidateLayout(l, RunId, SceneId, Script(), dir, new HashSet<Guid> { An });
+        ContentRules.ValidateLayout(l, RunId, ChapterId, Script(), dir, new HashSet<Guid> { An });
 
     [Theory]
     [InlineData(0.5, 0.0, 0.6, 0.5)]            // x + w > 1
@@ -87,12 +87,12 @@ public class ContentRulesTests
         var foreignLine = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, Guid.NewGuid())]));
         var foreignChar = Layout("RightToLeft", new LayoutPage(1, [
             new LayoutPanel(1, 1, new Bbox(0, 0, 1, 1), AiProtocol.PagePixelSpace, "wide", "d", [Guid.NewGuid()], [L1, L2])]));
-        var wrongScene = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, L2)])) with { SceneId = Guid.NewGuid() };
+        var wrongChapter = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, L2)])) with { ChapterId = Guid.NewGuid() };
         var wrongRun = Layout("RightToLeft", new LayoutPage(1, [Panel(1, 1, new Bbox(0, 0, 1, 1), L1, L2)])) with { RunId = Guid.NewGuid() };
 
         Validate(foreignLine).Should().Contain(e => e.Contains("không tồn tại trong script"));
         Validate(foreignChar).Should().Contain(e => e.Contains("characterId"));
-        Validate(wrongScene).Should().Contain(e => e.Contains("sceneId"));
+        Validate(wrongChapter).Should().Contain(e => e.Contains("chapterId"));
         Validate(wrongRun).Should().Contain(e => e.Contains("runId"));
     }
 
@@ -115,10 +115,10 @@ public class ContentRulesTests
         var dupId = Script() with { Lines = [new ScriptDraftLine(L1, 1, null, "a", null), new ScriptDraftLine(L1, 2, null, "b", null)] };
         var empty = Script() with { Lines = [new ScriptDraftLine(L1, 1, null, "  ", null)] };
 
-        ContentRules.ValidateScript(Script(), RunId, SceneId, okSpeakers, new HashSet<Guid>()).Should().BeEmpty();
-        ContentRules.ValidateScript(badSpeaker, RunId, SceneId, okSpeakers, new HashSet<Guid>()).Should().Contain(e => e.Contains("speakerId"));
-        ContentRules.ValidateScript(dupId, RunId, SceneId, okSpeakers, new HashSet<Guid>()).Should().Contain(e => e.Contains("trùng"));
-        ContentRules.ValidateScript(empty, RunId, SceneId, okSpeakers, new HashSet<Guid>()).Should().Contain(e => e.Contains("dialogue hoặc stageDirection"));
+        ContentRules.ValidateScript(Script(), RunId, ChapterId, okSpeakers, new HashSet<Guid>()).Should().BeEmpty();
+        ContentRules.ValidateScript(badSpeaker, RunId, ChapterId, okSpeakers, new HashSet<Guid>()).Should().Contain(e => e.Contains("speakerId"));
+        ContentRules.ValidateScript(dupId, RunId, ChapterId, okSpeakers, new HashSet<Guid>()).Should().Contain(e => e.Contains("trùng"));
+        ContentRules.ValidateScript(empty, RunId, ChapterId, okSpeakers, new HashSet<Guid>()).Should().Contain(e => e.Contains("dialogue hoặc stageDirection"));
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public class ContentRulesTests
     {
         var entry = new BibleEntryContext(Guid.NewGuid(), "CHIA_KHOA", "Prop", "Chìa khóa bạc",
             "Đạo cụ mở tủ đồng hồ.", Guid.NewGuid(), 1, 1, """{"availableFromChapter": 5}""");
-        var ctx = new AgentContext(RunId, Guid.NewGuid(), Guid.NewGuid(), 3, SceneId, "H", null, "b", "RightToLeft",
+        var ctx = new AgentContext(RunId, Guid.NewGuid(), Guid.NewGuid(), 3, "H", "b", "RightToLeft",
             0, "Gemini", "m", 2, [entry], [entry.RevisionId], []);
         var maps = new PanelForge.AI.Agents.KeyMaps(ctx);
 
@@ -183,8 +183,8 @@ public class ContentRulesTests
     [Fact]
     public void Review_InvalidSeverity_IsRejected()
     {
-        var valid = new ReviewReport(1, RunId, "Approve", "Tốt", [], [new ReviewItem("Scene", "Info", "Ổn", [L1])], null);
-        var invalid = valid with { Items = [new ReviewItem("Scene", "Critical", "Lỗi", [L1])] };
+        var valid = new ReviewReport(1, RunId, "Approve", "Tốt", [], [new ReviewItem("Chapter", "Info", "Ổn", [L1])], null);
+        var invalid = valid with { Items = [new ReviewItem("Chapter", "Critical", "Lỗi", [L1])] };
 
         ContentRules.ValidateReview(valid, RunId, Script()).Should().BeEmpty();
         ContentRules.ValidateReview(invalid, RunId, Script()).Should().Contain(e => e.Contains("severity"));
