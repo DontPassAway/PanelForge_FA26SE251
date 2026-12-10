@@ -58,9 +58,6 @@ public sealed class SuggestSfxCommandTests : IDisposable
             SeriesMember.Create(_series.Id, _lettererId, WorkspaceRole.Letterer),
             SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
 
-        var config = SeriesTranslationConfig.Create(_series.Id);
-        config.Update(new(TranslationStrategy.Ai));
-        _db.SeriesTranslationConfigs.Add(config);
         TranslationRouteFixture.Seed(_db, withFallback: false);
 
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1").InProduction();

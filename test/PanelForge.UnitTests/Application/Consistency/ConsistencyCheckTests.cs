@@ -113,25 +113,6 @@ public class ConsistencyCheckTests
     }
 
     [Fact]
-    public async Task Check_IgnoresOldSeriesRules_BibleOnly()
-    {
-        var f = new Fixture();
-        f.Db.ConsistencyRules.Add(ConsistencyRule.Create(f.Chapter.SeriesId, "Không dùng 'OK'", "StrictSpelling",
-            pattern: @"\bok\b", severity: "Error"));
-        f.Db.ConsistencyRules.Add(ConsistencyRule.Create(f.Chapter.SeriesId, "Thoại ngắn", "DialogueOverflow",
-            severity: "Warning", configurationJson: """{"maxChars": 10}"""));
-        f.Db.ConsistencyRules.Add(ConsistencyRule.Create(f.Chapter.SeriesId, "Regex hỏng", "Custom", pattern: "(("));
-        await f.Db.SaveChangesAsync();
-        f.Line(1, "Ok, đi thôi nào mọi người!", "Mira");
-
-        var result = await f.Run();
-
-        // Quyết định 2026-12-10: luật tự tạo theo Series không còn được đọc; chỉ đối chiếu Bible.
-        result.Value!.Findings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.RulePattern
-                                                       || x.RuleCode == ConsistencyChecker.DialogueTooLong);
-    }
-
-    [Fact]
     public async Task Rerun_KeepsIgnored_ResolvesConfirmedFixed_AndStalesOpen()
     {
         var f = new Fixture();

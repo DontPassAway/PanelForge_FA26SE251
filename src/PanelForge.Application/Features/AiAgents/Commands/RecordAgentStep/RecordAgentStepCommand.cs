@@ -421,7 +421,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             var bibleId = f.Evidence.FirstOrDefault()?.BibleEntryId;
             var ev = string.Join(" | ", f.Evidence.Select(e => e.Quote));
             var msg = string.IsNullOrWhiteSpace(f.SuggestedFix) ? f.Description : $"{f.Description} (Gợi ý: {f.SuggestedFix})";
-            var fp = new DetectedFinding(ruleCode, sev, msg, ev, lineId, bibleId, null).Fingerprint;
+            var fp = new DetectedFinding(ruleCode, sev, msg, ev, lineId, bibleId).Fingerprint;
             if (!active.Add(fp)) continue;
 
             if (byFp.TryGetValue(fp, out var old)) old.Redetected(now, msg, ev, sev);

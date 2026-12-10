@@ -68,12 +68,6 @@ public class Series : BaseEntity
     public SeriesBible? Bible { get; private set; }
     public PipelineDefinition? PipelineDefinition { get; private set; }
 
-    /// <summary>Task 8: Series-level typography presets (replaces SeriesPreset.TypographyPresetsJson).</summary>
-    public ICollection<TypographyPreset> TypographyPresets { get; private set; } = [];
-
-    /// <summary>Task 9: Series-level consistency rules (replaces SeriesPreset.ConsistencyRulesJson).</summary>
-    public ICollection<ConsistencyRule> ConsistencyRules { get; private set; } = [];
-
     public ICollection<Chapter> Chapters { get; private set; } = [];
     public ICollection<SeriesMember> Members { get; private set; } = [];
 

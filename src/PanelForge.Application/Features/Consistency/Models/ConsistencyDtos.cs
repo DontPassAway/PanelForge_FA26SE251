@@ -7,7 +7,6 @@ public sealed record ConsistencyFindingDto(
     Guid Id,
     Guid ChapterId,
     string RuleCode,
-    Guid? ConsistencyRuleId,
     ConsistencyFindingSeverity Severity,
     string Message,
     string? Evidence,
@@ -23,7 +22,7 @@ public sealed record ConsistencyFindingDto(
     Guid? PanelId = null)
 {
     public static ConsistencyFindingDto From(ConsistencyFinding f) => new(
-        f.Id, f.ChapterId, f.RuleCode, f.ConsistencyRuleId, f.Severity, f.Message, f.Evidence, f.ScriptLineId,
+        f.Id, f.ChapterId, f.RuleCode, f.Severity, f.Message, f.Evidence, f.ScriptLineId,
         f.BibleEntryId, f.Status, f.TriageNote, f.TriagedByUserId, f.TriagedAt, f.LastDetectedAt, f.CreatedAt, f.PanelId);
 }
 

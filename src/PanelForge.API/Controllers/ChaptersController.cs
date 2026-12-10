@@ -616,7 +616,7 @@ public sealed class ChaptersController : ControllerBase
 
     /// <summary>
     /// POST /api/chapters/{chapterId}/consistency-check — CF3: chạy kiểm tra nhất quán bằng code trên script của chương
-    /// (so với Series Bible hiệu lực ở chương + ConsistencyRule đang bật). Producer, Editor, Writer.
+    /// (so với Series Bible hiệu lực ở chương). Producer, Editor, Writer.
     /// </summary>
     [HttpPost("api/chapters/{chapterId:guid}/consistency-check")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer)]

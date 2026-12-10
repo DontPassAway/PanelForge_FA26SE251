@@ -19,7 +19,6 @@ internal sealed class ConsistencyFindingConfiguration : IEntityTypeConfiguration
 
         builder.Property(f => f.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
         builder.Property(f => f.RuleCode).HasColumnName("rule_code").HasColumnType("varchar(60)").IsRequired();
-        builder.Property(f => f.ConsistencyRuleId).HasColumnName("consistency_rule_id").HasColumnType("uuid");
         builder.Property(f => f.Severity).HasColumnName("severity").HasColumnType("varchar(20)")
                .HasConversion(v => v.ToString(), v => Enum.Parse<ConsistencyFindingSeverity>(v)).IsRequired();
         builder.Property(f => f.Message).HasColumnName("message").HasColumnType("text").IsRequired();

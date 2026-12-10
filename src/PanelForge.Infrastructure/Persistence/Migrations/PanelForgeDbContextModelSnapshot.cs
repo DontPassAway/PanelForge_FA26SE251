@@ -2878,10 +2878,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
 
-                    b.Property<Guid?>("ConsistencyRuleId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("consistency_rule_id");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("created_at");
@@ -3020,90 +3016,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_consistency_finding_events_finding_at");
 
                     b.ToTable("consistency_finding_events", (string)null);
-                });
-
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.ConsistencyRule", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<string>("ConfigurationJson")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("configuration_json")
-                        .HasDefaultValueSql("'{}'::jsonb");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<string>("Description")
-                        .HasColumnType("text")
-                        .HasColumnName("description");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<bool>("IsEnabled")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("is_enabled");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasColumnType("varchar(200)")
-                        .HasColumnName("name");
-
-                    b.Property<string>("Pattern")
-                        .HasColumnType("text")
-                        .HasColumnName("pattern");
-
-                    b.Property<string>("RuleType")
-                        .IsRequired()
-                        .HasColumnType("varchar(100)")
-                        .HasColumnName("rule_type");
-
-                    b.Property<Guid>("SeriesId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("series_id");
-
-                    b.Property<string>("Severity")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("varchar(30)")
-                        .HasDefaultValue("Warning")
-                        .HasColumnName("severity");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("SeriesId")
-                        .HasDatabaseName("ix_consistency_rules_series_id");
-
-                    b.ToTable("consistency_rules", (string)null);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ContentRevision", b =>
@@ -4584,35 +4496,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         });
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SeriesTranslationConfig", b =>
-                {
-                    b.Property<Guid>("SeriesId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("series_id");
-
-                    b.Property<bool>("EnforceBalloonFit")
-                        .HasColumnType("boolean")
-                        .HasColumnName("enforce_balloon_fit");
-
-                    b.Property<uint>("RowVersion")
-                        .IsConcurrencyToken()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("xid")
-                        .HasColumnName("xmin");
-
-                    b.Property<int>("Strategy")
-                        .HasColumnType("integer")
-                        .HasColumnName("strategy");
-
-                    b.Property<bool>("UseBibleContext")
-                        .HasColumnType("boolean")
-                        .HasColumnName("use_bible_context");
-
-                    b.HasKey("SeriesId");
-
-                    b.ToTable("series_translation_configs", (string)null);
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4670,111 +4553,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_submitted_script_manifests_chapter_version");
 
                     b.ToTable("submitted_script_manifests", (string)null);
-                });
-
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.TypographyPreset", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<string>("FontFamily")
-                        .IsRequired()
-                        .HasColumnType("varchar(200)")
-                        .HasColumnName("font_family");
-
-                    b.Property<int>("FontSize")
-                        .HasColumnType("integer")
-                        .HasColumnName("font_size");
-
-                    b.Property<string>("FontStyle")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("varchar(50)")
-                        .HasDefaultValue("Normal")
-                        .HasColumnName("font_style");
-
-                    b.Property<int>("FontWeight")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(400)
-                        .HasColumnName("font_weight");
-
-                    b.Property<bool>("IsDefault")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_default");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<decimal>("LetterSpacing")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("decimal(5,2)")
-                        .HasDefaultValue(0m)
-                        .HasColumnName("letter_spacing");
-
-                    b.Property<decimal>("LineHeight")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("decimal(5,2)")
-                        .HasDefaultValue(1.2m)
-                        .HasColumnName("line_height");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasColumnType("varchar(200)")
-                        .HasColumnName("name");
-
-                    b.Property<Guid>("SeriesId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("series_id");
-
-                    b.Property<string>("TextAlign")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("varchar(30)")
-                        .HasDefaultValue("Left")
-                        .HasColumnName("text_align");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.Property<string>("UsageType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("varchar(50)")
-                        .HasDefaultValue("Custom")
-                        .HasColumnName("usage_type");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("SeriesId")
-                        .HasDatabaseName("ix_typography_presets_series_id");
-
-                    b.ToTable("typography_presets", (string)null);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Identity.RefreshToken", b =>
@@ -8098,81 +7876,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("workspace_ai_configs", (string)null);
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.WorkspaceAutomationSettings", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<string>("AssignMode")
-                        .IsRequired()
-                        .HasColumnType("varchar(20)")
-                        .HasColumnName("assign_mode");
-
-                    b.Property<bool>("AutoNextStage")
-                        .HasColumnType("boolean")
-                        .HasColumnName("auto_next_stage");
-
-                    b.Property<bool>("AutoRouteReview")
-                        .HasColumnType("boolean")
-                        .HasColumnName("auto_route_review");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<int?>("EscalationHours")
-                        .HasColumnType("integer")
-                        .HasColumnName("escalation_hours");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<int>("LeadHours")
-                        .HasColumnType("integer")
-                        .HasColumnName("lead_hours");
-
-                    b.Property<uint>("RowVersion")
-                        .IsConcurrencyToken()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("xid")
-                        .HasColumnName("xmin");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("workspace_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("WorkspaceId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_workspace_automation_settings_workspace_id")
-                        .HasFilter("is_deleted = false");
-
-                    b.ToTable("workspace_automation_settings", (string)null);
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.WorkspaceMember", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8619,17 +8322,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.ConsistencyRule", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Content.Series", "Series")
-                        .WithMany("ConsistencyRules")
-                        .HasForeignKey("SeriesId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Series");
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ContentRevision", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
@@ -8931,15 +8623,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SeriesTranslationConfig", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
-                        .WithOne()
-                        .HasForeignKey("PanelForge.Domain.Entities.Content.SeriesTranslationConfig", "SeriesId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.SubmittedScriptManifest", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
@@ -8953,17 +8636,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ScriptVersionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
-                });
-
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.TypographyPreset", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Content.Series", "Series")
-                        .WithMany("TypographyPresets")
-                        .HasForeignKey("SeriesId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Series");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Identity.RefreshToken", b =>
@@ -9399,15 +9071,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("Workspace");
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.WorkspaceAutomationSettings", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Workspaces.StudioWorkspace", null)
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.WorkspaceMember", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Identity.User", "User")
@@ -9487,13 +9150,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.Navigation("Chapters");
 
-                    b.Navigation("ConsistencyRules");
-
                     b.Navigation("Members");
 
                     b.Navigation("PipelineDefinition");
-
-                    b.Navigation("TypographyPresets");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Identity.User", b =>
