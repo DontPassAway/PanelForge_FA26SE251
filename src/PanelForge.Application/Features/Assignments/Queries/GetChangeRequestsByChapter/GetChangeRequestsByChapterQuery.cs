@@ -10,10 +10,9 @@ namespace PanelForge.Application.Features.Assignments.Queries.GetChangeRequestsB
 /// <summary>Danh sách yêu cầu sửa của Chapter (UC-17), lọc tuỳ chọn theo việc, trạng thái, người chịu trách nhiệm. Quá hạn nằm ở <c>dueDate</c>.</summary>
 public sealed record GetChangeRequestsByChapterQuery(
     Guid ChapterId,
-    Guid? AssignmentId = null,
     ChangeRequestStatus? Status = null,
     Guid? ResponsibleUserId = null,
-    Guid? StageTaskId = null   // ô lưới V3; assignmentId cũng khớp ô lưới để client cũ dùng được
+    Guid? StageTaskId = null
 ) : IRequest<Result<IReadOnlyList<ChangeRequestDto>>>;
 
 public sealed class GetChangeRequestsByChapterQueryHandler
@@ -29,7 +28,6 @@ public sealed class GetChangeRequestsByChapterQueryHandler
             return Result<IReadOnlyList<ChangeRequestDto>>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
 
         var query = _db.ChangeRequests.AsNoTracking().Where(c => c.ChapterId == q.ChapterId);
-        if (q.AssignmentId is { } assignmentId) query = query.Where(c => c.StageTaskId == assignmentId);
         if (q.StageTaskId is { } stageTaskId) query = query.Where(c => c.StageTaskId == stageTaskId);
         if (q.Status is { } status) query = query.Where(c => c.Status == status);
         if (q.ResponsibleUserId is { } responsible) query = query.Where(c => c.ResponsibleUserId == responsible);

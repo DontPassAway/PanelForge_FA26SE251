@@ -5,7 +5,7 @@ namespace PanelForge.Domain.Entities.Workflow;
 
 /// <summary>
 /// Một lần nộp của một ô lưới V3 (<see cref="StageTask"/>). Append-only (BR-01): quyết định duyệt / trả về gắn vào đúng lần nộp,
-/// ảnh chụp các AssetReference mới nhất của ô lúc nộp. Bảng riêng với <see cref="Submission"/> cũ (gắn Assignment) cho tới Clean Cutover.
+/// ảnh chụp các AssetReference mới nhất của ô lúc nộp.
 /// </summary>
 public class StageTaskSubmission : BaseEntity
 {
@@ -18,7 +18,7 @@ public class StageTaskSubmission : BaseEntity
     public DateTime SubmittedAt { get; private set; }
     /// <summary>AssetReference mới nhất của từng (Page, Panel) của ô, ở công đoạn của ô, lúc nộp.</summary>
     public List<Guid> ArtworkReferenceIds { get; private set; } = [];
-    /// <summary>Bố cục Panel của các trang của ô lúc nộp (JSON như <see cref="Submission.PanelLayoutJson"/>). "[]" nếu không có Panel.</summary>
+    /// <summary>Bố cục Panel của các trang của ô lúc nộp (JSON mảng {id, pageId, panelNumber, readingOrder, boundingBox}). "[]" nếu không có Panel.</summary>
     public string PanelLayoutJson { get; private set; } = "[]";
     /// <summary>Version event stream canvas của từng trang của ô lúc nộp, <c>{"pageId": version}</c> (lớp chữ của Letterer).</summary>
     public string CanvasVersionsJson { get; private set; } = "{}";

@@ -6,8 +6,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.TaskGrid.Common;
 
 /// <summary>
-/// Thông báo của lưới V3 (BR-14). Dùng lại <see cref="NotificationType"/> của Assignment; <c>assignmentId</c> để null,
-/// FE mở lưới theo <c>chapterId</c>. Handler thêm vào DbContext cùng lần Save với thay đổi ô.
+/// Thông báo của lưới giao việc (BR-14). <c>assignmentId</c> để null, FE mở lưới theo <c>chapterId</c>. Handler thêm vào DbContext cùng lần Save với thay đổi ô.
 /// </summary>
 internal static class TaskGridNotifications
 {

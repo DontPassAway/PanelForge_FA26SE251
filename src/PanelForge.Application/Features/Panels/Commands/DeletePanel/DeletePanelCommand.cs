@@ -35,7 +35,7 @@ public sealed class DeletePanelCommandHandler : IRequestHandler<DeletePanelComma
         if (await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, panel.PageId, panel.Id, cancellationToken, layout: true) is { } outOfScope)
             return Result<bool>.Failure(outOfScope.Message, outOfScope.Code);
 
-        // Còn việc đang giao cho Panel thì không xoá: tránh Assignment mồ côi
+        // Còn ô lưới đã bắt đầu trên trang chứa khung thì không xoá
         if (await AssignmentRules.DeleteBlockedReasonAsync(_dbContext, "panel", [command.PanelId], cancellationToken) is { } blocked)
             return Result<bool>.Failure(blocked, ResultErrorCodes.Conflict);
 
