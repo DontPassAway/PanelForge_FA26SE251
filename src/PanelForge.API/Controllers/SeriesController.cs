@@ -64,7 +64,6 @@ public sealed class SeriesController : ControllerBase
             Synopsis: body.Synopsis,
             Genre: body.Genre,
             StoryArc: body.StoryArc,
-            PipelineTemplateId: body.PipelineTemplateId,
             // AI sinh ảnh tách sang nhánh feature/ai-image (2026-12-09): Series mới luôn tắt
             AiImageLevel: AiImageLevel.Off,
             ColorMode: body.ColorMode,
@@ -146,7 +145,6 @@ public sealed class SeriesController : ControllerBase
             Title: body.Title,
             Synopsis: body.Synopsis,
             ReadingDirection: body.ReadingDirection,
-            PipelineDefinitionId: body.PipelineDefinitionId,
             Genre: body.Genre,
             Format: body.Format,
             ReleaseScheduleJson: body.ReleaseScheduleJson,

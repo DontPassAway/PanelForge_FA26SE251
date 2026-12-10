@@ -16,7 +16,6 @@ public sealed record UpdateSeriesCommand(
     string Title,
     string? Synopsis,
     ReadingDirection ReadingDirection,
-    Guid? PipelineDefinitionId,
     string? Genre = null,
     string? Format = null,
     string? ReleaseScheduleJson = null,
@@ -69,7 +68,6 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
                 command.StoryArc,
                 command.ReaderLayout
             );
-            series.SetPipelineDefinition(command.PipelineDefinitionId);
             if (command.IsCompleted is { } completed) series.SetCompleted(completed);
             if (command.AllowSoloCreatorReview is { } allowSolo) series.SetAllowSoloCreatorReview(allowSolo);
             if (command.AiImageLevel is { } aiLevel) series.SetAiImageLevel(aiLevel);

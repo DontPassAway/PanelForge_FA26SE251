@@ -60,7 +60,7 @@ public class UpdateSeriesColorModeTests
     {
         await using var db = NewDb();
         return await new UpdateSeriesCommandHandler(db).Handle(new UpdateSeriesCommand(
-            _seriesId, Guid.NewGuid(), "Series", null, ReadingDirection.RightToLeft, null,
+            _seriesId, Guid.NewGuid(), "Series", null, ReadingDirection.RightToLeft,
             ColorMode: mode, ColorFirstPageCount: count), default);
     }
 
