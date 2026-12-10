@@ -84,7 +84,6 @@ public interface IPanelForgeDbContext
     DbSet<AssetReference> AssetReferences { get; }
     DbSet<AssetAccessLog> AssetAccessLogs { get; }
     DbSet<Chapter> Chapters { get; }
-    DbSet<ChapterScript> ChapterScripts { get; }
     DbSet<ChapterReview> ChapterReviews { get; }
     DbSet<ScriptLine> ScriptLines { get; }
     DbSet<ScriptComment> ScriptComments { get; }
@@ -103,7 +102,6 @@ public interface IPanelForgeDbContext
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings { get; }
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates { get; }
     DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs { get; }
-    DbSet<StudioPackagePrice> StudioPackagePrices { get; }
     DbSet<StudioPlan> StudioPlans { get; }
     DbSet<StudioResourcePrice> StudioResourcePrices { get; }
     DbSet<ChapterEntitlement> ChapterEntitlements { get; }
@@ -123,7 +121,6 @@ public interface IPanelForgeDbContext
     Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default);
     DbSet<TranslationUsageEntry> TranslationUsageEntries { get; }
     DbSet<SeriesTranslationConfig> SeriesTranslationConfigs { get; }
-    DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

@@ -4,7 +4,7 @@ namespace PanelForge.Domain.Entities.Payments;
 
 /// <summary>
 /// Đơn giá tài nguyên Studio Admin bán cho Producer (D12): giá mỗi GB lưu trữ và mỗi 1 triệu token AI, mua một lần.
-/// Append-only như <see cref="StudioPackagePrice"/>: bản ghi mới nhất là giá đang bán; chưa có bản ghi = chưa bán.
+/// Append-only: bản ghi mới nhất là giá đang bán; chưa có bản ghi = chưa bán.
 /// </summary>
 public class StudioResourcePrice : BaseEntity
 {

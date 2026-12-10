@@ -2715,78 +2715,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("chapter_reviews", (string)null);
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterScript", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<Guid>("ChapterId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("chapter_id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<bool>("IsLocked")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_locked");
-
-                    b.Property<DateTime?>("LockedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("locked_at");
-
-                    b.Property<Guid?>("LockedById")
-                        .HasColumnType("uuid")
-                        .HasColumnName("locked_by_id");
-
-                    b.Property<string>("RawText")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("raw_text");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.Property<int>("Version")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(1)
-                        .HasColumnName("version");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ChapterId")
-                        .IsUnique()
-                        .HasDatabaseName("ix_chapter_scripts_chapter_id");
-
-                    b.ToTable("chapter_scripts", (string)null);
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterScriptWorkingCopy", b =>
                 {
                     b.Property<Guid>("ChapterId")
@@ -5723,63 +5651,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("reader_wallets", (string)null);
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Payments.StudioPackagePrice", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<Guid>("ChangedByUserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("changed_by_user_id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<bool>("IsDeleted")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_deleted");
-
-                    b.Property<int>("PriceVnd")
-                        .HasColumnType("integer")
-                        .HasColumnName("price_vnd");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ChangedByUserId");
-
-                    b.HasIndex("CreatedAt")
-                        .HasDatabaseName("ix_studio_package_prices_created_at");
-
-                    b.ToTable("studio_package_prices", null, t =>
-                        {
-                            t.HasCheckConstraint("ck_studio_package_prices_price_positive", "price_vnd > 0");
-                        });
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Payments.StudioPlan", b =>
                 {
                     b.Property<Guid>("Id")
@@ -6176,21 +6047,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_platform_email_templates_key_created_at");
 
                     b.ToTable("platform_email_templates", (string)null);
-                });
-
-            modelBuilder.Entity("PanelForge.Domain.Entities.Platform.TranslationProviderFlag", b =>
-                {
-                    b.Property<int>("Provider")
-                        .HasColumnType("integer")
-                        .HasColumnName("provider");
-
-                    b.Property<bool>("Enabled")
-                        .HasColumnType("boolean")
-                        .HasColumnName("enabled");
-
-                    b.HasKey("Provider");
-
-                    b.ToTable("translation_provider_flags", (string)null);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Preview.PageComment", b =>
@@ -9081,17 +8937,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterScript", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", "Chapter")
-                        .WithOne("Script")
-                        .HasForeignKey("PanelForge.Domain.Entities.Content.ChapterScript", "ChapterId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Chapter");
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterScriptWorkingCopy", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.ScriptVersion", null)
@@ -9625,15 +9470,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Payments.StudioPackagePrice", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
-                        .WithMany()
-                        .HasForeignKey("ChangedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Payments.StudioPlan", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
@@ -10054,8 +9890,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("Editions");
 
                     b.Navigation("Pages");
-
-                    b.Navigation("Script");
 
                     b.Navigation("ScriptLines");
                 });

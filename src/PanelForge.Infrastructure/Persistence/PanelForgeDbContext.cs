@@ -113,7 +113,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<AssetReference> AssetReferences => Set<AssetReference>();
     public DbSet<AssetAccessLog> AssetAccessLogs => Set<AssetAccessLog>();
     public DbSet<Chapter> Chapters => Set<Chapter>();
-    public DbSet<ChapterScript> ChapterScripts => Set<ChapterScript>();
     public DbSet<ChapterReview> ChapterReviews => Set<ChapterReview>();
     public DbSet<ScriptLine> ScriptLines => Set<ScriptLine>();
     public DbSet<ScriptComment> ScriptComments => Set<ScriptComment>();
@@ -132,7 +131,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings => Set<PanelForge.Domain.Entities.Platform.PlatformEmailSettings>();
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates => Set<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate>();
     public DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs => Set<PanelForge.Domain.Entities.Platform.EmailDeliveryLog>();
-    public DbSet<StudioPackagePrice> StudioPackagePrices => Set<StudioPackagePrice>();
     public DbSet<StudioPlan> StudioPlans => Set<StudioPlan>();
     public DbSet<StudioResourcePrice> StudioResourcePrices => Set<StudioResourcePrice>();
     public DbSet<ChapterEntitlement> ChapterEntitlements => Set<ChapterEntitlement>();
@@ -181,8 +179,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
 
     public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
     public DbSet<SeriesTranslationConfig> SeriesTranslationConfigs => Set<SeriesTranslationConfig>();
-    public DbSet<PanelForge.Domain.Entities.Platform.TranslationProviderFlag> TranslationProviderFlags =>
-        Set<PanelForge.Domain.Entities.Platform.TranslationProviderFlag>();
 
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
