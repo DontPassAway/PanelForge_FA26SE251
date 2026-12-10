@@ -226,4 +226,18 @@ public class GetBibleWorkCellsTests
         (await handler.Handle(new GetMyWorkQuery(_producerId), default)).Value!
             .Should().BeEmpty("GateBlock không vào Việc của tôi của Producer");
     }
+
+    [Fact]
+    public async Task MyWork_WriterScriptChapters_SkipChaptersPastPreProduction()
+    {
+        // Dữ liệu cũ: chương đã vào sản xuất nhưng cờ khoá kịch bản chưa bật. Kịch bản đó không còn là việc của Writer.
+        var legacy = Chapter.Create(_series.Id, 3, "Ch3");
+        typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(legacy, ChapterStatus.InProduction);
+        _db.Chapters.Add(legacy);
+        await _db.SaveChangesAsync();
+
+        var writer = (await new GetMyWorkQueryHandler(_db).Handle(new GetMyWorkQuery(_writerId), default)).Value!;
+
+        writer.Single().ScriptChapters!.Select(c => c.ChapterId).Should().Equal(_ch1.Id);
+    }
 }
