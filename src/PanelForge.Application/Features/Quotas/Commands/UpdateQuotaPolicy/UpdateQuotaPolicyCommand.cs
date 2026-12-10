@@ -34,7 +34,7 @@ public sealed class UpdateQuotaPolicyCommandHandler(IPanelForgeDbContext db, Wor
 
         db.QuotaPolicies.Add(QuotaPolicyEntity.Create(
             command.StorageQuotaBytes, command.MonthlyTokenQuota, command.MonthlyImageQuota, command.AdminId,
-            aiEnabledByDefault: true, command.WarningThresholdPercent,
+            command.WarningThresholdPercent,
             command.MonthlyRequestQuota, command.RequestsPerMinute));
         await db.SaveChangesAsync(ct);
 
