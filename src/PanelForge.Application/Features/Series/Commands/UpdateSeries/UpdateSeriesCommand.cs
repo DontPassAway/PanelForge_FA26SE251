@@ -52,6 +52,11 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
         if (!Enum.IsDefined(command.ReadingDirection) || command.ReaderLayout is { } layout && !Enum.IsDefined(layout))
             return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
 
+        // Hướng đọc quyết định thứ tự khung, bố cục chữ và bản xuất của mọi trang đã làm; đổi giữa chừng làm các trang cũ đọc ngược.
+        if (command.ReadingDirection != series.ReadingDirection && series.Chapters.Count > 0)
+            return Result<SeriesDto>.Failure(
+                "Series đã có chương nên không đổi được hướng đọc.", ResultErrorCodes.Conflict);
+
         try
         {
             series.UpdateDetails(
