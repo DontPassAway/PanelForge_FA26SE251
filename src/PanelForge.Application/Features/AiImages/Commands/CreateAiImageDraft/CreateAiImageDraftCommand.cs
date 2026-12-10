@@ -149,15 +149,6 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             purpose == AiImageDraftPurpose.Draft ? stage.Id : null, tool, purpose, backgroundOnly, cmd.UserId, instruction,
             prompt, template, JsonSerializer.Serialize(bibleIds), JsonSerializer.Serialize(characters.Select(c => c.EntryId)),
             null, parent?.Id, provider, model, previous?.Id, AiImageDraftRules.ContentFingerprint(scene, characters));
-        // TASK-425.32: từ cấm phía mình (mẫu "theo phong cách hoạ sĩ X" + danh sách của Studio) ở yêu cầu thêm và prompt sửa tay,
-        // kiểm trước khi xếp hàng: bị chặn thì không tạo nháp, không trừ quota, không tự thử lại. Xem trước cũng báo luôn.
-        // ponytail: từ cấm thêm sau khi nháp đã vào hàng đợi không chặn nháp đó; kiểm lại trong worker nếu cần
-        var studioTerms = await _db.WorkspaceAiConfigs.AsNoTracking().Where(c => c.WorkspaceId == series.WorkspaceId)
-            .Select(c => c.ImageBlockedTerms).FirstOrDefaultAsync(ct) ?? [];
-        if (AiPromptBlocklist.FindBlocked([instruction, editedPrompt], studioTerms) is { } blocked)
-            return Fail($"Yêu cầu có từ bị chặn: \"{blocked}\". Không mô tả theo tên hay phong cách của hoạ sĩ cụ thể; "
-                        + "phong cách lấy từ mô tả của Series. Sửa yêu cầu rồi thử lại (không trừ quota).", ResultErrorCodes.AiPromptBlocked);
-
         if (cmd.DryRun)
         {
             var (p, m) = ThumbnailRules.ResolveProvider(_settings);

@@ -7,7 +7,6 @@ using PanelForge.Application.Features.Admin.Models;
 using PanelForge.Application.Features.Audit.Common;
 using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
-using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Domain.Enums;
 
@@ -56,13 +55,6 @@ public sealed class GetAdminWorkspaceDetailQueryHandler(IPanelForgeDbContext db,
                 s.CreatedAt))
             .ToListAsync(ct);
 
-        var requests = await GetQuotaIncreaseRequestsQueryHandler
-            .ToDtos(db, db.QuotaIncreaseRequests.AsNoTracking()
-                .Where(r => r.WorkspaceId == ws.Id)
-                .OrderByDescending(r => r.CreatedAt)
-                .Take(10))
-            .ToListAsync(ct);
-
         var since = DateTime.UtcNow.AddDays(-30);
         var usage = db.AiUsageRecords.AsNoTracking().Where(r => r.WorkspaceId == ws.Id && r.OccurredAtUtc >= since);
         var ai = new AdminWorkspaceAiActivityDto(
@@ -83,6 +75,6 @@ public sealed class GetAdminWorkspaceDetailQueryHandler(IPanelForgeDbContext db,
         return Result<AdminWorkspaceDetailDto>.Success(new AdminWorkspaceDetailDto(
             resources, ws.OwnerId, aiProvider,
             ws.SessionLifetimeMinutes, ws.SessionIdleTimeoutMinutes, ws.MaxConcurrentSessions,
-            members, series, requests, ai, activity));
+            members, series, ai, activity));
     }
 }

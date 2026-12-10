@@ -43,75 +43,16 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
             return Result<TopupResponse>.Failure("Loại giao dịch không hợp lệ.", ResultErrorCodes.Validation);
 
         var now = DateTime.UtcNow;
-        Guid? workspaceId = req.WorkspaceId;
-        Guid? seriesId = req.SeriesId;
+        int amountVnd = req.AmountVnd ?? (req.CoinsAmount.HasValue ? req.CoinsAmount.Value * 100 : 0);
+        if (amountVnd < MinTopupVnd)
+            return Result<TopupResponse>.Failure("Số tiền nạp tối thiểu là 1.000 VNĐ.", ResultErrorCodes.Validation);
+        if (amountVnd > MaxTopupVnd)
+            return Result<TopupResponse>.Failure("Số tiền nạp vượt quá giới hạn cho phép.", ResultErrorCodes.Validation);
+
+        Guid? workspaceId = null;
+        Guid? seriesId = null;
         Guid? chapterId = null;
         string? language = null;
-        int amountVnd;
-
-        switch (type)
-        {
-            case PaymentTransactionType.ChapterUnlock:
-            {
-                if (!req.ChapterId.HasValue)
-                    return Result<TopupResponse>.Failure("Thiếu chương cần mở khóa.", ResultErrorCodes.Validation);
-
-                var chapter = await _db.Chapters
-                    .AsNoTracking()
-                    .Where(c => c.Id == req.ChapterId.Value && !c.IsDeleted)
-                    .Select(c => new { c.Id, c.SeriesId, c.Series.WorkspaceId, c.Status, c.PublishedAt })
-                    .FirstOrDefaultAsync(ct);
-
-                if (chapter == null)
-                    return Result<TopupResponse>.Failure("Không tìm thấy chương truyện.", ResultErrorCodes.NotFound);
-
-                if (chapter.Status != ChapterStatus.HandedOffAndPublished
-                    || chapter.PublishedAt is null
-                    || chapter.PublishedAt > now)
-                {
-                    return Result<TopupResponse>.Failure("Chương truyện chưa được phát hành.", ResultErrorCodes.NotFound);
-                }
-
-                language = ContentLanguages.Normalize(req.Language);
-                if (language is null)
-                    return Result<TopupResponse>.Failure("Ngôn ngữ không được hỗ trợ.", ResultErrorCodes.Validation);
-                if (!(await ChapterReadAccess.AvailableLanguagesAsync(_db, chapter.Id, ct, now)).Contains(language))
-                    return Result<TopupResponse>.Failure(ChapterReadAccess.LanguageUnavailableMessage, ResultErrorCodes.EditionNotPublished);
-
-                // BR-33: giá lấy từ ấn bản ngôn ngữ đang mua (server là nguồn sự thật).
-                var terms = await ChapterReadAccess.EditionTermsAsync(_db, chapter.Id, language, ct);
-                if (!terms.IsPurchasable)
-                    return Result<TopupResponse>.Failure(
-                        terms.IsConfigured ? "Ấn bản này miễn phí, không cần thanh toán." : "Ấn bản này chưa được Publisher đặt giá.",
-                        ResultErrorCodes.Validation);
-
-                var alreadyUnlocked = await _db.ChapterEntitlements
-                    .AnyAsync(e => e.UserId == command.UserId && e.ChapterId == chapter.Id && e.Language == language && !e.IsDeleted, ct);
-                if (alreadyUnlocked)
-                    return Result<TopupResponse>.Failure("Bạn đã mở khóa chương này trước đó.", ResultErrorCodes.Validation);
-
-                chapterId = chapter.Id;
-                seriesId = chapter.SeriesId;
-                workspaceId = chapter.WorkspaceId;
-                amountVnd = (int)terms.PriceVnd;
-                break;
-            }
-            default:
-                amountVnd = req.AmountVnd ?? (req.CoinsAmount.HasValue ? req.CoinsAmount.Value * 100 : 0);
-                if (amountVnd < MinTopupVnd)
-                    return Result<TopupResponse>.Failure("Số tiền nạp tối thiểu là 1.000 VNĐ.", ResultErrorCodes.Validation);
-                if (amountVnd > MaxTopupVnd)
-                    return Result<TopupResponse>.Failure("Số tiền nạp vượt quá giới hạn cho phép.", ResultErrorCodes.Validation);
-                break;
-        }
-
-        // Q13: tiền nạp Ví vào tài khoản ngân hàng của nền tảng. Đơn nạp Ví không thuộc Studio nào;
-        // đơn mở chương gắn Workspace của chương để tính doanh thu Studio (BR-32).
-        if (type != PaymentTransactionType.ChapterUnlock)
-        {
-            workspaceId = null;
-            seriesId = null;
-        }
 
         var bank = await PlatformBank.CurrentAsync(_db, _defaultBank, ct);
         string bankBin = bank.Bin;
@@ -202,15 +143,10 @@ public sealed class CreateTopupCommandHandler : IRequestHandler<CreateTopupComma
 
     private static bool TryParsePurpose(string? purpose, out PaymentTransactionType type)
     {
+        type = PaymentTransactionType.Topup;
         if (string.IsNullOrWhiteSpace(purpose))
-        {
-            type = PaymentTransactionType.Topup;
             return true;
-        }
-        // Refund chỉ do Admin ghi (OPS-06); gói VIP đã gỡ (Q4, OPS-11); gói mở Studio chỉ mua bằng Ví (D11):
-        // độc giả không tạo được đơn VietQR ba loại này
-        return Enum.TryParse(purpose.Trim(), ignoreCase: true, out type) && Enum.IsDefined(type)
-            && type is not (PaymentTransactionType.Refund or PaymentTransactionType.VipSubscription
-                or PaymentTransactionType.StudioPackage or PaymentTransactionType.StudioResources);
+        return Enum.TryParse(purpose.Trim(), ignoreCase: true, out type)
+            && type == PaymentTransactionType.Topup;
     }
 }

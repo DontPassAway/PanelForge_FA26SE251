@@ -121,7 +121,10 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     // Payments & Monetization
     public DbSet<ReaderWallet> ReaderWallets => Set<ReaderWallet>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<PaymentException> PaymentExceptions => Set<PaymentException>();
+    public DbSet<SepayReconciliationDay> SepayReconciliationDays => Set<SepayReconciliationDay>();
     public DbSet<PlatformBankAccount> PlatformBankAccounts => Set<PlatformBankAccount>();
+    public DbSet<StorageUsageSnapshot> StorageUsageSnapshots => Set<StorageUsageSnapshot>();
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings => Set<PanelForge.Domain.Entities.Platform.PlatformEmailSettings>();
     public DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates => Set<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate>();
     public DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs => Set<PanelForge.Domain.Entities.Platform.EmailDeliveryLog>();
@@ -453,6 +456,20 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
                 }
             }
         }
+
+        modelBuilder.Entity<PaymentException>(b =>
+        {
+            b.HasIndex(e => e.ProviderReference).IsUnique();
+            b.HasIndex(e => new { e.Status, e.CreatedAt });
+        });
+        modelBuilder.Entity<SepayReconciliationDay>(b =>
+        {
+            b.HasIndex(e => e.Date).IsUnique();
+        });
+        modelBuilder.Entity<StorageUsageSnapshot>(b =>
+        {
+            b.HasIndex(e => e.MeasuredAtUtc);
+        });
     }
 
     private static string ToSnakeCase(string name) =>

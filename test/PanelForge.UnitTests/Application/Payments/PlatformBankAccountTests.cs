@@ -52,12 +52,12 @@ public class PlatformBankAccountTests
         foreach (var method in new[]
         {
             nameof(PlatformPaymentsController.GetPayments),
+            nameof(PlatformPaymentsController.GetMonthlyRevenue),
+            nameof(PlatformPaymentsController.ExportPayments),
             nameof(PlatformPaymentsController.GetBankAccount),
             nameof(PlatformPaymentsController.UpdateBankAccount),
         })
             type.GetMethod(method)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Admin");
-        foreach (var write in new[] { nameof(PlatformPaymentsController.Approve), nameof(PlatformPaymentsController.Reject) })
-            type.GetMethod(write)!.GetCustomAttribute<AuthorizeAttribute>()!.Roles.Should().Be("Admin");
     }
 
     [Fact]

@@ -92,8 +92,14 @@ public sealed record WorkspacePaymentsSummaryDto(
     decimal TotalTopupsVnd = 0m,
     decimal TotalUnlockRevenueVnd = 0m,
     IReadOnlyList<PaymentLanguageRevenueDto>? ByLanguage = null,
-    IReadOnlyList<PackageSalesBucket>? PackageSales = null
+    IReadOnlyList<PackageSalesBucket>? PackageSales = null,
+    decimal TotalPackagesVnd = 0m,
+    IReadOnlyList<PlatformDailyBucketDto>? DailySeries = null
 );
+
+public sealed record PlatformDailyBucketDto(DateOnly Day, decimal TopupsVnd, decimal PackagesVnd, decimal UnlocksVnd);
+
+public sealed record PlatformMonthlyRevenueDto(string Month, decimal TopupsVnd, decimal PackagesVnd, decimal UnlocksVnd, bool IsCurrentMonth);
 
 /// <summary>Doanh thu mở khoá đã duyệt theo ngôn ngữ ấn bản (BR-33/34); đơn cũ không ghi ngôn ngữ tính là bản gốc.</summary>
 public sealed record PaymentLanguageRevenueDto(string Language, decimal RevenueVnd, int UnlockCount);

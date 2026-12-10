@@ -92,7 +92,10 @@ public interface IPanelForgeDbContext
     // Payments & Monetization
     DbSet<ReaderWallet> ReaderWallets { get; }
     DbSet<PaymentTransaction> PaymentTransactions { get; }
+    DbSet<PaymentException> PaymentExceptions { get; }
+    DbSet<SepayReconciliationDay> SepayReconciliationDays { get; }
     DbSet<PlatformBankAccount> PlatformBankAccounts { get; }
+    DbSet<StorageUsageSnapshot> StorageUsageSnapshots { get; }
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailSettings> PlatformEmailSettings { get; }
     DbSet<PanelForge.Domain.Entities.Platform.PlatformEmailTemplate> PlatformEmailTemplates { get; }
     DbSet<PanelForge.Domain.Entities.Platform.EmailDeliveryLog> EmailDeliveryLogs { get; }

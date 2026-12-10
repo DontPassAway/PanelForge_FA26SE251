@@ -427,35 +427,6 @@ public sealed class AiImageDraftTests
         AiPromptBlocklist.FindBlocked([text, null], ["Ito Junji", "Ito"]).Should().Be(expected);
 
     [Fact]
-    public async Task BlockedTermInInstructionOrEditedPrompt_IsRejectedBeforeQueue_NoDraftNoQuota()
-    {
-        // TASK-425.32: từ cấm của Studio + mẫu "theo phong cách hoạ sĩ X", kiểm trước khi xếp hàng: không tạo nháp, không trừ quota
-        var c = await SetupAsync();
-        var workspaceId = (await c.H.Db.Series.AsNoTracking().SingleAsync(s => s.Id == AiDemoSeeder.SeriesId)).WorkspaceId;
-        var set = await new SetAiImageBlockedTermsCommandHandler(c.H.Db)
-            .Handle(new SetAiImageBlockedTermsCommand(workspaceId, ["  Ito Junji ", "ito junji", "Oda"]), default);
-        set.Value.Should().Equal("Ito Junji", "Oda");
-        (await new SetAiImageBlockedTermsCommandHandler(c.H.Db).Handle(new SetAiImageBlockedTermsCommand(workspaceId, ["x"]), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "từ quá ngắn");
-        var usedBefore = (await c.H.Db.WorkspaceAiConfigs.AsNoTracking().SingleAsync(x => x.WorkspaceId == workspaceId)).UsedImagesCurrentMonth;
-        Task<Result<AiImageDraftDto>> Create(string? instruction, string? editedPrompt = null, bool dryRun = false) =>
-            new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(new CreateAiImageDraftCommand(
-                AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, instruction,
-                EditedPrompt: editedPrompt, DryRun: dryRun), default);
-
-        var byName = await Create("vẽ giống ito junji");
-        byName.ErrorCode.Should().Be(ResultErrorCodes.AiPromptBlocked);
-        byName.ErrorMessage.Should().Contain("Ito Junji");
-        (await Create(null, "Rooftop at dusk, in the style of a famous mangaka")).ErrorCode.Should().Be(ResultErrorCodes.AiPromptBlocked);
-        (await Create("theo phong cách của Oda", dryRun: true)).ErrorCode.Should().Be(ResultErrorCodes.AiPromptBlocked, "xem trước cũng báo");
-
-        (await c.H.Db.AiImageDrafts.CountAsync()).Should().Be(0);
-        (await c.H.Db.WorkspaceAiConfigs.AsNoTracking().SingleAsync(x => x.WorkspaceId == workspaceId)).UsedImagesCurrentMonth
-            .Should().Be(usedBefore);
-        (await Create("trời mưa, ánh đèn đường")).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
     public void ContentFingerprint_ChangesWithSceneOrCharacters_NotWithCharacterOrder()
     {
         // TASK-425.31: dấu vân tay dữ liệu panel (mô tả cảnh + nhân vật/bản Bible) để báo "ảnh dựa trên nội dung cũ"

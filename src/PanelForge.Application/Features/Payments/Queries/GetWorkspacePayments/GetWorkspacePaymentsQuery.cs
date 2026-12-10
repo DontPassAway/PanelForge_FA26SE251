@@ -43,21 +43,23 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
         var pageSize = Math.Clamp(q.PageSize, 1, 100);
 
         var scoped = _db.PaymentTransactions.Where(t => !t.IsDeleted);
-        scoped = q.WorkspaceId is { } studioId
-            ? scoped.Where(t => t.WorkspaceId == studioId && t.Type == PaymentTransactionType.ChapterUnlock)
-            : scoped.Where(t => t.Type == PaymentTransactionType.StudioPackage || t.Type == PaymentTransactionType.StudioResources);
+        if (q.WorkspaceId is { } studioId)
+        {
+            scoped = scoped.Where(t => t.WorkspaceId == studioId && t.Type == PaymentTransactionType.ChapterUnlock);
+        }
 
         List<PackageSalesBucket>? sales = null;
+        List<PlatformDailyBucketDto>? dailySeries = null;
         if (q.WorkspaceId is null)
         {
-            if (q.From >= q.To)
+            if (q.From.HasValue && q.To.HasValue && q.From >= q.To)
                 return Result<WorkspacePaymentsResponseDto>.Failure("Khoảng ngày không hợp lệ.");
-            if (!string.IsNullOrEmpty(q.PackageType))
+            var typeFilter = !string.IsNullOrWhiteSpace(q.PackageType) ? q.PackageType.Trim() : null;
+            if (!string.IsNullOrEmpty(typeFilter) && !typeFilter.Equals("All", StringComparison.OrdinalIgnoreCase))
             {
-                if (q.PackageType is not ("StudioPackage" or "StudioResources"))
-                    return Result<WorkspacePaymentsResponseDto>.Failure("Loại gói không hợp lệ.");
-                var type = Enum.Parse<PaymentTransactionType>(q.PackageType);
-                scoped = scoped.Where(t => t.Type == type);
+                if (!Enum.TryParse<PaymentTransactionType>(typeFilter, true, out var parsedType) || !Enum.IsDefined(parsedType))
+                    return Result<WorkspacePaymentsResponseDto>.Failure("Loại giao dịch không hợp lệ.");
+                scoped = scoped.Where(t => t.Type == parsedType);
             }
             if (q.From is { } start) scoped = scoped.Where(t => (t.ConfirmedAt ?? t.CreatedAt) >= start);
             if (q.To is { } to) scoped = scoped.Where(t => (t.ConfirmedAt ?? t.CreatedAt) < to);
@@ -71,11 +73,31 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
                     select new { g.Key.Day, g.Key.Type, g.Key.Status, g.Key.Plan, Orders = g.Count(), Amount = g.Sum(t => t.AmountVnd) }).ToListAsync(ct);
                 sales = buckets.Select(b => new PackageSalesBucket(DateOnly.FromDateTime(b.Day), b.Type.ToString(),
                     b.Status.ToString(), b.Plan, b.Orders, b.Status == PaymentTransactionStatus.Approved ? b.Amount : 0m)).ToList();
+
+                dailySeries = buckets
+                    .Where(b => b.Status == PaymentTransactionStatus.Approved)
+                    .GroupBy(b => DateOnly.FromDateTime(b.Day))
+                    .OrderBy(g => g.Key)
+                    .Select(g => new PlatformDailyBucketDto(
+                        g.Key,
+                        g.Where(x => x.Type == PaymentTransactionType.Topup).Sum(x => x.Amount),
+                        g.Where(x => x.Type == PaymentTransactionType.StudioPackage || x.Type == PaymentTransactionType.StudioResources).Sum(x => x.Amount),
+                        g.Where(x => x.Type == PaymentTransactionType.ChapterUnlock).Sum(x => x.Amount)))
+                    .ToList();
             }
         }
 
-        var revenue = await scoped.Where(t => t.Status == PaymentTransactionStatus.Approved)
-            .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
+        var approvedQuery = scoped.Where(t => t.Status == PaymentTransactionStatus.Approved);
+        var revenue = await approvedQuery.SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
+        var totalTopupsVnd = q.WorkspaceId is null
+            ? await approvedQuery.Where(t => t.Type == PaymentTransactionType.Topup).SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m
+            : 0m;
+        var totalPackagesVnd = q.WorkspaceId is null
+            ? await approvedQuery.Where(t => t.Type == PaymentTransactionType.StudioPackage || t.Type == PaymentTransactionType.StudioResources).SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m
+            : 0m;
+        var totalUnlocksVnd = q.WorkspaceId is null
+            ? await approvedQuery.Where(t => t.Type == PaymentTransactionType.ChapterUnlock).SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m
+            : revenue;
         var pendingCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Pending, ct);
 
         var byLanguage = (await scoped
@@ -94,14 +116,16 @@ public sealed class GetWorkspacePaymentsQueryHandler : IRequestHandler<GetWorksp
         var paidTxCount = await scoped.CountAsync(t => t.Status == PaymentTransactionStatus.Approved, ct);
 
         var summary = new WorkspacePaymentsSummaryDto(
-            TotalRevenueVnd: revenue,
+            TotalRevenueVnd: q.WorkspaceId is null ? totalTopupsVnd + totalPackagesVnd : revenue,
             PendingCount: pendingCount,
             TotalUnlockedChapters: totalUnlocked,
             PaidTransactionsCount: paidTxCount,
-            TotalTopupsVnd: 0m,
-            TotalUnlockRevenueVnd: q.WorkspaceId == null ? 0m : revenue,
+            TotalTopupsVnd: totalTopupsVnd,
+            TotalUnlockRevenueVnd: totalUnlocksVnd,
             ByLanguage: byLanguage,
-            PackageSales: sales
+            PackageSales: sales,
+            TotalPackagesVnd: totalPackagesVnd,
+            DailySeries: dailySeries
         );
 
         // 2. Query danh sách giao dịch

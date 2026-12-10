@@ -27,7 +27,8 @@ public sealed record AdminUserDetailDto(
     IReadOnlyList<AdminUserMembershipDto> Memberships,
     AdminUserWalletDto? Wallet,
     AdminUserAiUsageDto AiUsageThisMonth,
-    IReadOnlyList<AuditLogDto> RecentActivity);
+    IReadOnlyList<AuditLogDto> RecentActivity,
+    AdminUserResourcePoolDto? ResourcePool = null);
 
 public sealed record AdminUserSessionDto(
     Guid SessionId,
@@ -46,13 +47,43 @@ public sealed record AdminUserMembershipDto(
     bool IsOwner,
     DateTime JoinedAt);
 
-/// <param name="TopUpTotalVnd">Tổng tiền nạp đã được duyệt.</param>
-/// <param name="PendingTopUps">Đơn nạp VietQR đang chờ Admin duyệt.</param>
+public sealed record AdminUserWalletTransactionDto(
+    Guid Id,
+    string OrderCode,
+    string Type,
+    decimal AmountVnd,
+    string Status,
+    DateTime CreatedAt,
+    DateTime? ConfirmedAt);
+
 public sealed record AdminUserWalletDto(
     decimal BalanceVnd,
     decimal TopUpTotalVnd,
     int UnlockedEditions,
-    int PendingTopUps);
+    int PendingTopUps,
+    IReadOnlyList<AdminUserWalletTransactionDto>? RecentTransactions = null);
+
+public sealed record AdminUserStudioPoolRowDto(
+    Guid WorkspaceId,
+    string WorkspaceName,
+    long AllocatedStorageBytes,
+    long UsedStorageBytes,
+    long AllocatedTokens,
+    long UsedTokens,
+    long AllocatedTranslationCharacters,
+    long UsedTranslationCharacters);
+
+public sealed record AdminUserResourcePoolDto(
+    long TotalStorageBytes,
+    long AllocatedStorageBytes,
+    long UsedStorageBytes,
+    long TotalTokens,
+    long AllocatedTokens,
+    long UsedTokens,
+    long TotalTranslationCharacters,
+    long AllocatedTranslationCharacters,
+    long UsedTranslationCharacters,
+    IReadOnlyList<AdminUserStudioPoolRowDto> Studios);
 
 /// <param name="FailedCalls">Lượt gọi lỗi, hết hạn mức hoặc nhà cung cấp không phản hồi.</param>
 public sealed record AdminUserAiUsageDto(long Tokens, int Calls, int FailedCalls);
@@ -71,7 +102,6 @@ public sealed record AdminWorkspaceDetailDto(
     int? MaxConcurrentSessions,
     IReadOnlyList<AdminWorkspaceMemberDto> Members,
     IReadOnlyList<AdminWorkspaceSeriesDto> Series,
-    IReadOnlyList<QuotaIncreaseRequestDto> QuotaRequests,
     AdminWorkspaceAiActivityDto AiLast30Days,
     IReadOnlyList<AuditLogDto> RecentActivity);
 
