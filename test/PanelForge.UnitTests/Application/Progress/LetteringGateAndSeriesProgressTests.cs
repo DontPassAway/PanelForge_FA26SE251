@@ -116,9 +116,6 @@ public class LetteringGateAndSeriesProgressTests
         _db.Panels.Add(panel2);
 
         var editor = Guid.NewGuid();
-        // StageProgress cũ của chương đã có lưới bị bỏ qua: tiến độ Panel lấy từ ô lưới
-        var stale = StageProgress.Begin(_panel.Id, ink.Id); stale.Submit(editor); stale.OpenReview(); stale.Approve();
-        _db.StageProgresses.Add(stale);
 
         var artist = PanelForge.Domain.Entities.Identity.User.Create("a@x.com", "Chloe Artist", "hash");
         _db.Users.Add(artist);
@@ -178,7 +175,7 @@ public class LetteringGateAndSeriesProgressTests
     }
 
     [Fact]
-    public async Task SeriesProgress_ChapterWithoutGrid_FallsBackToLegacyStageProgress()
+    public async Task SeriesProgress_ChapterWithoutGrid_HasEveryPanelNotStarted()
     {
         var pipeline = PipelineDefinition.Create(_studio.Id, "P", seriesId: _series.Id);
         var pencil = PipelineStage.Create(pipeline.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
@@ -186,17 +183,14 @@ public class LetteringGateAndSeriesProgressTests
         _db.PipelineDefinitions.Add(pipeline);
         _db.PipelineStages.Add(pencil);
         _db.Panels.Add(panel2);
-        var editor = Guid.NewGuid();
-        var p1 = StageProgress.Begin(_panel.Id, pencil.Id); p1.Submit(editor); p1.OpenReview(); p1.Approve();
-        _db.StageProgresses.AddRange(p1, StageProgress.Begin(panel2.Id, pencil.Id));
         await _db.SaveChangesAsync();
 
         var chapter = (await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default))
             .Value!.Chapters.Single();
 
-        chapter.PercentComplete.Should().Be(50);
+        chapter.PercentComplete.Should().Be(0);
         var row = chapter.Stages.Single();
-        (row.Approved, row.InProgress, row.NotStarted).Should().Be((1, 1, 0));
+        (row.Approved, row.InProgress, row.NotStarted).Should().Be((0, 0, 2));
     }
 
     [Fact]
@@ -213,10 +207,10 @@ public class LetteringGateAndSeriesProgressTests
     {
         var artist = User.Create("chloe2@test.com", "Chloe Two", role: SystemRole.User);
         _db.Users.Add(artist);
-        var asg = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(), artist.Id, WorkspaceRole.Artist, "Vẽ");
-        var overdueCr = ChangeRequest.Create(asg.Id, _chapter.Id, null, artist.Id, Guid.NewGuid(), "Sửa màu mắt", dueDate: DateTime.UtcNow.AddDays(-1));
-        var futureCr = ChangeRequest.Create(asg.Id, _chapter.Id, null, artist.Id, Guid.NewGuid(), "Sửa tóc", dueDate: DateTime.UtcNow.AddDays(2));
-        _db.Assignments.Add(asg);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, Guid.NewGuid(), _page.Id);
+        var overdueCr = ChangeRequest.CreateForStageTask(cell.Id, _chapter.Id, artist.Id, Guid.NewGuid(), "Sửa màu mắt", dueDate: DateTime.UtcNow.AddDays(-1));
+        var futureCr = ChangeRequest.CreateForStageTask(cell.Id, _chapter.Id, artist.Id, Guid.NewGuid(), "Sửa tóc", dueDate: DateTime.UtcNow.AddDays(2));
+        _db.StageTasks.Add(cell);
         _db.ChangeRequests.AddRange(overdueCr, futureCr);
         await _db.SaveChangesAsync();
 

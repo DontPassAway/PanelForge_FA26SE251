@@ -33,7 +33,6 @@ using PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
 using PanelForge.Application.Features.TaskGrid.Queries.GetSeriesActiveTasks;
 using PanelForge.Application.Features.TaskGrid.Queries.GetTaskGridReviewQueue;
 using PanelForge.Application.Features.TaskGrid.Queries.GetUnreviewedAiMarks;
-using PanelForge.Application.Features.TaskGrid.Commands.MigrateAssignmentsToGrid;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
@@ -255,13 +254,6 @@ public sealed class TaskGridController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<SeriesActiveTaskDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ActiveTasks(Guid seriesId, [FromQuery] bool includeApproved, CancellationToken ct) =>
         ToResult(await _mediator.Send(new GetSeriesActiveTasksQuery(seriesId, includeApproved), ct));
-
-    /// <summary>POST /api/series/{seriesId}/task-grid/migrate-assignments — Producer chuyển Assignment V2 sang lưới (gọi lại an toàn).</summary>
-    [HttpPost("~/api/series/{seriesId:guid}/task-grid/migrate-assignments")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(MigrateAssignmentsResultDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> MigrateAssignments(Guid seriesId, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new MigrateAssignmentsToGridCommand(seriesId, CurrentUserId), ct));
 
     private IActionResult ToResult<T>(Result<T> result) => result.IsSuccess
         ? Ok(result.Value)

@@ -95,13 +95,10 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<PipelineDefinition> PipelineDefinitions => Set<PipelineDefinition>();
     public DbSet<PipelineStage> PipelineStages => Set<PipelineStage>();
     public DbSet<StageTransition> StageTransitions => Set<StageTransition>();
-    public DbSet<Assignment> Assignments => Set<Assignment>();
-    public DbSet<StageProgress> StageProgresses => Set<StageProgress>();
     public DbSet<StageTask> StageTasks => Set<StageTask>();
     public DbSet<StageTaskLot> StageTaskLots => Set<StageTaskLot>();
     public DbSet<StageTaskSubmission> StageTaskSubmissions => Set<StageTaskSubmission>();
     public DbSet<Notification> Notifications => Set<Notification>();
-    public DbSet<Submission> Submissions => Set<Submission>();
     public DbSet<ChangeRequest> ChangeRequests => Set<ChangeRequest>();
     public DbSet<ConsistencyFinding> ConsistencyFindings => Set<ConsistencyFinding>();
     public DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks => Set<PanelForge.Domain.Entities.Preview.PreviewLink>();

@@ -164,7 +164,7 @@ public sealed class StartChapterProductionCommandHandler
                 await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), tct);
 
                 return Result<StartChapterProductionResultDto>.Success(new(
-                    ChapterDetailDtoFactory.Create(chapter), []));
+                    ChapterDetailDtoFactory.Create(chapter)));
             }, ct);
         }
         catch (Gate1AbortException ex)

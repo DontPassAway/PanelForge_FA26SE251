@@ -173,14 +173,13 @@ public class HistoryProvenanceTests
         var art2 = PanelForge.Domain.Entities.Assets.AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, ink.Id, 2, null, "ink-v2.png", AiHarness.Artist);
         h.Db.AssetReferences.AddRange(art1, art2);
         // Editor: lần 1 trả về, lần 2 duyệt
-        var job = PanelForge.Domain.Entities.Workflow.Assignment.Create(AiDemoSeeder.SeriesId, chapterId, WorkflowEntityType.Page,
-            page.Id, ink.Id, AiHarness.Artist, WorkspaceRole.Artist, "Vẽ trang 99");
-        h.Db.Assignments.Add(job);
-        var s1 = PanelForge.Domain.Entities.Workflow.Submission.Create(job.Id, chapterId, AiHarness.Artist, 1, [art1.Id]);
+        var cell = PanelForge.Domain.Entities.Workflow.StageTask.Create(AiDemoSeeder.SeriesId, chapterId, ink.Id, page.Id);
+        h.Db.StageTasks.Add(cell);
+        var s1 = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(cell.Id, chapterId, AiHarness.Artist, 1, [art1.Id], autoApproved: false);
         s1.Reject(AiHarness.Editor, "Thiếu nền");
-        var s2 = PanelForge.Domain.Entities.Workflow.Submission.Create(job.Id, chapterId, AiHarness.Artist, 2, [art2.Id]);
+        var s2 = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(cell.Id, chapterId, AiHarness.Artist, 2, [art2.Id], autoApproved: false);
         s2.Approve(AiHarness.Editor);
-        h.Db.Submissions.AddRange(s1, s2);
+        h.Db.StageTaskSubmissions.AddRange(s1, s2);
         await h.Db.SaveChangesAsync();
 
         // Letterer: đặt bóng, 3 lần kéo liên tiếp (gộp làm 1), đổi kiểu; layer ảnh không tính

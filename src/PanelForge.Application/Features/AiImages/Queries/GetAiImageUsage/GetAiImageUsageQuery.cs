@@ -93,7 +93,7 @@ public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsag
         var generatedCount = drafts.Count(d => d.AssetId != null);
         var usedCount = drafts.Count(d => d.Status == AiImageDraftStatus.Used);
 
-        // Lần nộp (giao việc lẫn lưới) có version AI bị Editor trả về trong kỳ
+        // Lần nộp trên lưới có version AI bị Editor trả về trong kỳ
         var chapterIds = await _db.Chapters.AsNoTracking()
             .Where(c => q.SeriesId == null ? seriesNames.Keys.Contains(c.SeriesId) : c.SeriesId == q.SeriesId)
             .Select(c => c.Id).ToListAsync(ct);
@@ -103,11 +103,9 @@ public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsag
         var returned = 0;
         if (aiRefs.Count > 0)
         {
-            var rejectedA = await _db.Submissions.AsNoTracking().Where(s => chapterIds.Contains(s.ChapterId)
+            var rejected = await _db.StageTaskSubmissions.AsNoTracking().Where(s => chapterIds.Contains(s.ChapterId)
                 && s.Status == SubmissionStatus.Rejected && s.DecidedAt >= from && s.DecidedAt < to).Select(s => s.ArtworkReferenceIds).ToListAsync(ct);
-            var rejectedG = await _db.StageTaskSubmissions.AsNoTracking().Where(s => chapterIds.Contains(s.ChapterId)
-                && s.Status == SubmissionStatus.Rejected && s.DecidedAt >= from && s.DecidedAt < to).Select(s => s.ArtworkReferenceIds).ToListAsync(ct);
-            returned = rejectedA.Concat(rejectedG).Count(ids => ids.Any(aiRefs.Contains));
+            returned = rejected.Count(ids => ids.Any(aiRefs.Contains));
         }
 
         // TASK-425.36: chỉ số "lệch so với bước trước"

@@ -145,11 +145,6 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
                .HasForeignKey(m => m.UserId)
                .OnDelete(DeleteBehavior.Cascade);
 
-        builder.HasMany(u => u.AssignedTasks)
-               .WithOne(a => a.Assignee)
-               .HasForeignKey(a => a.AssigneeUserId)
-               .OnDelete(DeleteBehavior.Restrict);
-
         // Bỏ qua các thuộc tính Soft-delete và Audit của BaseEntity do bảng users trong PostgreSQL không có các cột này
         builder.Ignore(u => u.IsDeleted);
         builder.Ignore(u => u.DeletedAt);

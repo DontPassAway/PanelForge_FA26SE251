@@ -14,7 +14,6 @@ using PanelForge.Application.Features.Assignments.Queries.GetChangeRequestsByCha
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Progress.Queries.GetSeriesProgress;
 using PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
-using PanelForge.Application.Features.Progress.Queries.GetStageProgressByChapter;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
@@ -124,16 +123,6 @@ public sealed class AssignmentsController : ControllerBase
         var reason = body.Reason ?? body.Comment ?? string.Empty;
         var result = await _mediator.Send(
             new KeepChangeRequestCommand(chapterId, changeRequestId, GetCurrentUserId(), reason), ct);
-        return result.IsSuccess ? Ok(result.Value) : Error(result);
-    }
-
-    /// <summary>GET /api/chapters/{chapterId}/stage-progress?pageId= — tiến độ theo Panel × Stage của Chapter (mọi thành viên).</summary>
-    [HttpGet("api/chapters/{chapterId:guid}/stage-progress")]
-    [RequireWorkspaceRole]
-    [ProducesResponseType(typeof(IReadOnlyList<StageProgressDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetStageProgress(Guid chapterId, [FromQuery] Guid? pageId, CancellationToken ct)
-    {
-        var result = await _mediator.Send(new GetStageProgressByChapterQuery(chapterId, pageId), ct);
         return result.IsSuccess ? Ok(result.Value) : Error(result);
     }
 

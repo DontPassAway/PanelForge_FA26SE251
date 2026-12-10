@@ -419,16 +419,8 @@ internal static class AiImageDraftRules
             .OrderByDescending(s => s.StageOrder).FirstOrDefaultAsync(ct);
         if (prior is null) return null;
 
-        var approved = await WorkScopeGuard.UsesGridAsync(db, chapterId, ct)
-            ? await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
-                && t.PipelineStageId == prior.Id && t.Status == StageTaskStatus.Approved, ct)
-            : await db.Assignments.AsNoTracking().AnyAsync(a => a.ChapterId == chapterId && a.PipelineStageId == prior.Id
-                  && a.Status == AssignmentStatus.Approved
-                  && (a.EntityType == WorkflowEntityType.Chapter
-                      || (a.EntityType == WorkflowEntityType.Page && a.TargetEntityId == pageId)
-                      || (a.EntityType == WorkflowEntityType.Panel && a.TargetEntityId == panelId)), ct)
-              || await db.StageProgresses.AsNoTracking().AnyAsync(s => s.PipelineStageId == prior.Id && s.PanelId == panelId
-                  && s.Status == StageProgressStatus.Approved, ct);
+        var approved = await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
+            && t.PipelineStageId == prior.Id && t.Status == StageTaskStatus.Approved, ct);
         if (!approved) return null;
 
         return await db.AssetReferences.AsNoTracking()
@@ -455,11 +447,8 @@ internal static class AiImageDraftRules
         }
         if (prev is null) return null;
 
-        var approvedStages = await WorkScopeGuard.UsesGridAsync(db, chapterId, ct)
-            ? await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapterId && t.PageId == prev.PageId
-                && t.Status == StageTaskStatus.Approved).Select(t => t.PipelineStageId).ToListAsync(ct)
-            : await db.StageProgresses.AsNoTracking().Where(s => s.PanelId == prev.Id && s.Status == StageProgressStatus.Approved)
-                .Select(s => s.PipelineStageId).ToListAsync(ct);
+        var approvedStages = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapterId && t.PageId == prev.PageId
+            && t.Status == StageTaskStatus.Approved).Select(t => t.PipelineStageId).ToListAsync(ct);
         if (approvedStages.Count == 0) return null;
         var order = await db.PipelineStages.AsNoTracking().Where(s => approvedStages.Contains(s.Id))
             .ToDictionaryAsync(s => s.Id, s => s.StageOrder, ct);

@@ -14,10 +14,9 @@ namespace PanelForge.Application.Features.PreviewLinks.Commands;
 
 /// <summary>
 /// CF5 bước 7 / CF3 (việc 5.7, 3.7): sau khi chương được mở lại, Producer/Editor chuyển một phản hồi "cần sửa" thành
-/// ChangeRequest của một việc trong chương. Việc đã duyệt bị trả về làm lại (Approved → ReworkRequired, StageProgress
-/// Approved → ChangesRequested); việc chưa duyệt chỉ nhận thêm yêu cầu sửa. Người làm được báo (BR-14). Chương chỉ duyệt
-/// lại được khi yêu cầu đã được xác minh (ApproveChapter chặn ChangeRequest Open/Resolved).
-/// CF4 4.7: việc ở các stage sau của cùng Panel cũng bị trả về theo (xem StageProgressRules.InvalidateLaterStagesAsync).
+/// yêu cầu sửa của một ô lưới trong chương. Ô đã duyệt bị mở lại (Approved → ReworkRequired); ô chưa duyệt chỉ nhận thông
+/// báo yêu cầu sửa. Người làm được báo (BR-14). Chương chỉ duyệt lại được khi yêu cầu đã được xác minh
+/// (ApproveChapter chặn ChangeRequest Open/Resolved).
 /// </summary>
 public sealed record CreateChangeRequestFromFeedbackCommand(
     Guid ChapterId, Guid FeedbackId, Guid UserId, Guid AssignmentId, string? Description, DateTime? DueDate)

@@ -47,5 +47,5 @@ public sealed class DeleteChapterCommandHandler : IRequestHandler<DeleteChapterC
         await _dbContext.Pages.AnyAsync(p => p.ChapterId == chapterId, ct)
         || await _dbContext.ScriptLines.AnyAsync(l => l.ChapterId == chapterId, ct)
         || await _dbContext.ScriptVersions.AnyAsync(v => v.ChapterId == chapterId, ct)
-        || await _dbContext.Assignments.AnyAsync(a => a.ChapterId == chapterId, ct);
+        || await _dbContext.StageTasks.AnyAsync(t => t.ChapterId == chapterId, ct);
 }

@@ -1,7 +1,7 @@
 namespace PanelForge.Domain.Enums;
 
 /// <summary>
-/// Trạng thái của một Panel ở một stage (CF2 mục 6.3). Không có dòng StageProgress = NotStarted.
+/// Trạng thái của một Panel ở một stage trên dashboard tiến độ (CF2 mục 6.3), suy từ trạng thái ô lưới của trang.
 /// InReview / Approved / ChangesRequested do CF3 (cổng duyệt) chuyển.
 /// </summary>
 public enum StageProgressStatus

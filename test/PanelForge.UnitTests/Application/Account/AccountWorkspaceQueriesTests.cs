@@ -47,7 +47,9 @@ public class AccountWorkspaceQueriesTests
         var stageId = Guid.NewGuid();
         var lot = StageTaskLot.Create(series.Id, chapter.Id, stageId, _artist.Id, WorkspaceRole.Artist, _producer.Id, null, null);
         var task = StageTask.Create(series.Id, chapter.Id, stageId, Guid.NewGuid());
-        task.RestoreFromLegacy(lot.Id, StageTaskStatus.Approved, null);
+        task.AssignTo(lot.Id, prerequisitesApproved: true);
+        task.Start(prerequisitesApproved: true);
+        task.Submit(null, isApprovalGate: false);
         _db.AddRange(chapter, lot, task);
     }
 

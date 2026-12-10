@@ -84,12 +84,7 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
             .Select(lot => lot.AssigneeUserId)
             .ToListAsync(ct);
 
-        var assignmentAssigneeIds = await _db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapter.Id && a.AssigneeUserId != cmd.UserId)
-            .Select(a => a.AssigneeUserId)
-            .ToListAsync(ct);
-
-        var crewMemberIds = lotAssigneeIds.Union(assignmentAssigneeIds).Distinct().ToList();
+        var crewMemberIds = lotAssigneeIds.Distinct().ToList();
 
         foreach (var memberId in crewMemberIds)
         {
