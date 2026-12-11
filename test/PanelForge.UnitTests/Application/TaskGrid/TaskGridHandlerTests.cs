@@ -2270,6 +2270,52 @@ public class TaskGridHandlerTests
         cr.Status.Should().Be(ChangeRequestStatus.Verified);
     }
 
+    /// <summary>
+    /// Q41/BR-39: Letter đã nộp nhưng nhánh tranh (Ink) còn đang làm. Duyệt chờ đủ nhánh, còn trả sửa lớp Chữ thì làm riêng được:
+    /// chỉ ô Letter về ReworkRequired, Ink giữ nguyên, Letterer nhận phiếu. Người làm chữ không tự trả ô mình (BR-06).
+    /// </summary>
+    [Fact]
+    public async Task RequestChanges_LetteringLayer_WhileInkStillInProgress_ReturnsOnlyLetter()
+    {
+        var f = new Fixture();
+        f.Pencil.UpdateDetails("Pencil", null, WorkspaceRole.Artist, true, 1);
+        f.Lettering.UpdateDetails("Lettering", null, WorkspaceRole.Letterer, true, 4);
+        f.Color.SetEnabled(false);
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        (await f.Assign(false, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)),
+            f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0)),
+            f.Lot(f.Lettering, f.LettererId, f.Cell(f.Lettering, 0)))).IsSuccess.Should().BeTrue();
+        var pencil = f.Cell(f.Pencil, 0);
+        (await f.Start(pencil, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, pencil)).IsSuccess.Should().BeTrue();
+        (await f.Approve(pencil, f.EditorId)).IsSuccess.Should().BeTrue();
+        var ink = f.Cell(f.Ink, 0);
+        (await f.Start(ink, f.ArtistId)).IsSuccess.Should().BeTrue();
+        await f.SubmitLettering(0);
+        var letter = f.Cell(f.Lettering, 0);
+        var panel = f.Panels.First(p => p.PageId == letter.PageId);
+        (await f.Approve(letter, f.EditorId)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "duyệt chờ Ink nộp");
+
+        var self = await new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(
+            new(f.Chapter.Id, letter.Id, f.LettererId, [new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Lettering, "x")]), default);
+        self.ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "BR-06");
+
+        var result = await RequestChanges(f, letter, new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Lettering,
+            "Thoại tràn bóng", new RegionCoordinateDto(0.1, 0.2, 0.05, 0.03)));
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        var cr = f.ChangeRequests.Should().ContainSingle().Subject;
+        cr.StageTaskId.Should().Be(letter.Id);
+        cr.ResponsibleUserId.Should().Be(f.LettererId);
+        cr.Layer.Should().Be(ChangeRequestLayer.Lettering);
+        cr.PanelId.Should().Be(panel.Id);
+        cr.RegionJson.Should().Contain("\"x\":0.1");
+        letter.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        ink.Status.Should().Be(StageTaskStatus.InProgress, "trả lớp Chữ không đụng nhánh tranh");
+        f.Notifications.Should().Contain(n => n.UserId == f.LettererId && n.Type == NotificationType.AssignmentChangesRequested);
+        f.Notifications.Should().NotContain(n => n.UserId == f.ArtistId && n.Type == NotificationType.AssignmentChangesRequested);
+    }
+
     [Fact]
     public async Task RequestChanges_Validation_ItemsEmptyOrMissingFieldsOrInvalidPanel()
     {
