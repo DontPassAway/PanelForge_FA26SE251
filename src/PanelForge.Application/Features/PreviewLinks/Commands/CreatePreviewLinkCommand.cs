@@ -12,7 +12,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.PreviewLinks.Commands;
 
 /// <summary>
-/// UC-11 (BR-09, BR-17): Producer tạo link xem thử cho một email, có hạn (1–720 giờ, mặc định 72), chỉ cho Chapter đã duyệt
+/// UC-11 (BR-09, BR-17): Producer tạo link xem thử cho một email, có hạn (1–72 giờ, mặc định 72), chỉ cho Chapter đã duyệt
 /// (Approved = đã khoá, BR-12). Snapshot: bản artwork cả trang ở stage cuối, mới nhất, của từng trang lúc tạo.
 /// </summary>
 public sealed record CreatePreviewLinkCommand(Guid ChapterId, Guid UserId, string? RecipientEmail, int? ExpiresInHours)
