@@ -100,16 +100,18 @@ public sealed class StartChapterProductionCommandHandler
                         ResultErrorCodes.Conflict,
                         bibleGate.Blockers);
 
-                // D2: Bible chương đang dùng (đã tính lại ở trên) phải trùng manifest lúc Writer gửi duyệt bản này.
-                // Lần gửi trước khi có manifest (dữ liệu cũ) thì bỏ qua.
+                // D2: Bible chương đang dùng (đã tính lại ở trên) phải trùng manifest lúc Writer gửi duyệt bản này,
+                // trừ mục lúc gửi chưa có phiên bản nào (xem OutdatedChanges). Lần gửi trước khi có manifest thì bỏ qua.
                 if (await _db.SubmittedScriptManifests.AsNoTracking()
                         .Where(m => m.ChapterId == chapter.Id && m.ScriptVersionId == expectedVersionId)
                         .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(tct) is { } manifest)
                 {
                     var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, chapter.Id, tct);
-                    if (SubmittedScriptManifestBuilder.Hash(current) != manifest.ManifestHash)
+                    var changes = SubmittedScriptManifestBuilder.Hash(current) == manifest.ManifestHash
+                        ? []
+                        : SubmittedScriptManifestBuilder.OutdatedChanges(SubmittedScriptManifestBuilder.Read(manifest), current);
+                    if (changes.Count > 0)
                     {
-                        var changes = SubmittedScriptManifestBuilder.Diff(SubmittedScriptManifestBuilder.Read(manifest), current);
                         var names = string.Join(", ", changes.Select(c => c.EntryName).Where(n => n.Length > 0).Distinct());
                         return Fail(
                             $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
