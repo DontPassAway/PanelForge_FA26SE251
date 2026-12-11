@@ -37,33 +37,12 @@ public class WalletHistoryTests
     {
         _db.ReaderWallets.Add(ReaderWallet.Create(_readerId, 0m));
         Tx("PF700000", PaymentTransactionType.Topup, 70_000);
-        Tx("PF700001", PaymentTransactionType.ChapterUnlock, 10_000);
-        _db.PaymentTransactions.Add(PaymentTransaction.Create(
-            Guid.NewGuid(), "PF700002", PaymentTransactionType.Topup, 50_000, Qr, "970422", "0123456789", "READER"));
         await _db.SaveChangesAsync();
 
         var wallet = await Wallet();
 
         wallet.BalanceVnd.Should().Be(0);
         wallet.Transactions.Should().BeEmpty("đơn nạp chưa được duyệt không làm đổi số dư");
-        wallet.PendingTopup!.OrderId.Should().Be("PF700000");
-        wallet.PendingTopup.AmountVnd.Should().Be(70_000);
-        wallet.PendingTopup.IsCompleted.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Wallet_ReturnsExactEditionKeysAlongsideLegacyChapterIds()
-    {
-        var chapter = Guid.NewGuid();
-        _db.ChapterEntitlements.Add(ChapterEntitlement.Create(
-            _readerId, chapter, Guid.NewGuid(), Guid.NewGuid(), 5_000, language: "ja"));
-        await _db.SaveChangesAsync();
-
-        var wallet = await Wallet();
-
-        wallet.UnlockedChapterIds.Should().Equal(chapter.ToString());
-        wallet.UnlockedEditionKeys.Should().Equal($"{chapter}:ja");
-        wallet.PendingTopup.Should().BeNull();
     }
 
     [Fact]
