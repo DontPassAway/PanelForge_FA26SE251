@@ -35,7 +35,7 @@ public static class Ratings
             {
                 var rng = SeedContext.Rng($"rate-{series.Key}-{n}");
                 var since = Max(first, Accounts.ReaderCreatedAt(ctx, n));
-                if (since >= ctx.Now.AddHours(-2) || rng.NextDouble() > 0.6 - 0.1 * series.First().SeriesRank) continue;
+                if (since >= ctx.Now.AddHours(-2) || rng.NextDouble() > Math.Max(0.25, 0.6 - 0.1 * series.First().SeriesRank)) continue;
 
                 var at = Between(since, ctx.Now, rng);
                 var follow = rng.NextDouble() < 0.7;
