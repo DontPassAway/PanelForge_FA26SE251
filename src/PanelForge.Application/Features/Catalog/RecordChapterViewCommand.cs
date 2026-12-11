@@ -52,15 +52,32 @@ public sealed class RecordChapterViewCommandHandler : IRequestHandler<RecordChap
         var viewerKey = ViewerKey(userId, cmd.IpAddress);
         if (viewerKey is null) return Result<bool>.Success(false);
 
-        var since = now - ChapterView.DedupWindow;
-        var recent = await _db.ChapterViews.AnyAsync(
-            v => v.ChapterId == chapter.Id && v.ViewerKey == viewerKey && v.ViewedAt >= since, ct);
-        if (recent) return Result<bool>.Success(false);
+        // Kiểm tra trùng + ghi phải nguyên tử: hai request song song (double-tap, React StrictMode, tab trùng) của cùng
+        // người xem/chương trước đây cùng qua AnyAsync và ghi 2 lượt. Khoá theo (chương, người xem) trong tiến trình;
+        // ponytail: chạy nhiều instance API thì cần advisory lock Postgres — hiện triển khai một instance.
+        var gate = Gate(chapter.Id, viewerKey);
+        await gate.WaitAsync(ct);
+        try
+        {
+            var since = now - ChapterView.DedupWindow;
+            var recent = await _db.ChapterViews.AnyAsync(
+                v => v.ChapterId == chapter.Id && v.ViewerKey == viewerKey && v.ViewedAt >= since, ct);
+            if (recent) return Result<bool>.Success(false);
 
-        _db.ChapterViews.Add(ChapterView.Create(chapter.Id, chapter.SeriesId, viewerKey, now, language));
-        await _db.SaveChangesAsync(ct);
-        return Result<bool>.Success(true);
+            _db.ChapterViews.Add(ChapterView.Create(chapter.Id, chapter.SeriesId, viewerKey, now, language));
+            await _db.SaveChangesAsync(ct);
+            return Result<bool>.Success(true);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
+
+    private static readonly SemaphoreSlim[] Gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim Gate(Guid chapterId, string viewerKey) =>
+        Gates[(int)((uint)HashCode.Combine(chapterId, viewerKey) % (uint)Gates.Length)];
 
     /// <summary>"u:{userId}" hoặc "a:{sha256(ip)}" — không lưu IP thô.</summary>
     internal static string? ViewerKey(Guid? userId, string? ip)

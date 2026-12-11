@@ -2850,6 +2850,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasIndex("SeriesId", "ViewedAt")
                         .HasDatabaseName("ix_chapter_views_series_viewed_at");
 
+                    b.HasIndex("ViewedAt", "ChapterId")
+                        .HasDatabaseName("ix_chapter_views_viewed_at_chapter");
+
                     b.HasIndex("ChapterId", "ViewerKey", "ViewedAt")
                         .HasDatabaseName("ix_chapter_views_chapter_viewer");
 

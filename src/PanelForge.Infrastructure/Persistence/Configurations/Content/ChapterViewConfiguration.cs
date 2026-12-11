@@ -26,5 +26,7 @@ internal sealed class ChapterViewConfiguration : IEntityTypeConfiguration<Chapte
         // Đếm theo bộ truyện + khoảng thời gian (Top Ngày/Tuần/Tháng) và kiểm tra trùng lượt của một người xem.
         builder.HasIndex(v => new { v.SeriesId, v.ViewedAt }).HasDatabaseName("ix_chapter_views_series_viewed_at");
         builder.HasIndex(v => new { v.ChapterId, v.ViewerKey, v.ViewedAt }).HasDatabaseName("ix_chapter_views_chapter_viewer");
+        // Bảng xếp hạng toàn catalog theo kỳ (TASK-35): lọc theo khoảng viewed_at trên mọi Series rồi gom theo chương.
+        builder.HasIndex(v => new { v.ViewedAt, v.ChapterId }).HasDatabaseName("ix_chapter_views_viewed_at_chapter");
     }
 }
