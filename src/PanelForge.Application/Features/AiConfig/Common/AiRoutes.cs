@@ -45,8 +45,8 @@ public static class AiRoutes
     public static string DisabledMessage(AiCapability capability) => capability switch
     {
         AiCapability.Image => "Admin đã tắt sinh ảnh AI.",
-        AiCapability.Translation => "Admin đã tắt dịch AI.",
-        _ => "Admin đã tắt AI chữ."
+        AiCapability.Text => "Admin đã tắt AI.",
+        _ => throw new ArgumentOutOfRangeException(nameof(capability))
     };
 
     /// <summary>Admin đã tắt loại việc này. Chưa có tuyến không tính là tắt (đó là AI_NOT_CONFIGURED).</summary>
@@ -119,7 +119,7 @@ public static class AiRoutes
     /// <summary>Tuyến đang dùng từng API (màn danh sách API, chặn tắt/xoá).</summary>
     public static async Task<Dictionary<Guid, List<AiRouteUseDto>>> UsesAsync(IPanelForgeDbContext db, CancellationToken ct)
     {
-        var routes = await db.AiRoutes.AsNoTracking().ToListAsync(ct);
+        var routes = await db.AiRoutes.AsNoTracking().Where(r => r.Capability != AiCapability.Translation).ToListAsync(ct);
         return routes
             .SelectMany(r => r.FallbackCredentialId is { } f
                 ? new[] { (Id: r.PrimaryCredentialId, Use: new AiRouteUseDto(r.Capability, false)), (Id: f, Use: new AiRouteUseDto(r.Capability, true)) }
@@ -131,11 +131,13 @@ public static class AiRoutes
     public static async Task<IReadOnlyList<AiRouteUseDto>> UsesOfAsync(IPanelForgeDbContext db, Guid credentialId, CancellationToken ct) =>
         (await UsesAsync(db, ct)).GetValueOrDefault(credentialId) ?? [];
 
-    /// <summary>"Chữ, Ảnh (dự phòng)" để báo vì sao không tắt/xoá được.</summary>
+    /// <summary>"AI, Ảnh (dự phòng)" để báo vì sao không tắt/xoá được.</summary>
     public static string Describe(IEnumerable<AiRouteUseDto> uses) =>
         string.Join(", ", uses.Select(u => (u.Capability switch
         {
-            AiCapability.Text => "Chữ", AiCapability.Image => "Ảnh", _ => "Dịch"
+            AiCapability.Text => "AI",
+            AiCapability.Image => "Ảnh",
+            _ => throw new ArgumentOutOfRangeException(nameof(uses))
         }) + (u.IsFallback ? " (dự phòng)" : "")));
 
     /// <summary>

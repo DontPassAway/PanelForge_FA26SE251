@@ -61,8 +61,7 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
                 w.UsedStorageBytes,
                 Ai = db.WorkspaceAiConfigs.Where(c => c.WorkspaceId == w.Id)
                     .Select(c => new { c.MonthlyTokenQuota, c.UsedTokensCurrentMonth, c.MonthlyImageQuota, c.UsedImagesCurrentMonth,
-                        c.MonthlyRequestQuota, c.UsedRequestsCurrentMonth, c.RequestsPerMinuteLimit, c.LastResetAt, c.CreatedAt, c.IsPrepaidTokenBudget,
-                        c.MonthlyTranslationCharacterQuota, c.MonthlyTranslationTokenQuota })
+                        c.MonthlyRequestQuota, c.UsedRequestsCurrentMonth, c.RequestsPerMinuteLimit, c.LastResetAt, c.CreatedAt, c.IsPrepaidTokenBudget })
                     .FirstOrDefault(),
                 Pending = db.QuotaIncreaseRequests.Count(r => r.WorkspaceId == w.Id && r.Status == QuotaIncreaseRequestStatus.Pending),
                 // Kho token chung của chủ Studio (2026-12-09): Studio của chủ có kho hiện token của kho, không của riêng Studio
@@ -72,7 +71,6 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
             .ToListAsync(ct);
 
         var now = DateTime.UtcNow;
-        var translationUsage = await TranslationUsageLedger.ReadUsageAsync(db, rows.Select(r => r.Id).ToArray(), now, ct);
         var nextReset = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
         return rows.Select(r =>
         {
@@ -83,17 +81,11 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
                 : r.Ai is null ? null : Meter(counted || r.Ai.IsPrepaidTokenBudget ? r.Ai.UsedTokensCurrentMonth : 0, r.Ai.MonthlyTokenQuota);
             var images = r.Ai is null ? null : Meter(counted ? r.Ai.UsedImagesCurrentMonth : 0, r.Ai.MonthlyImageQuota);
             var requests = r.Ai is null ? null : Meter(counted ? r.Ai.UsedRequestsCurrentMonth : 0, r.Ai.MonthlyRequestQuota);
-            var providerUsage = translationUsage[r.Id].OrderBy(u => u.Provider).ThenBy(u => u.Meter).ToArray();
             return new AdminWorkspaceResourceDto(
                 r.Id, r.Name, r.OwnerName, r.OwnerEmail, r.Members, r.Series, r.CreatedAt,
                 storage, tokens, images, nextReset, r.Pending,
                 Health(warningPercent, storage.PercentUsed, tokens?.PercentUsed, images?.PercentUsed, requests?.PercentUsed),
-                requests, r.Ai?.RequestsPerMinuteLimit,
-                TranslationUsageLedger.Meter(r.Ai?.MonthlyTranslationCharacterQuota,
-                    TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationCharacters)),
-                TranslationUsageLedger.Meter(r.Ai?.MonthlyTranslationTokenQuota,
-                    TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationTokens)),
-                TranslationPeriod.Next(now), providerUsage, SharedTokenPool: r.Pool is not null);
+                requests, r.Ai?.RequestsPerMinuteLimit, SharedTokenPool: r.Pool is not null);
         }).ToList();
     }
 

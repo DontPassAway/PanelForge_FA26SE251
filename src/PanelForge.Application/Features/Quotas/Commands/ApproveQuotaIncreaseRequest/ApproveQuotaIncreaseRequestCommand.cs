@@ -31,6 +31,8 @@ public sealed class ApproveQuotaIncreaseRequestCommandHandler(IPanelForgeDbConte
             return Result<QuotaIncreaseRequestDto>.Failure("Không tìm thấy yêu cầu.", ResultErrorCodes.NotFound);
         if (request.Status != QuotaIncreaseRequestStatus.Pending)
             return Result<QuotaIncreaseRequestDto>.Failure("Yêu cầu này đã được xử lý.", ResultErrorCodes.Conflict);
+        if (QuotaResourceTypes.IsRetired(request.ResourceType))
+            return Result<QuotaIncreaseRequestDto>.Failure(QuotaResourceTypes.RetiredMessage, ResultErrorCodes.Conflict);
 
         try
         {
@@ -41,8 +43,6 @@ public sealed class ApproveQuotaIncreaseRequestCommandHandler(IPanelForgeDbConte
             return Result<QuotaIncreaseRequestDto>.Failure(ex.Message, ResultErrorCodes.Validation);
         }
 
-        if (request.ResourceType is QuotaResourceType.TranslationCharacters or QuotaResourceType.TranslationTokens)
-            await db.LockWorkspaceAsync(request.WorkspaceId, ct);
         var ai = await WorkspaceQuotas.LoadAiConfigAsync(db, request.WorkspaceId, ct);
         ai = WorkspaceQuotas.Apply(db, request.ResourceType, request.GrantedQuota!.Value, request.Workspace, ai);
         if (request.ResourceType is QuotaResourceType.Storage or QuotaResourceType.AiTokens)

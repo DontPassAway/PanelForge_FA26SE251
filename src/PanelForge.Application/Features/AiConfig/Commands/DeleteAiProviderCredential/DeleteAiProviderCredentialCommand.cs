@@ -6,7 +6,7 @@ using PanelForge.Application.Features.AiConfig.Common;
 
 namespace PanelForge.Application.Features.AiConfig.Commands.DeleteAiProviderCredential;
 
-/// <summary>Xoá mềm API AI. Còn nằm trong tuyến Chữ/Ảnh/Dịch thì từ chối (plan 24): đổi tuyến trước.</summary>
+/// <summary>Xoá mềm API AI. Còn nằm trong tuyến AI/Ảnh thì từ chối (plan 24): đổi tuyến trước.</summary>
 public sealed record DeleteAiProviderCredentialCommand(Guid Id) : IRequest<Result<bool>>;
 
 public sealed class DeleteAiProviderCredentialCommandHandler(IPanelForgeDbContext db)

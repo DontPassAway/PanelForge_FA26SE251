@@ -32,19 +32,11 @@ public class WorkspaceAiConfig : BaseEntity
 
     /// <summary>Số lượt gọi AI tối đa mỗi tháng (cùng chu kỳ reset với token). 0 = không giới hạn.</summary>
     public long MonthlyRequestQuota { get; private set; } = 0;
+    /// <summary>Đã bỏ (plan 28): dịch tiêu token AI chung. Giữ cột, không đọc, không ghi.</summary>
     public long? MonthlyTranslationCharacterQuota { get; private set; }
+    /// <summary>Đã bỏ (plan 28), như <see cref="MonthlyTranslationCharacterQuota"/>.</summary>
     public long? MonthlyTranslationTokenQuota { get; private set; }
 
-    public void SetTranslationQuota(QuotaResourceType meter, long quota)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(quota);
-        switch (meter)
-        {
-            case QuotaResourceType.TranslationCharacters: MonthlyTranslationCharacterQuota = quota; break;
-            case QuotaResourceType.TranslationTokens: MonthlyTranslationTokenQuota = quota; break;
-            default: throw new ArgumentOutOfRangeException(nameof(meter));
-        }
-    }
     public long UsedRequestsCurrentMonth { get; private set; } = 0;
     /// <summary>Số lượt gọi AI tối đa trong một phút (cửa sổ cố định 60 giây). 0 = không giới hạn.</summary>
     public int RequestsPerMinuteLimit { get; private set; } = 0;

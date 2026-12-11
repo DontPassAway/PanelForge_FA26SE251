@@ -22,7 +22,7 @@ public sealed class SetAiRouteEnabledCommandHandler(IPanelForgeDbContext db) : I
     public async Task<Result<AiRouteDto>> Handle(SetAiRouteEnabledCommand command, CancellationToken ct)
     {
         var (capability, r) = (command.Capability, command.Request);
-        if (!Enum.IsDefined(capability))
+        if (!AiCapabilities.IsActive(capability))
             return Result<AiRouteDto>.Failure("Loại việc AI không hợp lệ.", ResultErrorCodes.Validation);
 
         var route = await db.AiRoutes.FirstOrDefaultAsync(x => x.Capability == capability, ct);
