@@ -119,11 +119,11 @@ public class AiProviderCredentialTests
         var cf = LegacyCloudflare();
         Credentials(textOnly, oa, cf);
         Route(AiCapability.Image, textOnly, oa);
-        Route(AiCapability.Translation, cf);
+        Route(AiCapability.Text, cf);
 
         var image = (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Image, default)).Value!;
         image.Primary.CredentialId.Should().Be(oa.Id);
-        (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Translation, default)).ErrorCode
+        (await AiRoutes.ResolveAsync(_db.Object, _protector.Object, AiCapability.Text, default)).ErrorCode
             .Should().Be(ResultErrorCodes.AiNotConfigured);
     }
 
@@ -228,7 +228,9 @@ public class AiProviderCredentialTests
         (await Send(AiCapability.Text, gemini.Id, gemini.Id)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await Send(AiCapability.Text, off.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await Send(AiCapability.Image, textOnly.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        (await Send(AiCapability.Translation, cf.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Send(AiCapability.Text, cf.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        // Plan 28: tuyến Dịch đã gộp vào AI, kể cả API hợp lệ cũng không đặt được
+        (await Send(AiCapability.Translation, gemini.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         _routes.Should().BeEmpty();
 
         var ok = await Send(AiCapability.Text, gemini.Id, oa.Id);

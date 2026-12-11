@@ -1,10 +1,10 @@
+using PanelForge.AI.Contracts;
 using FluentAssertions;
 using Microsoft.AspNetCore.DataProtection;
 using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
-using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Application.Features.Translation;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
@@ -24,7 +24,6 @@ public sealed class SuggestSfxCommandTests : IDisposable
 {
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
     private readonly Mock<IPageRepository> _pages = new();
-    private readonly Mock<ITranslationUsageLedger> _ledger = new(MockBehavior.Strict);
     private readonly TranslationSuggestionTokens _tokens = new(new EphemeralDataProtectionProvider());
 
     private readonly Guid _producerId;
@@ -105,43 +104,28 @@ public sealed class SuggestSfxCommandTests : IDisposable
 
         _pages.Setup(p => p.GetAsync(_page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(_page);
 
-        _ledger.Setup(l => l.ReserveAsync(It.IsAny<TranslationReservation>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(TranslationReservationResult.Acquired);
-        _ledger.Setup(l => l.CompleteAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(),
-                It.IsAny<TranslationUsageStatus>(), It.IsAny<long>(), It.IsAny<long>(), It.IsAny<int>(), CancellationToken.None))
-            .ReturnsAsync(true);
     }
 
     public void Dispose() => _db.Dispose();
 
-    private SuggestSfxCommandHandler CreateHandler(ITranslationProvider provider) =>
-        new(_db, _pages.Object, new TranslationOrchestrator(_db, _ledger.Object, [provider], TranslationRouteFixture.Protector()), _tokens);
+    private SuggestSfxCommandHandler CreateHandler(TranslationAi ai) =>
+        new(_db, _pages.Object, _tokens, ai.Usage.Object, ai.Settings, ai.Protector, ai.Client.Object);
 
-    private static Mock<ITranslationProvider> LlmProvider(Action<SfxHintRequest>? capture = null)
-    {
-        var p = new Mock<ITranslationProvider>();
-        p.SetupGet(x => x.Provider).Returns(TranslationProvider.Gemini);
-        p.Setup(x => x.ReserveSfxUnits(It.IsAny<SfxHintRequest>())).Returns(500);
-        p.Setup(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()))
-            .Callback<SfxHintRequest, TranslationEndpoint, CancellationToken>((req, _, _) => capture?.Invoke(req))
-            .ReturnsAsync(new SfxHintProviderResult(
-                TranslationProviderOutcome.Success,
-                new SfxHint("xoet", "tiếng kiếm chém", ["SLASH", "SWISH"], "blade slash"),
-                Tokens: 200));
-        return p;
-    }
+    private static TranslationAi LlmProvider() => TranslationRouteFixture.Ai(_ => TranslationRouteFixture.Ok(
+        sfx: new SfxHint("xoet", "tiếng kiếm chém", ["SLASH", "SWISH"], "blade slash")));
 
     [Fact]
     public async Task Handle_ValidSfxWithPanelActionAndNarrationContext_ReturnsOptionsWithTokens_AndDoesNotMutatePage()
     {
-        SfxHintRequest? captured = null;
-        var handler = CreateHandler(LlmProvider(req => captured = req).Object);
+        var ai = LlmProvider();
+        var handler = CreateHandler(ai);
 
         var result = await handler.Handle(
             new SuggestSfxCommand(_chapter.Id, "en", _page.Id, _sfxElementId, Guid.NewGuid(), _lettererId),
             default);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        var captured = ai.Requests.Should().ContainSingle().Subject.Sfx;
         captured.Should().NotBeNull();
         captured!.SourceText.Should().Be("XOẸT");
         captured.ActionContext.Should().Be("Kaito vung kiếm. Gió rít qua hành lang.");
@@ -168,26 +152,26 @@ public sealed class SuggestSfxCommandTests : IDisposable
     public async Task Handle_NonSfxElement_ReturnsSourceUnavailable()
     {
         var provider = LlmProvider();
-        var result = await CreateHandler(provider.Object).Handle(
+        var result = await CreateHandler(provider).Handle(
             new SuggestSfxCommand(_chapter.Id, "en", _page.Id, _speechElementId, Guid.NewGuid(), _lettererId),
             default);
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(TranslationErrors.SourceUnavailable);
-        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()), Times.Never);
+        provider.Requests.Should().BeEmpty();
     }
 
     [Fact]
     public async Task Handle_NonLettererUser_ReturnsForbidden()
     {
         var provider = LlmProvider();
-        var result = await CreateHandler(provider.Object).Handle(
+        var result = await CreateHandler(provider).Handle(
             new SuggestSfxCommand(_chapter.Id, "en", _page.Id, _sfxElementId, Guid.NewGuid(), _editorId),
             default);
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()), Times.Never);
+        provider.Requests.Should().BeEmpty();
     }
 
     [Fact]
@@ -199,12 +183,12 @@ public sealed class SuggestSfxCommandTests : IDisposable
         await _db.SaveChangesAsync();
 
         var provider = LlmProvider();
-        var result = await CreateHandler(provider.Object).Handle(
+        var result = await CreateHandler(provider).Handle(
             new SuggestSfxCommand(_chapter.Id, "en", _page.Id, _sfxElementId, Guid.NewGuid(), _lettererId),
             default);
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        provider.Verify(x => x.SuggestSfxAsync(It.IsAny<SfxHintRequest>(), It.IsAny<TranslationEndpoint>(), It.IsAny<CancellationToken>()), Times.Never);
+        provider.Requests.Should().BeEmpty();
     }
 }
