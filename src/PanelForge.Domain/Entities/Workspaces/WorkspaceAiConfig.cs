@@ -32,11 +32,6 @@ public class WorkspaceAiConfig : BaseEntity
 
     /// <summary>Số lượt gọi AI tối đa mỗi tháng (cùng chu kỳ reset với token). 0 = không giới hạn.</summary>
     public long MonthlyRequestQuota { get; private set; } = 0;
-    /// <summary>Đã bỏ (plan 28): dịch tiêu token AI chung. Giữ cột, không đọc, không ghi.</summary>
-    public long? MonthlyTranslationCharacterQuota { get; private set; }
-    /// <summary>Đã bỏ (plan 28), như <see cref="MonthlyTranslationCharacterQuota"/>.</summary>
-    public long? MonthlyTranslationTokenQuota { get; private set; }
-
     public long UsedRequestsCurrentMonth { get; private set; } = 0;
     /// <summary>Số lượt gọi AI tối đa trong một phút (cửa sổ cố định 60 giây). 0 = không giới hạn.</summary>
     public int RequestsPerMinuteLimit { get; private set; } = 0;
@@ -205,13 +200,10 @@ public class WorkspaceAiConfig : BaseEntity
 
     /// <summary>
     /// Bộ đếm tháng chỉ được đưa về 0 khi có lượt gọi AI (OPS-22). Màn đọc mức dùng gọi hàm này để
-    /// không hiện số của tháng trước khi Studio chưa gọi AI lần nào trong tháng mới (UTC).
+    /// không hiện số của tháng trước khi Studio chưa gọi AI lần nào trong tháng mới. Tháng tính theo giờ VN (<see cref="AiMonth"/>).
     /// </summary>
     public static bool IsCountedThisMonth(DateTime? lastResetAt, DateTime createdAt, DateTime utcNow)
-    {
-        var last = lastResetAt ?? createdAt;
-        return last.Year == utcNow.Year && last.Month == utcNow.Month;
-    }
+        => AiMonth.IsSameMonth(lastResetAt ?? createdAt, utcNow);
 
     /// <summary>
     /// Studio dùng chung kho token của chủ Studio (D12, sửa 2026-12-09): hạn mức token nằm ở <see cref="StudioResourcePool"/>,

@@ -38,7 +38,6 @@ public class AiProviderCredentialTests
         _db.Setup(d => d.AiRoutes).Returns(() => DbSetMockHelper.CreateDbSetMock(_routes));
         _db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(_audit));
         _db.Setup(d => d.AiUsageRecords).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiUsageRecord>()));
-        _db.Setup(d => d.TranslationUsageEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<TranslationUsageEntry>()));
     }
 
     private void Credentials(params AiProviderCredential[] creds) =>
@@ -229,8 +228,8 @@ public class AiProviderCredentialTests
         (await Send(AiCapability.Text, off.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await Send(AiCapability.Image, textOnly.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await Send(AiCapability.Text, cf.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        // Plan 28: tuyến Dịch đã gộp vào AI, kể cả API hợp lệ cũng không đặt được
-        (await Send(AiCapability.Translation, gemini.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        // Plan 28: số 3 của tuyến Dịch cũ không còn trong enum, kể cả API hợp lệ cũng không đặt được
+        (await Send((AiCapability)3, gemini.Id, null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         _routes.Should().BeEmpty();
 
         var ok = await Send(AiCapability.Text, gemini.Id, oa.Id);
