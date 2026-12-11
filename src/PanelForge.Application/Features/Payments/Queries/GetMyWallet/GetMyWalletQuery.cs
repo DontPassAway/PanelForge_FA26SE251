@@ -28,11 +28,29 @@ public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, 
             await _db.SaveChangesAsync(ct);
         }
 
-        var unlockedChapterIds = await _db.ChapterEntitlements
+        var unlockedEditions = await _db.ChapterEntitlements
             .AsNoTracking()
             .Where(e => e.UserId == q.UserId && !e.IsDeleted)
-            .Select(e => e.ChapterId.ToString())
+            .Select(e => new { e.ChapterId, e.Language })
             .ToListAsync(ct);
+        var pending = await _db.PaymentTransactions.AsNoTracking()
+            .Where(t => t.UserId == q.UserId && !t.IsDeleted
+                && t.Type == PaymentTransactionType.Topup && t.Status == PaymentTransactionStatus.Pending
+                && t.QrImageUrl != "")
+            .OrderByDescending(t => t.CreatedAt)
+            .ThenByDescending(t => t.Id)
+            .Select(t => new { t.OrderCode, t.AmountVnd, t.QrImageUrl, t.BankAccountNo, t.BankAccountName })
+            .FirstOrDefaultAsync(ct);
+        var pendingTopup = pending is null ? null : new TopupResponse(
+            OrderId: pending.OrderCode,
+            Coins: (int)pending.AmountVnd / 100,
+            AmountVnd: (int)pending.AmountVnd,
+            QrCodeUrl: pending.QrImageUrl,
+            BankName: null,
+            AccountNumber: pending.BankAccountNo,
+            AccountName: pending.BankAccountName,
+            TransferContent: pending.OrderCode,
+            IsCompleted: false);
 
         // Lịch sử Ví chỉ gồm giao dịch đã thực sự làm đổi số dư: đơn Approved, là nạp ví (VietQR / Google Play /
         // Admin hoàn tiền) hoặc mở chương / VIP trừ thẳng từ Ví (không có mã VietQR). Đơn Pending/Rejected/Expired
@@ -103,8 +121,10 @@ public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, 
             // Q4 (OPS-11): VIP không còn quyền đọc; giữ trường cho client cũ nhưng luôn báo không VIP.
             IsVip: false,
             VipExpiresAt: null,
-            UnlockedChapterIds: unlockedChapterIds,
-            Transactions: txDtos
+            UnlockedChapterIds: unlockedEditions.Select(e => e.ChapterId.ToString()).Distinct().ToList(),
+            Transactions: txDtos,
+            UnlockedEditionKeys: unlockedEditions.Select(e => $"{e.ChapterId}:{e.Language}").Distinct().ToList(),
+            PendingTopup: pendingTopup
         ));
     }
 }

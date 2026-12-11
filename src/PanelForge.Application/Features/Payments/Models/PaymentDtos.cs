@@ -19,7 +19,9 @@ public sealed record UserWalletDto(
     bool IsVip,
     DateTime? VipExpiresAt,
     IReadOnlyList<string> UnlockedChapterIds,
-    IReadOnlyList<WalletTransactionDto> Transactions
+    IReadOnlyList<WalletTransactionDto> Transactions,
+    IReadOnlyList<string>? UnlockedEditionKeys = null,
+    TopupResponse? PendingTopup = null
 );
 
 /// <param name="Purpose">
