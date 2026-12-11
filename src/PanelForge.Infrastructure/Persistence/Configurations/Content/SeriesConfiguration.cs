@@ -49,6 +49,9 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
 
         builder.Property(s => s.IsCompleted).HasColumnName("is_completed").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
 
+        builder.Property(s => s.AllowSoloCreatorReview).HasColumnName("allow_solo_creator_review").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
+        builder.Property(s => s.AiEnabled).HasColumnName("ai_enabled").HasColumnType("boolean").HasDefaultValue(true).IsRequired();
+
         builder.Property(s => s.OriginalLanguage)
                .HasColumnName("original_language")
                .HasColumnType("varchar(10)")
@@ -58,7 +61,7 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
         builder.Property(s => s.ReleaseLanguages)
                .HasColumnName("release_languages")
                .HasColumnType("jsonb")
-               .HasDefaultValueSql("'[\"vi\",\"en\"]'::jsonb")
+               .HasDefaultValueSql("'[\"vi\",\"en\",\"ja\"]'::jsonb")
                .HasConversion(
                    v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
                    v => System.Text.Json.JsonSerializer.Deserialize<List<string>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new List<string>())
@@ -72,12 +75,53 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                .HasColumnName("story_arc")
                .HasColumnType("text");
 
+        builder.Property(s => s.AiImageLevel)
+               .HasColumnName("ai_image_level")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<AiImageLevel>(v))
+               .IsRequired();
+
+        builder.Property(s => s.ColorMode)
+               .HasColumnName("color_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<SeriesColorMode>(v))
+               .HasDefaultValue(SeriesColorMode.Monochrome)
+               .IsRequired();
+
+        builder.Property(s => s.ColorFirstPageCount)
+               .HasColumnName("color_first_page_count")
+               .HasColumnType("integer");
+
+        builder.Property(s => s.AiReviewMode)
+               .HasColumnName("ai_review_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<AiReviewMode>(v))
+               .IsRequired();
+
+        builder.Property(s => s.AiImageProvider).HasColumnName("ai_image_provider").HasColumnType("varchar(20)");
+        builder.Property(s => s.AiImageModel).HasColumnName("ai_image_model").HasColumnType("varchar(200)");
+        builder.Property(s => s.AiImageFallbackModel).HasColumnName("ai_image_fallback_model").HasColumnType("varchar(200)");
+
         builder.Property(s => s.ReadingDirection)
                .HasColumnName("reading_direction")
                .HasColumnType("varchar(20)")
                .HasConversion(
                    v => v.ToString(),
                    v => Enum.Parse<ReadingDirection>(v))
+               .IsRequired();
+
+        builder.Property(s => s.ReaderLayout)
+               .HasColumnName("reader_layout")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<ReaderLayout>(v))
                .IsRequired();
 
         builder.Property(s => s.Genre)
@@ -119,17 +163,5 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                .WithOne(p => p.Series)
                .HasForeignKey<PipelineDefinition>(p => p.SeriesId)
                .OnDelete(DeleteBehavior.SetNull);
-
-        // Task 8: Typography Presets — 1:N
-        builder.HasMany(s => s.TypographyPresets)
-               .WithOne(p => p.Series)
-               .HasForeignKey(p => p.SeriesId)
-               .OnDelete(DeleteBehavior.Cascade);
-
-        // Task 9: Consistency Rules — 1:N
-        builder.HasMany(s => s.ConsistencyRules)
-               .WithOne(r => r.Series)
-               .HasForeignKey(r => r.SeriesId)
-               .OnDelete(DeleteBehavior.Cascade);
     }
 }

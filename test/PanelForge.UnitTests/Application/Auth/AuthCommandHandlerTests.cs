@@ -15,9 +15,11 @@ using PanelForge.Application.Features.Auth.Commands.Login;
 using PanelForge.Application.Features.Auth.Commands.Register;
 using PanelForge.Application.Features.Auth.Commands.ResendVerificationEmail;
 using PanelForge.Application.Features.Auth.Commands.ResetPassword;
+using PanelForge.Application.Features.Auth.Commands.SendChangePasswordOtp;
 using PanelForge.Application.Features.Auth.Commands.RefreshToken;
 using PanelForge.Application.Features.Auth.Commands.VerifyEmail;
 using PanelForge.Application.Features.Auth.Commands.VerifyTwoFactor;
+using PanelForge.Application.Features.Auth.Commands.RegenerateRecoveryCodes;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Authentication;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -49,6 +51,17 @@ public class AuthCommandHandlerTests
         // Session policy (V1.2): user chưa thuộc Workspace nào → không bị giới hạn thêm
         _dbContextMock.Setup(db => db.WorkspaceMembers)
             .Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Workspaces.WorkspaceMember>()));
+        SetEmailDelivery(true);
+    }
+
+    private void SetEmailDelivery(bool delivered)
+    {
+        _emailServiceMock.Setup(e => e.SendEmailVerificationAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(delivered);
+        _emailServiceMock.Setup(e => e.SendPasswordResetEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(delivered);
+        _emailServiceMock.Setup(e => e.SendChangePasswordOtpAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(delivered);
     }
 
     private void SetupUsers(List<User> users)
@@ -73,16 +86,17 @@ public class AuthCommandHandlerTests
     // ══════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Register_WhenEmailAlreadyExists_ShouldFail()
+    public async Task Register_WhenEmailAlreadyExists_ShouldReturnGenericSuccessWithoutCreatingDuplicate()
     {
-        SetupUsers(new List<User> { User.Create("test@example.com", "Existing User", "hashed_pwd") });
+        var users = new List<User> { User.Create("test@example.com", "Existing User", "hashed_pwd") };
+        SetupUsers(users);
 
         var result = await Register().Handle(
             new RegisterCommand("test@example.com", "Password123!", "New User", null), CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().BeNull(); // → 400
-        result.ErrorMessage.Should().Be("Email đã được đăng ký trong hệ thống.");
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.User.Should().BeNull();
+        users.Should().HaveCount(1);
     }
 
     [Fact]
@@ -106,7 +120,25 @@ public class AuthCommandHandlerTests
         usersList.Should().ContainSingle(u => u.Email == "tam@example.com");
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _emailServiceMock.Verify(e => e.SendEmailVerificationAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+            "tam@example.com", It.IsAny<string>(), "Bui Ngoc Tam", AuthSecrets.OtpLifetime, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Register_WhenEmailCannotBeSent_ShouldFailWithoutCreatingUser()
+    {
+        var usersList = new List<User>();
+        SetupUsers(usersList);
+        SetEmailDelivery(false);
+        _passwordHasherMock.Setup(h => h.HashPassword(It.IsAny<string>())).Returns("hashed");
+
+        var result = await Register().Handle(
+            new RegisterCommand("tam@example.com", "Password123!", "Bui Ngoc Tam", null), CancellationToken.None);
+
+        // Không tạo tài khoản: người dùng đăng ký lại được thay vì kẹt ở "Email đã được đăng ký".
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.EmailDeliveryFailed); // → 503
+        usersList.Should().BeEmpty();
+        _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -329,7 +361,7 @@ public class AuthCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         _emailServiceMock.Verify(e => e.SendPasswordResetEmailAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -345,7 +377,7 @@ public class AuthCommandHandlerTests
         user.PasswordResetTokenExpiresAt.Should().BeAfter(DateTime.UtcNow);
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _emailServiceMock.Verify(e => e.SendPasswordResetEmailAsync(
-            user.Email, It.IsAny<string>(), user.FullName, It.IsAny<CancellationToken>()), Times.Once);
+            user.Email, It.IsAny<string>(), user.FullName, AuthSecrets.OtpLifetime, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -375,7 +407,8 @@ public class AuthCommandHandlerTests
         var result = await new ResetPasswordCommandHandler(_dbContextMock.Object, _passwordHasherMock.Object)
             .Handle(new ResetPasswordCommand("user@example.com", "999999", "NewSecret123!"), CancellationToken.None);
 
-        result.ErrorMessage.Should().StartWith("Mã xác thực đặt lại mật khẩu không chính xác.");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
     }
 
     [Fact]
@@ -388,7 +421,8 @@ public class AuthCommandHandlerTests
         var result = await new ResetPasswordCommandHandler(_dbContextMock.Object, _passwordHasherMock.Object)
             .Handle(new ResetPasswordCommand("user@example.com", "123456", "NewSecret123!"), CancellationToken.None);
 
-        result.ErrorMessage.Should().Contain("đã hết hạn");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -421,7 +455,8 @@ public class AuthCommandHandlerTests
         var result = await new VerifyEmailCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
             .Handle(new VerifyEmailCommand("user@example.com", "654321"), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Email hoặc mã xác thực không hợp lệ.");
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -435,8 +470,8 @@ public class AuthCommandHandlerTests
         var result = await new VerifyEmailCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
             .Handle(new VerifyEmailCommand("user@example.com", "bat-ky"), CancellationToken.None);
 
-        result.Value!.Token.Should().BeNull();
-        result.Value.RefreshToken.Should().BeNull();
+        result.IsSuccess.Should().BeFalse();
+        result.Value.Should().BeNull();
     }
 
     [Fact]
@@ -492,13 +527,15 @@ public class AuthCommandHandlerTests
     }
 
     [Fact]
-    public async Task RefreshToken_WhenRevokedTokenReused_ShouldRevokeAllSessions()
+    public async Task RefreshToken_WhenRotatedTokenReused_ShouldRevokeAllSessions()
     {
         var user = User.Create("user@example.com", "User", "hash");
         var stolen = RefreshToken.Create(user.Id, HashToken("stolen"), DateTime.UtcNow.AddDays(1));
         stolen.Revoke();
         var other = RefreshToken.Create(user.Id, HashToken("other-session"), DateTime.UtcNow.AddDays(1));
-        _refreshTokens.AddRange(new[] { stolen, other });
+        var successor = RefreshToken.Create(user.Id, HashToken("successor"), DateTime.UtcNow.AddDays(1), stolen.SessionId);
+        typeof(RefreshToken).GetProperty(nameof(RefreshToken.CreatedAt))!.SetValue(successor, stolen.CreatedAt.AddMinutes(30));
+        _refreshTokens.AddRange(new[] { stolen, successor, other });
         SetupRefreshTokenUser(stolen, user);
 
         var result = await new RefreshTokenCommandHandler(_dbContextMock.Object, _jwtTokenGeneratorMock.Object)
@@ -530,7 +567,35 @@ public class AuthCommandHandlerTests
         => typeof(RefreshToken).GetProperty(nameof(RefreshToken.User))!.SetValue(token, user);
 
     [Fact]
-    public async Task ResendVerification_WhenAlreadyConfirmed_ShouldFail()
+    public async Task ResendVerification_WhenEmailCannotBeSent_ShouldFail()
+    {
+        var user = User.Create("user@example.com", "User", "hash");
+        SetupUsers(new List<User> { user });
+        SetEmailDelivery(false);
+
+        var result = await new ResendVerificationEmailCommandHandler(_dbContextMock.Object, _emailServiceMock.Object)
+            .Handle(new ResendVerificationEmailCommand("user@example.com"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.EmailDeliveryFailed);
+    }
+
+    [Fact]
+    public async Task SendChangePasswordOtp_WhenEmailCannotBeSent_ShouldFail()
+    {
+        var user = User.Create("user@example.com", "User", "hash");
+        SetupUsers(new List<User> { user });
+        SetEmailDelivery(false);
+
+        var result = await new SendChangePasswordOtpCommandHandler(_dbContextMock.Object, _emailServiceMock.Object)
+            .Handle(new SendChangePasswordOtpCommand(user.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.EmailDeliveryFailed);
+    }
+
+    [Fact]
+    public async Task ResendVerification_WhenAlreadyConfirmed_ShouldReturnSuccessWithoutLeaking()
     {
         var user = User.Create("user@example.com", "User", "hash");
         user.ConfirmEmail();
@@ -539,7 +604,10 @@ public class AuthCommandHandlerTests
         var result = await new ResendVerificationEmailCommandHandler(_dbContextMock.Object, _emailServiceMock.Object)
             .Handle(new ResendVerificationEmailCommand("user@example.com"), CancellationToken.None);
 
-        result.ErrorMessage.Should().Be("Tài khoản email này đã được xác thực trước đó.");
+        result.IsSuccess.Should().BeTrue();
+        _emailServiceMock.Verify(
+            e => e.SendEmailVerificationAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -622,6 +690,157 @@ public class AuthCommandHandlerTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
     }
+
+    [Fact]
+    public async Task VerifyTwoFactor_WhenSameCodeReplayed_ShouldRejectSecondUse()
+    {
+        // RFC 6238 §5.2: mã đã chấp nhận một lần không được dùng lại (dù vẫn còn trong cửa sổ ±30 giây)
+        var (user, code) = CreateTwoFactorUser();
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(user, It.IsAny<Guid>())).Returns(("jwt-2fa-token", DateTime.UtcNow.AddDays(7)));
+        var command = new VerifyTwoFactorCommand(null, code, user.Email, false, null, ChallengeEmail: user.Email);
+
+        var first = await VerifyTwoFactor().Handle(command, CancellationToken.None);
+        var replay = await VerifyTwoFactor().Handle(command, CancellationToken.None);
+
+        first.IsSuccess.Should().BeTrue();
+        user.TwoFactorLastUsedStep.Should().NotBeNull();
+        replay.IsSuccess.Should().BeFalse();
+        replay.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        replay.ErrorMessage.Should().Contain("đã được dùng");
+    }
+
+    [Fact]
+    public async Task ConfirmTwoFactorSetup_ThenLoginWithSameCode_ShouldRejectLogin()
+    {
+        // Mã vừa dùng để bật 2FA không được dùng tiếp để hoàn tất đăng nhập
+        var user = User.Create("setup@example.com", "Setup User", "hashed_pwd");
+        user.ConfirmEmail();
+        var secretBytes = KeyGeneration.GenerateRandomKey(20);
+        user.SetTwoFactorSecret(Base32Encoding.ToString(secretBytes));
+        var code = new Totp(secretBytes).ComputeTotp();
+        SetupUsers(new List<User> { user });
+
+        var setup = await VerifyTwoFactor().Handle(
+            new VerifyTwoFactorCommand(user.Id, code, null, false, null), CancellationToken.None);
+        var login = await VerifyTwoFactor().Handle(
+            new VerifyTwoFactorCommand(null, code, user.Email, false, null, ChallengeEmail: user.Email), CancellationToken.None);
+
+        setup.IsSuccess.Should().BeTrue();
+        user.TwoFactorEnabled.Should().BeTrue();
+        login.IsSuccess.Should().BeFalse();
+    }
+
+    // ---- Mã khôi phục 2FA ----
+
+    private async Task<(User user, IReadOnlyList<string> codes)> EnableWithRecoveryCodes()
+    {
+        var user = User.Create("rc@example.com", "Recovery User", "hashed_pwd");
+        user.ConfirmEmail();
+        var secretBytes = KeyGeneration.GenerateRandomKey(20);
+        user.SetTwoFactorSecret(Base32Encoding.ToString(secretBytes));
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(user, It.IsAny<Guid>())).Returns(("jwt-rc", DateTime.UtcNow.AddDays(7)));
+
+        var setup = await VerifyTwoFactor().Handle(
+            new VerifyTwoFactorCommand(user.Id, new Totp(secretBytes).ComputeTotp(), null, false, null), CancellationToken.None);
+        return (user, setup.Value!.RecoveryCodes!);
+    }
+
+    private VerifyTwoFactorCommand LoginChallenge(User user, string code)
+        => new(null, code, user.Email, false, null, ChallengeEmail: user.Email);
+
+    [Fact]
+    public async Task ConfirmTwoFactorSetup_ShouldIssueTenUniqueRecoveryCodes_StoredOnlyAsHashes()
+    {
+        var (user, codes) = await EnableWithRecoveryCodes();
+
+        codes.Should().HaveCount(10).And.OnlyHaveUniqueItems();
+        codes.Should().AllSatisfy(c => c.Should().MatchRegex("^[2-9A-HJKMNP-Z]{5}-[2-9A-HJKMNP-Z]{5}$"));
+        user.TwoFactorRecoveryCodesLeft.Should().Be(10);
+        codes.Should().AllSatisfy(c => user.TwoFactorRecoveryCodes.Should().NotContain(c));
+    }
+
+    [Fact]
+    public async Task VerifyTwoFactor_WithRecoveryCode_ShouldSignIn_ConsumeCode_AndRejectReuse()
+    {
+        var (user, codes) = await EnableWithRecoveryCodes();
+
+        // Nhập thường + bỏ gạch nối vẫn khớp
+        var first = await VerifyTwoFactor().Handle(
+            LoginChallenge(user, codes[0].Replace("-", "").ToLowerInvariant()), CancellationToken.None);
+        var reuse = await VerifyTwoFactor().Handle(LoginChallenge(user, codes[0]), CancellationToken.None);
+
+        first.IsSuccess.Should().BeTrue();
+        first.Value!.Message.Should().Contain("mã khôi phục").And.Contain("Còn 9 mã");
+        user.TwoFactorRecoveryCodesLeft.Should().Be(9);
+        reuse.IsSuccess.Should().BeFalse();
+        reuse.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+    }
+
+    [Fact]
+    public async Task VerifyTwoFactor_WithUnknownRecoveryCode_ShouldBeUnauthorized_AndKeepCodes()
+    {
+        var (user, _) = await EnableWithRecoveryCodes();
+
+        var result = await VerifyTwoFactor().Handle(LoginChallenge(user, "AAAAA-AAAAA"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        user.TwoFactorRecoveryCodesLeft.Should().Be(10);
+    }
+
+    [Fact]
+    public async Task DisableTwoFactor_WithPasswordAndRecoveryCode_ShouldDisable_AndClearCodes()
+    {
+        // Mất điện thoại: mật khẩu + mã khôi phục vẫn tắt được 2FA
+        var (user, codes) = await EnableWithRecoveryCodes();
+        _passwordHasherMock.Setup(h => h.VerifyPassword("Password123!", "hashed_pwd")).Returns(true);
+
+        var result = await DisableTwoFactor().Handle(
+            new DisableTwoFactorCommand(user.Id, codes[3], "Password123!"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        user.TwoFactorEnabled.Should().BeFalse();
+        user.TwoFactorRecoveryCodes.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RegenerateRecoveryCodes_ShouldReplaceAllOldCodes()
+    {
+        var (user, oldCodes) = await EnableWithRecoveryCodes();
+        var handler = new RegenerateRecoveryCodesCommandHandler(_dbContextMock.Object, _totpService);
+
+        var regenerated = await handler.Handle(
+            new RegenerateRecoveryCodesCommand(user.Id, oldCodes[0]), CancellationToken.None);
+        var oldStillWorks = await VerifyTwoFactor().Handle(LoginChallenge(user, oldCodes[1]), CancellationToken.None);
+        var newWorks = await VerifyTwoFactor().Handle(
+            LoginChallenge(user, regenerated.Value!.RecoveryCodes[0]), CancellationToken.None);
+
+        regenerated.Value!.RecoveryCodes.Should().HaveCount(10).And.NotIntersectWith(oldCodes);
+        oldStillWorks.IsSuccess.Should().BeFalse();
+        newWorks.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task RegenerateRecoveryCodes_WithWrongCode_ShouldBeUnauthorized_AndKeepOldCodes()
+    {
+        var (user, oldCodes) = await EnableWithRecoveryCodes();
+        var handler = new RegenerateRecoveryCodesCommandHandler(_dbContextMock.Object, _totpService);
+
+        var result = await handler.Handle(new RegenerateRecoveryCodesCommand(user.Id, "000000"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        (await VerifyTwoFactor().Handle(LoginChallenge(user, oldCodes[0]), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("12345")]
+    [InlineData("abcdef")]
+    [InlineData("1234567")]
+    public void MatchTimeStep_WhenCodeIsNotSixDigits_ShouldReturnNull(string code)
+        => _totpService.MatchTimeStep("JBSWY3DPEHPK3PXP", code).Should().BeNull();
 
     [Fact]
     public async Task ForgetDevice_WhenTokenProvided_ShouldRemoveDevice()
@@ -816,7 +1035,7 @@ public class AuthCommandHandlerTests
         _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
 
         var result = await ExternalLogin(new ExternalIdentityResult(
-                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: " New@Gmail.com ", Name: null))
+                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: " New@Gmail.com ", Name: null, EmailVerified: true))
             .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
 
         result.Value!.Token.Should().Be("jwt");
@@ -825,5 +1044,66 @@ public class AuthCommandHandlerTests
         created.FullName.Should().Be("new");
         created.FirebaseUid.Should().Be("fb-uid");
         created.IsEmailConfirmed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenEmailNotVerified_ShouldNotCreateOrLinkAccount()
+    {
+        var victim = User.Create("victim@example.com", "Victim", "hash");
+        var users = new List<User> { victim };
+        SetupUsers(users);
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "attacker-uid", Email: "victim@example.com", EmailVerified: false))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        victim.FirebaseUid.Should().BeNull();
+        users.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenEmailBelongsToAccountLinkedToAnotherUid_ShouldReject()
+    {
+        var victim = User.Create("victim@example.com", "Victim", "hash");
+        victim.LinkFirebase("victim-uid");
+        SetupUsers(new List<User> { victim });
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "attacker-uid", Email: "victim@example.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
+        victim.FirebaseUid.Should().Be("victim-uid");
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenVerifiedEmailMatchesUnlinkedAccount_ShouldLinkAndSignIn()
+    {
+        var user = User.Create("owner@example.com", "Owner", "hash");
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "owner-uid", Email: "Owner@Example.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.Value!.Token.Should().Be("jwt");
+        user.FirebaseUid.Should().Be("owner-uid");
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenUidAlreadyLinked_ShouldSignInEvenIfEmailUnverified()
+    {
+        var user = User.Create("owner@example.com", "Owner", "hash");
+        user.LinkFirebase("owner-uid");
+        SetupUsers(new List<User> { user });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "owner-uid", Email: "owner@example.com", EmailVerified: false))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.Value!.Token.Should().Be("jwt");
     }
 }

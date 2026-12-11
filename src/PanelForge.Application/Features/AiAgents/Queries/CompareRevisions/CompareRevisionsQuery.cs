@@ -12,13 +12,13 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Queries.CompareRevisions;
 
 /// <summary>
-/// UC-18 / CF4 bước 5: so sánh hai revision cùng loại của một Scene. Script so theo LineId (Id dòng giữ nguyên qua sửa tay,
+/// UC-18 / CF4 bước 5: so sánh hai revision cùng loại của một chương. Script so theo LineId (Id dòng giữ nguyên qua sửa tay,
 /// AI và khôi phục) nên chèn một dòng không làm mọi dòng sau thành "Modified"; loại khác so theo khoá/vị trí JSON.
 /// Trả kèm payload hai bên để FE tự render diff sâu hơn nếu cần.
 /// </summary>
 public sealed record CompareRevisionsQuery(
     Guid SeriesId,
-    Guid SceneId,
+    Guid ChapterId,
     Guid LeftRevisionId,
     Guid RightRevisionId,
     Guid UserId
@@ -66,20 +66,19 @@ public sealed class CompareRevisionsQueryHandler : IRequestHandler<CompareRevisi
         if (!await _auth.IsMemberAsync(q.UserId, workspaceId.Value, ct))
             return AiRunHelpers.Fail<RevisionDiffResponse>("Bạn không phải thành viên của Workspace này.", ResultErrorCodes.Forbidden);
 
-        // BR-03: Scene phải thuộc Series trên route (qua Chapter)
-        var inSeries = await _db.Scenes.AsNoTracking().AnyAsync(
-            s => s.Id == q.SceneId && _db.Chapters.Any(c => c.Id == s.ChapterId && c.SeriesId == q.SeriesId), ct);
+        // BR-03: Chapter phải thuộc Series trên route
+        var inSeries = await _db.Chapters.AsNoTracking().AnyAsync(c => c.Id == q.ChapterId && c.SeriesId == q.SeriesId, ct);
         if (!inSeries)
-            return AiRunHelpers.Fail<RevisionDiffResponse>("Scene không thuộc Series.", ResultErrorCodes.NotFound);
+            return AiRunHelpers.Fail<RevisionDiffResponse>("Chương không thuộc Series.", ResultErrorCodes.NotFound);
 
         var ids = new[] { q.LeftRevisionId, q.RightRevisionId };
         var revisions = await _db.ContentRevisions.AsNoTracking()
-            .Where(r => ids.Contains(r.Id) && r.SceneId == q.SceneId)
+            .Where(r => ids.Contains(r.Id) && r.ChapterId == q.ChapterId)
             .ToListAsync(ct);
         var left = revisions.FirstOrDefault(r => r.Id == q.LeftRevisionId);
         var right = revisions.FirstOrDefault(r => r.Id == q.RightRevisionId);
         if (left is null || right is null)
-            return AiRunHelpers.Fail<RevisionDiffResponse>("Revision không tồn tại hoặc không thuộc Scene.", ResultErrorCodes.NotFound);
+            return AiRunHelpers.Fail<RevisionDiffResponse>("Revision không tồn tại hoặc không thuộc chương.", ResultErrorCodes.NotFound);
         if (left.Kind != right.Kind)
             return AiRunHelpers.Fail<RevisionDiffResponse>(
                 $"Chỉ so sánh được hai revision cùng loại ({left.Kind} khác {right.Kind}).", ResultErrorCodes.Validation);

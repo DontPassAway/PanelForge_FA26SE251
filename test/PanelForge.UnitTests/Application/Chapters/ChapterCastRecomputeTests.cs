@@ -33,7 +33,6 @@ public class ChapterCastRecomputeTests
     private readonly StudioWorkspace _studio;
     private readonly DomainSeries _series;
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
     private readonly SeriesBible _bible;
     private readonly ChapterCastInheritanceResolver _resolver;
     private readonly ChapterCastService _castService;
@@ -51,8 +50,6 @@ public class ChapterCastRecomputeTests
         _db.Series.Add(_series);
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(_chapter);
-        _scene = Scene.Create(_chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(_scene);
 
         _bible = SeriesBible.Create(_series.Id, _studio.Id, "Manga Bible");
         _db.SeriesBibles.Add(_bible);
@@ -60,7 +57,11 @@ public class ChapterCastRecomputeTests
 
         _auth.Setup(a => a.GetMemberRoleAsync(_writerId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_producerId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Producer);
     }
 
@@ -70,7 +71,7 @@ public class ChapterCastRecomputeTests
         var naruto = BibleEntry.Create(_bible.Id, BibleEntryCategory.Character, "CHR01", "Uzumaki Naruto", "Nhân vật chính");
         _db.BibleEntries.Add(naruto);
 
-        var line = ScriptLine.Create(_scene.Id, 1, text: "Tôi sẽ trở thành Hokage!", kind: ScriptLineKind.Dialogue, speakerLabel: "  UZUMAKI   NARUTO  ");
+        var line = ScriptLine.Create(_chapter.Id, 1, text: "Tôi sẽ trở thành Hokage!", kind: ScriptLineKind.Dialogue, speakerLabel: "  UZUMAKI   NARUTO  ");
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
 
@@ -88,7 +89,7 @@ public class ChapterCastRecomputeTests
     {
         var naruto = BibleEntry.Create(_bible.Id, BibleEntryCategory.Character, "CHR01", "Uzumaki Naruto", "Nhân vật chính");
         _db.BibleEntries.Add(naruto);
-        _db.ScriptLines.Add(ScriptLine.Create(_scene.Id, 1, text: "Tin tôi đi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Naruto"));
+        _db.ScriptLines.Add(ScriptLine.Create(_chapter.Id, 1, text: "Tin tôi đi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Naruto"));
         await _db.SaveChangesAsync();
 
         var service = new ChapterCastService(_db, _mockInheritance.Object);
@@ -107,9 +108,9 @@ public class ChapterCastRecomputeTests
         var minh = BibleEntry.Create(_bible.Id, BibleEntryCategory.Character, "CHR02", "Minh", "Nhân vật Minh");
         _db.BibleEntries.Add(minh);
 
-        var line1 = ScriptLine.Create(_scene.Id, 1, text: "Kẻ địch ở đâu?", kind: ScriptLineKind.Dialogue, speakerLabel: "Minh (nghĩ)");
-        var line2 = ScriptLine.Create(_scene.Id, 2, text: "Có tiếng động lạ...", kind: ScriptLineKind.Thought, speakerLabel: "Minh (nghi)");
-        var line3 = ScriptLine.Create(_scene.Id, 3, text: "Ta phải cẩn thận.", kind: ScriptLineKind.Thought, speakerLabel: "Minh");
+        var line1 = ScriptLine.Create(_chapter.Id, 1, text: "Kẻ địch ở đâu?", kind: ScriptLineKind.Dialogue, speakerLabel: "Minh (nghĩ)");
+        var line2 = ScriptLine.Create(_chapter.Id, 2, text: "Có tiếng động lạ...", kind: ScriptLineKind.Thought, speakerLabel: "Minh (nghi)");
+        var line3 = ScriptLine.Create(_chapter.Id, 3, text: "Ta phải cẩn thận.", kind: ScriptLineKind.Thought, speakerLabel: "Minh");
         _db.ScriptLines.AddRange(line1, line2, line3);
         await _db.SaveChangesAsync();
 
@@ -126,9 +127,9 @@ public class ChapterCastRecomputeTests
     public async Task SpeakerResolver_AutoCreatesDraftStubOnce_ForMultipleLinesWithSameName()
     {
         // 5. Tự tạo một lần cho nhiều dòng cùng tên
-        var line1 = ScriptLine.Create(_scene.Id, 1, text: "Lôi Độn!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi");
-        var line2 = ScriptLine.Create(_scene.Id, 2, text: "Nguy hiểm thật...", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi (nghĩ)");
-        var line3 = ScriptLine.Create(_scene.Id, 3, text: "Chidori!", kind: ScriptLineKind.Dialogue, speakerLabel: "KAKASHI");
+        var line1 = ScriptLine.Create(_chapter.Id, 1, text: "Lôi Độn!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi");
+        var line2 = ScriptLine.Create(_chapter.Id, 2, text: "Nguy hiểm thật...", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi (nghĩ)");
+        var line3 = ScriptLine.Create(_chapter.Id, 3, text: "Chidori!", kind: ScriptLineKind.Dialogue, speakerLabel: "KAKASHI");
         _db.ScriptLines.AddRange(line1, line2, line3);
         await _db.SaveChangesAsync();
 
@@ -150,6 +151,27 @@ public class ChapterCastRecomputeTests
         audit.Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData("NARRATION")]
+    [InlineData("Narrator")]
+    [InlineData("Caption")]
+    [InlineData("SFX")]
+    [InlineData("Lời dẫn")]
+    public async Task SpeakerResolver_NarrationOrCaptionSpeaker_DoesNotCreateCharacterStub(string label)
+    {
+        // TASK-41.6 #6: lời dẫn / chú thích không phải nhân vật, không được tạo stub chặn Gate 1
+        _db.ScriptLines.AddRange(
+            ScriptLine.Create(_chapter.Id, 1, text: "Ngày xửa ngày xưa...", kind: ScriptLineKind.Dialogue, speakerLabel: label),
+            ScriptLine.Create(_chapter.Id, 2, text: "Chạy đi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Goku"));
+        await _db.SaveChangesAsync();
+
+        await new ChapterCastService(_db, _mockInheritance.Object).RecomputeAsync(_chapter.Id, _writerId);
+        await _db.SaveChangesAsync();
+
+        var names = await _db.BibleEntries.Where(e => e.SeriesBibleId == _bible.Id).Select(e => e.Name).ToListAsync();
+        names.Should().ContainSingle().Which.Should().Be("Goku");
+    }
+
     [Fact]
     public async Task RecomputeAsync_CleansUpOrphanStubs_WhenNoLongerReferenced()
     {
@@ -157,7 +179,7 @@ public class ChapterCastRecomputeTests
         var stub = BibleEntry.CreateStub(_bible.Id, BibleEntryCategory.Character, "Kẻ Qua Đường", description: "");
         _db.BibleEntries.Add(stub);
 
-        var line = ScriptLine.Create(_scene.Id, 1, text: "Xin chào!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kẻ Qua Đường");
+        var line = ScriptLine.Create(_chapter.Id, 1, text: "Xin chào!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kẻ Qua Đường");
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
 
@@ -188,7 +210,7 @@ public class ChapterCastRecomputeTests
         var rev2 = entry.AddRevision("v2", "{}", "hash2");
         _db.BibleEntries.Add(entry);
 
-        var line = ScriptLine.Create(_scene.Id, 1, text: "Chào mọi người!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sakura");
+        var line = ScriptLine.Create(_chapter.Id, 1, text: "Chào mọi người!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sakura");
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
 

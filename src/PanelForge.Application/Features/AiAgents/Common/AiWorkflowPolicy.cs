@@ -13,11 +13,12 @@ namespace PanelForge.Application.Features.AiAgents.Common;
 /// </summary>
 internal static class AiWorkflowPolicy
 {
+    /// <summary>Vai trò được chạy workflow; Artist không còn vai trò chạy AI theo Q45.</summary>
     public static WorkspaceRole[] RunRoles(AiWorkflowType type) => type switch
     {
         AiWorkflowType.FullScene or AiWorkflowType.Script => [WorkspaceRole.Producer, WorkspaceRole.Writer],
         AiWorkflowType.Storyboard => [WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist],
-        AiWorkflowType.Artist => [WorkspaceRole.Artist],
+        AiWorkflowType.Artist => [],
         AiWorkflowType.Editor => [WorkspaceRole.Producer, WorkspaceRole.Editor],
         _ => []
     };
@@ -28,7 +29,7 @@ internal static class AiWorkflowPolicy
     /// </summary>
     public static WorkspaceRole[] AcceptRoles(AiSuggestionKind kind) => kind switch
     {
-        AiSuggestionKind.Script or AiSuggestionKind.LineRewrite => [WorkspaceRole.Writer],
+        AiSuggestionKind.Script or AiSuggestionKind.LineRewrite or AiSuggestionKind.ScriptLineInsert => [WorkspaceRole.Writer],
         AiSuggestionKind.Lettering => [WorkspaceRole.Letterer],
         AiSuggestionKind.BibleStub => [WorkspaceRole.Writer],
         AiSuggestionKind.ImpactRipple => [WorkspaceRole.Producer],
@@ -41,7 +42,7 @@ internal static class AiWorkflowPolicy
 
     public static WorkspaceRole[] ReviewRoles(AiSuggestionKind kind) => kind switch
     {
-        AiSuggestionKind.Script => [WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Editor],
+        AiSuggestionKind.Script or AiSuggestionKind.ScriptLineInsert => [WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Editor],
         AiSuggestionKind.Layout => [WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Editor],
         AiSuggestionKind.ImagePrompt => [WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Editor],
         AiSuggestionKind.SeriesMetadata => [WorkspaceRole.Producer, WorkspaceRole.Publisher],
@@ -68,7 +69,7 @@ internal static class AiWorkflowPolicy
     /// <summary>Vai trò được gọi từng task Copilot (Backend tự xác định, không lấy từ client).</summary>
     public static WorkspaceRole[] CopilotRoles(string task) => task switch
     {
-        CopilotTasks.WriterRewrite => [WorkspaceRole.Producer, WorkspaceRole.Writer],
+        CopilotTasks.WriterRewrite or CopilotTasks.WriterNextLine => [WorkspaceRole.Producer, WorkspaceRole.Writer],
         CopilotTasks.LettererShorten => [WorkspaceRole.Letterer],
         // Publisher chỉ kiểm duyệt thuần túy, không dùng AI → chỉ Producer xin gợi ý metadata.
         CopilotTasks.PublisherMetadata => [WorkspaceRole.Producer],
@@ -78,21 +79,21 @@ internal static class AiWorkflowPolicy
     };
 
     /// <summary>
-    /// Nhiệm vụ hiện trong danh sách cho người dùng chọn. Không hiện: Copilot/Thumbnail (gọi sync từ màn làm việc), Letterer (đã thay bằng
+    /// Nhiệm vụ hiện trong danh sách cho người dùng chọn. Không hiện: Copilot/Thumbnail (gọi sync từ màn làm việc), ImageDraft (job nền của worker nháp ảnh), Letterer (đã thay bằng
     /// Copilot letterer.shorten) và Producer (số liệu tiến độ xem thẳng qua GET /series/{id}/progress + lock-gate); enum giữ để đọc run cũ; FullScene (= Script → Storyboard → Editor gộp lại; chỉ hiện khi bật chế độ demo).
     /// </summary>
     public static bool IsListed(AiWorkflowType type, bool showFullScene) => type switch
     {
-        AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.Letterer or AiWorkflowType.Producer => false,
+        AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.ImageDraft or AiWorkflowType.Letterer or AiWorkflowType.Producer => false,
         AiWorkflowType.FullScene => showFullScene,
         _ => true
     };
 
-    public static bool NeedsScene(AiWorkflowType type) => type != AiWorkflowType.Producer;
+    public static bool NeedsScript(AiWorkflowType type) => type != AiWorkflowType.Producer;
 
     public static string Title(AiWorkflowType type) => type switch
     {
-        AiWorkflowType.FullScene => "Scene đầy đủ (script → storyboard → review)",
+        AiWorkflowType.FullScene => "Chương đầy đủ (script → storyboard → review)",
         AiWorkflowType.Script => "Viết script",
         AiWorkflowType.Storyboard => "Storyboard từ script có sẵn",
         AiWorkflowType.Artist => "Prompt ảnh cho panel",
@@ -104,7 +105,7 @@ internal static class AiWorkflowPolicy
     {
         AiWorkflowType.FullScene => "Writer viết, Continuity kiểm tra với Bible (tối đa 2 lượt sửa), rồi Storyboard chia panel và Editor viết báo cáo review.",
         AiWorkflowType.Script => "Writer viết/sửa script, Continuity kiểm tra với Bible; kết thúc khi script sạch hoặc dừng chờ người nếu còn finding chặn.",
-        AiWorkflowType.Storyboard => "Continuity kiểm tra script hiện có rồi Storyboard chia Page/Panel và Editor review. Chỉ áp dụng được vào Scene chưa có Page.",
+        AiWorkflowType.Storyboard => "Continuity kiểm tra script hiện có rồi Storyboard chia Page/Panel và Editor review. Chỉ áp dụng được vào chương chưa có Page.",
         AiWorkflowType.Artist => "Artist soạn prompt ảnh cho từng panel của layout đã duyệt, dùng Bible hiệu lực tại chương và style rules. Không sinh ảnh.",
         AiWorkflowType.Editor => "Continuity kiểm tra script có sẵn và Editor tổng hợp báo cáo review (kèm layout đã duyệt nếu có). Báo cáo tham khảo, không có Accept.",
         _ => "Nhiệm vụ đã ngừng hỗ trợ."

@@ -53,7 +53,7 @@ public sealed class PublishChapterCommandHandler : IRequestHandler<PublishChapte
 
         chapter.Publish(publishAt);
         chapter.UpdatedBy = cmd.UserId.ToString();
-        origEdition.Publish();
+        origEdition.Publish(publishAt);
 
         var review = ChapterReview.Create(
             chapter.Id, ChapterReviewAction.PublisherPublished, cmd.UserId, chapter.VersionVector, scheduledAt: publishAt);

@@ -117,8 +117,8 @@ public class NewWorkflowsEndToEndTests
     public async Task Storyboard_ScriptWithBlockingContinuityFinding_StopsForHuman_NoWriterNoStoryboardNoSuggestion()
     {
         var h = await AiHarness.CreateAsync();
-        var an = (await h.Db.BibleEntries.SingleAsync(e => e.Code == "AN")).Id;
-        h.Db.ScriptLines.Add(ScriptLine.Create(AiDemoSeeder.SceneId, 1, "Cháu có chìa khóa bạc đây, bà thử xem.", null, speakerLabel: "An"));
+        var an = (await h.Db.BibleEntries.SingleAsync(e => e.Name == "An")).Id;
+        h.Db.ScriptLines.Add(ScriptLine.Create(AiDemoSeeder.ChapterId, 1, "Cháu có chìa khóa bạc đây, bà thử xem.", null, speakerLabel: "An"));
         await h.Db.SaveChangesAsync();
 
         var runId = await h.RunMockAsync(AiWorkflowType.Storyboard, AiHarness.Writer);
@@ -198,42 +198,6 @@ public class NewWorkflowsEndToEndTests
         h.Db.AiSuggestions.Count(s => s.RunId == runId).Should().Be(0);
     }
 
-    // ── Artist ───────────────────────────────────────────────────────────────
-    [Fact]
-    public async Task Artist_WritesOnePromptPerPanel_WithReferences_Provenance_AndAPendingImagePromptSuggestion()
-    {
-        var h = await AiHarness.CreateAsync();
-        await h.AcceptScriptAndLayoutAsync();
-        var bibleRevisionsBefore = h.Db.BibleEntryRevisions.Count();
-
-        var runId = await h.RunMockAsync(AiWorkflowType.Artist);
-
-        var steps = await h.StepsAsync(runId);
-        Agents(steps).Should().Equal(AiAgentType.Supervisor, AiAgentType.Artist, AiAgentType.Supervisor);
-        steps.Select(s => s.Agent).Should().NotContain([AiAgentType.Writer, AiAgentType.Continuity, AiAgentType.Storyboard, AiAgentType.Editor],
-            "không ép cả 7 agent chạy trong mọi run");
-        var artistStep = steps[1];
-        artistStep.PromptVersion.Should().Be("artist@2");
-        artistStep.PromptRef.Should().StartWith("Prompts/artist.md@v2#sha256:");
-        artistStep.ParametersJson.Should().Contain("temperature");
-        artistStep.PromptTokens.Should().BeNull("Mock không khai token");
-
-        var set = AiJson.Deserialize<ArtistPromptSet>(artistStep.OutputJson!)!;
-        var panels = await h.Db.Panels.ToListAsync();
-        set.Panels.Select(p => p.PanelId).Should().BeEquivalentTo(panels.Select(p => p.Id), "mỗi panel đúng một prompt");
-        set.Panels.Should().OnlyContain(p => p.Prompt.Length > 0 && p.ReferenceIds.Count > 0);
-        var run = await h.RunAsync(runId);
-        var bibleIds = (await h.Db.BibleEntries.ToListAsync()).Select(b => b.Id).ToHashSet();
-        set.Panels.SelectMany(p => p.ReferenceIds).Should().OnlyContain(id => bibleIds.Contains(id), "không có ID ngoài Bible của context");
-        set.LayoutRevisionId.Should().Be((await h.Db.ContentRevisions.SingleAsync(r => r.Kind == ContentRevisionKind.Layout)).Id);
-
-        run.Status.Should().Be(AiRunStatus.Completed);
-        var suggestion = await h.Db.AiSuggestions.SingleAsync(s => s.RunId == runId);
-        suggestion.Kind.Should().Be(AiSuggestionKind.ImagePrompt);
-        suggestion.Status.Should().Be(AiSuggestionStatus.Pending);
-        suggestion.PayloadHash.Should().NotBeNullOrEmpty();
-        h.Db.BibleEntryRevisions.Count().Should().Be(bibleRevisionsBefore, "Artist không tự sửa Bible");
-    }
 
     // ── Output bịa / sai bị code chặn (sau đúng một lần sửa) ──────────────────
     private static async Task<(AiHarness H, Guid RunId)> RunTamperedAsync(
@@ -248,56 +212,7 @@ public class NewWorkflowsEndToEndTests
         return (h, runId);
     }
 
-    [Fact]
-    public async Task Artist_ReferenceOutsideBible_IsRejected_AndNeverReachesASuggestion()
-    {
-        var (h, runId) = await RunTamperedAsync(AiWorkflowType.Artist, "[[agent:artist]]",
-            json => json.Replace("\"referenceKeys\":[", "\"referenceKeys\":[\"B999\","));
-
-        var failed = (await h.StepsAsync(runId)).Last();
-        failed.Agent.Should().Be(AiAgentType.Artist);
-        failed.Status.Should().Be(AiStepStatus.Failed);
-        failed.ErrorMessage.Should().Contain("B999");
-        h.Db.AiSuggestions.Count(s => s.RunId == runId).Should().Be(0);
-    }
-
-    [Fact]
-    public async Task Artist_PanelWithoutItsCharacterReference_IsRejected()
-    {
-        var (h, runId) = await RunTamperedAsync(AiWorkflowType.Artist, "[[agent:artist]]",
-            json => System.Text.RegularExpressions.Regex.Replace(json, "\"referenceKeys\":\\[[^\\]]*\\]", "\"referenceKeys\":[]"));
-
-        var failed = (await h.StepsAsync(runId)).Last();
-        failed.Status.Should().Be(AiStepStatus.Failed);
-        failed.ErrorMessage.Should().Contain("thiếu tham chiếu nhân vật");
-    }
-
     // ── Supervisor chọn agent không được phép ────────────────────────────────
-    [Theory]
-    [InlineData(AiWorkflowType.Artist, "Artist")]
-    public async Task SingleAgentWorkflow_NeverAsksTheSupervisorModel_SoItCannotBeSteeredOutsideTheWorkflow(AiWorkflowType type, string expectedAgent)
-    {
-        var h = await AiHarness.CreateAsync();
-        await h.AcceptScriptAndLayoutAsync();
-        var runId = await h.StartAsync(type);
-        var mock = new MockChatClient();
-        // Nếu được hỏi, Supervisor sẽ đòi chạy Writer (không thuộc workflow); mọi bước chỉ có một lựa chọn nên code quyết định, model không được hỏi
-        var chat = new ScriptedChatClient((_, msg) => msg.Contains("[[agent:supervisor]]")
-            ? "{\"action\":\"Writer\",\"reason\":\"viết lại script\",\"instruction\":null}"
-            : Ask(mock, msg));
-
-        await h.ExecuteWorkflowAsync(runId, chat);
-
-        chat.UserMessages.Should().NotContain(m => m.Contains("[[agent:supervisor]]"));
-        var all = await h.StepsAsync(runId);
-        var first = AiJson.Deserialize<SupervisorDecision>(all[0].OutputJson!)!;
-        first.GuardrailOverridden.Should().BeFalse();
-        first.Action.Should().Be(expectedAgent);
-        first.AllowedActions.Should().Equal(expectedAgent);
-        all[0].ParametersJson.Should().Contain("single-allowed-action");
-        all.Should().NotContain(s => s.Agent == AiAgentType.Writer);
-        (await h.RunAsync(runId)).Status.Should().Be(AiRunStatus.Completed);
-    }
 
     private static AgentStepReport SupervisorStep(Guid runId, int index, string action, IReadOnlyList<string> allowed, int? parent = null)
     {
@@ -308,8 +223,8 @@ public class NewWorkflowsEndToEndTests
     }
 
     [Theory]
-    [InlineData(AiWorkflowType.Artist, "Finish")]        // chưa có Artist đã chạy mà Finish
-    [InlineData(AiWorkflowType.Artist, "Writer")]        // agent ngoài workflow
+    [InlineData(AiWorkflowType.Editor, "Finish")]        // chưa có Continuity/Editor đã chạy mà Finish
+    [InlineData(AiWorkflowType.Editor, "Writer")]        // agent ngoài workflow
     public async Task Backend_RejectsSupervisorDecisionsOutsideTheAllowedSet_ForTheRunsWorkflow(AiWorkflowType type, string action)
     {
         var h = await AiHarness.CreateAsync();
@@ -328,8 +243,8 @@ public class NewWorkflowsEndToEndTests
     {
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
-        var runId = await h.StartAsync(AiWorkflowType.Artist);
-        (await h.RecordHandler().Handle(new RecordAgentStepCommand(runId, SupervisorStep(runId, 1, "Artist", ["Artist"])), default))
+        var runId = await h.StartAsync(AiWorkflowType.Editor);
+        (await h.RecordHandler().Handle(new RecordAgentStepCommand(runId, SupervisorStep(runId, 1, "Continuity", ["Continuity"])), default))
             .IsSuccess.Should().BeTrue();
 
         var now = DateTime.UtcNow;
@@ -337,7 +252,7 @@ public class NewWorkflowsEndToEndTests
         var result = await h.RecordHandler().Handle(new RecordAgentStepCommand(runId, writer), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("Supervisor đã chọn 'Artist'");
+        result.ErrorMessage.Should().Contain("Supervisor đã chọn 'Continuity'");
         h.Db.AiAgentSteps.Count(s => s.RunId == runId).Should().Be(1);
     }
 
@@ -364,7 +279,7 @@ public class NewWorkflowsEndToEndTests
         Agents(await h.StepsAsync(runId)).Count.Should().Be(13, "chuỗi 13 step của Hướng B không đổi");
         var dto = (await new GetRunQueryHandler(h.Db, h.Auth).Handle(new GetRunQuery(AiDemoSeeder.SeriesId, runId, AiHarness.Editor), default)).Value!;
         dto.WorkflowType.Should().Be(AiWorkflowType.FullScene);
-        dto.SceneId.Should().Be(AiDemoSeeder.SceneId);
+        dto.ChapterId.Should().Be(AiDemoSeeder.ChapterId);
         dto.Suggestions.Should().HaveCount(2);
     }
 
@@ -387,7 +302,7 @@ public class NewWorkflowsEndToEndTests
     [Fact]
     public void LegacyHandlers_StillWork_DemoRouteDefaultsToFullScene()
     {
-        new RunWorkflowRequest(Guid.NewGuid(), Guid.NewGuid(), "brief", ReadingDirection.RightToLeft, 0).WorkflowType
+        new RunWorkflowRequest(Guid.NewGuid(), "brief", ReadingDirection.RightToLeft, 0).WorkflowType
             .Should().Be(AiWorkflowType.FullScene);
     }
 }

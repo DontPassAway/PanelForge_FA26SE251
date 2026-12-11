@@ -17,6 +17,16 @@ public class RequireWorkspaceRoleAttribute : TypeFilterAttribute
     }
 }
 
+/// <summary>
+/// BR-32: đánh dấu endpoint GET dùng <see cref="RequireWorkspaceRoleAttribute"/> không khai báo vai trò
+/// mà Publisher Portal được đọc (vd. danh sách ấn bản, lịch sử duyệt). Chỉ có tác dụng với GET/HEAD.
+/// Endpoint không có marker này và không khai báo <see cref="WorkspaceRole.Publisher"/> sẽ trả 403 cho Publisher.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+public sealed class AllowPublisherReadAttribute : Attribute
+{
+}
+
 public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 {
     private readonly WorkspaceRole[] _allowedRoles;
@@ -99,22 +109,6 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
             workspaceId = pageWsId.Value;
         }
-        else if (context.RouteData.Values.TryGetValue("sceneId", out var sceneVal) && sceneVal is string sceneStr && Guid.TryParse(sceneStr, out var parsedSceneId))
-        {
-            resolvedSeriesId = await _authorizationService.GetSeriesIdOfSceneAsync(
-                parsedSceneId, context.HttpContext.RequestAborted);
-
-            var sceneWsId = await _authorizationService.GetWorkspaceIdOfSceneAsync(
-                parsedSceneId, context.HttpContext.RequestAborted);
-
-            if (sceneWsId == null)
-            {
-                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy Scene tương ứng." });
-                return;
-            }
-
-            workspaceId = sceneWsId.Value;
-        }
         else if (context.RouteData.Values.TryGetValue("panelId", out var panelVal) && panelVal is string panelStr && Guid.TryParse(panelStr, out var parsedPanelId))
         {
             resolvedSeriesId = await _authorizationService.GetSeriesIdOfPanelAsync(
@@ -138,20 +132,47 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
             return;
         }
 
-        bool isPublisher = user.IsInRole("Publisher") ||
-            user.HasClaim(c => (c.Type == ClaimTypes.Role || c.Type == "role") && c.Value == "Publisher");
         bool isAdmin = user.IsInRole("Admin") ||
             user.HasClaim(c => (c.Type == ClaimTypes.Role || c.Type == "role") && (c.Value == "Admin" || c.Value == "Administrator"));
 
+        // BR-07: Admin nền tảng không có quyền nội dung trong Studio. Ngoại lệ duy nhất là GET có
+        // [AllowAdminOversight] (vd dashboard độc giả, BR-32: Admin là người xem).
         if (isAdmin)
         {
-            await next();
+            bool oversight = HttpMethods.IsGet(context.HttpContext.Request.Method)
+                && context.ActionDescriptor.EndpointMetadata?.OfType<AllowAdminOversightAttribute>().Any() == true;
+            if (oversight)
+            {
+                await next();
+                return;
+            }
+
+            context.Result = new ObjectResult(new { message = "Administrator không thao tác trên dữ liệu sản xuất của Studio (BR-07)." })
+            {
+                StatusCode = StatusCodes.Status403Forbidden
+            };
             return;
         }
 
-        if (isPublisher && (_allowedRoles.Length == 0 || _allowedRoles.Contains(WorkspaceRole.Publisher)))
+        // Spec Q44 / BR-32: Publisher là thành viên Studio nhưng không có quyền sản xuất. Chỉ cho qua khi endpoint
+        // khai báo rõ WorkspaceRole.Publisher, hoặc là GET/HEAD được đánh dấu [AllowPublisherRead].
+        if (await _authorizationService.IsStudioPublisherAsync(userId, workspaceId, context.HttpContext.RequestAborted))
         {
-            await next();
+            var method = context.HttpContext.Request.Method;
+            bool isReadMethod = HttpMethods.IsGet(method) || HttpMethods.IsHead(method);
+            bool markedReadable = context.ActionDescriptor.EndpointMetadata?
+                .OfType<AllowPublisherReadAttribute>().Any() == true;
+
+            if (_allowedRoles.Contains(WorkspaceRole.Publisher) || (isReadMethod && markedReadable))
+            {
+                await next();
+                return;
+            }
+
+            context.Result = new ObjectResult(new { message = "Publisher không có quyền thực hiện thao tác sản xuất trong Studio." })
+            {
+                StatusCode = StatusCodes.Status403Forbidden
+            };
             return;
         }
 

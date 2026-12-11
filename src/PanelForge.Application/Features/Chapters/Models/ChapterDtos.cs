@@ -12,7 +12,6 @@ public sealed record ChapterDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     string? CreatedBy,
-    int ScenesCount,
     int PagesCount,
     ChapterStatus Status = ChapterStatus.InProduction,
     DateTime? PublishedAt = null,
@@ -20,10 +19,6 @@ public sealed record ChapterDto(
     bool IsScriptFrozen = false,
     DateTime? ScriptFrozenAt = null,
     Guid? ScriptFrozenById = null,
-    ScriptReopenStatus ScriptReopenStatus = ScriptReopenStatus.None,
-    string? ScriptReopenReason = null,
-    Guid? ScriptReopenRequestedById = null,
-    DateTime? ScriptReopenRequestedAt = null,
     // Ảnh bìa chương (null = FE dùng badge số tập); có ?v= theo nội dung, tải bằng fetch + Bearer
     string? CoverUrl = null,
     string? ScriptContentHash = null,
@@ -35,14 +30,8 @@ public sealed record ChapterDto(
     Guid? PreviousSubmittedVersionId = null,
     bool IsHandedOff = false,
     DateTime? HandedOffAt = null,
-    Guid? HandedOffById = null
-);
-
-public sealed record ChapterSceneSummaryDto(
-    Guid Id,
-    int SceneNumber,
-    string? Heading,
-    string? Summary
+    Guid? HandedOffById = null,
+    Guid? FrozenScriptVersionId = null
 );
 
 public sealed record ChapterPageSummaryDto(
@@ -64,7 +53,6 @@ public sealed record ChapterDetailDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     string? CreatedBy,
-    IReadOnlyList<ChapterSceneSummaryDto> Scenes,
     IReadOnlyList<ChapterPageSummaryDto> Pages,
     ChapterStatus Status = ChapterStatus.InProduction,
     DateTime? PublishedAt = null,
@@ -72,10 +60,6 @@ public sealed record ChapterDetailDto(
     bool IsScriptFrozen = false,
     DateTime? ScriptFrozenAt = null,
     Guid? ScriptFrozenById = null,
-    ScriptReopenStatus ScriptReopenStatus = ScriptReopenStatus.None,
-    string? ScriptReopenReason = null,
-    Guid? ScriptReopenRequestedById = null,
-    DateTime? ScriptReopenRequestedAt = null,
     // Ảnh bìa chương (null = FE dùng badge số tập); có ?v= theo nội dung, tải bằng fetch + Bearer
     string? CoverUrl = null,
     string? ScriptContentHash = null,
@@ -87,7 +71,8 @@ public sealed record ChapterDetailDto(
     Guid? PreviousSubmittedVersionId = null,
     bool IsHandedOff = false,
     DateTime? HandedOffAt = null,
-    Guid? HandedOffById = null
+    Guid? HandedOffById = null,
+    Guid? FrozenScriptVersionId = null
 );
 
 public sealed record CreateChapterRequest(
@@ -102,5 +87,6 @@ public sealed record UpdateChapterRequest(
     DateOnly? TargetReleaseDate,
     bool IncrementVersion = false,
     string? Outline = null,
-    long? ExpectedChapterVersion = null
+    long? ExpectedChapterVersion = null,
+    decimal? ChapterNumber = null
 );

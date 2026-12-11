@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MediatR;
+using PanelForge.Application.Features.Readership;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -14,11 +15,13 @@ using PanelForge.Application.Features.Workspaces.Commands.DeleteWorkspace;
 using PanelForge.Application.Features.Workspaces.Commands.RemoveMember;
 using PanelForge.Application.Features.Workspaces.Commands.ResendInvitation;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateMemberRole;
+using PanelForge.Application.Features.Workspaces.Queries.GetAutomationActivity;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateWorkspace;
 using PanelForge.Application.Features.Workspaces.Queries.GetMyWorkspaces;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceById;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceMembers;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceUsage;
+using PanelForge.Application.Features.Workspaces.Queries.GetReaderTimeseries;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceActiveSessions;
 using PanelForge.Application.Features.Workspaces.Commands.RevokeWorkspaceSession;
 using PanelForge.Application.Features.Workspaces.Commands.AcceptInvitation;
@@ -31,6 +34,12 @@ using PanelForge.API.Common;
 using PanelForge.Application.Features.Workspaces.Commands.SetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceReaderStats;
+using PanelForge.Application.Features.Quotas.Models;
+using PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest;
+using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
+using PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
+using PanelForge.Application.Features.StudioResources.Models;
+using PanelForge.Application.Features.StudioResources.Queries.GetMyStudioResources;
 
 namespace PanelForge.API.Controllers;
 
@@ -58,6 +67,37 @@ public class WorkspacesController : ControllerBase
         return result.IsSuccess
             ? CreatedAtAction(nameof(GetWorkspaceById), new { id = result.Value!.Id }, result.Value)
             : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/workspaces/resources — kho tài nguyên (dung lượng, token AI mua một lần) của người đang đăng nhập,
+    /// phần đã chia cho từng Studio họ sở hữu và phần còn lại (D12).
+    /// </summary>
+    [HttpGet("resources")]
+    [ProducesResponseType(typeof(StudioResourcesDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyResources(CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new GetMyStudioResourcesQuery(userId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>PUT /api/workspaces/{id}/resources — chủ Studio chia lại dung lượng từ kho cho Studio này (D12). Token dùng chung kho.</summary>
+    [HttpPut("{id:guid}/resources")]
+    [ProducesResponseType(typeof(StudioResourcesDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> AllocateResources(
+        Guid id, [FromBody] AllocateStudioResourcesRequest request, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(
+            new AllocateStudioResourcesCommand(userId, id, request.StorageQuotaBytes), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     [HttpGet]
@@ -118,13 +158,13 @@ public class WorkspacesController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/workspaces/{id}/cover (multipart/form-data: file) — Producer đặt ảnh bìa Studio (PNG/JPEG/WebP, ≤ 5 MB).
+    /// PUT /api/workspaces/{id}/cover (multipart/form-data: file) — Producer đặt ảnh bìa Studio (PNG/JPEG/WebP, giới hạn theo upload-limits).
     /// </summary>
     [HttpPut("{id:guid}/cover")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(SetWorkspaceCoverCommandHandler.MaxBytes + 1024 * 1024)]
-    [RequestFormLimits(MultipartBodyLengthLimit = SetWorkspaceCoverCommandHandler.MaxBytes + 1024 * 1024)]
+    [RequestSizeLimit(PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
     [ProducesResponseType(typeof(TextValueResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -167,6 +207,7 @@ public class WorkspacesController : ControllerBase
     /// </summary>
     [HttpGet("{id:guid}/cover")]
     [RequireWorkspaceRole]
+    [AllowPublisherRead]
     [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetCover([FromRoute] Guid id, CancellationToken cancellationToken)
@@ -206,11 +247,12 @@ public class WorkspacesController : ControllerBase
             : ToError(result, notFoundStatus: StatusCodes.Status400BadRequest);
     }
 
-    /// <summary>Gửi lại OTP kích hoạt cho thành viên được mời nhưng chưa kích hoạt tài khoản.</summary>
+    /// <summary>Gửi lại email mời cho thành viên chưa chấp nhận lời mời / chưa kích hoạt tài khoản (503 khi không gửi được mail).</summary>
     [HttpPost("{id:guid}/members/{userId:guid}/resend-invitation")]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(WorkspaceMemberDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> ResendInvitation(Guid id, Guid userId, CancellationToken cancellationToken)
     {
         if (GetCurrentUserId() is not { } actorId)
@@ -301,20 +343,6 @@ public class WorkspacesController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/workspaces/{id}/ai-config
-    /// UC-02: Chỉ Administrator mới có quyền cấu hình AI Provider và Token Quota cho Workspace.
-    /// Endpoint này từ chối quyền thao tác của Producer/Member và yêu cầu thực hiện qua /api/admin/workspaces/{id}/ai-config.
-    /// </summary>
-    [HttpPut("{id:guid}/ai-config")]
-    public IActionResult UpdateAiConfig(Guid id)
-    {
-        return StatusCode(StatusCodes.Status403Forbidden, new
-        {
-            message = "Theo quy định nghiệp vụ (UC-02), chỉ Administrator mới có quyền cấu hình AI Provider và hạn mức Token cho Workspace. Producer chỉ có quyền xem (Read-Only)."
-        });
-    }
-
-    /// <summary>
     /// GET /api/workspaces/{id}/usage
     /// Mức dùng storage và token AI so với giới hạn của Workspace (NFR Workspace Resource Governance).
     /// </summary>
@@ -337,6 +365,60 @@ public class WorkspacesController : ControllerBase
     public async Task<IActionResult> GetReaderStats(Guid id, CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new GetWorkspaceReaderStatsQuery(id), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/workspaces/{id}/readership-dashboard?seriesId&amp;chapterId&amp;language&amp;from&amp;to
+    /// RDR-06 Owner 360° Dashboard (BR-32): lượt xem, độc giả thực, tỷ lệ đọc hết, thời gian đọc TB, Web/Mobile,
+    /// phân bố ngôn ngữ, đánh giá, lượt mở khóa, doanh thu VNĐ và RPM. Producer của Studio; Publisher của Studio chỉ xem.
+    /// </summary>
+    [HttpGet("{id:guid}/readership-dashboard")]
+    [AllowPublisherRead]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(ReadershipDashboardDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReadershipDashboard(
+        Guid id,
+        [FromQuery] Guid? seriesId = null,
+        [FromQuery] Guid? chapterId = null,
+        [FromQuery] string? language = null,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _mediator.Send(
+            new GetReadershipDashboardQuery(id, seriesId, chapterId, language, from, to), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpGet("{id:guid}/studio-sales")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> GetStudioSales(Guid id, CancellationToken ct)
+        => Ok(await _mediator.Send(new GetStudioSalesQuery(id), ct));
+
+    /// <summary>
+    /// BR-32: Lượt đọc theo kỳ và ngôn ngữ trong Studio.
+    /// </summary>
+    [HttpGet("{id:guid}/reader-stats/timeseries")]
+    [AllowPublisherRead]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(ReaderTimeseriesDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReaderTimeseries(
+        Guid id,
+        [FromQuery] DateTime from,
+        [FromQuery] DateTime to,
+        [FromQuery] TimeseriesGranularity granularity = TimeseriesGranularity.Day,
+        [FromQuery] Guid? seriesId = null,
+        CancellationToken cancellationToken = default,
+        [FromQuery] string? language = null)
+    {
+        var result = await _mediator.Send(
+            new GetReaderTimeseriesQuery(id, seriesId, from, to, granularity, IncludeRevenue: false, Language: language),
+            cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -401,6 +483,19 @@ public class WorkspacesController : ControllerBase
         return Ok(result.Value);
     }
 
+    /// <summary>Assign Automation: nhật ký gần đây (lô tự giao, ô bỏ qua, lô báo trễ) + số đếm 7 ngày (Producer, Editor).</summary>
+    [HttpGet("{workspaceId:guid}/automation-activity")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(AutomationActivityDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAutomationActivity(Guid workspaceId, [FromQuery] int take = 20, CancellationToken cancellationToken = default)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new GetAutomationActivityQuery(userId, workspaceId, take), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
     private Guid? GetCurrentUserId()
     {
         var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
@@ -422,6 +517,10 @@ public class WorkspacesController : ControllerBase
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.NotFound => StatusCode(notFoundStatus, body),
+            ResultErrorCodes.FileTooLarge => StatusCode(StatusCodes.Status413PayloadTooLarge, new { message = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.InsufficientStudioResources or ResultErrorCodes.StudioLimitReached
+                => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.EmailDeliveryFailed => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(body)
         };
     }

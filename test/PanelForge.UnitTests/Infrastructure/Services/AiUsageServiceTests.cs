@@ -27,10 +27,9 @@ public class AiUsageServiceTests
         _service = new AiUsageService(_db, currentUser);
     }
 
-    private async Task<WorkspaceAiConfig> AddConfigAsync(long quota, bool enabled = true, string? apiKey = "encrypted-key")
+    private async Task<WorkspaceAiConfig> AddConfigAsync(long quota)
     {
-        var config = WorkspaceAiConfig.Create(_workspaceId, "OpenAI", apiKey, quota);
-        config.UpdateSettings("OpenAI", null, enabled, quota, "[\"gpt-4o\"]");
+        var config = WorkspaceAiConfig.Create(_workspaceId, quota);
         _db.WorkspaceAiConfigs.Add(config);
         await _db.SaveChangesAsync();
         return config;
@@ -46,14 +45,6 @@ public class AiUsageServiceTests
     }
 
     [Fact]
-    public async Task Check_WhenDisabled_ShouldBeDisabled()
-    {
-        await AddConfigAsync(1000, enabled: false);
-
-        (await _service.CheckAvailabilityAsync(_workspaceId)).BlockedReason.Should().Be(AiUsageStatus.Disabled);
-    }
-
-    [Fact]
     public async Task Record_Succeeded_ShouldStoreRecord_AndConsumeQuota_UntilExceeded()
     {
         var config = await AddConfigAsync(quota: 100);
@@ -61,7 +52,7 @@ public class AiUsageServiceTests
         (await _service.CheckAvailabilityAsync(_workspaceId)).IsAvailable.Should().BeTrue();
 
         var record = await _service.RecordAsync(new AiUsageEntry(
-            _workspaceId, "ConsistencyCheck", AiUsageStatus.Succeeded, "gpt-4o", 60, 40, 0.0012m));
+            _workspaceId, "ConsistencyCheck", AiUsageStatus.Succeeded, "gpt-4o", 60, 40, 0.0012m, Provider: "OpenAI"));
 
         record.TotalTokens.Should().Be(100);
         record.UserId.Should().Be(_userId);
@@ -135,5 +126,143 @@ public class AiUsageServiceTests
 
         result.Value!.TotalCount.Should().Be(1);
         result.Value.Items.Single().Feature.Should().Be("B");
+    }
+
+    [Fact]
+    public async Task Record_WhenEntrySpecifiesProvider_RecordsActualProviderInsteadOfLegacyConfigDefault()
+    {
+        await AddConfigAsync(quota: 1000);
+
+        var record = await _service.RecordAsync(new AiUsageEntry(
+            _workspaceId, "AiAgents.Copilot.writer.rewrite", AiUsageStatus.Succeeded, "@cf/meta/llama", 20, 10, Provider: "Cloudflare"));
+
+        record.Provider.Should().Be("Cloudflare");
+    }
+
+    [Fact]
+    public async Task ReserveTokens_ThenSettle_ChargesOnlyActualTokens_OPS03()
+    {
+        var config = await AddConfigAsync(quota: 10_000);
+
+        (await _service.TryStartRequestAsync(_workspaceId, 4_000)).IsAvailable.Should().BeTrue();
+        config.UsedTokensCurrentMonth.Should().Be(4_000);
+
+        await _service.RecordAsync(new AiUsageEntry(_workspaceId, "AiAgents.Copilot.test", AiUsageStatus.Succeeded,
+            PromptTokens: 700, CompletionTokens: 300, ReservedTokens: 4_000));
+
+        config.UsedTokensCurrentMonth.Should().Be(1_000);
+    }
+
+    [Fact]
+    public async Task ReserveTokens_WhenReservationWouldPassQuota_ShouldRefuse_OPS03()
+    {
+        var config = await AddConfigAsync(quota: 5_000);
+        config.RecordUsage(2_000);
+        await _db.SaveChangesAsync();
+
+        (await _service.TryStartRequestAsync(_workspaceId, 4_000)).IsAvailable.Should().BeFalse();
+        config.UsedTokensCurrentMonth.Should().Be(2_000);
+    }
+
+    // Kho token chung (D12 sửa 2026-12-09): các Studio của một chủ giữ và trả token trên cùng một kho
+    [Fact]
+    public async Task SharedPool_StudiosOfOneOwner_ReserveFromSamePool_AndSettleActualTokens()
+    {
+        var ownerId = Guid.NewGuid();
+        var a = StudioWorkspace.Create("A", ownerId);
+        var b = StudioWorkspace.Create("B", ownerId);
+        var pool = StudioResourcePool.Create(ownerId, 0, tokens: 5_000);
+        var configA = WorkspaceAiConfig.Create(a.Id);
+        var configB = WorkspaceAiConfig.Create(b.Id);
+        configA.UseSharedTokenPool();
+        configB.UseSharedTokenPool();
+        _db.AddRange(a, b, pool, configA, configB);
+        await _db.SaveChangesAsync();
+
+        (await _service.TryStartRequestAsync(a.Id, 4_000)).IsAvailable.Should().BeTrue();
+        var refused = await _service.TryStartRequestAsync(b.Id, 2_000);
+        refused.IsAvailable.Should().BeFalse("kho chỉ còn 1.000 token cho mọi Studio");
+        refused.BlockedReason.Should().Be(AiUsageStatus.QuotaExceeded);
+
+        await _service.RecordAsync(new AiUsageEntry(a.Id, "AiAgents.Copilot.test", AiUsageStatus.Succeeded,
+            PromptTokens: 700, CompletionTokens: 300, ReservedTokens: 4_000));
+        pool.UsedTokens.Should().Be(1_000);
+
+        (await _service.TryStartRequestAsync(b.Id, 2_000)).IsAvailable.Should().BeTrue();
+        await _service.RecordAsync(new AiUsageEntry(b.Id, "AiAgents.Copilot.test", AiUsageStatus.Failed, ReservedTokens: 2_000));
+        pool.UsedTokens.Should().Be(1_000, "lượt lỗi trả lại phần đã giữ");
+    }
+
+    [Fact]
+    public async Task FailedCall_ShouldReleaseReservation_OPS03()
+    {
+        var config = await AddConfigAsync(quota: 10_000);
+        await _service.TryStartRequestAsync(_workspaceId, 4_000);
+
+        await _service.RecordAsync(new AiUsageEntry(_workspaceId, "AiAgents.Copilot.test", AiUsageStatus.Failed,
+            PromptTokens: 700, ReservedTokens: 4_000));
+
+        config.UsedTokensCurrentMonth.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task StartRequest_CountsMonthlyRequests_AndRefusesPastQuota_OPS24()
+    {
+        var config = await AddConfigAsync(quota: 0);
+        config.SetRequestLimits(monthlyRequestQuota: 2, requestsPerMinute: 0);
+        await _db.SaveChangesAsync();
+
+        (await _service.TryStartRequestAsync(_workspaceId, 100)).IsAvailable.Should().BeTrue();
+        (await _service.TryStartRequestAsync(_workspaceId, 100)).IsAvailable.Should().BeTrue();
+        var third = await _service.TryStartRequestAsync(_workspaceId, 100);
+
+        third.IsAvailable.Should().BeFalse();
+        third.BlockedReason.Should().Be(AiUsageStatus.QuotaExceeded);
+        third.Message.Should().Contain("lượt gọi AI của tháng");
+        config.UsedRequestsCurrentMonth.Should().Be(2);
+        config.UsedTokensCurrentMonth.Should().Be(200, "lượt bị từ chối không giữ chỗ token");
+    }
+
+    [Fact]
+    public async Task StartRequest_PerMinuteLimit_RefusesInsideWindow_AndOpensNewWindowAfter_OPS24()
+    {
+        var config = await AddConfigAsync(quota: 0);
+        config.SetRequestLimits(monthlyRequestQuota: 0, requestsPerMinute: 1);
+        await _db.SaveChangesAsync();
+
+        (await _service.TryStartRequestAsync(_workspaceId, 0)).IsAvailable.Should().BeTrue();
+        var limited = await _service.TryStartRequestAsync(_workspaceId, 0);
+        limited.IsAvailable.Should().BeFalse();
+        limited.Message.Should().Contain("1 phút");
+
+        // Cửa sổ 60 giây đã qua
+        typeof(WorkspaceAiConfig).GetProperty(nameof(WorkspaceAiConfig.RateWindowStartedAt))!
+            .SetValue(config, DateTime.UtcNow.AddSeconds(-61));
+        (await _service.TryStartRequestAsync(_workspaceId, 0)).IsAvailable.Should().BeTrue();
+        config.RequestsInRateWindow.Should().Be(1);
+        config.UsedRequestsCurrentMonth.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task StartRequest_WhenTokensRunOut_DoesNotCountRequest_OPS24()
+    {
+        var config = await AddConfigAsync(quota: 1_000);
+        config.SetRequestLimits(monthlyRequestQuota: 10, requestsPerMinute: 10);
+        await _db.SaveChangesAsync();
+
+        (await _service.TryStartRequestAsync(_workspaceId, 4_000)).IsAvailable.Should().BeFalse();
+        config.UsedRequestsCurrentMonth.Should().Be(0);
+        config.RequestsInRateWindow.Should().Be(0);
+    }
+
+    [Fact]
+    public void MonthlyReset_ClearsRequestCounter_OPS24()
+    {
+        var config = WorkspaceAiConfig.Create(_workspaceId);
+        config.TryStartRequest(0, DateTime.UtcNow);
+
+        config.ResetMonthlyUsage();
+
+        config.UsedRequestsCurrentMonth.Should().Be(0);
     }
 }

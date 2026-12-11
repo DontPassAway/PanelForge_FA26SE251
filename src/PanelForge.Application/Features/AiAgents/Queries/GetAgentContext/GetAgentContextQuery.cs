@@ -29,11 +29,11 @@ public sealed class GetAgentContextQueryHandler : IRequestHandler<GetAgentContex
         if (snapshot is null) return AiRunHelpers.Fail<AgentContext>("Snapshot của run bị hỏng.", ResultErrorCodes.Validation);
 
         return Result<AgentContext>.Success(new AgentContext(
-            run.Id, run.SeriesId, run.ChapterId, snapshot.ChapterNumber, run.SceneId ?? Guid.Empty, snapshot.SceneHeading,
-            snapshot.SceneSummary, run.Brief, run.ReadingDirection.ToString(), run.BaseChapterVersion,
+            run.Id, run.SeriesId, run.ChapterId, snapshot.ChapterNumber, snapshot.ChapterTitle,
+            run.Brief, run.ReadingDirection.ToString(), run.BaseChapterVersion,
             run.Provider, run.Model, run.MaxRevisionRounds, snapshot.Bible,
             AiRunHelpers.ReadGuidList(run.BibleRevisionIdsJson), snapshot.BaselineScript,
             run.WorkflowType.ToString(), snapshot.ExistingLayout, snapshot.Artist,
-            snapshot.SeriesStoryArc, snapshot.ChapterOutline));
+            snapshot.SeriesStoryArc, snapshot.ChapterOutline, snapshot.AppendScript));
     }
 }

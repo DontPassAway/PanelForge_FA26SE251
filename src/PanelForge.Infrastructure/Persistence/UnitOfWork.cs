@@ -26,15 +26,24 @@ public sealed class UnitOfWork : IUnitOfWork
             return await operation(cancellationToken);
 
         var strategy = _dbContext.Database.CreateExecutionStrategy();
-
-        return await strategy.ExecuteAsync(async ct =>
+        var (result, committedChapters) = await strategy.ExecuteAsync(async ct =>
         {
-            await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
+            try
+            {
+                await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
 
-            var result = await operation(ct);
-
-            await transaction.CommitAsync(ct);
-            return result;
+                var response = await operation(ct);
+                await transaction.CommitAsync(ct);
+                return (response, _dbContext.TakeChapterChanges());
+            }
+            finally
+            {
+                // Clear changes from a rolled-back attempt before a retry can start.
+                _dbContext.TakeChapterChanges();
+            }
         }, cancellationToken);
+
+        await _dbContext.RecordChapterChangesAsync(committedChapters);
+        return result;
     }
 }

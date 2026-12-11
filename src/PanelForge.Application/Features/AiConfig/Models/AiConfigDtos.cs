@@ -1,29 +1,20 @@
 namespace PanelForge.Application.Features.AiConfig.Models;
 
+/// <summary>
+/// Cấu hình AI của một Studio: hạn mức. Studio không có công tắc AI riêng (2026-12-09). API dùng theo tuyến nền tảng (plan 24), Studio chỉ xem
+/// <see cref="Routes"/> để biết API nào nhận dữ liệu của mình.
+/// </summary>
 public sealed record WorkspaceAiConfigDto(
     Guid Id,
     Guid WorkspaceId,
-    string Provider,
-    bool HasApiKey,
-    bool IsEnabled,
     long MonthlyTokenQuota,
     long UsedTokensCurrentMonth,
-    IReadOnlyList<string> AllowedModels,
     DateTime? LastResetAt,
     DateTime CreatedAt,
     DateTime? UpdatedAt,
-    long MonthlyImageQuota = 0,
-    long UsedImagesCurrentMonth = 0,
-    bool ApiKeyUsable = false,
-    Guid? ProviderCredentialId = null,
-    Guid? ImageProviderCredentialId = null
-);
-
-public sealed record UpdateWorkspaceAiConfigRequest(
-    string Provider,
-    string? ApiKey,
-    bool IsEnabled,
-    long MonthlyTokenQuota,
-    IReadOnlyList<string> AllowedModels,
-    long? MonthlyImageQuota = null
-);
+    long MonthlyImageQuota,
+    long UsedImagesCurrentMonth,
+    long DailyImageQuota,
+    long UsedImagesToday,
+    bool ImageQuotaWarning,   // đã dùng từ 80% quota ảnh tháng hoặc ngày
+    IReadOnlyList<AiRouteDto> Routes);

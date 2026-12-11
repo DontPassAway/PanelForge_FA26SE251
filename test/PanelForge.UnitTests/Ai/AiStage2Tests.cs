@@ -9,6 +9,7 @@ using PanelForge.AI.Gateway;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiAgents.Commands.RunCopilot;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence.Seeders;
 using Xunit;
@@ -84,11 +85,43 @@ public sealed class AiStage2Tests
     }
 
     [Fact]
+    public async Task BubbleShorten_OnApprovedPage_IsConflictUntilReopened()
+    {
+        var h = await HarnessAsync();
+        var (page, elementId) = await BubbleAsync(h);
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, Guid.NewGuid(), AiHarness.Letterer,
+            WorkspaceRole.Letterer, AiHarness.Producer, "Chữ trang", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, lot.PipelineStageId, page.Id);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        h.Db.AddRange(lot, cell);
+        await h.Db.SaveChangesAsync();
+        var run = await Handler(h).Handle(new RunCopilotCommand(AiDemoSeeder.SeriesId, AiHarness.Letterer, CopilotTasks.LettererShorten,
+            null, null, 30, page.Id, elementId), default);
+        run.IsSuccess.Should().BeTrue(run.ErrorMessage);
+
+        cell.Submit(Guid.NewGuid(), isApprovalGate: true);
+        cell.OpenReview(AiHarness.Editor);
+        cell.Approve();
+        await h.Db.SaveChangesAsync();
+
+        var blocked = await h.ReviewAsync(run.Value!.Id, AiSuggestionStatus.Accepted, AiHarness.Letterer, null);
+        blocked.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
+        blocked.ErrorMessage.Should().Contain("mở lại trang");
+        page.Elements[elementId].Content.Should().Be(LongText);
+
+        cell.Reopen("Rút gọn thoại");
+        await h.Db.SaveChangesAsync();
+        var accepted = await h.ReviewAsync(run.Value.Id, AiSuggestionStatus.Accepted, AiHarness.Letterer, null);
+        accepted.IsSuccess.Should().BeTrue(accepted.ErrorMessage);
+    }
+
+    [Fact]
     public async Task Copilot_SendsResolvedSpeakerFirst()
     {
         CopilotRequest? sent = null;
         var h = await HarnessAsync(r => sent = r);
-        var line = ScriptLine.Create(AiDemoSeeder.SceneId, 99, LongText, speakerLabel: "An");
+        var line = ScriptLine.Create(AiDemoSeeder.ChapterId, 99, LongText, speakerLabel: "An");
         h.Db.ScriptLines.Add(line);
         await h.Db.SaveChangesAsync();
 

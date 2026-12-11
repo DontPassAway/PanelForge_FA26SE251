@@ -4,11 +4,14 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Consistency.Models;
+using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Consistency.Commands.CheckPanelImageConsistency;
 
 /// <summary>
-/// So ảnh một Panel với character sheet đã khoá. Quyền Producer/Editor ở controller; chương chỉ đọc không ghi finding mới (BR-12).
+/// So ảnh một Panel với character sheet đã khoá. Quyền Producer/Editor/Artist ở controller (Artist phải là Artist của series);
+/// chương chỉ đọc không ghi finding mới (BR-12).
 /// </summary>
 public sealed record CheckPanelImageConsistencyCommand(Guid PanelId, Guid UserId, string? RevisionRef, decimal? Threshold)
     : IRequest<Result<ImageConsistencyResultDto>>;
@@ -37,6 +40,17 @@ public sealed class CheckPanelImageConsistencyCommandHandler
         if (!chapter.IsContentEditable)
             return Result<ImageConsistencyResultDto>.Failure(
                 $"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc), không chạy kiểm tra mới.", ResultErrorCodes.Conflict);
+
+        // Artist tự kiểm panel trước khi nộp, nhưng chỉ trong series mình là Artist (Vision tốn quota của Studio)
+        var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId)
+            .Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
+        var workspaceRole = await _db.WorkspaceMembers.AsNoTracking()
+            .Where(m => m.WorkspaceId == workspaceId && m.UserId == cmd.UserId && m.Status == WorkspaceMemberStatus.Active)
+            .Select(m => (WorkspaceRole?)m.Role).FirstOrDefaultAsync(ct);
+        if (workspaceRole == WorkspaceRole.Artist
+            && await SeriesRoles.RoleOfAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct) != WorkspaceRole.Artist)
+            return Result<ImageConsistencyResultDto>.Failure(
+                "Chỉ Artist của series này mới tự kiểm ảnh panel được.", ResultErrorCodes.Forbidden);
 
         try
         {

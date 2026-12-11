@@ -76,6 +76,8 @@ public class FrameTemplateTests
     public async Task Apply_FourGrid_CreatesPanels_InReadingDirectionOrder(ReadingDirection dir, bool rightFirst)
     {
         var (db, page, _) = await Seed(dir);
+        db.Panels.AddRange(Enumerable.Range(1, 4).Select(i => Panel.Create(page.Id, i, i, "{}")));
+        await db.SaveChangesAsync();
 
         var result = await Handler(db, page).Handle(new ApplyFrameTemplateCommand(page.Id, FourGrid, _user), default);
 
@@ -115,57 +117,38 @@ public class FrameTemplateTests
         oldPanels.Should().OnlyContain(p => p.IsDeleted);
     }
 
-    [Fact]
-    public async Task Apply_WithFewerPanels_KeepsOverflowArtworkOnDeletedPanel_NotPageLevel()
+    /// <summary>TASK-74.1: sau Gate 1 khung là của kịch bản; template khác số khung bị từ chối, bố cục cũ giữ nguyên.</summary>
+    [Theory]
+    [InlineData(6)]
+    [InlineData(2)]
+    public async Task Apply_WithDifferentPanelCount_IsScriptFrozen_AndKeepsLayout(int scriptPanels)
     {
         var (db, page, _) = await Seed(ReadingDirection.RightToLeft);
-        var oldPanels = Enumerable.Range(1, 6).Select(i => Panel.Create(page.Id, i, i, "{}")).ToList();
+        var oldPanels = Enumerable.Range(1, scriptPanels).Select(i => Panel.Create(page.Id, i, i, "{}")).ToList();
         db.Panels.AddRange(oldPanels);
-        var overflow = AssetReference.Create(
-            Guid.NewGuid(), Guid.NewGuid(), page.ChapterId, page.Id, Guid.NewGuid(), 1, null, "overflow.png", _user, oldPanels[5].Id);
-        db.AssetReferences.Add(overflow);
         await db.SaveChangesAsync();
 
         var result = await Handler(db, page).Handle(new ApplyFrameTemplateCommand(page.Id, FourGrid, _user), default);
 
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.Panels.Should().HaveCount(4);
-        result.Value.UnassignedArtworkCount.Should().Be(1);
-        // PanelId null = "ảnh cả trang": ảnh khung lẻ không được biến thành cả trang (BR-01, BR-13)
-        overflow.PanelId.Should().Be(oldPanels[5].Id);
-    }
-
-    [Fact]
-    public async Task Apply_WithMorePanels_MapsExistingArtworkAndCreatesAdditionalPanels()
-    {
-        var (db, page, _) = await Seed(ReadingDirection.RightToLeft);
-        var oldPanels = Enumerable.Range(1, 2).Select(i => Panel.Create(page.Id, i, i, "{}")).ToList();
-        db.Panels.AddRange(oldPanels);
-        var artwork = AssetReference.Create(
-            Guid.NewGuid(), Guid.NewGuid(), page.ChapterId, page.Id, Guid.NewGuid(), 1, null, "art.png", _user, oldPanels[1].Id);
-        db.AssetReferences.Add(artwork);
-        await db.SaveChangesAsync();
-
-        var result = await Handler(db, page).Handle(new ApplyFrameTemplateCommand(page.Id, FourGrid, _user), default);
-
-        result.Value!.Panels.Should().HaveCount(4);
-        artwork.PanelId.Should().Be(result.Value.Panels[1].Id);
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptFrozen);
+        oldPanels.Should().OnlyContain(p => !p.IsDeleted);
+        (await db.Panels.CountAsync(p => p.PageId == page.Id)).Should().Be(scriptPanels);
     }
 
     [Fact]
     public async Task Apply_WhenTransactionFails_DoesNotMutateExistingLayout()
     {
         var (db, page, _) = await Seed(ReadingDirection.RightToLeft);
-        var oldPanel = Panel.Create(page.Id, 1, 1, "{}");
-        db.Panels.Add(oldPanel);
+        var oldPanels = Enumerable.Range(1, 4).Select(i => Panel.Create(page.Id, i, i, "{}")).ToList();
+        db.Panels.AddRange(oldPanels);
         await db.SaveChangesAsync();
 
         var act = () => Handler(db, page, new FailingTransactionUnitOfWork())
             .Handle(new ApplyFrameTemplateCommand(page.Id, FourGrid, _user), default);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("transaction failed");
-        oldPanel.IsDeleted.Should().BeFalse();
-        (await db.Panels.CountAsync(p => p.PageId == page.Id)).Should().Be(1);
+        oldPanels.Should().OnlyContain(p => !p.IsDeleted);
+        (await db.Panels.CountAsync(p => p.PageId == page.Id)).Should().Be(4);
     }
 
     [Fact]

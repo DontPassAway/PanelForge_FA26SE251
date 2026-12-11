@@ -38,6 +38,8 @@ public class WriterPageStructureTests
 
         _auth.Setup(a => a.GetMemberRoleAsync(_writerId, studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
     }
 
     private CreatePageCommandHandler PageHandler() =>
@@ -63,7 +65,7 @@ public class WriterPageStructureTests
         var result = await PageHandler().Handle(new CreatePageCommand(_chapter.Id, 1, UserId: _writerId), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptFrozen);
         _db.Pages.Should().BeEmpty();
     }
 
@@ -79,7 +81,7 @@ public class WriterPageStructureTests
             .Handle(new CreatePanelCommand(page.Id, _writerId, PanelNumber: 1), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptFrozen);
         _db.Panels.Should().BeEmpty();
     }
 }

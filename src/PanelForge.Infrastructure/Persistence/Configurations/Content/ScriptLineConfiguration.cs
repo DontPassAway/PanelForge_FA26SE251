@@ -16,8 +16,8 @@ internal sealed class ScriptLineConfiguration : IEntityTypeConfiguration<ScriptL
                .HasColumnType("uuid")
                .ValueGeneratedNever();
 
-        builder.Property(l => l.SceneId)
-               .HasColumnName("scene_id")
+        builder.Property(l => l.ChapterId)
+               .HasColumnName("chapter_id")
                .HasColumnType("uuid")
                .IsRequired();
 
@@ -26,8 +26,8 @@ internal sealed class ScriptLineConfiguration : IEntityTypeConfiguration<ScriptL
                .HasColumnType("int")
                .IsRequired();
 
-        builder.HasIndex(l => new { l.SceneId, l.LineOrder })
-               .HasDatabaseName("ix_script_lines_scene_order");
+        builder.HasIndex(l => new { l.ChapterId, l.LineOrder })
+               .HasDatabaseName("ix_script_lines_chapter_order");
 
         builder.Property(l => l.PanelId)
                .HasColumnName("panel_id")
@@ -36,7 +36,7 @@ internal sealed class ScriptLineConfiguration : IEntityTypeConfiguration<ScriptL
         builder.HasIndex(l => l.PanelId)
                .HasDatabaseName("ix_script_lines_panel");
 
-        // Panel bị xoá thì dòng thoại ở lại Scene, chỉ mất neo (ScriptLine thuộc tự sự, không thuộc bố cục)
+        // Panel bị xoá thì dòng thoại ở lại chương, chỉ mất neo (ScriptLine thuộc tự sự, không thuộc bố cục)
         builder.HasOne(l => l.Panel)
                .WithMany(p => p.ScriptLines)
                .HasForeignKey(l => l.PanelId)
@@ -74,5 +74,14 @@ internal sealed class ScriptLineConfiguration : IEntityTypeConfiguration<ScriptL
                    v => v.ToString(),
                    v => Enum.Parse<PanelForge.Domain.Enums.NarrationMode>(v))
                .HasDefaultValue(PanelForge.Domain.Enums.NarrationMode.Present);
+
+        builder.Property(l => l.SfxFontFamily)
+               .HasColumnName("sfx_font_family")
+               .HasColumnType("varchar(80)");
+
+        builder.Property(l => l.SfxSizeLevel)
+               .HasColumnName("sfx_size_level")
+               .HasColumnType("varchar(4)")
+               .HasConversion<string>();
     }
 }

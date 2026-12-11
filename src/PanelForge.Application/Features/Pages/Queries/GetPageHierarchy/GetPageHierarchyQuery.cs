@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Pages.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 
 namespace PanelForge.Application.Features.Pages.Queries.GetPageHierarchy;
 
@@ -36,11 +37,11 @@ public sealed class GetPageHierarchyQueryHandler : IRequestHandler<GetPageHierar
                 BoundingBox: p.BoundingBox,
                 ReadingOrder: p.ReadingOrder,
                 CurrentStageId: p.CurrentStageId,
-                CreatedAt: p.CreatedAt,
-                SceneId: p.SceneId
+                CreatedAt: p.CreatedAt
             ))
             .ToList();
 
+        var flags = (await AiImageProvenanceRules.PageFlagsAsync(_dbContext, [page.Id], cancellationToken))[page.Id];
         var hierarchy = new PageContentHierarchyDto(
             Id: page.Id,
             ChapterId: page.ChapterId,
@@ -51,7 +52,9 @@ public sealed class GetPageHierarchyQueryHandler : IRequestHandler<GetPageHierar
             Dpi: page.Dpi,
             CreatedAt: page.CreatedAt,
             UpdatedAt: page.UpdatedAt,
-            Panels: panels
+            Panels: panels,
+            HasAiInFinal: flags.HasAiInFinal,
+            HasUneditedAi: flags.HasUneditedAi
         );
 
         return Result<PageContentHierarchyDto>.Success(hierarchy);

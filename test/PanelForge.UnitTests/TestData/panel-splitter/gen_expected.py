@@ -59,7 +59,7 @@ for name, make in [("grid", page_grid), ("noisy", page_noisy), ("large", page_la
     img = make()
     cv2.imwrite(str(out / f"{name}.png"), img)
     reread = cv2.imread(str(out / f"{name}.png"), cv2.IMREAD_COLOR)  # đúng bytes mà .NET sẽ đọc
-    expected[name] = {"ltr": app.split_page(reread, False), "rtl": app.split_page(reread, True)}
-    r = expected[name]["ltr"]; print(name, r["width"], r["height"], len(r["panels"]), "panels", len(r["bubbles"]), "bubbles")
+    expected[name] = app.split_page(reread)
+    r = expected[name]; print(name, r["width"], r["height"], len(r["panels"]), "panels", len(r["bubbles"]), "bubbles")
 
 (out / "expected.json").write_text(json.dumps(expected, indent=1), encoding="utf-8")

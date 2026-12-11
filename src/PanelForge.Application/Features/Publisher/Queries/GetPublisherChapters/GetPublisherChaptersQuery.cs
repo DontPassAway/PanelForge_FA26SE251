@@ -16,7 +16,8 @@ public sealed record GetPublisherChaptersQuery(
     Guid? SeriesId = null,
     string? Search = null,
     int PageIndex = 1,
-    int PageSize = 50
+    int PageSize = 50,
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null
 ) : IRequest<Result<PagedResult<PublisherChapterDto>>>;
 
 public sealed class GetPublisherChaptersQueryHandler
@@ -40,9 +41,12 @@ public sealed class GetPublisherChaptersQueryHandler
             .AsNoTracking()
             .Include(c => c.Series)
             .ThenInclude(s => s.Workspace)
-            .AsQueryable();
+            .Where(c =>
+                (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) &&
+                (c.Status == ChapterStatus.ChapterApproved ||
+                 c.Status == ChapterStatus.HandedOffAndPublished));
 
-        // Filter status
+        // Filter status (chỉ lọc trong tập chương đã bàn giao cho Publisher — AUD-BE-09)
         if (!string.IsNullOrWhiteSpace(query.Status) && !query.Status.Equals("all", StringComparison.OrdinalIgnoreCase))
         {
             if (Enum.TryParse<ChapterStatus>(query.Status, true, out var parsedStatus))
@@ -50,13 +54,10 @@ public sealed class GetPublisherChaptersQueryHandler
                 baseQuery = baseQuery.Where(c => c.Status == parsedStatus);
             }
         }
-        else
+
+        if (query.ScopeWorkspaceIds is { } scope)
         {
-            // Default "all" for Publisher Portal: Approved, Published, or InProduction
-            baseQuery = baseQuery.Where(c =>
-                c.Status == ChapterStatus.ChapterApproved ||
-                c.Status == ChapterStatus.HandedOffAndPublished ||
-                c.Status == ChapterStatus.InProduction);
+            baseQuery = baseQuery.Where(c => scope.Contains(c.Series.WorkspaceId));
         }
 
         // Filter workspace
@@ -87,7 +88,7 @@ public sealed class GetPublisherChaptersQueryHandler
         var rawItems = await baseQuery
             .OrderByDescending(c => c.Status == ChapterStatus.ChapterApproved)
             .ThenByDescending(c => c.UpdatedAt ?? c.CreatedAt)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(c => new
             {
@@ -103,7 +104,6 @@ public sealed class GetPublisherChaptersQueryHandler
                 c.CreatedAt,
                 c.UpdatedAt,
                 c.CreatedBy,
-                ScenesCount = c.Scenes.Count,
                 PagesCount = c.Pages.Count,
                 c.Status,
                 c.PublishedAt,
@@ -111,10 +111,6 @@ public sealed class GetPublisherChaptersQueryHandler
                 c.IsScriptFrozen,
                 c.ScriptFrozenAt,
                 c.ScriptFrozenById,
-                c.ScriptReopenStatus,
-                c.ScriptReopenReason,
-                c.ScriptReopenRequestedById,
-                c.ScriptReopenRequestedAt,
                 c.CoverImageSha256,
                 c.ScriptContentHash,
                 c.Series.OriginalLanguage
@@ -137,7 +133,6 @@ public sealed class GetPublisherChaptersQueryHandler
             CreatedAt: c.CreatedAt,
             UpdatedAt: c.UpdatedAt,
             CreatedBy: c.CreatedBy,
-            ScenesCount: c.ScenesCount,
             PagesCount: c.PagesCount,
             Status: c.Status,
             PublishedAt: c.PublishedAt,
@@ -145,10 +140,6 @@ public sealed class GetPublisherChaptersQueryHandler
             IsScriptFrozen: c.IsScriptFrozen,
             ScriptFrozenAt: c.ScriptFrozenAt,
             ScriptFrozenById: c.ScriptFrozenById,
-            ScriptReopenStatus: c.ScriptReopenStatus,
-            ScriptReopenReason: c.ScriptReopenReason,
-            ScriptReopenRequestedById: c.ScriptReopenRequestedById,
-            ScriptReopenRequestedAt: c.ScriptReopenRequestedAt,
             CoverUrl: SetChapterCoverCommandHandler.CoverUrl(c.Id, c.CoverImageSha256),
             ScriptContentHash: c.ScriptContentHash,
             IsLocked: ChapterReadAccess.TermsOf(terms, c.Id, c.OriginalLanguage) is { IsConfigured: true, IsPaid: true },

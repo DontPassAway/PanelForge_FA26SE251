@@ -4,14 +4,13 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Domain.Entities.Content;
 
 /// <summary>
-/// Revision nội dung (script / layout) của một Scene. Append-only (BR-01, BR-08): mỗi lần áp dụng thêm một dòng mới,
+/// Revision nội dung (script / layout) của một chương. Append-only (BR-01, BR-08): mỗi lần áp dụng thêm một dòng mới,
 /// không bao giờ sửa/xoá. Mở rộng tối thiểu cho demo AI vì trước đây chỉ Bible có revision.
-/// VersionNumber tăng dần theo (SceneId, Kind); revision hiệu lực = số lớn nhất.
+/// VersionNumber tăng dần theo (ChapterId, Kind); revision hiệu lực = số lớn nhất.
 /// </summary>
 public class ContentRevision : BaseEntity
 {
     public Guid ChapterId { get; private set; }
-    public Guid SceneId { get; private set; }
     public ContentRevisionKind Kind { get; private set; }
     public int VersionNumber { get; private set; }
     public string Summary { get; private set; } = default!;
@@ -26,7 +25,7 @@ public class ContentRevision : BaseEntity
     private ContentRevision() { }
 
     public static ContentRevision Create(
-        Guid chapterId, Guid sceneId, ContentRevisionKind kind, int versionNumber, string summary,
+        Guid chapterId, ContentRevisionKind kind, int versionNumber, string summary,
         string payloadJson, string contentHash, Guid? previousRevisionId, Guid? sourceSuggestionId,
         string? mappingJson = null)
     {
@@ -37,7 +36,6 @@ public class ContentRevision : BaseEntity
         return new ContentRevision
         {
             ChapterId = chapterId,
-            SceneId = sceneId,
             Kind = kind,
             VersionNumber = versionNumber,
             Summary = summary,

@@ -23,6 +23,11 @@ public class AiUsageRecord : BaseEntity
     public string? ErrorMessage { get; private set; }
     public int? DurationMs { get; private set; }
     public DateTime OccurredAtUtc { get; private set; }
+    /// <summary>API trong bảng ai_provider_credentials đã trả lời (plan 24). Null khi lượt bị chặn trước khi gọi.</summary>
+    public Guid? CredentialId { get; private set; }
+    public AiCapability? Capability { get; private set; }
+    /// <summary>Lượt này do API dự phòng trả lời.</summary>
+    public bool IsFallback { get; private set; }
 
     public StudioWorkspace Workspace { get; private set; } = default!;
 
@@ -39,7 +44,10 @@ public class AiUsageRecord : BaseEntity
         long completionTokens = 0,
         decimal? costUsd = null,
         string? errorMessage = null,
-        int? durationMs = null)
+        int? durationMs = null,
+        Guid? credentialId = null,
+        AiCapability? capability = null,
+        bool isFallback = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(feature);
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
@@ -61,6 +69,9 @@ public class AiUsageRecord : BaseEntity
             Status = status,
             ErrorMessage = errorMessage is null ? null : Truncate(errorMessage.Trim(), 1000),
             DurationMs = durationMs,
+            CredentialId = credentialId,
+            Capability = capability,
+            IsFallback = isFallback,
             OccurredAtUtc = now,
             CreatedAt = now
         };

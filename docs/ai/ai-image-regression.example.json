@@ -1,0 +1,25 @@
+[
+  {
+    "id": "t2i-01-rooftop",
+    "tool": "TextToImage",
+    "scene": "Mai stands on a school rooftop at sunset, wind in her hair, looking at the city.",
+    "instruction": "Medium shot, low angle."
+  },
+  {
+    "id": "t2i-02-classroom-bg",
+    "tool": "TextToImage",
+    "scene": "Empty classroom after school, chairs on desks, orange light through the windows.",
+    "backgroundOnly": true
+  },
+  {
+    "id": "lineart-01",
+    "tool": "LineArt",
+    "inputImage": "input/pencil-01.png"
+  },
+  {
+    "id": "flat-01",
+    "tool": "FlatColor",
+    "inputImage": "input/ink-01.png",
+    "instruction": "Mai: black hair, red school ribbon, navy uniform."
+  }
+]

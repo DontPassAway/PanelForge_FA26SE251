@@ -21,4 +21,5 @@ public sealed record ExternalIdentityResult(
     string? Email = null,
     string? Name = null,
     string? PictureUrl = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    bool EmailVerified = false);

@@ -22,7 +22,15 @@ public sealed record SeriesDto(
     string? BannerUrl = null,
     bool IsCompleted = false,
     string OriginalLanguage = ContentLanguages.Original,
-    IReadOnlyList<string>? ReleaseLanguages = null
+    IReadOnlyList<string>? ReleaseLanguages = null,
+    bool AllowSoloCreatorReview = false,
+    WorkspaceRole? CurrentUserRole = null,
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
+    SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
+    int? ColorFirstPageCount = null,
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    bool AiEnabled = true
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -57,12 +65,28 @@ public sealed record SeriesDetailDto(
     IReadOnlyList<string>? ReleaseLanguages = null,
     string? Logline = null,
     string? Teaser = null,
-    string? AgeRating = null
-);
-
-public sealed record UpdateSeriesLanguagesRequest(
-    string OriginalLanguage,
-    IReadOnlyList<string> ReleaseLanguages
+    string? AgeRating = null,
+    bool AllowSoloCreatorReview = false,
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
+    /// <summary>Spec D10: vai trò của người gọi trong Series (Producer của Studio = Producer; chưa gán = null).</summary>
+    WorkspaceRole? CurrentUserRole = null,
+    /// <summary>TASK-425.33: loại gói và số ngày lưu log của khoá sinh ảnh Studio đang dùng, hiện cạnh công tắc AI của Series.</summary>
+    AiKeyDataUse AiImageKeyDataUse = AiKeyDataUse.Unknown,
+    int? AiImageKeyLogRetentionDays = null,
+    /// <summary>Plan 24: Administrator đã tắt sinh ảnh AI cho mọi Studio. Giao diện khoá công tắc AI ảnh của Series.</summary>
+    bool AiImageDisabledByAdmin = false,
+    /// <summary>TASK-425.34: model ảnh đã ghim cho Series (ghim ở ảnh AI đầu tiên); null = chưa ghim.</summary>
+    string? AiImageProvider = null,
+    string? AiImageModel = null,
+    string? AiImageFallbackModel = null,
+    /// <summary>TASK-53: kiểu màu của Series; số trang màu đầu mỗi chương khi là ColorFirstPages.</summary>
+    SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
+    int? ColorFirstPageCount = null,
+    /// <summary>Cách trình đọc hiển thị (trang | cuộn dọc); tách khỏi hướng sản xuất ReadingDirection.</summary>
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    /// <summary>Plan 28 Q8: AI của Series đang bật.</summary>
+    bool AiEnabled = true
 );
 
 public sealed record CreateSeriesRequest(
@@ -72,17 +96,33 @@ public sealed record CreateSeriesRequest(
     string? Synopsis = null,
     string? Genre = null,
     string? StoryArc = null,
-    Guid? PipelineTemplateId = null
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null,
+    ReaderLayout? ReaderLayout = null
 );
 
 public sealed record UpdateSeriesRequest(
     string Title,
     string? Synopsis,
     ReadingDirection ReadingDirection,
-    Guid? PipelineDefinitionId,
     string? Genre = null,
     string? Format = null,
     string? ReleaseScheduleJson = null,
     string? StoryArc = null,
-    bool? IsCompleted = null
+    bool? IsCompleted = null,
+    bool? AllowSoloCreatorReview = null,
+    /// <summary>Mức AI sinh ảnh của Series (Off | SuggestOnly | DraftPerStep); null = giữ nguyên.</summary>
+    AiImageLevel? AiImageLevel = null,
+    /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt (HoldForReview | PassWithMark); null = giữ nguyên.</summary>
+    AiReviewMode? AiReviewMode = null,
+    /// <summary>TASK-425.34: true = bỏ ghim model ảnh; ảnh AI kế tiếp ghim theo model hiện tại của Studio (phong cách có thể đổi).</summary>
+    bool ResetAiImageModelPin = false,
+    /// <summary>TASK-36: kiểu màu mới; null = giữ nguyên. ColorFirstPages cần ColorFirstPageCount 1..100.</summary>
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null,
+    /// <summary>Kiểu hiển thị cho người đọc; null = giữ nguyên.</summary>
+    ReaderLayout? ReaderLayout = null,
+    /// <summary>Plan 28 Q8: bật/tắt AI cho Series; null = giữ nguyên.</summary>
+    bool? AiEnabled = null
 );

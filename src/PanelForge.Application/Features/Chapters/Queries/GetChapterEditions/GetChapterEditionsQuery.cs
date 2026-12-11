@@ -22,32 +22,23 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
         if (chapter is null)
             return Result<IReadOnlyList<ChapterEditionDto>>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
 
-        // Đảm bảo các ấn bản theo ReleaseLanguages của Series tồn tại
+        // IMP-4.4: GET không ghi DB. Ngôn ngữ phát hành chưa có hàng được trả về dạng Draft chưa lưu
+        // (như GetTranslationWorkspaceQuery); hàng thật được tạo ở CreateChapter
+        // hoặc lần đầu làm việc trên ấn bản (EditionWorkGuard).
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == chapter.SeriesId, ct);
-        var releaseLangs = series?.ReleaseLanguages ?? [ContentLanguages.Vietnamese, ContentLanguages.English];
+        var releaseLangs = series?.ReleaseLanguages ?? [.. ContentLanguages.All];
 
-        var existing = await _db.ChapterEditions
-            .Include(e => e.TranslatorUser)
+        var existing = await _db.ChapterEditions.AsNoTracking()
+            .Include(e => e.TranslatorUser).Include(e => e.AssigneeUser)
             .Where(e => e.ChapterId == q.ChapterId)
             .ToListAsync(ct);
 
         var existingLangs = existing.Select(e => e.LanguageCode.ToLowerInvariant()).ToHashSet();
 
-        bool hasNew = false;
         foreach (var lang in releaseLangs)
         {
             if (!existingLangs.Contains(lang.ToLowerInvariant()))
-            {
-                var ed = ChapterEdition.Create(chapter.Id, lang, EditionStatus.Draft);
-                _db.ChapterEditions.Add(ed);
-                existing.Add(ed);
-                hasNew = true;
-            }
-        }
-
-        if (hasNew)
-        {
-            await _db.SaveChangesAsync(ct);
+                existing.Add(ChapterEdition.Create(chapter.Id, lang, EditionStatus.Draft));
         }
 
         var approvedByIds = existing.Where(e => e.ApprovedById.HasValue).Select(e => e.ApprovedById!.Value).Distinct().ToList();
@@ -57,13 +48,15 @@ public sealed class GetChapterEditionsQueryHandler : IRequestHandler<GetChapterE
                 .ToDictionaryAsync(u => u.Id, u => u.FullName, ct)
             : new Dictionary<Guid, string>();
 
+        var pageCount = await _db.Pages.CountAsync(p => p.ChapterId == chapter.Id, ct);
         var dtos = existing
             .OrderBy(e => e.LanguageCode == (series?.OriginalLanguage ?? ContentLanguages.Original) ? 0 : 1)
             .ThenBy(e => e.LanguageCode)
             .Select(e => ChapterEditionMapping.ToDto(
                 e,
                 e.TranslatorUser?.FullName,
-                e.ApprovedById.HasValue ? approverNames.GetValueOrDefault(e.ApprovedById.Value) : null))
+                e.ApprovedById.HasValue ? approverNames.GetValueOrDefault(e.ApprovedById.Value) : null,
+                originalLanguage: series?.OriginalLanguage ?? ContentLanguages.Original, pageCount: pageCount))
             .ToList();
 
         return Result<IReadOnlyList<ChapterEditionDto>>.Success(dtos);

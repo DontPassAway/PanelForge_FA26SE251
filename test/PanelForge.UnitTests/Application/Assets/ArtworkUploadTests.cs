@@ -1,11 +1,14 @@
 using System.Security.Cryptography;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Moq;
+using Npgsql;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assets.Commands.DownloadAsset;
 using PanelForge.Application.Features.Assets.Commands.IssueArtworkAccessLink;
+using PanelForge.Application.Features.Assets.Commands.RestoreArtworkVersion;
 using PanelForge.Application.Features.Assets.Commands.UploadArtwork;
 using PanelForge.Application.Features.Assets.Models;
 using PanelForge.Application.Features.Assets.Queries.GetPageArtwork;
@@ -31,15 +34,18 @@ public class ArtworkUploadTests
         public readonly Chapter Chapter;
         public readonly Page Page;
         public readonly PipelineStage Stage;
-        public readonly Assignment Assignment;
+        public readonly Series Series;
         public readonly List<Asset> Assets = [];
         public readonly List<AssetReference> References = [];
         public readonly List<AssetAccessLog> AccessLogs = [];
         public readonly List<Panel> Panels = [];
         public readonly List<StageTask> Cells = [];
         public readonly List<StageTaskLot> Lots = [];
+        public readonly List<UploadLimitPolicy> UploadLimitPolicies = [];
         public readonly Mock<IPanelForgeDbContext> Db = new();
         public readonly Mock<IAssetStorage> Storage = new();
+        public readonly Mock<IPageRepository> PageRepo = new();
+        public readonly List<PipelineStage> Stages = [];
         public readonly Mock<IImageThumbnailer> Thumbnailer = new();
         public readonly Mock<IAssetLinkSigner> Signer = new();
         public readonly Mock<IWorkspaceAuthorizationService> Auth = new();
@@ -47,23 +53,23 @@ public class ArtworkUploadTests
         public Fixture(long quota = 0)
         {
             Workspace = StudioWorkspace.Create("Studio", Guid.NewGuid(), quota);
-            var series = Series.Create(Workspace.Id, "Series", ReadingDirection.RightToLeft);
+            var series = Series = Series.Create(Workspace.Id, "Series", ReadingDirection.RightToLeft);
             Chapter = Chapter.Create(series.Id, 1);
             var def = PipelineDefinition.Create(Workspace.Id, "Pipeline", seriesId: series.Id);
             Stage = PipelineStage.Create(def.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
             Page = Page.CreateNew(Chapter.Id, 1, default, 1200, 1800, 300);
-
-            Assignment = Assignment.Create(series.Id, Chapter.Id, WorkflowEntityType.Page, Page.Id, Stage.Id,
-                ArtistId, WorkspaceRole.Artist, "Vẽ pencil");
-            Assignment.StartWork();
 
             Db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
             Db.Setup(d => d.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { Chapter }));
             Db.Setup(d => d.Pages).Returns(DbSetMockHelper.CreateDbSetMock(new List<Page> { Page }));
             Db.Setup(d => d.Panels).Returns(DbSetMockHelper.CreateDbSetMock(Panels));
             Db.Setup(d => d.PipelineDefinitions).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineDefinition> { def }));
-            Db.Setup(d => d.PipelineStages).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineStage> { Stage }));
-            Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment> { Assignment }));
+            Stages.Add(Stage);
+            Db.Setup(d => d.PipelineStages).Returns(DbSetMockHelper.CreateDbSetMock(Stages));
+            PageRepo.Setup(r => r.GetAsync(Page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Page);
+            // Chương chưa dùng lưới: Artist của Series tải trực tiếp (ArtworkWriteRules).
+            Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(
+                new List<SeriesMember> { SeriesMember.Create(series.Id, ArtistId, WorkspaceRole.Artist) }));
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { Workspace }));
             Db.Setup(d => d.ElementTypes).Returns(DbSetMockHelper.CreateDbSetMock(
                 new List<ElementTypeMasterData> { ElementTypeMasterData.Create("ARTWORK_LAYER", "Artwork Layer") }));
@@ -74,6 +80,9 @@ public class ArtworkUploadTests
             Db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(Cells));
             Db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(Lots));
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
+            Db.Setup(d => d.UploadLimitPolicies).Returns(DbSetMockHelper.CreateDbSetMock(UploadLimitPolicies));
+            Db.Setup(d => d.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiImageDraft>()));
+            Db.Setup(d => d.AiImageDraftDownloads).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiImageDraftDownload>()));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
         }
 
@@ -92,7 +101,7 @@ public class ArtworkUploadTests
         public Task<Result<AssetReferenceDto>> Upload(
             byte[] content, string? clientHash = null, Guid? userId = null, Guid? stageId = null, Guid? pageId = null,
             string? layerType = null, string? fileName = "page1.png", Guid? panelId = null) =>
-            new UploadArtworkCommandHandler(Db.Object, Storage.Object).Handle(new UploadArtworkCommand(
+            new UploadArtworkCommandHandler(Db.Object, Storage.Object, PageRepo.Object).Handle(new UploadArtworkCommand(
                 Chapter.Id, pageId ?? Page.Id, stageId ?? Stage.Id, userId ?? ArtistId, content, fileName,
                 clientHash ?? Hash(content), layerType, panelId), CancellationToken.None);
     }
@@ -188,7 +197,7 @@ public class ArtworkUploadTests
         var f = new Fixture();
         var cmd = new UploadArtworkCommand(f.Chapter.Id, f.Page.Id, f.Stage.Id, f.ArtistId, Png(), "a.png", clientHash, null);
 
-        var result = await new UploadArtworkCommandHandler(f.Db.Object, f.Storage.Object).Handle(cmd, CancellationToken.None);
+        var result = await new UploadArtworkCommandHandler(f.Db.Object, f.Storage.Object, f.PageRepo.Object).Handle(cmd, CancellationToken.None);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
         f.Assets.Should().BeEmpty();
@@ -222,7 +231,18 @@ public class ArtworkUploadTests
         var f = new Fixture();
 
         (await f.Upload([])).ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        (await f.Upload(Png(size: 25 * 1024 * 1024 + 1))).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await f.Upload(Png(size: 25 * 1024 * 1024 + 1))).ErrorCode.Should().Be(ResultErrorCodes.FileTooLarge);
+        f.Assets.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Upload_OverAdminArtworkLimit_IsFileTooLarge_WithoutReservingStorage()
+    {
+        var f = new Fixture(quota: 100 * 1024 * 1024);
+        f.UploadLimitPolicies.Add(UploadLimitPolicy.Create(1024 * 1024, 10 * 1024 * 1024, 5 * 1024 * 1024, Guid.NewGuid()));
+
+        (await f.Upload(Png(size: 1024 * 1024 + 1))).ErrorCode.Should().Be(ResultErrorCodes.FileTooLarge);
+        f.Workspace.UsedStorageBytes.Should().Be(0);
         f.Assets.Should().BeEmpty();
     }
 
@@ -267,6 +287,22 @@ public class ArtworkUploadTests
         second.Value!.VersionNumber.Should().Be(2);
         second.Value.Reused.Should().BeFalse();
         f.Assets.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Upload_DuplicateWholePageVersion_ReturnsConflict()
+    {
+        var f = new Fixture();
+        f.Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateException("duplicate artwork version", new PostgresException(
+                "duplicate", "ERROR", "ERROR", "23505",
+                constraintName: "ix_asset_references_page_stage_version_whole_page")));
+
+        var result = await f.Upload(Png());
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorMessage.Should().Contain("Tải lại rồi thử lại");
     }
 
     // ── Quota storage ──
@@ -323,15 +359,35 @@ public class ArtworkUploadTests
         var mine = await f.Upload(Png(2), userId: f.OtherId);
         mine.IsSuccess.Should().BeTrue(mine.ErrorMessage);
 
-        cell.Submit(Guid.NewGuid(), isApprovalGate: false);   // ô đã duyệt: không ai ghi đè được nữa
-        (await f.Upload(Png(3), userId: f.OtherId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        cell.Submit(Guid.NewGuid(), isApprovalGate: false);   // BC-03: ô đã duyệt thì không ai ghi đè, phải mở lại trang
+        foreach (var user in new[] { f.OtherId, f.ArtistId })
+        {
+            var approved = await f.Upload(Png(3), userId: user);
+            approved.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
+            approved.ErrorMessage.Should().Contain("mở lại trang");
+        }
+    }
+
+    /// <summary>TASK-38 / BR-27: ô còn chờ duyệt thì người giữ ô tải bản mới được để nộp lại; Editor đã mở duyệt thì không.</summary>
+    [Fact]
+    public async Task Upload_OnSubmittedGridCell_AllowsHolderToPrepareNewVersion_ButNotUnderReview()
+    {
+        var f = new Fixture();
+        var cell = f.GridCell(f.ArtistId);
+        cell.Submit(Guid.NewGuid(), isApprovalGate: true);
+
+        var whileWaiting = await f.Upload(Png(1));
+        whileWaiting.IsSuccess.Should().BeTrue(whileWaiting.ErrorMessage);
+
+        cell.OpenReview(Guid.NewGuid());
+        (await f.Upload(Png(2))).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
     [Fact]
-    public async Task Upload_WhenAssignmentNotInProgress_IsForbidden()
+    public async Task Upload_WhenGridCellNotStarted_IsForbidden()
     {
         var f = new Fixture();
-        f.Assignment.SubmitForReview();
+        f.GridCell(f.ArtistId, start: false);
 
         var result = await f.Upload(Png());
 
@@ -356,6 +412,27 @@ public class ArtworkUploadTests
         var result = await f.Upload(Png(), stageId: Guid.NewGuid());
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Upload_SeriesWithoutPipeline_IsConflict_AndNeverBorrowsAnotherSeriesStage(bool passForeignStageId)
+    {
+        // IMP-0.5 / SEC-05: Series khác có công đoạn, Series này không có pipeline nào
+        var f = new Fixture();
+        f.Db.Setup(d => d.PipelineDefinitions).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineDefinition>()));
+        var foreignDef = PipelineDefinition.Create(Guid.NewGuid(), "Pipeline khác", seriesId: Guid.NewGuid());
+        var foreignStage = PipelineStage.Create(foreignDef.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        f.Stages.Add(foreignStage);
+
+        var result = await f.Upload(Png(), stageId: passForeignStageId ? foreignStage.Id : Guid.Empty);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        f.References.Should().BeEmpty();
+        f.Assets.Should().BeEmpty();
+        f.Db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -606,68 +683,6 @@ public class ArtworkUploadTests
         second.Value!.VersionNumber.Should().Be(2);
     }
 
-    /// <summary>Đổi việc của Artist từ cả trang sang đúng một khung của trang.</summary>
-    private static (Panel Mine, Panel Other) HoldOnlyOnePanel(Fixture f)
-    {
-        var mine = Panel.Create(f.Page.Id, 1, 1);
-        var other = Panel.Create(f.Page.Id, 2, 2);
-        f.Panels.AddRange([mine, other]);
-        var panelWork = Assignment.Create(f.Assignment.SeriesId, f.Chapter.Id, WorkflowEntityType.Panel, mine.Id, f.Stage.Id,
-            f.ArtistId, WorkspaceRole.Artist, "Vẽ khung 1");
-        panelWork.StartWork();
-        f.Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment> { panelWork }));
-        return (mine, other);
-    }
-
-    [Fact]
-    public async Task Upload_PanelHolder_CanUploadOwnPanel()
-    {
-        var f = new Fixture();
-        var (mine, _) = HoldOnlyOnePanel(f);
-
-        var result = await f.Upload(Png(), panelId: mine.Id);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.PanelId.Should().Be(mine.Id);
-    }
-
-    [Fact]
-    public async Task Upload_PanelHolder_CannotUploadWholePage()
-    {
-        var f = new Fixture();
-        HoldOnlyOnePanel(f);
-
-        var result = await f.Upload(Png());
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        result.ErrorMessage.Should().Contain("cả trang");
-        f.References.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Upload_PanelHolder_CannotUploadAnotherPanelOfSamePage()
-    {
-        var f = new Fixture();
-        var (_, other) = HoldOnlyOnePanel(f);
-
-        var result = await f.Upload(Png(), panelId: other.Id);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        f.References.Should().BeEmpty();
-    }
-
-    /// <summary>Artist giữ việc cả chương (InProgress); <paramref name="carved"/> là các việc Page/Panel đã tách cho người khác.</summary>
-    private static void HoldWholeChapter(Fixture f, params (WorkflowEntityType Type, Guid Target)[] carved)
-    {
-        var whole = Assignment.Create(f.Assignment.SeriesId, f.Chapter.Id, WorkflowEntityType.Chapter, f.Chapter.Id, f.Stage.Id,
-            f.ArtistId, WorkspaceRole.Artist, "Vẽ cả chương");
-        whole.StartWork();
-        var all = new List<Assignment> { whole };
-        all.AddRange(carved.Select(c => Assignment.Create(f.Assignment.SeriesId, f.Chapter.Id, c.Type, c.Target, f.Stage.Id,
-            f.OtherId, WorkspaceRole.Artist, "Phần tách")));
-        f.Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(all));
-    }
-
     // ── Đường dự phòng "chưa có việc thì thành viên Artist/Producer tải trực tiếp" ──
 
     private static void Members(Fixture f, IEnumerable<WorkspaceMember> workspace, IEnumerable<SeriesMember>? series = null)
@@ -677,23 +692,9 @@ public class ArtworkUploadTests
     }
 
     [Fact]
-    public async Task Upload_StageHeldByWholeChapterAssignment_OtherArtistMemberIsForbidden()
+    public async Task Upload_NoGrid_ActiveArtistMemberCanUpload_ButNotPendingMemberOrNonArtSeriesMember()
     {
         var f = new Fixture();
-        HoldWholeChapter(f);
-        Members(f, [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Artist)]);
-
-        var result = await f.Upload(Png(), userId: f.OtherId);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        f.References.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Upload_NoAssignment_ActiveArtistMemberCanUpload_ButNotPendingMemberOrNonArtSeriesMember()
-    {
-        var f = new Fixture();
-        f.Db.Setup(d => d.Assignments).Returns(DbSetMockHelper.CreateDbSetMock(new List<Assignment>()));
         var writerId = Guid.NewGuid();
         Members(f,
             [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Artist, WorkspaceMemberStatus.Pending)],
@@ -702,43 +703,10 @@ public class ArtworkUploadTests
         (await f.Upload(Png(1), userId: f.OtherId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await f.Upload(Png(2), userId: writerId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
-        Members(f, [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Artist)]);
+        // Spec D10: Artist là vai trò Series; ở Studio chỉ là Member
+        Members(f, [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Member)],
+            [SeriesMember.Create(f.Chapter.SeriesId, f.OtherId, WorkspaceRole.Artist)]);
         (await f.Upload(Png(3), userId: f.OtherId)).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Upload_WholeChapterHolder_CanUploadPageInScope()
-    {
-        var f = new Fixture();
-        HoldWholeChapter(f);
-
-        (await f.Upload(Png())).IsSuccess.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Upload_WholeChapterHolder_CannotUploadCarvedOutPage()
-    {
-        var f = new Fixture();
-        HoldWholeChapter(f, (WorkflowEntityType.Page, f.Page.Id));
-
-        var result = await f.Upload(Png());
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        f.References.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Upload_WholeChapterHolder_WithOnePanelCarved_UploadsOtherPanelOnly()
-    {
-        var f = new Fixture();
-        var mine = Panel.Create(f.Page.Id, 1, 1);
-        var carved = Panel.Create(f.Page.Id, 2, 2);
-        f.Panels.AddRange([mine, carved]);
-        HoldWholeChapter(f, (WorkflowEntityType.Panel, carved.Id));
-
-        (await f.Upload(Png(1))).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);              // cả trang sẽ đè khung đã tách
-        (await f.Upload(Png(2), panelId: carved.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await f.Upload(Png(3), panelId: mine.Id)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -751,5 +719,123 @@ public class ArtworkUploadTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         f.References.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Upload_InkOverPanelWithBalloon_FlagsBalloonCheck_PencilDoesNot()
+    {
+        var f = new Fixture();
+        var ink = PipelineStage.Create(f.Stage.PipelineDefinitionId, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist);
+        f.Stages.Add(ink);
+        var withBalloon = Panel.Create(f.Page.Id, 1, 1);
+        var empty = Panel.Create(f.Page.Id, 2, 2);
+        f.Panels.AddRange([withBalloon, empty]);
+        f.Page.AddElement("SPEECH_BALLOON", 10, 10, 100, 60, 1, f.ArtistId, content: "Hi", panelId: withBalloon.Id);
+
+        (await f.Upload(Png())).IsSuccess.Should().BeTrue();   // Pencil: chưa có gì để lệch
+        withBalloon.BalloonCheckRequestedAt.Should().BeNull();
+
+        (await f.Upload(Png(), userId: f.Workspace.OwnerId, stageId: ink.Id, fileName: "ink.png")).IsSuccess.Should().BeTrue();
+
+        withBalloon.BalloonCheckRequestedAt.Should().NotBeNull();
+        empty.BalloonCheckRequestedAt.Should().BeNull();
+    }
+
+    // ── ART-16 (Q27): khôi phục bản ảnh cũ = phiên bản mới trỏ cùng Asset ──
+
+    private static Task<Result<AssetReferenceDto>> Restore(Fixture f, Guid referenceId, Guid? userId = null, Guid? chapterId = null) =>
+        new RestoreArtworkVersionCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(
+            new RestoreArtworkVersionCommand(chapterId ?? f.Chapter.Id, referenceId, userId ?? f.ArtistId), CancellationToken.None);
+
+    [Fact]
+    public async Task Restore_OldVersion_AddsNextVersionOnSameAsset_WithoutStoringBytes()
+    {
+        var f = new Fixture();
+        var v1 = (await f.Upload(Png(1))).Value!;
+        (await f.Upload(Png(2))).IsSuccess.Should().BeTrue();
+
+        var result = await Restore(f, v1.Id);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.VersionNumber.Should().Be(3);
+        result.Value.AssetId.Should().Be(v1.AssetId);
+        result.Value.Reused.Should().BeTrue();
+        f.References.Should().HaveCount(3);
+        f.References.Single(r => r.Id == v1.Id).VersionNumber.Should().Be(1); // bản cũ giữ nguyên (BR-01)
+        f.Assets.Should().HaveCount(2);
+        f.Storage.Verify(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(),
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Restore_VersionWhoseAiMarkWasCleared_KeepsTheClearance()
+    {
+        // TASK-425.28: khôi phục về vK lấy đúng dòng AI của vK, kể cả dấu Editor đã gỡ
+        var f = new Fixture();
+        var v1 = (await f.Upload(Png(1))).Value!;
+        var editor = Guid.NewGuid();
+        var source = f.References.Single(r => r.Id == v1.Id);
+        var v2 = AssetReference.Create(v1.AssetId, source.WorkspaceId, v1.ChapterId, v1.PageId, v1.PipelineStageId, 2, null, "ai-sua.png",
+            f.ArtistId, aiDownloadDraftIds: [Guid.NewGuid()]);
+        v2.ClearAiMark(editor);
+        f.References.Add(v2);
+        (await f.Upload(Png(2))).IsSuccess.Should().BeTrue();
+
+        var result = await Restore(f, v2.Id);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        (result.Value!.VersionNumber, result.Value.HasAiLineage, result.Value.AiMarkClearedByUserId).Should().Be((4, false, editor));
+        result.Value.AiDownloadDraftIds.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Restore_LatestVersion_IsConflict()
+    {
+        var f = new Fixture();
+        var v1 = (await f.Upload(Png(1))).Value!;
+
+        var result = await Restore(f, v1.Id);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        f.References.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Restore_ByMemberNotHoldingWork_IsForbidden()
+    {
+        var f = new Fixture();
+        var v1 = (await f.Upload(Png(1))).Value!;
+        (await f.Upload(Png(2))).IsSuccess.Should().BeTrue();
+
+        var result = await Restore(f, v1.Id, userId: f.OtherId);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        f.References.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Restore_OnApprovedGridCell_IsConflict()
+    {
+        var f = new Fixture();
+        var cell = f.GridCell(f.ArtistId);
+        var v1 = (await f.Upload(Png(1))).Value!;
+        (await f.Upload(Png(2))).IsSuccess.Should().BeTrue();
+        cell.Submit(null, isApprovalGate: false); // công đoạn không có cổng duyệt: nộp = duyệt
+
+        var result = await Restore(f, v1.Id);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.PageApproved);
+        f.References.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Restore_ReferenceFromAnotherChapter_IsNotFound()
+    {
+        var f = new Fixture();
+        var v1 = (await f.Upload(Png(1))).Value!;
+
+        var result = await Restore(f, v1.Id, chapterId: Guid.NewGuid());
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
 }

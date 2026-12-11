@@ -8,6 +8,7 @@ public record CreateWorkspaceRequest
     [MaxLength(100, ErrorMessage = "Tên Workspace không được vượt quá 100 ký tự.")]
     public string Name { get; init; } = default!;
 
-    [Range(0, long.MaxValue, ErrorMessage = "Dung lượng lưu trữ không hợp lệ.")]
-    public long StorageQuotaBytes { get; init; } = 5L * 1024 * 1024 * 1024; // 5GB mặc định
+    /// <summary>D12: phần dung lượng chia từ kho Producer (bỏ trống = hạn mức mặc định). Bỏ qua nếu chưa có kho.</summary>
+    [Range(1, long.MaxValue, ErrorMessage = "Dung lượng chia cho Studio phải lớn hơn 0.")]
+    public long? StorageQuotaBytes { get; init; }
 }

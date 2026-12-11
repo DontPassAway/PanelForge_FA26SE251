@@ -14,7 +14,6 @@ namespace PanelForge.UnitTests.Application.Bible;
 /// <summary>
 /// BIB-02 (Q16): Validation biến thể tạo hình mới và sửa nội dung:
 /// 1. Tạo biến thể mới: variant_label (cột StageName) bắt buộc (400 nếu rỗng) và không trùng nhãn biến thể khác đang hoạt động (409).
-/// 2. Tạo biến thể mới trùng nhãn với biến thể đã bị Superseded: cho phép.
 /// 3. Sửa nội dung / bản thay thế: cấm đổi variant_label (tránh tách biến thể) -> 409.
 /// </summary>
 public class BibleVariantValidationTests
@@ -37,7 +36,7 @@ public class BibleVariantValidationTests
         _dbContextMock.Setup(db => db.BibleEntryRevisions)
             .Returns(DbSetMockHelper.CreateDbSetMock(new List<BibleEntryRevision>()));
 
-        _handler = new AddBibleEntryRevisionCommandHandler(_dbContextMock.Object);
+        _handler = new AddBibleEntryRevisionCommandHandler(_dbContextMock.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
     }
 
     private static string Snapshot(string name, string description)
@@ -59,7 +58,6 @@ public class BibleVariantValidationTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.StageName.Should().Be("Teen");
-        result.Value.VariantLabel.Should().Be("Teen");
         result.Value.ReviewStatus.Should().Be(BibleRevisionStatus.Draft);
         _entry.Revisions.Should().Contain(r => r.StageName == "Teen");
     }
@@ -128,36 +126,6 @@ public class BibleVariantValidationTests
     }
 
     [Fact]
-    public async Task CreateVariant_WithDuplicateOfSupersededVariant_ShouldSucceed()
-    {
-        // 1. Tạo biến thể Armor và khoá
-        var rev1 = _entry.Revisions.First();
-        var armorRev = _entry.AddRevision("v2 Armor", Snapshot("Naruto", "Armor"), "h2", isInitialVersion: false, stageName: "Armor");
-        armorRev.Lock(Guid.NewGuid());
-
-        // 2. Đánh dấu Armor bị Superseded
-        armorRev.MarkSuperseded(Guid.NewGuid(), 3, "Thay thế giáp cũ");
-
-        _entry.HasActiveVariant("Armor").Should().BeFalse();
-
-        // 3. Tạo lại biến thể mới mang tên "Armor" -> Cho phép vì biến thể cũ đã superseded
-        var command = new AddBibleEntryRevisionCommand(
-            SeriesId: _seriesId,
-            BibleEntryId: _entry.Id,
-            UserId: Guid.NewGuid(),
-            Summary: "Tạo lại biến thể Armor mới",
-            IsNewVariant: true,
-            VariantLabel: "Armor"
-        );
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.StageName.Should().Be("Armor");
-        result.Value.VersionNumber.Should().Be(3);
-    }
-
-    [Fact]
     public async Task ContentEdit_ChangingVariantLabel_ShouldReturnConflict_409()
     {
         // Entry đang có v1 với StageName = "Default"
@@ -216,28 +184,5 @@ public class BibleVariantValidationTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.StageName.Should().Be("Default");
-    }
-
-    [Fact]
-    public async Task ReplacementRevision_ChangingVariantLabel_ShouldReturnConflict_409()
-    {
-        var rev1 = _entry.Revisions.First();
-        rev1.Lock(Guid.NewGuid());
-
-        var command = new AddBibleEntryRevisionCommand(
-            SeriesId: _seriesId,
-            BibleEntryId: _entry.Id,
-            UserId: Guid.NewGuid(),
-            Summary: "Thay thế bản khoá nhưng đổi label",
-            SupersedesRevisionId: rev1.Id,
-            SupersedeReason: "Đổi thiết kế",
-            StageName: "DifferentStage"
-        );
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("Bản thay thế phải thuộc cùng biến thể");
     }
 }

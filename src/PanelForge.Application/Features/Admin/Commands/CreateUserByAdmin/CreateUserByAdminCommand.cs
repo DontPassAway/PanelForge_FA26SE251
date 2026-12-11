@@ -38,6 +38,7 @@ public sealed class CreateUserByAdminCommandHandler
         if (!Enum.IsDefined(command.Role))
             return Result<AdminUserDto>.Failure("Vai trò hệ thống không hợp lệ. Hợp lệ: Admin, User.");
 
+
         var normalizedEmail = command.Email.Trim().ToLowerInvariant();
         var emailTaken = await _dbContext.Users
             .AnyAsync(u => u.Email == normalizedEmail, cancellationToken);

@@ -1,11 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
 
 /// <summary>
-/// Dịch hội thoại/dòng kịch bản tự động bằng LibreTranslate tự lưu trữ (chỉ hỗ trợ en và vi).
+/// Endpoint tương thích cho nút dịch nhanh cũ trong lúc chuyển sang luồng gợi ý dịch.
 /// </summary>
 [ApiController]
 [Authorize]
@@ -13,22 +13,14 @@ namespace PanelForge.API.Controllers;
 public sealed class TranslationsController : ControllerBase
 {
     private const int MaxTextLength = 4000;
-    private static readonly HashSet<string> SupportedLanguages = new(StringComparer.OrdinalIgnoreCase) { "en", "vi" };
-
-    private readonly ITranslationService _translationService;
-
-    public TranslationsController(ITranslationService translationService)
-    {
-        _translationService = translationService;
-    }
 
     /// <summary>
-    /// POST /api/translations/translate — Dịch văn bản giữa tiếng Anh và tiếng Việt.
+    /// POST /api/translations/translate — Dịch văn bản giữa các ngôn ngữ nội dung.
     /// </summary>
     [HttpPost("translate")]
-    [ProducesResponseType(typeof(TranslateResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> Translate([FromBody] TranslateRequest? request, CancellationToken cancellationToken)
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public IActionResult Translate([FromBody] TranslateRequest? request)
     {
         if (request is null)
         {
@@ -45,26 +37,18 @@ public sealed class TranslationsController : ControllerBase
             return BadRequest(new { error = $"Văn bản vượt quá giới hạn độ dài ({MaxTextLength} ký tự).", message = $"Văn bản vượt quá giới hạn độ dài ({MaxTextLength} ký tự)." });
         }
 
-        if (string.IsNullOrWhiteSpace(request.SourceLanguage) || !SupportedLanguages.Contains(request.SourceLanguage.Trim()))
+        if (string.IsNullOrWhiteSpace(request.SourceLanguage) || !ContentLanguages.IsSupported(request.SourceLanguage))
         {
-            return BadRequest(new { error = "Ngôn ngữ nguồn không được hỗ trợ. Chỉ hỗ trợ 'en' và 'vi'.", message = "Ngôn ngữ nguồn không được hỗ trợ. Chỉ hỗ trợ 'en' và 'vi'." });
+            return BadRequest(new { error = "Ngôn ngữ nguồn không được hỗ trợ. Chỉ hỗ trợ 'vi', 'en' và 'ja'.", message = "Ngôn ngữ nguồn không được hỗ trợ. Chỉ hỗ trợ 'vi', 'en' và 'ja'." });
         }
 
-        if (string.IsNullOrWhiteSpace(request.TargetLanguage) || !SupportedLanguages.Contains(request.TargetLanguage.Trim()))
+        if (string.IsNullOrWhiteSpace(request.TargetLanguage) || !ContentLanguages.IsSupported(request.TargetLanguage))
         {
-            return BadRequest(new { error = "Ngôn ngữ đích không được hỗ trợ. Chỉ hỗ trợ 'en' và 'vi'.", message = "Ngôn ngữ đích không được hỗ trợ. Chỉ hỗ trợ 'en' và 'vi'." });
+            return BadRequest(new { error = "Ngôn ngữ đích không được hỗ trợ. Chỉ hỗ trợ 'vi', 'en' và 'ja'.", message = "Ngôn ngữ đích không được hỗ trợ. Chỉ hỗ trợ 'vi', 'en' và 'ja'." });
         }
 
-        var sourceLang = request.SourceLanguage.Trim().ToLowerInvariant();
-        var targetLang = request.TargetLanguage.Trim().ToLowerInvariant();
-
-        var result = await _translationService.TranslateAsync(
-            request.Text,
-            sourceLang,
-            targetLang,
-            cancellationToken);
-
-        return Ok(new TranslateResponse(result.Text, sourceLang, targetLang, result.IsFallback));
+        const string message = "Dịch máy hiện chưa khả dụng. Bạn vẫn có thể nhập bản dịch thủ công.";
+        return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = message, message });
     }
 }
 
@@ -72,9 +56,3 @@ public sealed record TranslateRequest(
     string? Text,
     string? SourceLanguage,
     string? TargetLanguage);
-
-public sealed record TranslateResponse(
-    string TranslatedText,
-    string SourceLanguage,
-    string TargetLanguage,
-    bool IsFallback = false);

@@ -2,7 +2,7 @@ name: PanelForge CI/CD Pipeline
 
 on:
   push:
-    branches: [ "main", "dev", "trungkien" ]
+    branches: [ "main", "dev", "deploy", "trungkien" ]
   pull_request:
     branches: [ "main", "dev" ]
 
@@ -47,7 +47,24 @@ jobs:
       run: dotnet build --no-restore --configuration Release
 
     - name: Run xUnit Tests
-      run: dotnet test --no-build --configuration Release --verbosity normal --collect:"XPlat Code Coverage"
+      run: dotnet test --no-build --configuration Release --verbosity normal --collect:"XPlat Code Coverage" --results-directory ./TestResults
+
+    # Báo cáo coverage (chưa đặt ngưỡng chặn): tóm tắt hiện ở trang Summary của run, bản HTML tải ở Artifacts.
+    # Bỏ migration EF (code sinh tự động) khỏi số liệu để % phản ánh code nhóm viết.
+    - name: Coverage report
+      run: |
+        dotnet tool install --global dotnet-reportgenerator-globaltool
+        reportgenerator -reports:"TestResults/**/coverage.cobertura.xml" -targetdir:coverage-report \
+          -reporttypes:"HtmlInline;MarkdownSummaryGithub" \
+          -classfilters:"-PanelForge.Infrastructure.Persistence.Migrations.*"
+        cat coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload coverage report
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-report
+        path: coverage-report/
+        retention-days: 14
 
   docker-build-push:
     name: Build & Push Docker Image

@@ -3,6 +3,7 @@ using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Notifications.Commands.MarkNotificationsRead;
+using PanelForge.Application.Features.Notifications.Commands.TrashNotification;
 using PanelForge.Application.Features.Notifications.Queries.GetMyNotifications;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -125,5 +126,79 @@ public class NotificationTests
         n.MarkRead();
 
         n.ReadAt.Should().Be(first);
+    }
+
+    [Fact]
+    public async Task Trash_HidesFromList_ShowsInTrash_AndKeepsUnreadCountClean()
+    {
+        var keep = Add(_me, "giữ");
+        var gone = Add(_me, "xoá");
+
+        var trashed = await new TrashNotificationCommandHandler(_db.Object)
+            .Handle(new TrashNotificationCommand(_me, gone.Id), CancellationToken.None);
+        trashed.Value.Should().BeTrue();
+        gone.IsDeleted.Should().BeTrue();
+
+        var handler = new GetMyNotificationsQueryHandler(_db.Object);
+        var inbox = await handler.Handle(new GetMyNotificationsQuery(_me), CancellationToken.None);
+        inbox.Value!.Items.Should().ContainSingle().Which.Id.Should().Be(keep.Id);
+        inbox.Value.UnreadCount.Should().Be(1);
+
+        var bin = await handler.Handle(new GetMyNotificationsQuery(_me, Trashed: true), CancellationToken.None);
+        bin.Value!.Items.Should().ContainSingle().Which.DeletedAt.Should().NotBeNull();
+
+        await new TrashNotificationCommandHandler(_db.Object)
+            .Handle(new TrashNotificationCommand(_me, gone.Id, Restore: true), CancellationToken.None);
+        gone.IsDeleted.Should().BeFalse();
+        gone.DeletedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Trash_SomeoneElses_IsNotFound_AndUntouched()
+    {
+        var theirs = Add(_other);
+
+        var result = await new TrashNotificationCommandHandler(_db.Object)
+            .Handle(new TrashNotificationCommand(_me, theirs.Id), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        theirs.IsDeleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task List_MarksAssignedTask_Completed_OnlyWhenAllMyCellsInChapterApproved()
+    {
+        var doneChapter = Guid.NewGuid();
+        var openChapter = Guid.NewGuid();
+        var lotDone = StageTaskLot.Create(Guid.NewGuid(), doneChapter, Guid.NewGuid(), _me, WorkspaceRole.Artist, Guid.NewGuid(), null, null);
+        var lotOpen = StageTaskLot.Create(Guid.NewGuid(), openChapter, Guid.NewGuid(), _me, WorkspaceRole.Artist, Guid.NewGuid(), null, null);
+        StageTask Cell(Guid chapterId, Guid lotId, StageTaskStatus status)
+        {
+            var t = StageTask.Create(Guid.NewGuid(), chapterId, Guid.NewGuid(), Guid.NewGuid());
+            t.AssignTo(lotId, prerequisitesApproved: true);
+            t.Start(prerequisitesApproved: true);
+            if (status == StageTaskStatus.Approved) t.Submit(null, isApprovalGate: false);
+            return t;
+        }
+        _db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTaskLot> { lotDone, lotOpen }));
+        _db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTask>
+        {
+            Cell(doneChapter, lotDone.Id, StageTaskStatus.Approved),
+            Cell(doneChapter, lotDone.Id, StageTaskStatus.Approved),
+            Cell(openChapter, lotOpen.Id, StageTaskStatus.Approved),
+            Cell(openChapter, lotOpen.Id, StageTaskStatus.InProgress),
+        }));
+        var done = Notification.Create(_me, NotificationType.AssignmentAssigned, "xong", "m", chapterId: doneChapter);
+        var open = Notification.Create(_me, NotificationType.AssignmentAssigned, "chưa", "m", chapterId: openChapter);
+        var info = Notification.Create(_me, NotificationType.AssignmentApproved, "tin", "m", chapterId: doneChapter);
+        _rows.AddRange([done, open, info]);
+
+        var result = await new GetMyNotificationsQueryHandler(_db.Object)
+            .Handle(new GetMyNotificationsQuery(_me), CancellationToken.None);
+
+        var byId = result.Value!.Items.ToDictionary(i => i.Id, i => i.IsCompleted);
+        byId[done.Id].Should().BeTrue();
+        byId[open.Id].Should().BeFalse();
+        byId[info.Id].Should().BeFalse();
     }
 }

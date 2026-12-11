@@ -2,8 +2,10 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -14,7 +16,9 @@ namespace PanelForge.Application.Features.Chapters.Commands.ApproveChapter;
 /// Kèm theo: tạo ChapterSnapshot (CF4 / 4.1).
 /// Điều kiện: có ít nhất một Page, mọi việc giao đã Approved, không còn yêu cầu sửa Open/Resolved, không còn lỗi nhất quán Blocking đang mở. Từ đây việc/tiến độ bị khoá (BR-12).
 /// </summary>
-public sealed record ApproveChapterCommand(Guid ChapterId, Guid UserId) : IRequest<Result<ChapterReviewDto>>;
+// Transaction: để khoá chương của lượt kiểm nhất quán giữ tới khi duyệt xong (ITransactionalCommand)
+public sealed record ApproveChapterCommand(Guid ChapterId, Guid UserId)
+    : IRequest<Result<ChapterReviewDto>>, ITransactionalCommand;
 
 public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapterCommand, Result<ChapterReviewDto>>
 {
@@ -30,11 +34,19 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
 
     public async Task<Result<ChapterReviewDto>> Handle(ApproveChapterCommand cmd, CancellationToken ct)
     {
+        await _db.LockChapterAsync(cmd.ChapterId, ct);
+
         var loaded = await ChapterReviewRules.LoadAsync(_db, cmd.ChapterId, ChapterStatus.InProduction, ct);
         if (!loaded.IsSuccess)
             return Result<ChapterReviewDto>.Failure(loaded.ErrorMessage!, loaded.ErrorCode);
 
         var (chapter, workspaceId) = loaded.Value;
+
+        // CF3/BR-12: kiểm nhất quán script bằng code ngay lúc duyệt, để cổng không cho qua chương chưa từng được kiểm
+        // hoặc có finding đã cũ so với script hiện tại. Kiểm ảnh (Vision, tốn quota) vẫn do Editor chủ động chạy.
+        var check = await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), ct);
+        if (!check.IsSuccess)
+            return Result<ChapterReviewDto>.Failure(check.ErrorMessage!, check.ErrorCode);
 
         // Cùng bộ luật với GET /api/chapters/{id}/lock-gate (ChapterLockGate): chặn ở điều kiện Blocking đầu tiên
         var blocker = (await ChapterLockGate.EvaluateAsync(_db, chapter, ct)).FirstOrDefault(i => i.Blocking);
@@ -67,16 +79,29 @@ public sealed class ApproveChapterCommandHandler : IRequestHandler<ApproveChapte
         var review = ChapterReview.Create(chapter.Id, ChapterReviewAction.ProducerApproved, cmd.UserId, chapter.VersionVector);
         _db.ChapterReviews.Add(review);
 
-        var systemPublisherIds = await _db.Users.AsNoTracking()
-            .Where(u => u.Role == SystemRole.Publisher && u.IsActive && u.Id != cmd.UserId) // User không lưu IsDeleted (Ignore trong UserConfiguration)
-            .Select(u => u.Id)
+        var lotAssigneeIds = await _db.StageTaskLots.AsNoTracking()
+            .Where(lot => lot.ChapterId == chapter.Id && lot.AssigneeUserId != cmd.UserId)
+            .Select(lot => lot.AssigneeUserId)
             .ToListAsync(ct);
-        var workspacePublisherIds = await ChapterReviewRules.MemberIdsAsync(_db, workspaceId, WorkspaceRole.Publisher, cmd.UserId, ct);
-        var allPublishers = systemPublisherIds.Union(workspacePublisherIds).Distinct();
 
-        foreach (var publisherId in allPublishers)
+        var crewMemberIds = lotAssigneeIds.Distinct().ToList();
+
+        foreach (var memberId in crewMemberIds)
+        {
             _db.Notifications.Add(ChapterReviewRules.Notify(
-                publisherId, NotificationType.ChapterReadyForPublication, "Có chương chờ duyệt xuất bản", chapter));
+                memberId, NotificationType.AssignmentApproved, $"Chương {chapter.ChapterNumber} đã được duyệt", chapter));
+        }
+
+        if (series is { AiImageLevel: not AiImageLevel.Off })
+        {
+            // Plan 19 §6 (quyết định 7, 2026-12-06): nháp AI chưa dùng của chương tự bỏ khi chương được duyệt
+            var leftovers = await _db.AiImageDrafts.Where(d => d.ChapterId == chapter.Id && d.Status == AiImageDraftStatus.Ready).ToListAsync(ct);
+            foreach (var draft in leftovers) draft.Expire();
+            var submission = await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct);
+            if (submission.SubmittedByUserId is { } editorId && editorId != cmd.UserId)
+                _db.Notifications.Add(ChapterReviewRules.Notify(editorId, NotificationType.AiChapterApproved,
+                    $"Chương {chapter.ChapterNumber} đã duyệt ảnh AI", chapter));
+        }
 
         await _db.SaveChangesAsync(ct);
         return Result<ChapterReviewDto>.Success(ChapterReviewDto.From(review));

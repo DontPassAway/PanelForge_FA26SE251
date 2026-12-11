@@ -42,6 +42,9 @@ internal sealed class PanelConfiguration : IEntityTypeConfiguration<Panel>
                .HasColumnType("int")
                .IsRequired();
 
+        builder.Property(p => p.BalloonCheckRequestedAt)
+               .HasColumnName("balloon_check_requested_at");
+
         // BR-11: chống ghi đè khi hai người sửa cùng panel
         builder.Property(p => p.Version)
                .HasColumnName("version")
@@ -57,13 +60,6 @@ internal sealed class PanelConfiguration : IEntityTypeConfiguration<Panel>
         builder.Property(p => p.CurrentStageId)
                .HasColumnName("current_stage_id")
                .HasColumnType("uuid");
-
-        builder.Property(p => p.SceneId)
-               .HasColumnName("scene_id")
-               .HasColumnType("uuid");
-
-        builder.HasIndex(p => p.SceneId)
-               .HasDatabaseName("ix_panels_scene");
 
         builder.HasOne(p => p.CurrentStage)
                .WithMany()

@@ -49,7 +49,7 @@ public sealed class AddSeriesMemberCommandHandler
                 ResultErrorCodes.Forbidden);
 
         // Xác thực người được thêm bắt buộc phải là thành viên Active hoặc Owner của Studio Workspace.
-        // Role trong Series luôn = role Workspace (command.Role chỉ giữ cho tương thích request cũ, bị bỏ qua).
+        // Spec D10: vai trò trong Series do Producer chọn khi thêm; người được thêm chỉ cần là thành viên Active của Studio.
         var workspaceRole = await _dbContext.WorkspaceMembers
             .Where(wm => wm.WorkspaceId == series.WorkspaceId &&
                          wm.UserId == command.TargetUserId &&
@@ -59,7 +59,10 @@ public sealed class AddSeriesMemberCommandHandler
 
         var isWorkspaceOwner = await _dbContext.StudioWorkspaces
             .AnyAsync(w => w.Id == series.WorkspaceId && w.OwnerId == command.TargetUserId, cancellationToken);
-        var role = workspaceRole ?? WorkspaceRole.Producer; // Owner không có dòng member → coi như Producer
+        if (!Enum.IsDefined(command.Role) || command.Role is WorkspaceRole.Member or WorkspaceRole.Publisher)
+            return Result<SeriesMemberDto>.Failure(
+                "Vai trò trong Series phải là Producer, Writer, Artist, Letterer hoặc Editor.", ResultErrorCodes.Validation);
+        var role = command.Role;
 
         if (workspaceRole is null && !isWorkspaceOwner)
         {
@@ -67,6 +70,11 @@ public sealed class AddSeriesMemberCommandHandler
                 "Người dùng này chưa phải là thành viên hợp lệ trong Studio Workspace. Vui lòng mời vào Studio trước.",
                 ResultErrorCodes.Conflict);
         }
+
+        // Spec Q44: Publisher là vai cấp Studio, không nhận vai sản xuất trong Series.
+        if (workspaceRole == WorkspaceRole.Publisher)
+            return Result<SeriesMemberDto>.Failure(
+                "Publisher của Studio không được thêm vào Series với vai sản xuất.", ResultErrorCodes.Validation);
 
         // Kiểm tra xem đã từng tồn tại trong Series chưa (kể cả đã bị xóa mềm)
         var existingMember = await _dbContext.SeriesMembers

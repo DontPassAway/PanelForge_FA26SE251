@@ -31,7 +31,6 @@ public class SaveChapterScriptTests
     private readonly StudioWorkspace _studio;
     private readonly DomainSeries _series;
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
 
     private readonly Guid _writerId = Guid.NewGuid();
     private readonly Guid _producerId = Guid.NewGuid();
@@ -47,8 +46,6 @@ public class SaveChapterScriptTests
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(_chapter);
 
-        _scene = Scene.Create(_chapter.Id, 1, "Cảnh mở đầu");
-        _db.Scenes.Add(_scene);
 
         var resolver = new ChapterCastInheritanceResolver(_db);
         _castService = new ChapterCastService(_db, resolver);
@@ -57,7 +54,11 @@ public class SaveChapterScriptTests
 
         _auth.Setup(a => a.GetMemberRoleAsync(_writerId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_producerId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Producer);
 
         _castGate.Setup(g => g.EvaluateSubmitAsync(_chapter.Id, It.IsAny<CancellationToken>()))
@@ -253,7 +254,7 @@ public class SaveChapterScriptTests
 
         var pagesInDb = await _db.Pages.Where(p => p.ChapterId == _chapter.Id).ToListAsync();
         pagesInDb.Should().BeEmpty();
-        var linesInDb = await _db.ScriptLines.Where(l => l.Scene.ChapterId == _chapter.Id).ToListAsync();
+        var linesInDb = await _db.ScriptLines.Where(l => l.ChapterId == _chapter.Id).ToListAsync();
         linesInDb.Should().BeEmpty();
     }
 
@@ -290,6 +291,58 @@ public class SaveChapterScriptTests
 
         var panelsInDb = await _db.Panels.Where(p => p.PageId == page.Id).ToListAsync();
         panelsInDb.Should().Contain(p => p.Id == panel2.Id);
+    }
+
+    [Fact]
+    public async Task SaveChapterScript_RemovingFirstPanel_PreservesRemainingPanelIdentity()
+    {
+        var page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
+        var removedPanel = Panel.Create(page.Id, 1, 1, "0,0,600,900");
+        var remainingPanel = Panel.Create(page.Id, 2, 2, "600,0,600,900", direction: "Khung cần giữ");
+        var remainingLine = ScriptLine.Create(
+            _chapter.Id,
+            1,
+            null,
+            null,
+            Guid.NewGuid(),
+            NarrationMode.Present,
+            ScriptLineKind.Action,
+            null,
+            "Nội dung của panel thứ hai");
+        remainingLine.AssignToPanel(remainingPanel.Id);
+        _db.Pages.Add(page);
+        _db.Panels.AddRange(removedPanel, remainingPanel);
+        _db.ScriptLines.Add(remainingLine);
+        await _db.SaveChangesAsync();
+
+        var body = new ChapterScriptBody(
+            ExpectedRevisionId: null,
+            Pages:
+            [
+                new ScriptTreePage(
+                    page.Id,
+                    1,
+                    [
+                        new ScriptTreePanel(
+                            remainingPanel.Id,
+                            1,
+                            "Khung cần giữ",
+                            null,
+                            [new ScriptTreeLine(remainingLine.Id, ScriptLineKind.Action, null, "Nội dung của panel thứ hai")])
+                    ])
+            ]);
+
+        var result = await CreateSaveHandler().Handle(
+            new SaveChapterScriptCommand(_chapter.Id, _writerId, body),
+            default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        var panelsInDb = await _db.Panels.Where(p => p.PageId == page.Id).ToListAsync();
+        panelsInDb.Should().ContainSingle();
+        panelsInDb[0].Id.Should().Be(remainingPanel.Id);
+        panelsInDb[0].PanelNumber.Should().Be(1);
+        (await _db.ScriptLines.SingleAsync(l => l.Id == remainingLine.Id)).PanelId
+            .Should().Be(remainingPanel.Id);
     }
 
     [Fact]

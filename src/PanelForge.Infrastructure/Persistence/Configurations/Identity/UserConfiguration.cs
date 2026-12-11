@@ -36,6 +36,10 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
                .HasColumnName("password_hash")
                .HasColumnType("varchar(255)");
 
+        builder.Property(u => u.LastPasswordChangedAt)
+               .HasColumnName("last_password_changed_at")
+               .HasColumnType("timestamptz");
+
         builder.Property(u => u.FullName)
                .HasColumnName("full_name")
                .HasColumnType("varchar(255)")
@@ -115,6 +119,16 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
                .HasColumnName("two_factor_secret")
                .HasColumnType("varchar(255)");
 
+        builder.Property(u => u.TwoFactorLastUsedStep)
+               .HasColumnName("two_factor_last_used_step");
+
+        // 10 hash hex 64 ký tự + dấu ';' (~650 ký tự)
+        builder.Property(u => u.TwoFactorRecoveryCodes)
+               .HasColumnName("two_factor_recovery_codes")
+               .HasColumnType("varchar(1000)");
+
+        builder.Ignore(u => u.TwoFactorRecoveryCodesLeft);
+
         // BR-22: Studio creation permission flag (Admin-granted)
         builder.Property(u => u.CanCreateStudio)
                .HasColumnName("can_create_studio")
@@ -130,11 +144,6 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
                .WithOne(m => m.User)
                .HasForeignKey(m => m.UserId)
                .OnDelete(DeleteBehavior.Cascade);
-
-        builder.HasMany(u => u.AssignedTasks)
-               .WithOne(a => a.Assignee)
-               .HasForeignKey(a => a.AssigneeUserId)
-               .OnDelete(DeleteBehavior.Restrict);
 
         // Bỏ qua các thuộc tính Soft-delete và Audit của BaseEntity do bảng users trong PostgreSQL không có các cột này
         builder.Ignore(u => u.IsDeleted);

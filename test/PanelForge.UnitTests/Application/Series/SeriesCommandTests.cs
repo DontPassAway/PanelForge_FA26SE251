@@ -1,4 +1,5 @@
 using FluentAssertions;
+using PanelForge.Application.Common;
 using Moq;
 using PanelForge.Application.Features.Series.Commands.CreateSeries;
 using PanelForge.Application.Features.Series.Commands.DeleteSeries;
@@ -70,23 +71,63 @@ public class SeriesCommandTests
         result.Value.WorkspaceId.Should().Be(workspaceId);
     }
 
-    /// <summary>F-02 / RF-11: Manga là trắng đen, nên template chuẩn có Color vẫn tạo pipeline với Color tắt.</summary>
+    /// <summary>Q45 (Plan 19): Producer bật AI sinh ảnh ngay trong modal tạo Series, chỉ khi Studio đã bật AI.</summary>
     [Theory]
-    [InlineData("MANGA", false)]
-    [InlineData("WEBTOON", true)]
-    public async Task CreateSeries_FromTemplate_ColorEnabledFollowsFormat(string format, bool colorEnabled)
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task CreateSeries_WithAiImageOn_RequiresStudioAi(bool studioAiEnabled, bool expectSuccess)
+    {
+        var workspaceId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Test Studio", Guid.NewGuid());
+        typeof(StudioWorkspace).GetProperty("Id")!.SetValue(workspace, workspaceId);
+        var configs = new List<WorkspaceAiConfig>();
+        if (studioAiEnabled) configs.Add(WorkspaceAiConfig.Create(workspaceId));
+
+        _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
+        _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<WorkspaceMember> { WorkspaceMember.Create(workspaceId, userId, WorkspaceRole.Producer) }));
+        _dbContextMock.Setup(db => db.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(configs));
+        _dbContextMock.Setup(db => db.PipelineTemplates).Returns(
+            DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.MasterData.PipelineTemplate>()));
+        _dbContextMock.Setup(db => db.PipelineDefinitions).Returns(
+            DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Workflow.PipelineDefinition>()));
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series>()));
+        _dbContextMock.Setup(db => db.SeriesBibles).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesBible>()));
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.DraftPerStep), CancellationToken.None);
+
+        result.IsSuccess.Should().Be(expectSuccess, result.ErrorMessage);
+        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
+        else result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.AiDisabled);
+    }
+
+    /// <summary>
+    /// TASK-53: kiểu màu Producer chọn quyết định Color bật hay tắt; không chọn thì theo định dạng (F-02 / RF-11: Manga trắng đen).
+    /// Quyết định 2026-11-29: cổng Editor theo trang là Pencil và Letter ở mọi định dạng; nhánh tranh (Ink/Color) không có cổng.
+    /// </summary>
+    [Theory]
+    [InlineData("MANGA", null, null, false, SeriesColorMode.Monochrome)]
+    [InlineData("WEBTOON", null, null, true, SeriesColorMode.FullColor)]
+    [InlineData("MANGA", SeriesColorMode.FullColor, null, true, SeriesColorMode.FullColor)]
+    [InlineData("WEBTOON", SeriesColorMode.Monochrome, null, false, SeriesColorMode.Monochrome)]
+    [InlineData("MANGA", SeriesColorMode.ColorFirstPages, 4, true, SeriesColorMode.ColorFirstPages)]
+    public async Task CreateSeries_FromTemplate_ColorEnabledFollowsColorMode(
+        string format, SeriesColorMode? colorMode, int? firstPages, bool colorEnabled, SeriesColorMode expectedMode)
     {
         var workspaceId = Guid.NewGuid();
         var userId = Guid.NewGuid();
         var workspace = StudioWorkspace.Create("Test Studio", Guid.NewGuid());
         typeof(StudioWorkspace).GetProperty("Id")!.SetValue(workspace, workspaceId);
         var template = PanelForge.Domain.Entities.MasterData.PipelineTemplate.Create("STANDARD_MANGA", "Standard Manga", isDefault: true);
-        foreach (var (code, name, order, role) in new[]
+        foreach (var (code, name, order, role, gate) in new[]
                  {
-                     ("PENCIL", "Pencil", 1, WorkspaceRole.Artist), ("COLOR", "Color", 2, WorkspaceRole.Artist),
-                     ("LETTER", "Letter", 3, WorkspaceRole.Letterer)
+                     ("PENCIL", "Pencil", 1, WorkspaceRole.Artist, (string?)"Approval"), ("INK", "Ink", 2, WorkspaceRole.Artist, null),
+                     ("COLOR", "Color", 3, WorkspaceRole.Artist, null), ("LETTER", "Letter", 4, WorkspaceRole.Letterer, "Approval")
                  })
-            template.Stages.Add(PanelForge.Domain.Entities.MasterData.PipelineTemplateStage.Create(template.Id, code, name, order, role));
+            template.Stages.Add(PanelForge.Domain.Entities.MasterData.PipelineTemplateStage.Create(template.Id, code, name, order, role, gate));
         var pipelines = new List<PanelForge.Domain.Entities.Workflow.PipelineDefinition>();
 
         _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
@@ -100,10 +141,77 @@ public class SeriesCommandTests
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
-            new CreateSeriesCommand(WorkspaceId: workspaceId, UserId: userId, Title: "Series", Format: format), CancellationToken.None);
+            new CreateSeriesCommand(WorkspaceId: workspaceId, UserId: userId, Title: "Series", Format: format,
+                ColorMode: colorMode, ColorFirstPageCount: firstPages), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        pipelines.Should().ContainSingle().Which.Stages.Single(s => s.Slug == "color").IsEnabled.Should().Be(colorEnabled);
+        result.Value!.ColorMode.Should().Be(expectedMode);
+        result.Value.ColorFirstPageCount.Should().Be(firstPages);
+        var stages = pipelines.Should().ContainSingle().Which.Stages;
+        stages.Single(s => s.Slug == "color").IsEnabled.Should().Be(colorEnabled);
+        stages.Single(s => s.Slug == "pencil").IsApprovalGate.Should().BeTrue();
+        stages.Where(s => s.Slug is "ink" or "color").Should().OnlyContain(s => !s.IsApprovalGate);
+        stages.Single(s => s.Slug == "letter").IsApprovalGate.Should().BeTrue();
+    }
+
+    /// <summary>Quyết định 2026-12-09: series mới luôn có hướng trái/phải; cuộn dọc chỉ là kiểu hiển thị.</summary>
+    [Theory]
+    [InlineData("MANGA", null, null, ReadingDirection.RightToLeft, ReaderLayout.Paged)]
+    [InlineData("WEBTOON", null, null, ReadingDirection.LeftToRight, ReaderLayout.VerticalScroll)]
+    [InlineData("COMIC", null, null, ReadingDirection.LeftToRight, ReaderLayout.Paged)]
+    [InlineData("WEBTOON", ReadingDirection.RightToLeft, ReaderLayout.Paged, ReadingDirection.RightToLeft, ReaderLayout.Paged)]
+    public async Task CreateSeries_AlwaysHasProductionDirection_AndSeparateReaderLayout(
+        string format, ReadingDirection? direction, ReaderLayout? layout, ReadingDirection expectedDirection, ReaderLayout expectedLayout)
+    {
+        var workspaceId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Test Studio", Guid.NewGuid());
+        typeof(StudioWorkspace).GetProperty("Id")!.SetValue(workspace, workspaceId);
+        var template = PanelForge.Domain.Entities.MasterData.PipelineTemplate.Create("STANDARD_MANGA", "Standard Manga", isDefault: true);
+        template.Stages.Add(PanelForge.Domain.Entities.MasterData.PipelineTemplateStage.Create(template.Id, "PENCIL", "Pencil", 1, WorkspaceRole.Artist));
+        _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
+        _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<WorkspaceMember> { WorkspaceMember.Create(workspaceId, userId, WorkspaceRole.Producer) }));
+        _dbContextMock.Setup(db => db.PipelineTemplates).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<PanelForge.Domain.Entities.MasterData.PipelineTemplate> { template }));
+        _dbContextMock.Setup(db => db.PipelineDefinitions).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<PanelForge.Domain.Entities.Workflow.PipelineDefinition>()));
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series>()));
+        _dbContextMock.Setup(db => db.SeriesBibles).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesBible>()));
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new CreateSeriesCommand(workspaceId, userId, "Series", format, direction, ReaderLayout: layout), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.ReadingDirection.Should().Be(expectedDirection);
+        result.Value.ReaderLayout.Should().Be(expectedLayout);
+    }
+
+    /// <summary>TASK-53: "màu vài trang đầu" cần số trang 1..100, sai thì báo lỗi (400) và không tạo gì.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(101)]
+    public async Task CreateSeries_ColorFirstPages_WithoutValidPageCount_Fails(int? firstPages)
+    {
+        var workspaceId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Test Studio", Guid.NewGuid());
+        typeof(StudioWorkspace).GetProperty("Id")!.SetValue(workspace, workspaceId);
+        var series = new List<Series>();
+        _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { workspace }));
+        _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<WorkspaceMember> { WorkspaceMember.Create(workspaceId, userId, WorkspaceRole.Producer) }));
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(series));
+
+        var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new CreateSeriesCommand(WorkspaceId: workspaceId, UserId: userId, Title: "Series",
+                ColorMode: SeriesColorMode.ColorFirstPages, ColorFirstPageCount: firstPages), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("số trang màu");
+        series.Should().BeEmpty();
     }
 
     [Fact]
@@ -134,18 +242,21 @@ public class SeriesCommandTests
         // Assert
         result.IsSuccess.Should().BeTrue();
         var stages = pipelines.Single().GetOrderedStages();
-        // SCR-12 (D1): kịch bản không còn là stage pipeline; nhóm bỏ Thumbnail → 5 công đoạn, bắt đầu từ Pencil
-        stages.Should().HaveCount(5);
-        stages.Should().NotContain(s => s.Slug == "script");
-        stages.First().Slug.Should().Be("pencil");
+        // SCR-12 (D1): kịch bản không còn là stage pipeline; nhóm bỏ Thumbnail → bắt đầu từ Pencil.
+        // TASK-36: có Color sau Ink; Series mặc định Manga không màu nên Color tắt.
+        stages.Select(s => s.Slug).Should().Equal("pencil", "ink", "color", "letter", "review", "approved");
         stages.Single(s => s.Slug == "ink").Track.Should().Be("A");
+        stages.Single(s => s.Slug == "color").Track.Should().Be("A");
+        stages.Single(s => s.Slug == "color").IsEnabled.Should().BeFalse();
         stages.Single(s => s.Slug == "letter").Track.Should().Be("B");
         stages.Single(s => s.Slug == "review").Track.Should().BeNull();
         stages.Single(s => s.Slug == "review").AllowedRole.Should().Be(WorkspaceRole.Editor);
         stages.Single(s => s.Slug == "review").IsApprovalGate.Should().BeTrue();
-        // Gate 2 theo trang: bước cuối mỗi nhánh (Ink ở truyện trắng đen, Letter) có cổng duyệt
-        stages.Where(s => s.Slug is "ink" or "letter").Should().OnlyContain(s => s.IsApprovalGate);
-        stages.Single(s => s.Slug == "pencil").IsApprovalGate.Should().BeFalse();
+        // Quyết định 2026-11-28: chỉ Gate 2 theo trang + Gate 3 chốt chương; Review cấp chương tắt mặc định
+        stages.Single(s => s.Slug == "review").IsEnabled.Should().BeFalse();
+        // Quyết định 2026-11-29: Editor duyệt Pencil (trước Ink) và Letter (trang ghép, bước cuối); Ink không có cổng
+        stages.Where(s => s.Slug is "pencil" or "letter").Should().OnlyContain(s => s.IsApprovalGate);
+        stages.Single(s => s.Slug == "ink").IsApprovalGate.Should().BeFalse();
         stages.Single(s => s.Slug == "approved").AllowedRole.Should().Be(WorkspaceRole.Editor);
     }
 
@@ -199,8 +310,8 @@ public class SeriesCommandTests
             UserId: Guid.NewGuid(),
             Title: "New Title",
             Synopsis: "Updated Synopsis",
-            ReadingDirection: ReadingDirection.Vertical,
-            PipelineDefinitionId: null
+            ReadingDirection: ReadingDirection.RightToLeft,
+            ReaderLayout: ReaderLayout.VerticalScroll
         );
 
         // Act
@@ -209,7 +320,44 @@ public class SeriesCommandTests
         // Assert
         result.IsSuccess.Should().BeTrue();
         result.Value!.Title.Should().Be("New Title");
-        result.Value.ReadingDirection.Should().Be(ReadingDirection.Vertical);
+        result.Value.ReadingDirection.Should().Be(ReadingDirection.RightToLeft);
+        result.Value.ReaderLayout.Should().Be(ReaderLayout.VerticalScroll);
+    }
+
+    [Fact]
+    public async Task UpdateSeries_KeepsThePipelineOfTheSeries()
+    {
+        var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.RightToLeft);
+        var pipelineId = Guid.NewGuid();
+        series.SetPipelineDefinition(pipelineId);
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        var result = await new UpdateSeriesCommandHandler(_dbContextMock.Object).Handle(new UpdateSeriesCommand(
+            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        series.PipelineDefinitionId.Should().Be(pipelineId);
+    }
+
+    [Fact]
+    public async Task UpdateSeries_WhenSeriesHasChapters_BlocksReadingDirectionChange()
+    {
+        var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.RightToLeft);
+        series.Chapters.Add(Chapter.Create(series.Id, 1m));
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
+
+        var flipped = await handler.Handle(new UpdateSeriesCommand(
+            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight), CancellationToken.None);
+        var kept = await handler.Handle(new UpdateSeriesCommand(
+            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
+
+        flipped.IsSuccess.Should().BeFalse();
+        flipped.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        series.ReadingDirection.Should().Be(ReadingDirection.RightToLeft);
+        kept.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -221,11 +369,11 @@ public class SeriesCommandTests
         var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
 
         var done = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight, null, IsCompleted: true), CancellationToken.None);
+            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight, IsCompleted: true), CancellationToken.None);
         done.Value!.IsCompleted.Should().BeTrue();
 
         var untouched = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title 2", null, ReadingDirection.LeftToRight, null), CancellationToken.None);
+            series.Id, Guid.NewGuid(), "Title 2", null, ReadingDirection.LeftToRight), CancellationToken.None);
         untouched.Value!.IsCompleted.Should().BeTrue();
     }
 

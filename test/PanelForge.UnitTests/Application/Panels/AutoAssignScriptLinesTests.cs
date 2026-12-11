@@ -16,36 +16,34 @@ public class AutoAssignScriptLinesTests
     private readonly Guid _chapterId = Guid.NewGuid();
     private readonly Guid _user = Guid.NewGuid();
 
-    private async Task<(Page Page, List<Panel> Panels, Scene Scene, List<ScriptLine> Lines)> SeedAsync(int panelCount)
+    private async Task<(Page Page, List<Panel> Panels, List<ScriptLine> Lines)> SeedAsync(int panelCount)
     {
         var page = Page.CreateNew(_chapterId, 1, LayoutFormat.StandardPage, 1000, 1500, 300);
-        var scene = Scene.Create(_chapterId, 1);
         // Thứ tự đọc đảo so với thứ tự tạo để chắc handler sắp theo ReadingOrder
         var panels = Enumerable.Range(1, panelCount).Select(i => Panel.Create(page.Id, i, panelCount - i + 1)).ToList();
         var lines = new List<ScriptLine>
         {
-            ScriptLine.Create(scene.Id, 1, stageDirection: "An bước vào phòng."),
-            ScriptLine.Create(scene.Id, 2, "Có ai không?"),
-            ScriptLine.Create(scene.Id, 3, "Ở đây.", "Bà Lan quay lại."),
-            ScriptLine.Create(scene.Id, 4, stageDirection: "Cận mặt An."),
-            ScriptLine.Create(scene.Id, 5, stageDirection: "Toàn cảnh căn phòng."),
-            ScriptLine.Create(scene.Id, 6, "Lạ thật."),
+            ScriptLine.Create(_chapterId, 1, stageDirection: "An bước vào phòng."),
+            ScriptLine.Create(_chapterId, 2, "Có ai không?"),
+            ScriptLine.Create(_chapterId, 3, "Ở đây.", "Bà Lan quay lại."),
+            ScriptLine.Create(_chapterId, 4, stageDirection: "Cận mặt An."),
+            ScriptLine.Create(_chapterId, 5, stageDirection: "Toàn cảnh căn phòng."),
+            ScriptLine.Create(_chapterId, 6, "Lạ thật."),
         };
         _db.Pages.Add(page);
-        _db.Scenes.Add(scene);
         _db.Panels.AddRange(panels);
         _db.ScriptLines.AddRange(lines);
         await _db.SaveChangesAsync();
-        return (page, panels.OrderBy(p => p.ReadingOrder).ToList(), scene, lines);
+        return (page, panels.OrderBy(p => p.ReadingOrder).ToList(), lines);
     }
 
     [Fact]
     public async Task GroupsActionWithFollowingDialogue_AndAssignsInReadingOrder()
     {
-        var (page, panels, scene, lines) = await SeedAsync(3);
+        var (page, panels, lines) = await SeedAsync(3);
 
         var result = await new AutoAssignScriptLinesCommandHandler(_db)
-            .Handle(new AutoAssignScriptLinesCommand(page.Id, scene.Id, false, _user), default);
+            .Handle(new AutoAssignScriptLinesCommand(page.Id, false, _user), default);
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Applied.Should().BeTrue();
@@ -56,17 +54,15 @@ public class AutoAssignScriptLinesTests
         result.Value.MissingPanels.Should().Be(0);
 
         (await _db.ScriptLines.SingleAsync(l => l.Id == lines[5].Id)).PanelId.Should().Be(panels[2].Id);
-        (await _db.Panels.Where(p => p.PageId == page.Id).Select(p => p.SceneId).ToListAsync())
-            .Should().OnlyContain(id => id == scene.Id);
     }
 
     [Fact]
     public async Task NotEnoughPanels_ReportsMissing_AndDryRunWritesNothing()
     {
-        var (page, _, scene, lines) = await SeedAsync(2);
+        var (page, _, lines) = await SeedAsync(2);
 
         var result = await new AutoAssignScriptLinesCommandHandler(_db)
-            .Handle(new AutoAssignScriptLinesCommand(page.Id, scene.Id, true, _user), default);
+            .Handle(new AutoAssignScriptLinesCommand(page.Id, true, _user), default);
 
         result.Value!.Applied.Should().BeFalse();
         result.Value.MissingPanels.Should().Be(1);
@@ -77,7 +73,7 @@ public class AutoAssignScriptLinesTests
     [Fact]
     public async Task LeavesLinesPlacedOnOtherPagesAlone()
     {
-        var (page, panels, scene, lines) = await SeedAsync(3);
+        var (page, panels, lines) = await SeedAsync(3);
         var otherPage = Page.CreateNew(_chapterId, 2, LayoutFormat.StandardPage, 1000, 1500, 300);
         var otherPanel = Panel.Create(otherPage.Id, 1, 1);
         _db.Pages.Add(otherPage);
@@ -86,7 +82,7 @@ public class AutoAssignScriptLinesTests
         await _db.SaveChangesAsync();
 
         var result = await new AutoAssignScriptLinesCommandHandler(_db)
-            .Handle(new AutoAssignScriptLinesCommand(page.Id, scene.Id, false, _user), default);
+            .Handle(new AutoAssignScriptLinesCommand(page.Id, false, _user), default);
 
         result.Value!.Assignments.SelectMany(a => a.ScriptLineIds).Should().NotContain(lines[0].Id);
         (await _db.ScriptLines.SingleAsync(l => l.Id == lines[0].Id)).PanelId.Should().Be(otherPanel.Id);
@@ -95,16 +91,18 @@ public class AutoAssignScriptLinesTests
     }
 
     [Fact]
-    public async Task RejectsSceneFromOtherChapter()
+    public async Task IgnoresLinesOfOtherChapters()
     {
-        var (page, _, _, _) = await SeedAsync(1);
-        var foreign = Scene.Create(Guid.NewGuid(), 1);
-        _db.Scenes.Add(foreign);
+        var (page, _, _) = await SeedAsync(3);
+        var foreign = ScriptLine.Create(Guid.NewGuid(), 1, stageDirection: "Chương khác.");
+        _db.ScriptLines.Add(foreign);
         await _db.SaveChangesAsync();
 
         var result = await new AutoAssignScriptLinesCommandHandler(_db)
-            .Handle(new AutoAssignScriptLinesCommand(page.Id, foreign.Id, false, _user), default);
+            .Handle(new AutoAssignScriptLinesCommand(page.Id, false, _user), default);
 
-        result.IsSuccess.Should().BeFalse();
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Assignments.SelectMany(a => a.ScriptLineIds).Should().NotContain(foreign.Id);
+        (await _db.ScriptLines.SingleAsync(l => l.Id == foreign.Id)).PanelId.Should().BeNull();
     }
 }

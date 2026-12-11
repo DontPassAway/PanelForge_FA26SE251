@@ -17,12 +17,13 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                .HasColumnType("uuid")
                .ValueGeneratedNever();
 
-        builder.Property(c => c.AssignmentId)
-               .HasColumnName("assignment_id")
-               .HasColumnType("uuid")
-               .IsRequired();
-        builder.HasIndex(c => c.AssignmentId)
-               .HasDatabaseName("ix_change_requests_assignment_id");
+        // REV-01 lưới V3: yêu cầu sửa gắn ô (công đoạn × trang)
+        builder.Property(c => c.StageTaskId)
+               .HasColumnName("stage_task_id")
+               .HasColumnType("uuid");
+        builder.HasIndex(c => new { c.StageTaskId, c.Status })
+               .HasDatabaseName("ix_change_requests_stage_task_status");
+        builder.ToTable(t => t.HasCheckConstraint("ck_change_requests_stage_task", "stage_task_id IS NOT NULL"));
 
         builder.Property(c => c.ChapterId)
                .HasColumnName("chapter_id")
@@ -55,12 +56,15 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                    v => Enum.Parse<ChangeRequestLayer>(v))
                .IsRequired();
 
-        // Không khóa ngoại tới scene/script_line: Writer có thể xoá dòng khi sửa, yêu cầu sửa vẫn phải giữ làm lịch sử
-        // (BR-01); quoted_text lưu nguyên văn tại lần nộp.
-        builder.Property(c => c.SceneId)
-               .HasColumnName("scene_id")
-               .HasColumnType("uuid");
+        builder.Property(c => c.Reason)
+               .HasColumnName("reason")
+               .HasColumnType("varchar(40)")
+               .HasConversion<string>()
+               .HasDefaultValue(ChangeRequestReason.None)
+               .IsRequired();
 
+        // Không khóa ngoại tới script_line: Writer có thể xoá dòng khi sửa, yêu cầu sửa vẫn phải giữ làm lịch sử
+        // (BR-01); quoted_text lưu nguyên văn tại lần nộp.
         builder.Property(c => c.ScriptLineId)
                .HasColumnName("script_line_id")
                .HasColumnType("uuid");
@@ -74,12 +78,6 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         builder.Property(c => c.LanguageCode)
                .HasColumnName("language_code")
                .HasColumnType("varchar(10)");
-
-        builder.Property(c => c.SubmissionId)
-               .HasColumnName("submission_id")
-               .HasColumnType("uuid");
-        builder.HasIndex(c => c.SubmissionId)
-               .HasDatabaseName("ix_change_requests_submission_id");
 
         builder.Property(c => c.ResponsibleUserId)
                .HasColumnName("responsible_user_id")
@@ -132,6 +130,28 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                .HasColumnName("closed_at")
                .HasColumnType("timestamptz");
 
+        builder.Property(c => c.ObjectionReason)
+               .HasColumnName("objection_reason")
+               .HasColumnType("text");
+
+        builder.Property(c => c.ObjectedAt)
+               .HasColumnName("objected_at")
+               .HasColumnType("timestamptz");
+
+        builder.Property(c => c.DisputeRound)
+               .HasColumnName("dispute_round")
+               .HasColumnType("integer")
+               .HasDefaultValue(0)
+               .IsRequired();
+
+        builder.Property(c => c.KeptAt)
+               .HasColumnName("kept_at")
+               .HasColumnType("timestamptz");
+
+        builder.Property(c => c.KeepReason)
+               .HasColumnName("keep_reason")
+               .HasColumnType("text");
+
         builder.Property(c => c.CreatedAt)
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")
@@ -141,14 +161,9 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
                .HasColumnName("updated_at")
                .HasColumnType("timestamptz");
 
-        builder.HasOne<Assignment>()
+        builder.HasOne<StageTask>()
                .WithMany()
-               .HasForeignKey(c => c.AssignmentId)
+               .HasForeignKey(c => c.StageTaskId)
                .OnDelete(DeleteBehavior.Cascade);
-
-        builder.HasOne<Submission>()
-               .WithMany()
-               .HasForeignKey(c => c.SubmissionId)
-               .OnDelete(DeleteBehavior.SetNull);
     }
 }

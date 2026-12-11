@@ -45,20 +45,15 @@ public class LetteringGateAndSeriesProgressTests
 
     private async Task<ScriptLine> AnchoredLineAsync(string? dialogue)
     {
-        var scene = Scene.Create(_chapter.Id, 1);
-        var line = ScriptLine.Create(scene.Id, 1, dialogue, stageDirection: dialogue is null ? "Cảnh mưa" : null);
+        var line = ScriptLine.Create(_chapter.Id, 1, dialogue, stageDirection: dialogue is null ? "Cảnh mưa" : null);
         line.AssignToPanel(_panel.Id);
-        _db.Scenes.Add(scene);
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
         return line;
     }
 
-    private Assignment LetteringJob() => Assignment.Create(
-        _series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(), _letterer, WorkspaceRole.Letterer, "Đặt chữ");
-
     private Task<string?> GateAsync() =>
-        StageProgressRules.LetteringBlockReasonAsync(_db, _repo.Object, LetteringJob(), [_panel], CancellationToken.None);
+        StageProgressRules.LetteringPagesBlockReasonAsync(_db, _repo.Object, [_page.Id], CancellationToken.None);
 
     [Fact]
     public async Task LetteringGate_BlocksWhenAnchoredDialogueHasNoBalloon()
@@ -83,11 +78,27 @@ public class LetteringGateAndSeriesProgressTests
     }
 
     [Fact]
+    public async Task LetteringGate_BlocksWhenAnchoredScriptSfxHasNoElement()
+    {
+        // Writer lưu SFX theo Kind, chữ ở Text/StageDirection, DialogueText rỗng
+        var sfx = ScriptLine.Create(_chapter.Id, 1, stageDirection: "BÙM!", kind: ScriptLineKind.Sfx, text: "BÙM!");
+        sfx.AssignToPanel(_panel.Id);
+        _db.ScriptLines.Add(sfx);
+        await _db.SaveChangesAsync();
+
+        (await GateAsync()).Should().Contain("1 dòng thoại").And.Contain("chưa có balloon");
+
+        var added = await new AddElementCommandHandler(_repo.Object, _db).Handle(
+            new AddElementCommand(_page.Id, "SOUND_EFFECT", 0, 0, 200, 120, 1, null, null, Guid.NewGuid(), sfx.Id),
+            CancellationToken.None);
+        added.IsSuccess.Should().BeTrue();
+        (await GateAsync()).Should().BeNull();
+    }
+
+    [Fact]
     public async Task LetteringGate_IgnoresLinesNotAnchoredToThisPage()
     {
-        var scene = Scene.Create(_chapter.Id, 2);
-        _db.Scenes.Add(scene);
-        _db.ScriptLines.Add(ScriptLine.Create(scene.Id, 1, "Chưa neo vào panel nào")); // PanelId null
+        _db.ScriptLines.Add(ScriptLine.Create(_chapter.Id, 1, "Chưa neo vào panel nào")); // PanelId null
         await _db.SaveChangesAsync();
 
         (await GateAsync()).Should().BeNull();
@@ -105,19 +116,19 @@ public class LetteringGateAndSeriesProgressTests
         _db.Panels.Add(panel2);
 
         var editor = Guid.NewGuid();
-        // Panel 1: Pencil và Ink đã duyệt; Panel 2: Pencil mới bắt đầu
-        var p1 = StageProgress.Begin(_panel.Id, pencil.Id); p1.Submit(editor); p1.OpenReview(); p1.Approve();
-        var p2 = StageProgress.Begin(panel2.Id, pencil.Id);
-        var inkRow = StageProgress.Begin(_panel.Id, ink.Id); inkRow.Submit(editor); inkRow.OpenReview(); inkRow.Approve();
-        _db.StageProgresses.AddRange(p1, p2, inkRow);
 
         var artist = PanelForge.Domain.Entities.Identity.User.Create("a@x.com", "Chloe Artist", "hash");
         _db.Users.Add(artist);
-        var done = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, pencil.Id, artist.Id, WorkspaceRole.Artist, "Vẽ");
-        done.StartWork(); done.SubmitForReview(); done.OpenReview(); done.MarkApproved();
-        var late = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, ink.Id, artist.Id, WorkspaceRole.Artist,
-            "Đi nét", dueDate: DateTime.UtcNow.AddDays(-2));
-        _db.Assignments.AddRange(done, late);
+        // Lưới: ô Pencil của trang đã duyệt; ô Ink thuộc lô đã quá hạn, chưa xong
+        var pencilLot = StageTaskLot.Create(_series.Id, _chapter.Id, pencil.Id, artist.Id, WorkspaceRole.Artist, Guid.NewGuid(), "Vẽ", null);
+        var done = StageTask.Create(_series.Id, _chapter.Id, pencil.Id, _page.Id);
+        done.AssignTo(pencilLot.Id, prerequisitesApproved: true);
+        done.Start(prerequisitesApproved: true); done.Submit(null, isApprovalGate: true); done.OpenReview(editor); done.Approve();
+        var inkLot = StageTaskLot.Create(_series.Id, _chapter.Id, ink.Id, artist.Id, WorkspaceRole.Artist, Guid.NewGuid(), "Đi nét",
+            DateTime.UtcNow.AddDays(-2));
+        var late = StageTask.Create(_series.Id, _chapter.Id, ink.Id, _page.Id);
+        late.AssignTo(inkLot.Id);
+        _db.AddRange(pencilLot, done, inkLot, late);
         await _db.SaveChangesAsync();
 
         var result = await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default);
@@ -125,16 +136,61 @@ public class LetteringGateAndSeriesProgressTests
         result.IsSuccess.Should().BeTrue();
         var chapter = result.Value!.Chapters.Should().ContainSingle().Subject;
         chapter.PanelCount.Should().Be(2);
-        chapter.PercentComplete.Should().Be(50, "1/2 panel đã Approved ở stage cuối");
+        chapter.PercentComplete.Should().Be(0, "ô Ink (stage cuối) của trang chưa duyệt");
         var pencilRow = chapter.Stages.Single(s => s.Name == "Pencil");
-        (pencilRow.Approved, pencilRow.InProgress, pencilRow.NotStarted).Should().Be((1, 1, 0));
-        chapter.Stages.Single(s => s.Name == "Ink").NotStarted.Should().Be(1);
+        (pencilRow.Approved, pencilRow.InProgress, pencilRow.NotStarted).Should().Be((2, 0, 0), "ô Pencil của trang đã duyệt phủ cả 2 panel");
+        chapter.Stages.Single(s => s.Name == "Ink").NotStarted.Should().Be(2, "ô Ink mới giao, chưa bắt đầu");
         chapter.OverdueAssignments.Should().Be(1);
 
         var load = result.Value.Workload.Should().ContainSingle().Subject;
         (load.FullName, load.Open, load.Overdue, load.Done).Should().Be(("Chloe Artist", 1, 1, 1));
         result.Value.Overdue.Should().ContainSingle().Which.AssignmentId.Should().Be(late.Id);
         result.Value.Burndown.Last().Remaining.Should().Be(1, "2 việc đã tạo, 1 đã Approved");
+    }
+
+    [Fact]
+    public async Task SeriesProgress_GridChapter_FinalStageApprovedCompletesEveryPanelOfThePage()
+    {
+        var pipeline = PipelineDefinition.Create(_studio.Id, "P", seriesId: _series.Id);
+        var ink = PipelineStage.Create(pipeline.Id, "Ink", "ink", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.PipelineStages.Add(ink);
+        _db.Panels.Add(Panel.Create(_page.Id, 2, 2));
+        var lot = StageTaskLot.Create(_series.Id, _chapter.Id, ink.Id, Guid.NewGuid(), WorkspaceRole.Artist, Guid.NewGuid(), "Đi nét", null);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, ink.Id, _page.Id);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true); cell.Submit(null, isApprovalGate: true); cell.OpenReview(Guid.NewGuid());
+        _db.AddRange(lot, cell);
+        await _db.SaveChangesAsync();
+
+        var inReview = (await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default))
+            .Value!.Chapters.Single();
+        (inReview.PercentComplete, inReview.Stages.Single().InReview).Should().Be((0, 2));
+
+        cell.Approve();
+        await _db.SaveChangesAsync();
+        var approved = (await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default))
+            .Value!.Chapters.Single();
+        (approved.PercentComplete, approved.Stages.Single().Approved).Should().Be((100, 2));
+    }
+
+    [Fact]
+    public async Task SeriesProgress_ChapterWithoutGrid_HasEveryPanelNotStarted()
+    {
+        var pipeline = PipelineDefinition.Create(_studio.Id, "P", seriesId: _series.Id);
+        var pencil = PipelineStage.Create(pipeline.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        var panel2 = Panel.Create(_page.Id, 2, 2);
+        _db.PipelineDefinitions.Add(pipeline);
+        _db.PipelineStages.Add(pencil);
+        _db.Panels.Add(panel2);
+        await _db.SaveChangesAsync();
+
+        var chapter = (await new GetSeriesProgressQueryHandler(_db).Handle(new GetSeriesProgressQuery(_series.Id), default))
+            .Value!.Chapters.Single();
+
+        chapter.PercentComplete.Should().Be(0);
+        var row = chapter.Stages.Single();
+        (row.Approved, row.InProgress, row.NotStarted).Should().Be((0, 0, 2));
     }
 
     [Fact]
@@ -151,10 +207,10 @@ public class LetteringGateAndSeriesProgressTests
     {
         var artist = User.Create("chloe2@test.com", "Chloe Two", role: SystemRole.User);
         _db.Users.Add(artist);
-        var asg = Assignment.Create(_series.Id, _chapter.Id, WorkflowEntityType.Page, _page.Id, Guid.NewGuid(), artist.Id, WorkspaceRole.Artist, "Vẽ");
-        var overdueCr = ChangeRequest.Create(asg.Id, _chapter.Id, null, artist.Id, Guid.NewGuid(), "Sửa màu mắt", dueDate: DateTime.UtcNow.AddDays(-1));
-        var futureCr = ChangeRequest.Create(asg.Id, _chapter.Id, null, artist.Id, Guid.NewGuid(), "Sửa tóc", dueDate: DateTime.UtcNow.AddDays(2));
-        _db.Assignments.Add(asg);
+        var cell = StageTask.Create(_series.Id, _chapter.Id, Guid.NewGuid(), _page.Id);
+        var overdueCr = ChangeRequest.CreateForStageTask(cell.Id, _chapter.Id, artist.Id, Guid.NewGuid(), "Sửa màu mắt", dueDate: DateTime.UtcNow.AddDays(-1));
+        var futureCr = ChangeRequest.CreateForStageTask(cell.Id, _chapter.Id, artist.Id, Guid.NewGuid(), "Sửa tóc", dueDate: DateTime.UtcNow.AddDays(2));
+        _db.StageTasks.Add(cell);
         _db.ChangeRequests.AddRange(overdueCr, futureCr);
         await _db.SaveChangesAsync();
 

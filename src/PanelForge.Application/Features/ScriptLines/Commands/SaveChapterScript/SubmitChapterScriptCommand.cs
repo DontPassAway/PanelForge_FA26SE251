@@ -63,7 +63,6 @@ public sealed class SubmitChapterScriptCommandHandler : IRequestHandler<SubmitCh
                 }
 
                 var chapter = await _db.Chapters
-                    .Include(c => c.Scenes)
                     .Include(c => c.Pages)
                     .FirstAsync(c => c.Id == cmd.ChapterId, token);
                 if (await ScriptSubmitRules.ApplySubmitAsync(_db, chapter, outcome.Version, cmd.UserId, outcome.WorkspaceId, token) is { } submitError)
@@ -77,7 +76,7 @@ public sealed class SubmitChapterScriptCommandHandler : IRequestHandler<SubmitCh
         }
         catch (ScriptSaveAbortException ex)
         {
-            return Result<SubmitChapterScriptResult>.Failure(ex.Message, ex.Code);
+            return Result<SubmitChapterScriptResult>.Failure(ex.Message, ex.Code, ex.Details);
         }
     }
 }

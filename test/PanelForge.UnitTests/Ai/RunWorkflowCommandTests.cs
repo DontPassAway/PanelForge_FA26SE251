@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Chapters.Commands.UpdateChapter;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -8,7 +9,6 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Commands.MarkStaleRuns;
 using PanelForge.Application.Features.AiAgents.Queries.GetRun;
 using PanelForge.Application.Features.AiAgents.Queries.GetSuggestions;
-using PanelForge.Application.Features.Scenes.Commands.UpdateScene;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence.Seeders;
@@ -69,11 +69,10 @@ public class RunWorkflowCommandTests
     }
 
     [Fact]
-    public async Task Run_WhenAiDisabledForWorkspace_ReturnsAiDisabled_EvenInMockMode()
+    public async Task Run_WhenStudioHasNoAiConfig_ReturnsAiDisabled_EvenInMockMode()
     {
         var h = await AiHarness.CreateAsync();
-        var config = await h.Db.WorkspaceAiConfigs.SingleAsync();
-        config.UpdateSettings("Google Gemini", null, isEnabled: false, 1_000_000, AiHarness.ModelOnlyJson);
+        h.Db.WorkspaceAiConfigs.Remove(await h.Db.WorkspaceAiConfigs.SingleAsync());
         await h.Db.SaveChangesAsync();
 
         var result = await h.RunHandler().Handle(h.RunCommand(), default);
@@ -93,12 +92,12 @@ public class RunWorkflowCommandTests
     }
 
     [Fact]
-    public async Task Run_WithSceneFromAnotherChapter_IsRejected()
+    public async Task Run_WithChapterFromAnotherSeries_IsRejected()
     {
         var h = await AiHarness.CreateAsync();
-        var cmd = h.RunCommand() with { SceneId = Guid.NewGuid() };
+        var cmd = h.RunCommand() with { ChapterId = Guid.NewGuid() };
 
-        (await h.RunHandler().Handle(cmd, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        (await h.RunHandler().Handle(cmd, default)).IsSuccess.Should().BeFalse();
     }
 
     [Fact]
@@ -117,10 +116,10 @@ public class RunWorkflowCommandTests
         run.ErrorCode.Should().Be(ResultErrorCodes.AiUnavailable);
 
         // Chức năng Backend không phụ thuộc AI vẫn hoạt động bình thường
-        var update = await new UpdateSceneCommandHandler(h.Db, Mock.Of<IWorkspaceAuthorizationService>())
-            .Handle(new UpdateSceneCommand(AiDemoSeeder.SceneId, AiHarness.Writer, "Heading mới", "Tóm tắt mới"), default);
-        update.IsSuccess.Should().BeTrue();
-        (await h.Db.Scenes.SingleAsync()).Heading.Should().Be("Heading mới");
+        var update = await new UpdateChapterCommandHandler(h.Db)
+            .Handle(new UpdateChapterCommand(AiDemoSeeder.ChapterId, AiHarness.Producer, "Tên chương mới", null, false), default);
+        update.IsSuccess.Should().BeTrue(update.ErrorMessage);
+        (await h.Db.Chapters.SingleAsync()).Title.Should().Be("Tên chương mới");
     }
 
     [Fact]
@@ -129,7 +128,7 @@ public class RunWorkflowCommandTests
         var h = await AiHarness.CreateAsync();
         h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("test-key-123");
         var config = await h.Db.WorkspaceAiConfigs.SingleAsync();
-        config.UpdateSettings("Google Gemini", "ciphertext", true, 1_000_000, AiHarness.ModelOnlyJson);
+        config.SetMonthlyTokenQuota(1_000_000);
         await h.Db.SaveChangesAsync();
 
         var result = await h.RunHandler().Handle(h.RunCommand(), default);
@@ -155,18 +154,6 @@ public class RunWorkflowCommandTests
         result.ErrorCode.Should().Be(ResultErrorCodes.AiQuotaExceeded);
         h.Db.AiWorkflowRuns.Count().Should().Be(0);
         h.AiClient.Verify(c => c.StartRunAsync(It.IsAny<AiRunJob>(), default), Times.Never);
-    }
-
-    [Fact]
-    public async Task Run_GeminiMode_ModelNotAllowedForWorkspace_IsRejected()
-    {
-        var h = await AiHarness.CreateAsync();
-        h.Settings.GeminiModel = "gemini-9-ultra";
-
-        var result = await h.RunHandler().Handle(h.RunCommand(), default);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("gemini-9-ultra");
     }
 
     [Fact]
@@ -225,12 +212,44 @@ public class RunWorkflowCommandTests
         var chapter = await h.Db.Chapters.SingleAsync();
         chapter.UpdateDetails("Tên đã sửa bởi người dùng", null);
         await h.Db.SaveChangesAsync();
-        var before = (h.Db.StudioWorkspaces.Count(), h.Db.BibleEntries.Count(), h.Db.BibleEntryRevisions.Count(), h.Db.Scenes.Count());
+        var before = (h.Db.StudioWorkspaces.Count(), h.Db.BibleEntries.Count(), h.Db.BibleEntryRevisions.Count(), h.Db.Chapters.Count());
 
         var again = await AiDemoSeeder.SeedAsync(h.Db);
 
         again.Should().BeFalse();
-        (h.Db.StudioWorkspaces.Count(), h.Db.BibleEntries.Count(), h.Db.BibleEntryRevisions.Count(), h.Db.Scenes.Count()).Should().Be(before);
+        (h.Db.StudioWorkspaces.Count(), h.Db.BibleEntries.Count(), h.Db.BibleEntryRevisions.Count(), h.Db.Chapters.Count()).Should().Be(before);
         (await h.Db.Chapters.SingleAsync()).Title.Should().Be("Tên đã sửa bởi người dùng");
+    }
+
+    [Fact]
+    public async Task MarkStaleRuns_BroadcastsRunStatusChanged_ViaSignalRPublisher()
+    {
+        var h = await AiHarness.CreateAsync();
+        var staleRun = await h.StartRunAsync();
+        typeof(AiWorkflowRun).GetProperty(nameof(AiWorkflowRun.LastActivityAtUtc))!
+            .SetValue(await h.RunAsync(staleRun), DateTime.UtcNow.AddMinutes(-30));
+        await h.Db.SaveChangesAsync();
+        var publisher = new Mock<PanelForge.Application.Common.Interfaces.Services.IAiStreamPublisher>();
+
+        var count = await new MarkStaleRunsCommandHandler(h.Db, h.Settings, publisher.Object)
+            .Handle(new MarkStaleRunsCommand(), default);
+
+        count.Should().Be(1);
+        publisher.Verify(p => p.PublishRunStatusChangedAsync(
+            staleRun, nameof(AiRunStatus.Interrupted), "AI_INTERRUPTED", It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeactivatedWorkspaceMember_HasNoSeriesRole()
+    {
+        var h = await AiHarness.CreateAsync();
+        var member = await h.Db.WorkspaceMembers.SingleAsync(
+            m => m.WorkspaceId == AiDemoSeeder.WorkspaceId && m.UserId == AiHarness.Writer);
+        member.Reject();
+        await h.Db.SaveChangesAsync();
+
+        var role = await h.Auth.GetSeriesMemberRoleAsync(AiHarness.Writer, AiDemoSeeder.SeriesId, default);
+
+        role.Should().BeNull();
     }
 }

@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Payments.Commands.ApprovePayment;
 using PanelForge.Application.Features.Payments.Commands.CreateTopup;
-using PanelForge.Application.Features.Payments.Commands.SubscribeVip;
 using PanelForge.Application.Features.Payments.Commands.UnlockChapter;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Domain.Entities.Content;
@@ -41,6 +40,11 @@ public class VietQrPaymentFlowTests
 
         _paidChapter = Chapter.Create(_series.Id, 2, "Trả phí");
         _freeChapter = Chapter.Create(_series.Id, 1, "Miễn phí");
+        foreach (var ch in new[] { _paidChapter, _freeChapter })
+        {
+            typeof(Chapter).GetProperty(nameof(Chapter.Status))!.SetValue(ch, ChapterStatus.HandedOffAndPublished);
+            typeof(Chapter).GetProperty(nameof(Chapter.PublishedAt))!.SetValue(ch, DateTime.UtcNow.AddDays(-1));
+        }
         _db.Chapters.AddRange(_paidChapter, _freeChapter);
         TestEditions.Monetize(_db, _paidChapter.Id, isPaid: true, priceVnd: 15000m);
         TestEditions.Monetize(_db, _freeChapter.Id, isPaid: false);
@@ -51,70 +55,29 @@ public class VietQrPaymentFlowTests
         new CreateTopupCommandHandler(_db, new DefaultBankSettings()).Handle(new CreateTopupCommand(_readerId, request), default);
 
     [Fact]
-    public async Task ChapterUnlockOrder_UsesServerPrice_AndStudioContext_IgnoringClientAmount()
+    public async Task ChapterUnlockOrder_ViaVietQr_IsRejected_Q58()
     {
-        var result = await CreateOrder(new TopupRequest(AmountVnd: 1000, ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.AmountVnd.Should().Be(15000);
-        result.Value.Purpose.Should().Be("ChapterUnlock");
-        result.Value.TransferContent.Should().Be(result.Value.OrderId, "nội dung CK phải trùng addInfo trong ảnh QR");
-        result.Value.QrCodeUrl.Should().Contain($"addInfo={result.Value.OrderId}").And.Contain("amount=15000");
-
-        var tx = await _db.PaymentTransactions.SingleAsync();
-        tx.Status.Should().Be(PaymentTransactionStatus.Pending);
-        tx.Type.Should().Be(PaymentTransactionType.ChapterUnlock);
-        tx.WorkspaceId.Should().Be(_studio.Id);
-        tx.SeriesId.Should().Be(_series.Id);
-        tx.ChapterId.Should().Be(_paidChapter.Id);
-    }
-
-    [Fact]
-    public async Task ChapterUnlockOrder_ForFreeChapter_IsRejected()
-    {
-        var result = await CreateOrder(new TopupRequest(ChapterId: _freeChapter.Id, Purpose: "ChapterUnlock"));
-
+        var result = await CreateOrder(new TopupRequest(AmountVnd: 15000, ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
         result.IsSuccess.Should().BeFalse();
-        (await _db.PaymentTransactions.CountAsync()).Should().Be(0);
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     [Fact]
-    public async Task TopupOrder_WithSeriesOnly_IsAttributedToSeriesStudio()
+    public async Task TopupOrder_IsNotAttributedToAnyStudio_Q13()
     {
         var result = await CreateOrder(new TopupRequest(AmountVnd: 50000, SeriesId: _series.Id));
 
         result.IsSuccess.Should().BeTrue();
-        (await _db.PaymentTransactions.SingleAsync()).WorkspaceId.Should().Be(_studio.Id);
+        var tx = await _db.PaymentTransactions.SingleAsync();
+        tx.WorkspaceId.Should().BeNull("tiền nạp Ví vào tài khoản nền tảng, không thuộc Studio");
+        tx.BankAccountNo.Should().Be(DefaultBankSettings.PlaceholderAccountNo);
     }
 
     [Fact]
-    public async Task TopupOrder_WithoutContext_FallsBackToDefaultStudio_PreferringKomaForge()
+    public async Task RepeatedTopupOrder_WithinWindow_ReusesSamePendingOrder()
     {
-        var koma = StudioWorkspace.Create("KomaForge Studio", Guid.NewGuid());
-        koma.UpdateBankInfo("970436", "Vietcombank", "999888777", "KOMAFORGE");
-        _db.StudioWorkspaces.Add(koma);
-        await _db.SaveChangesAsync();
-
-        var result = await CreateOrder(new TopupRequest(AmountVnd: 50000));
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.AccountNumber.Should().Be("999888777");
-        (await _db.PaymentTransactions.SingleAsync()).WorkspaceId.Should().Be(koma.Id);
-    }
-
-    [Fact]
-    public async Task VipOrder_WithoutContext_IsNeverOrphaned()
-    {
-        await CreateOrder(new TopupRequest(Purpose: "VipSubscription", VipPlan: "monthly"));
-
-        (await _db.PaymentTransactions.SingleAsync()).WorkspaceId.Should().Be(_studio.Id);
-    }
-
-    [Fact]
-    public async Task RepeatedOrder_WithinWindow_ReusesSamePendingOrder()
-    {
-        var first = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
-        var second = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
+        var first = await CreateOrder(new TopupRequest(AmountVnd: 50000));
+        var second = await CreateOrder(new TopupRequest(AmountVnd: 50000));
 
         second.Value!.OrderId.Should().Be(first.Value!.OrderId);
         (await _db.PaymentTransactions.CountAsync()).Should().Be(1);
@@ -145,60 +108,97 @@ public class VietQrPaymentFlowTests
     }
 
     [Fact]
-    public async Task ApprovingChapterUnlockOrder_GrantsEntitlement()
+    public async Task WorkspacePaymentsSummary_SeparatesTopupsFromUnlockRevenue_NoDoubleCounting()
     {
-        var order = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
-        var tx = await _db.PaymentTransactions.SingleAsync(t => t.OrderCode == order.Value!.OrderId);
-
-        var approved = await new ApprovePaymentCommandHandler(_db)
-            .Handle(new ApprovePaymentCommand(_studio.Id, tx.Id, _producerId), default);
-
-        approved.IsSuccess.Should().BeTrue();
-        (await _db.ChapterEntitlements.AnyAsync(e => e.UserId == _readerId && e.ChapterId == _paidChapter.Id))
-            .Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task ApprovingYearlyVipOrder_GrantsOneYear()
-    {
-        var order = await CreateOrder(new TopupRequest(Purpose: "VipSubscription", VipPlan: "yearly", SeriesId: _series.Id));
-        order.Value!.AmountVnd.Should().Be(VipPricing.YearlyVnd);
-        var tx = await _db.PaymentTransactions.SingleAsync();
-
-        await new ApprovePaymentCommandHandler(_db).Handle(new ApprovePaymentCommand(_studio.Id, tx.Id, _producerId), default);
-
-        var wallet = await _db.ReaderWallets.SingleAsync(w => w.UserId == _readerId);
-        wallet.IsVip.Should().BeTrue();
-        wallet.VipExpiresAt.Should().BeCloseTo(DateTime.UtcNow.AddDays(365), TimeSpan.FromMinutes(1));
-    }
-
-    [Fact]
-    public async Task WalletUnlock_ChargesChapterPrice_AndRecordsTransaction()
-    {
-        _db.ReaderWallets.Add(ReaderWallet.Create(_readerId, 20000m));
+        var reader = PanelForge.Domain.Entities.Identity.User.Create("reader@test.local", "Reader");
+        _db.Users.Add(reader);
         await _db.SaveChangesAsync();
 
-        var result = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new UnlockChapterCommand(_readerId, new UnlockChapterRequest(_paidChapter.Id, PriceVnd: 1)), default);
+        var topupOrder = await new CreateTopupCommandHandler(_db, new DefaultBankSettings())
+            .Handle(new CreateTopupCommand(reader.Id, new TopupRequest(AmountVnd: 100000, SeriesId: _series.Id)), default);
+        var topupTx = await _db.PaymentTransactions.SingleAsync(t => t.OrderCode == topupOrder.Value!.OrderId);
+        var manual = await new ApprovePaymentCommandHandler(_db)
+            .Handle(new ApprovePaymentCommand(null, topupTx.Id, _producerId), default);
+        manual.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        topupTx.Approve(null, DateTime.UtcNow);
+        await PanelForge.Application.Features.Payments.Common.PaymentFulfillment.GrantAsync(_db, topupTx, Guid.Empty, default);
+        await _db.SaveChangesAsync();
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RemainingBalanceVnd.Should().Be(5000, "giá lấy từ chương, không phải từ client");
-        var tx = await _db.PaymentTransactions.SingleAsync();
-        tx.Status.Should().Be(PaymentTransactionStatus.Approved);
-        tx.QrImageUrl.Should().BeEmpty();
+        var queryHandler = new PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments.GetWorkspacePaymentsQueryHandler(_db);
+        var afterTopup = (await queryHandler.Handle(new(_studio.Id), default)).Value!;
+        var platform = (await queryHandler.Handle(new((Guid?)null), default)).Value!;
+
+        afterTopup.Summary.TotalTopupsVnd.Should().Be(0m, "Q13: tiền nạp Ví thuộc nền tảng, không thuộc Studio");
+        platform.Summary.TotalTopupsVnd.Should().Be(100000m);
+        afterTopup.Summary.TotalUnlockRevenueVnd.Should().Be(0m);
+        afterTopup.Summary.TotalRevenueVnd.Should().Be(0m, "nạp ví không phải doanh thu mở khóa (AUD-BE-07)");
+
+        // Độc giả dùng ví mở khóa chương 15.000đ → doanh thu mở khóa tăng 15.000đ, tổng nạp ví giữ nguyên 100.000đ
+        var unlock = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
+            .Handle(new UnlockChapterCommand(reader.Id, new UnlockChapterRequest(_paidChapter.Id)), default);
+        unlock.IsSuccess.Should().BeTrue();
+
+        var afterUnlock = (await queryHandler.Handle(new(_studio.Id), default)).Value!;
+        afterUnlock.Summary.TotalTopupsVnd.Should().Be(0m);
+        afterUnlock.Summary.TotalUnlockRevenueVnd.Should().Be(15000m);
+        afterUnlock.Summary.TotalRevenueVnd.Should().Be(15000m);
+        var admin = (await queryHandler.Handle(new(null), default)).Value!;
+        admin.Summary.TotalTopupsVnd.Should().Be(100000m);
+        admin.Summary.TotalUnlockRevenueVnd.Should().Be(15000m);
+        admin.Summary.TotalRevenueVnd.Should().Be(100000m, "chỉ tiền thật vào nền tảng, không đếm hai lần mở khoá bằng Ví");
+    }
+
+    // ─── AUD-BE-10: mã đơn, ngôn ngữ, giá kỳ vọng, phạm vi duyệt ────────────
+
+    [Fact]
+    public async Task OrderCodeGenerator_GeneratesUniqueTenDigitCodes()
+    {
+        var codes = new HashSet<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            var code = await PanelForge.Application.Features.Payments.Common.OrderCodeGenerator.GenerateUniqueAsync(_db, default);
+            code.Should().MatchRegex(@"^PF\d{10}$");
+            codes.Add(code).Should().BeTrue();
+        }
     }
 
     [Fact]
-    public async Task WalletVip_DeductsMonthlyPrice()
+    public async Task UnlockChapter_WithMismatchedExpectedPriceVnd_ReturnsPriceChanged_AndDoesNotDeduct()
     {
         _db.ReaderWallets.Add(ReaderWallet.Create(_readerId, 50000m));
         await _db.SaveChangesAsync();
 
-        var result = await new SubscribeVipCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new SubscribeVipCommand(_readerId, new SubscribeVipRequest("monthly")), default);
+        var result = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
+            .Handle(new UnlockChapterCommand(_readerId, new UnlockChapterRequest(_paidChapter.Id, ExpectedPriceVnd: 10000)), default);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.IsVip.Should().BeTrue();
-        (await _db.ReaderWallets.SingleAsync()).BalanceVnd.Should().Be(50000m - VipPricing.MonthlyVnd);
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.PriceChanged);
+        (await _db.ReaderWallets.SingleAsync(w => w.UserId == _readerId)).BalanceVnd.Should().Be(50000m);
+        (await _db.ChapterEntitlements.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ApproveAndRejectPayment_RejectsTransactionsWithNullOrDifferentWorkspaceId()
+    {
+        var nullWsTx = PaymentTransaction.Create(
+            _readerId, "PF9999990001", PaymentTransactionType.Topup, 20000m, "", "970422", "0123", "TEST",
+            workspaceId: null);
+        var otherWsTx = PaymentTransaction.Create(
+            _readerId, "PF9999990002", PaymentTransactionType.Topup, 20000m, "", "970422", "0123", "TEST",
+            workspaceId: Guid.NewGuid());
+        _db.PaymentTransactions.AddRange(nullWsTx, otherWsTx);
+        await _db.SaveChangesAsync();
+
+        var approveHandler = new ApprovePaymentCommandHandler(_db);
+        var rejectHandler = new PanelForge.Application.Features.Payments.Commands.RejectPayment.RejectPaymentCommandHandler(_db);
+
+        (await approveHandler.Handle(new ApprovePaymentCommand(_studio.Id, nullWsTx.Id, _producerId), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        (await approveHandler.Handle(new ApprovePaymentCommand(_studio.Id, otherWsTx.Id, _producerId), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        (await rejectHandler.Handle(new(_studio.Id, nullWsTx.Id, _producerId, "nope"), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        (await rejectHandler.Handle(new(_studio.Id, otherWsTx.Id, _producerId, "nope"), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
 }

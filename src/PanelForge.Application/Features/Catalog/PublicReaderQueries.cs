@@ -48,7 +48,8 @@ public sealed record PublicChapterReadDto(
     bool IsUnlocked = true,
     bool IsFree = true,
     string Language = ContentLanguages.Original,
-    IReadOnlyList<PublicChapterLanguageDto>? Languages = null);
+    IReadOnlyList<PublicChapterLanguageDto>? Languages = null,
+    ReaderLayout ReaderLayout = ReaderLayout.Paged);
 
 // ─── Chapter + danh sách trang ────────────────────────────────────────────────
 
@@ -82,7 +83,7 @@ public sealed class GetPublicChapterQueryHandler : IRequestHandler<GetPublicChap
             .Where(c => c.Id == q.ChapterId && c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now)
             .Select(c => new
             {
-                c.Id, c.SeriesId, SeriesTitle = c.Series.Title, c.Series.ReadingDirection,
+                c.Id, c.SeriesId, SeriesTitle = c.Series.Title, c.Series.ReadingDirection, c.Series.ReaderLayout,
                 c.ChapterNumber, c.Title, c.PublishedAt, c.CoverImageSha256,
                 c.Series.WorkspaceId
             })
@@ -90,9 +91,9 @@ public sealed class GetPublicChapterQueryHandler : IRequestHandler<GetPublicChap
         if (chapter is null) return NotFound();
 
         var userId = _currentUser.UserId;
-        var available = await ChapterReadAccess.AvailableLanguagesAsync(_db, chapter.Id, ct);
+        var available = await ChapterReadAccess.AvailableLanguagesAsync(_db, chapter.Id, ct, now);
         if (!available.Contains(language))
-            return Result<PublicChapterReadDto>.Failure(ChapterReadAccess.LanguageUnavailableMessage, ResultErrorCodes.NotFound);
+            return Result<PublicChapterReadDto>.Failure(ChapterReadAccess.LanguageUnavailableMessage, ResultErrorCodes.EditionNotPublished);
 
         // BR-33: loại/giá/N theo từng ấn bản ngôn ngữ; mua ngôn ngữ nào mở đúng ngôn ngữ đó.
         var languages = new List<PublicChapterLanguageDto>();
@@ -136,7 +137,8 @@ public sealed class GetPublicChapterQueryHandler : IRequestHandler<GetPublicChap
             IsUnlocked: current.IsUnlocked,
             IsFree: !terms.IsLocked,
             Language: language,
-            Languages: languages);
+            Languages: languages,
+            ReaderLayout: chapter.ReaderLayout);
         return Result<PublicChapterReadDto>.Success(dto);
     }
 
@@ -189,7 +191,8 @@ public sealed class GetPublicChapterCoverQueryHandler : IRequestHandler<GetPubli
 // ─── Ảnh bìa bộ truyện ───────────────────────────────────────────────────────
 
 /// <summary>Bìa Series cho Reader: chỉ Series đã có ít nhất một chương Published đến giờ (như catalog), ngoài ra 404.</summary>
-public sealed record GetPublicSeriesCoverQuery(Guid SeriesId) : IRequest<Result<SeriesCoverContent>>;
+/// <param name="Language">GAP-03: bìa riêng của ngôn ngữ này nếu có, không có thì bìa gốc.</param>
+public sealed record GetPublicSeriesCoverQuery(Guid SeriesId, string? Language = null) : IRequest<Result<SeriesCoverContent>>;
 
 public sealed class GetPublicSeriesCoverQueryHandler : IRequestHandler<GetPublicSeriesCoverQuery, Result<SeriesCoverContent>>
 {
@@ -206,6 +209,10 @@ public sealed class GetPublicSeriesCoverQueryHandler : IRequestHandler<GetPublic
     public static string? CoverUrl(Guid seriesId, string? sha256)
         => sha256 is null ? null : $"/api/catalog/series/{seriesId}/cover?v={sha256[..12]}";
 
+    /// <summary>GAP-03: URL bìa riêng của ngôn ngữ.</summary>
+    public static string LocalizedCoverUrl(Guid seriesId, string language, string sha256)
+        => $"/api/catalog/series/{seriesId}/cover?lang={language}&v={sha256[..12]}";
+
     public async Task<Result<SeriesCoverContent>> Handle(GetPublicSeriesCoverQuery q, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
@@ -213,6 +220,18 @@ public sealed class GetPublicSeriesCoverQueryHandler : IRequestHandler<GetPublic
             .Where(s => s.Id == q.SeriesId
                         && s.Chapters.Any(c => c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now))
             .Select(s => s.CoverImageSha256).FirstOrDefaultAsync(ct);
+        var language = string.IsNullOrWhiteSpace(q.Language) ? null : ContentLanguages.Normalize(q.Language);
+        if (language is not null)
+        {
+            var published = await _db.Series.AsNoTracking().AnyAsync(s => s.Id == q.SeriesId
+                && s.Chapters.Any(c => c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now), ct);
+            var localized = published
+                ? await _db.SeriesLocalizations.AsNoTracking()
+                    .Where(l => l.SeriesId == q.SeriesId && l.LanguageCode == language && !l.IsDeleted)
+                    .Select(l => l.CoverImageSha256).FirstOrDefaultAsync(ct)
+                : null;
+            sha = localized ?? sha;
+        }
         if (sha is null) return NotFound();
 
         await using var stream = await _storage.OpenReadAsync(SetSeriesCoverCommandHandler.StorageKey(q.SeriesId, sha), ct);
@@ -270,11 +289,13 @@ public sealed class GetPublicPageImageQueryHandler : IRequestHandler<GetPublicPa
             .FirstOrDefaultAsync(ct);
         if (chapter is null) return NotFound();
 
-        // D9b: ngôn ngữ chưa phát hành → 404, không tự rơi về ngôn ngữ gốc.
-        var language = ContentLanguages.Normalize(q.Language) ?? ContentLanguages.Original;
-        var available = await ChapterReadAccess.AvailableLanguagesAsync(_db, chapter.Id, ct);
+        // D9b: ngôn ngữ chưa phát hành → 404 EDITION_NOT_PUBLISHED, không tự rơi về ngôn ngữ gốc.
+        var language = ContentLanguages.Normalize(q.Language);
+        if (language is null)
+            return Result<AssetDownloadDto>.Failure(ChapterReadAccess.LanguageUnavailableMessage, ResultErrorCodes.EditionNotPublished);
+        var available = await ChapterReadAccess.AvailableLanguagesAsync(_db, chapter.Id, ct, now);
         if (!available.Contains(language))
-            return Result<AssetDownloadDto>.Failure(ChapterReadAccess.LanguageUnavailableMessage, ResultErrorCodes.NotFound);
+            return Result<AssetDownloadDto>.Failure(ChapterReadAccess.LanguageUnavailableMessage, ResultErrorCodes.EditionNotPublished);
 
         var pageExists = await _db.Pages.AsNoTracking().AnyAsync(p => p.Id == q.PageId && p.ChapterId == q.ChapterId, ct);
         if (!pageExists) return NotFound();
@@ -323,7 +344,7 @@ public sealed class GetPublicPageImageQueryHandler : IRequestHandler<GetPublicPa
         if (refIds.Count == 0) return null;
 
         var image = await PageImageBuilder.BuildAsync(
-            db, storage, pages, compositor, pageId, refIds, ct, language, canvasVersion);
+            db, storage, pages, compositor, pageId, refIds, ct, language, canvasVersion, pinned: snapPage);
         return image is null
             ? null
             : new AssetDownloadDto(new MemoryStream(image.Content), image.ContentType, $"trang-{image.PageNumber}-{language}.png");

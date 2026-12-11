@@ -29,7 +29,7 @@ public sealed record ScriptDraftLine(
 public sealed record ScriptDraft(
     int SchemaVersion,
     Guid RunId,
-    Guid SceneId,
+    Guid ChapterId,
     int Round,
     IReadOnlyList<ScriptDraftLine> Lines,
     IReadOnlyList<Guid> BibleRevisionIds,
@@ -76,7 +76,7 @@ public sealed record LayoutPage(int PageNumber, IReadOnlyList<LayoutPanel> Panel
 public sealed record StoryboardLayout(
     int SchemaVersion,
     Guid RunId,
-    Guid SceneId,
+    Guid ChapterId,
     string ReadingDirection,
     IReadOnlyList<LayoutPage> Pages,
     string? Notes);
@@ -110,7 +110,7 @@ public sealed record ArtistPanelPrompt(
 public sealed record ArtistPromptSet(
     int SchemaVersion,
     Guid RunId,
-    Guid SceneId,
+    Guid ChapterId,
     Guid LayoutRevisionId,
     IReadOnlyList<ArtistPanelPrompt> Panels,
     string? StyleSummary);

@@ -40,6 +40,26 @@ public class StageTaskTests
     }
 
     [Fact]
+    public void SiblingBranchEnds_OnlyForLastStageOfEachBranch_SkipsDisabledColor()
+    {
+        var pencil = Stage("Pencil", 1);
+        var ink = Stage("Ink", 2, "A");
+        var color = Stage("Color", 3, "A");
+        var lettering = Stage("Lettering", 4, "B");
+        var approved = Stage("Approved", 5);
+        var all = new[] { pencil, ink, color, lettering, approved };
+
+        Names(StageDependencies.SiblingBranchEnds(color, all)).Should().Equal("Lettering");
+        Names(StageDependencies.SiblingBranchEnds(lettering, all)).Should().Equal("Color");
+        StageDependencies.SiblingBranchEnds(ink, all).Should().BeEmpty("Ink chưa phải bước cuối nhánh A");
+        StageDependencies.SiblingBranchEnds(pencil, all).Should().BeEmpty();
+
+        color.SetEnabled(false);
+        Names(StageDependencies.SiblingBranchEnds(ink, all)).Should().Equal("Lettering");
+        Names(StageDependencies.SiblingBranchEnds(lettering, all)).Should().Equal("Ink");
+    }
+
+    [Fact]
     public void Prerequisites_DisabledColor_IsSkipped_ReviewWaitsForInkAndLettering()
     {
         var pencil = Stage("Pencil", 1);
@@ -240,6 +260,29 @@ public class StageTaskTests
         r.ReleaseReview();
         r.Status.Should().Be(StageTaskStatus.Submitted);
         r.ReviewerUserId.Should().BeNull();
+    }
+
+    /// <summary>BR-27 (chốt 2026-12-03): còn Submitted thì nộp bản mới được; Editor đã mở duyệt thì không.</summary>
+    [Fact]
+    public void Submit_WhileSubmitted_ReplacesPendingVersion_ButNotOnceUnderReview()
+    {
+        var t = Started();
+        var first = Guid.NewGuid();
+        t.Submit(first, isApprovalGate: true);
+        t.SuggestReviewer(Guid.NewGuid());
+
+        var second = Guid.NewGuid();
+        t.Submit(second, isApprovalGate: true);
+        t.Status.Should().Be(StageTaskStatus.Submitted);
+        t.CurrentSubmissionId.Should().Be(second);
+        t.ReviewerUserId.Should().BeNull("gợi ý người duyệt của bản cũ được tính lại cho bản mới");
+
+        var review = UnderReview();
+        var pending = review.CurrentSubmissionId;
+        FluentActions.Invoking(() => review.Submit(Guid.NewGuid(), isApprovalGate: true))
+            .Should().Throw<InvalidOperationException>().WithMessage(StageTask.ResubmitUnderReviewMessage);
+        review.Status.Should().Be(StageTaskStatus.UnderReview);
+        review.CurrentSubmissionId.Should().Be(pending);
     }
 
     [Fact]

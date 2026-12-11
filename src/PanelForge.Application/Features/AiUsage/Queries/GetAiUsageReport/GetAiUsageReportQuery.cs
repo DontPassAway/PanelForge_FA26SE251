@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
 using PanelForge.Application.Features.AiUsage.Models;
@@ -29,12 +30,12 @@ public sealed class GetAiUsageReportQueryHandler
             .Select(c => new
             {
                 c.WorkspaceId,
-                c.Provider,
                 c.MonthlyTokenQuota,
-                c.UsedTokensCurrentMonth,
-                c.IsEnabled
+                c.UsedTokensCurrentMonth
             })
             .ToListAsync(ct);
+
+        var textProvider = await AiRoutes.PrimaryProviderAsync(_dbContext, AiCapability.Text, ct);
 
         var byFeature = await _dbContext.AiUsageRecords.AsNoTracking()
             .Where(r => r.OccurredAtUtc >= from && r.OccurredAtUtc < to)
@@ -72,11 +73,10 @@ public sealed class GetAiUsageReportQueryHandler
             return new AiUsageReportItemDto(
                 WorkspaceId: wsId,
                 WorkspaceName: names.GetValueOrDefault(wsId, string.Empty),
-                Provider: c?.Provider,
+                Provider: textProvider,
                 MonthlyTokenQuota: quota,
                 UsedTokensCurrentMonth: used,
                 UsagePercent: quota > 0 ? (double)used / quota * 100 : 0,
-                IsEnabled: c?.IsEnabled ?? false,
                 PeriodFrom: from,
                 PeriodTo: to,
                 CallCount: rows.Sum(r => r.Calls),

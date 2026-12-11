@@ -4,8 +4,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Domain.Entities.Workflow;
 
 /// <summary>
-/// Lô giao việc của lưới V3: một người nhận một tập ô cùng công đoạn trong một chương, dùng chung brief và hạn.
-/// Tách bảng riêng khỏi Assignment trong lúc mô hình cũ còn chạy song song, để code cũ không hiểu nhầm lô là việc cả chương.
+/// Lô giao việc của lưới: một người nhận một tập ô cùng công đoạn trong một chương, dùng chung brief và hạn.
 /// </summary>
 public class StageTaskLot : BaseEntity
 {
@@ -20,6 +19,11 @@ public class StageTaskLot : BaseEntity
     public DateTime? DueDate { get; private set; }
     public StageTaskLotStatus Status { get; private set; } = StageTaskLotStatus.Active;
     public Guid AssignedByUserId { get; private set; }
+    /// <summary>Assign Automation R1 tạo lô này (không phải người bấm giao).</summary>
+    public bool IsAutoAssigned { get; private set; }
+    /// <summary>Lý do hệ thống chọn người, ví dụ "Cân tải: Bình đang ít panel nhất".</summary>
+    public string? AutoAssignReason { get; private set; }
+    public const int MaxAutoAssignReasonLength = 300;
 
     /// <summary>Concurrency token ánh xạ cột hệ thống <c>xmin</c> của PostgreSQL.</summary>
     public uint RowVersion { get; private set; }
@@ -81,5 +85,14 @@ public class StageTaskLot : BaseEntity
     }
 
     /// <summary>Quá hạn chỉ khi còn ô chưa xong; lô Completed/Closed không bao giờ quá hạn.</summary>
+    /// <summary>Đánh dấu lô do Assign Automation tạo, kèm lý do chọn người (cắt còn tối đa 300 ký tự).</summary>
+    public void MarkAutoAssigned(string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        var trimmed = reason.Trim();
+        IsAutoAssigned = true;
+        AutoAssignReason = trimmed.Length <= MaxAutoAssignReasonLength ? trimmed : trimmed[..MaxAutoAssignReasonLength];
+    }
+
     public bool IsOverdue(DateTime nowUtc) => Status == StageTaskLotStatus.Active && DueDate is { } due && due < nowUtc;
 }

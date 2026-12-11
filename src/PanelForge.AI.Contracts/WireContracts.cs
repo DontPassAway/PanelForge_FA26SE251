@@ -10,12 +10,26 @@ public sealed record AiRunJob(
     string? ApiKey,
     int MaxRevisionRounds,
     int SchemaVersion = AiProtocol.SchemaVersion,
-    string? AccountId = null)
+    string? AccountId = null,
+    AiEndpoint? Fallback = null)
 {
     // Record tự sinh ToString() in mọi property → ẩn ApiKey để không lọt vào log/exception.
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"RunId = {RunId}, Provider = {Provider}, Model = {Model}, ApiKey = ***");
+        builder.Append($"RunId = {RunId}, Provider = {Provider}, Model = {Model}, ApiKey = ***, Fallback = {Fallback}");
+        return true;
+    }
+}
+
+/// <summary>
+/// API dự phòng trong tuyến của Admin (plan 24, spec Q50). AI service chuyển sang API này khi API chính hết giờ, trả 408/429/5xx,
+/// 401/403 hoặc đang tạm dừng; không chuyển khi bị chặn an toàn hay lỗi nội dung.
+/// </summary>
+public sealed record AiEndpoint(string Provider, string Model, string? ApiKey, string? AccountId = null)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***");
         return true;
     }
 }
@@ -28,9 +42,7 @@ public sealed record AgentContext(
     Guid SeriesId,
     Guid ChapterId,
     decimal ChapterNumber,
-    Guid SceneId,
-    string SceneHeading,
-    string? SceneSummary,
+    string ChapterTitle,
     string Brief,
     string ReadingDirection,
     long ChapterVersion,
@@ -45,7 +57,8 @@ public sealed record AgentContext(
     StoryboardLayout? ExistingLayout = null,
     ArtistContext? Artist = null,
     string? SeriesStoryArc = null,
-    string? ChapterOutline = null)
+    string? ChapterOutline = null,
+    bool AppendScript = false)
 {
     /// <summary>Dữ kiện đầu vào code đã kiểm: cơ sở để <see cref="WorkflowRules"/> quyết định hành động hợp lệ.</summary>
     public WorkflowInputs Inputs => new(
@@ -89,7 +102,9 @@ public sealed record AgentStepReport(
     long? CompletionTokens,
     int RepairAttempts,
     string? ErrorCode,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    bool IsFallbackUsed = false,
+    bool PrimaryAuthFailed = false);
 
 public sealed record AgentStepAck(Guid StepId, bool Duplicate, bool ShouldContinue, string RunStatus, string? Message = null);
 

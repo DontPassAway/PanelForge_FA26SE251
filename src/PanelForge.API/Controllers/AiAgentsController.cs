@@ -4,10 +4,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.AiAgents.Commands.RunImpactSuggestion;
 using PanelForge.Application.Features.AiAgents.Commands.RunBibleStubDraft;
 using PanelForge.Application.Features.AiAgents.Commands.ReviewSuggestion;
 using PanelForge.Application.Features.AiAgents.Commands.RunCopilot;
+using PanelForge.Application.Features.AiAgents.Commands.RunNextLine;
 using PanelForge.Application.Features.AiAgents.Commands.RunPublisherMetadata;
 using PanelForge.Application.Features.AiAgents.Commands.RunThumbnail;
 using PanelForge.Application.Features.AiAgents.Commands.RunWorkflow;
@@ -39,10 +39,8 @@ public sealed class AiAgentsController : ControllerBase
     /// POST /api/series/{seriesId}/ai/workflows/run — chạy một nhiệm vụ AI (body.workflowType: FullScene | Script | Storyboard | Artist |
     /// Letterer | Editor | Producer). 202 + runId sau khi lưu run và AI service xác nhận nhận job.
     /// Quyền theo loại nhiệm vụ do Backend xác định (membership + vai trò + assignment + trạng thái khoá); filter chỉ yêu cầu là thành viên.
-    /// Route /workflows/demo/run giữ để tương thích: không gửi workflowType = FullScene (hành vi cũ).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/ai/workflows/run")]
-    [HttpPost("api/series/{seriesId:guid}/ai/workflows/demo/run")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(RunWorkflowResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -52,8 +50,8 @@ public sealed class AiAgentsController : ControllerBase
         [FromRoute] Guid seriesId, [FromBody] RunWorkflowRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(new RunWorkflowCommand(
-            seriesId, CurrentUserId, body.ChapterId, body.SceneId, body.Brief, body.ReadingDirection,
-            body.ChapterVersion, body.BaseScriptRevisionId, body.WorkflowType, body.PanelIds, body.RevisionOfSuggestionId), ct);
+            seriesId, CurrentUserId, body.ChapterId, body.Brief, body.ReadingDirection,
+            body.ChapterVersion, body.BaseScriptRevisionId, body.WorkflowType, body.PanelIds, body.RevisionOfSuggestionId, body.AppendScript), ct);
         return result.IsSuccess
             ? Accepted($"/api/series/{seriesId}/ai/runs/{result.Value!.RunId}", result.Value)
             : ToError(result);
@@ -79,6 +77,25 @@ public sealed class AiAgentsController : ControllerBase
     }
 
     /// <summary>
+    /// TASK-358: POST /api/series/{seriesId}/ai/copilot/next-line — Writer/Producer xin AI viết MỘT dòng mới (thoại / SFX / hành động)
+    /// chèn sau afterLineId. 200 + AiSuggestionDto (kind ScriptLineInsert, Pending); Accept mới chèn dòng vào kịch bản.
+    /// </summary>
+    [HttpPost("api/series/{seriesId:guid}/ai/copilot/next-line")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiSuggestionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> RunNextLine([FromRoute] Guid seriesId, [FromBody] RunNextLineRequest body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new RunNextLineCommand(
+            seriesId, CurrentUserId, body.ChapterId, body.AfterLineId, body.Kind, body.Speaker, body.Instruction,
+            body.RevisionOfSuggestionId), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
     /// POST /api/series/{seriesId}/ai/copilot/publisher-metadata — chỉ Producer (Publisher không dùng AI) xin gợi ý logline, synopsis, thể loại, teaser, age rating
     /// khi phát hành một Chapter. 200 + AiSuggestionDto (kind SeriesMetadata, Pending); Accept ghi synopsis, genre, logline, teaser, ageRating vào Series.
     /// </summary>
@@ -92,17 +109,6 @@ public sealed class AiAgentsController : ControllerBase
         [FromRoute] Guid seriesId, [FromBody] RunPublisherMetadataRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(new RunPublisherMetadataCommand(seriesId, body.ChapterId, CurrentUserId, body.Instruction), ct);
-        return result.IsSuccess ? Ok(result.Value) : ToError(result);
-    }
-
-    /// <summary>POST /api/chapters/{chapterId}/ai/impact/{taskId} — Producer xin gợi ý Keep/Rework cho ô bị ảnh hưởng do sửa kịch bản.</summary>
-    [HttpPost("api/chapters/{chapterId:guid}/ai/impact/{taskId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
-    [ProducesResponseType(typeof(AiSuggestionDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> RunImpactSuggestion([FromRoute] Guid chapterId, [FromRoute] Guid taskId, CancellationToken ct)
-    {
-        var result = await _mediator.Send(new RunImpactSuggestionCommand(chapterId, taskId, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -136,14 +142,15 @@ public sealed class AiAgentsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>GET /api/series/{seriesId}/ai/workflows/availability?chapterId=&amp;sceneId= — nhiệm vụ nào chạy được và còn thiếu điều kiện gì.</summary>
+    /// <summary>GET /api/series/{seriesId}/ai/workflows/availability?chapterId= — nhiệm vụ nào chạy được và còn thiếu điều kiện gì.</summary>
     [HttpGet("api/series/{seriesId:guid}/ai/workflows/availability")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(AiWorkflowAvailabilityResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAvailability(
-        [FromRoute] Guid seriesId, [FromQuery] Guid chapterId, [FromQuery] Guid? sceneId, CancellationToken ct)
+        [FromRoute] Guid seriesId, [FromQuery] Guid chapterId,
+        [FromQuery] bool appendScript, CancellationToken ct)
     {
-        var result = await _mediator.Send(new GetWorkflowAvailabilityQuery(seriesId, CurrentUserId, chapterId, sceneId), ct);
+        var result = await _mediator.Send(new GetWorkflowAvailabilityQuery(seriesId, CurrentUserId, chapterId, appendScript), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -168,29 +175,27 @@ public sealed class AiAgentsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>GET /api/series/{seriesId}/ai/scenes/{sceneId}/revisions — revision script/layout đã áp dụng + nguồn AI (provenance).</summary>
-    [HttpGet("api/series/{seriesId:guid}/ai/scenes/{sceneId:guid}/revisions")]
+    /// <summary>GET /api/series/{seriesId}/ai/chapters/{chapterId}/revisions — revision script/layout đã áp dụng + nguồn AI (provenance).</summary>
+    [HttpGet("api/series/{seriesId:guid}/ai/chapters/{chapterId:guid}/revisions")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(IReadOnlyList<ContentRevisionDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetSceneRevisions([FromRoute] Guid seriesId, [FromRoute] Guid sceneId, CancellationToken ct)
+    public async Task<IActionResult> GetChapterRevisions([FromRoute] Guid seriesId, [FromRoute] Guid chapterId, CancellationToken ct)
     {
-        var result = await _mediator.Send(new GetContentRevisionsQuery(seriesId, sceneId, CurrentUserId), ct);
+        var result = await _mediator.Send(new GetContentRevisionsQuery(seriesId, chapterId, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Lịch sử, So sánh, Provenance Report (CF4). Khôi phục script dùng
-    // POST api/chapters/{chapterId}/scenes/{sceneId}/script-revisions/{revisionId}/restore (ScriptLinesController)
+    // Lịch sử, So sánh, Provenance Report (CF4)
     // ═══════════════════════════════════════════════════════════════════════
 
-    /// <summary>GET /api/series/{seriesId}/ai/runs — lịch sử AI runs (lọc chapter/scene/status/type, phân trang).</summary>
+    /// <summary>GET /api/series/{seriesId}/ai/runs — lịch sử AI runs (lọc chapter/status/type, phân trang).</summary>
     [HttpGet("api/series/{seriesId:guid}/ai/runs")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(AiRunHistoryResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetRunHistory(
         [FromRoute] Guid seriesId,
         [FromQuery] Guid? chapterId,
-        [FromQuery] Guid? sceneId,
         [FromQuery] AiRunStatus? status,
         [FromQuery] AiWorkflowType? workflowType,
         [FromQuery] int page = 1,
@@ -198,28 +203,28 @@ public sealed class AiAgentsController : ControllerBase
         CancellationToken ct = default)
     {
         var result = await _mediator.Send(
-            new GetAiRunHistoryQuery(seriesId, CurrentUserId, chapterId, sceneId, status, workflowType, page, pageSize), ct);
+            new GetAiRunHistoryQuery(seriesId, CurrentUserId, chapterId, status, workflowType, page, pageSize), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>GET /api/series/{seriesId}/ai/scenes/{sceneId}/revisions/compare?left=...&amp;right=... — diff giữa 2 revision.</summary>
-    [HttpGet("api/series/{seriesId:guid}/ai/scenes/{sceneId:guid}/revisions/compare")]
+    /// <summary>GET /api/series/{seriesId}/ai/chapters/{chapterId}/revisions/compare?left=...&amp;right=... — diff giữa 2 revision.</summary>
+    [HttpGet("api/series/{seriesId:guid}/ai/chapters/{chapterId:guid}/revisions/compare")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(RevisionDiffResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> CompareRevisions(
         [FromRoute] Guid seriesId,
-        [FromRoute] Guid sceneId,
+        [FromRoute] Guid chapterId,
         [FromQuery] Guid left,
         [FromQuery] Guid right,
         CancellationToken ct)
     {
         var result = await _mediator.Send(
-            new CompareRevisionsQuery(seriesId, sceneId, left, right, CurrentUserId), ct);
+            new CompareRevisionsQuery(seriesId, chapterId, left, right, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     /// <summary>
-    /// GET /api/series/{seriesId}/ai/chapters/{chapterId}/provenance?sceneId= — UC-19: Provenance Report của chương
+    /// GET /api/series/{seriesId}/ai/chapters/{chapterId}/provenance — UC-19: Provenance Report của chương
     /// (Run → Step → Suggestion → Decision → Revision → Snapshot). Producer; Editor xem chỉ đọc.
     /// </summary>
     [HttpGet("api/series/{seriesId:guid}/ai/chapters/{chapterId:guid}/provenance")]
@@ -228,10 +233,9 @@ public sealed class AiAgentsController : ControllerBase
     public async Task<IActionResult> GetProvenanceReport(
         [FromRoute] Guid seriesId,
         [FromRoute] Guid chapterId,
-        [FromQuery] Guid? sceneId,
         CancellationToken ct)
     {
-        var result = await _mediator.Send(new GetProvenanceReportQuery(seriesId, chapterId, sceneId, CurrentUserId), ct);
+        var result = await _mediator.Send(new GetProvenanceReportQuery(seriesId, chapterId, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -260,6 +264,9 @@ public sealed class AiAgentsController : ControllerBase
     {
         var result = await _mediator.Send(new ReviewSuggestionCommand(
             seriesId, suggestionId, CurrentUserId, decision, body?.Reason, body?.ChapterVersion), ct);
+        if (!result.IsSuccess)
+            HttpContext.RequestServices.GetRequiredService<ILogger<AiAgentsController>>().LogWarning(
+                "Review {Decision} suggestion {SuggestionId} failed: {Code} {Error}", decision, suggestionId, result.ErrorCode, result.ErrorMessage);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -269,21 +276,21 @@ public sealed class AiAgentsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict => Conflict(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),
-            ResultErrorCodes.AiUnavailable => AiUnavailable(result),
+            ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable => AiUnavailable(result),
             ResultErrorCodes.AiInvalidOutput => UnprocessableEntity(body),
             _ => BadRequest(body)
         };
     }
 
-    /// <summary>503 { code: "AI_UNAVAILABLE", retryAfter } — Frontend ẩn nút AI, làm thủ công vẫn bình thường.</summary>
+    /// <summary>503 { code: AI_UNAVAILABLE | AI_NOT_CONFIGURED | AI_PROVIDERS_UNAVAILABLE, retryAfter } — làm thủ công vẫn bình thường.</summary>
     private IActionResult AiUnavailable<T>(Result<T> result)
     {
         Response.Headers.RetryAfter = "30";
         return StatusCode(StatusCodes.Status503ServiceUnavailable,
-            new { code = ResultErrorCodes.AiUnavailable, error = result.ErrorMessage, retryAfter = 30 });
+            new { code = result.ErrorCode, error = result.ErrorMessage, retryAfter = 30 });
     }
 }

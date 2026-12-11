@@ -17,7 +17,9 @@ public sealed record ChangePasswordCommand(
     string NewPassword,
     string? EmailOtp,
     string? TwoFactorCode,
-    string? KeepRefreshToken = null) : IRequest<Result<bool>>;
+    string? KeepRefreshToken = null,
+    string? IpAddress = null,
+    string? UserAgent = null) : IRequest<Result<bool>>, ITransactionalCommand;
 
 public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswordCommand, Result<bool>>
 {
@@ -66,8 +68,9 @@ public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswor
             if (string.IsNullOrEmpty(user.TwoFactorSecret))
                 return Result<bool>.Failure("Chưa cấu hình khóa bí mật 2FA cho tài khoản này.");
 
-            if (!_totpService.VerifyCode(user.TwoFactorSecret, command.TwoFactorCode))
-                return Unauthorized("Mã xác thực 2FA không chính xác hoặc đã hết hạn.");
+            if (_totpService.MatchTimeStep(user.TwoFactorSecret, command.TwoFactorCode) is not { } step
+                || !user.TryConsumeTwoFactorStep(step))
+                return Unauthorized("Mã xác thực 2FA không chính xác, đã hết hạn hoặc đã được dùng.");
         }
 
         user.ResetPassword(_passwordHasher.HashPassword(command.NewPassword));
@@ -76,6 +79,8 @@ public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswor
             ? null
             : AuthSecrets.HashToken(command.KeepRefreshToken.Trim());
         await RefreshTokenRevocation.RevokeAllAsync(_dbContext, user.Id, cancellationToken, keepHash, "đổi mật khẩu");
+        _dbContext.AuditLogs.Add(SecurityAudit.Event(
+            SecurityAudit.PasswordChanged, user, "Đổi mật khẩu.", command.IpAddress, command.UserAgent));
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return Result<bool>.Success(true);

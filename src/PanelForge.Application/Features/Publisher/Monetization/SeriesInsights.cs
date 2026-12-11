@@ -74,7 +74,7 @@ public sealed class GetSeriesInsightsQueryHandler : IRequestHandler<GetSeriesIns
             .Select(s => new
             {
                 s.Id, s.Title, s.CoverImageSha256, s.WorkspaceId, WorkspaceName = s.Workspace.Name,
-                s.OriginalLanguage
+                s.OriginalLanguage, s.ReleaseLanguages
             })
             .FirstOrDefaultAsync(ct);
         if (series is null)
@@ -121,7 +121,7 @@ public sealed class GetSeriesInsightsQueryHandler : IRequestHandler<GetSeriesIns
             .Select(g => new { ChapterId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.ChapterId, x => x.Count, ct);
         var publishedEditions = await _db.ChapterEditions.AsNoTracking()
-            .Where(e => chapterIds.Contains(e.ChapterId) && e.Status == EditionStatus.Published && !e.IsDeleted)
+            .Where(e => chapterIds.Contains(e.ChapterId) && e.Status == EditionStatus.Published && (e.PublishedAt == null || e.PublishedAt <= now) && !e.IsDeleted)
             .Select(e => new { e.ChapterId, e.LanguageCode })
             .ToListAsync(ct);
 
@@ -178,7 +178,8 @@ public sealed class GetSeriesInsightsQueryHandler : IRequestHandler<GetSeriesIns
             SetSeriesCoverCommandHandler.CoverUrl(series.Id, series.CoverImageSha256),
             series.WorkspaceId, series.WorkspaceName, filter,
             Stats(null, filter, includeRatings: true),
-            ContentLanguages.All.Select(l => new LanguageInsightDto(l, Stats(null, l, includeRatings: true))).ToList(),
+            ContentLanguages.All.Where(l => l == series.OriginalLanguage || series.ReleaseLanguages.Contains(l))
+                .Select(l => new LanguageInsightDto(l, Stats(null, l, includeRatings: true))).ToList(),
             chapterDtos));
     }
 }

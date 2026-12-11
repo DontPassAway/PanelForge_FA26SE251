@@ -20,15 +20,20 @@ public static class LetteringWarningRules
     public const string ReadingOrderWrong = "READING_ORDER_WRONG";
     public const string OverlapsKeyRegion = "OVERLAPS_KEY_ARTWORK_REGION";
     public const string KeyRegionType = "KEY_ARTWORK_REGION";
+    public const string SfxNearPanelEdge = "SFX_NEAR_PANEL_EDGE";
+
+    /// <summary>Plan 14 §3.4: SFX nằm trong khung mà cách mép dưới ngưỡng này trông như chạm nhầm (cố ý thì cho đè hẳn ra ngoài).</summary>
+    public const double SfxEdgeGapPx = 6;
 
     /// <param name="active">Element chưa bị xóa của Page.</param>
-    /// <param name="lineOrder">ScriptLineId → (số Scene, thứ tự dòng); thiếu = dòng đã xóa, bỏ qua kiểm thứ tự.</param>
+    /// <param name="lineOrder">ScriptLineId → thứ tự dòng trong kịch bản chương; thiếu = dòng đã xóa, bỏ qua kiểm thứ tự.</param>
     /// <param name="lang">Ngôn ngữ kiểm tra tràn chữ (BR-34, null = ngôn ngữ gốc).</param>
     public static List<ElementWarningDto> Evaluate(
         IReadOnlyCollection<ElementState> active,
         ReadingDirection direction,
-        IReadOnlyDictionary<Guid, (int Scene, int Line)> lineOrder,
-        string? lang = null)
+        IReadOnlyDictionary<Guid, int> lineOrder,
+        string? lang = null,
+        IReadOnlyDictionary<Guid, (double X, double Y, double W, double H)>? panelRects = null)
     {
         var warnings = new List<ElementWarningDto>();
         var texts = active.Where(e => Page.TextElementTypes.Contains(e.ElementType)).ToList();
@@ -46,14 +51,29 @@ public static class LetteringWarningRules
                 text = (e.RenderedText ?? e.Content)?.Trim();
             }
 
-            var limit = LetteringLimits.ForElement(e.Width, e.Height);
-            if (!string.IsNullOrEmpty(text) && text.Length > limit)
+            // Chữ tự thu nhỏ tới cỡ tối thiểu, nên chỉ tính tràn ở cỡ đó
+            var shape = e.Style?.BalloonShape ?? LetteringLimits.DefaultShape(e.ElementType);
+            var limit = LetteringLimits.ForElement(
+                e.Width, e.Height, shape, LetteringLimits.MinFontPx, e.Style?.LineHeight ?? LetteringLimits.LineHeightEm);
+            if (!string.IsNullOrEmpty(text) && e.Style is { HasGlyphEffects: true } glyphStyle)
+            {
+                if (WarpedOverflow(text, glyphStyle, e.Width, e.Height) is { } over)
+                    warnings.Add(new(e.ElementId, TextOverflow,
+                        $"Chữ {(string.IsNullOrEmpty(lang) ? "" : $"[{lang}] ")}sau khi uốn/nghiêng tràn khỏi hộp {over:0}px, kể cả thu nhỏ tới {LetteringLimits.MinFontPx}px. Hãy giảm độ cong, nghiêng hoặc phóng to hộp.",
+                        Acknowledged: e.OverflowAckReason is not null, AcknowledgedReason: e.OverflowAckReason));
+            }
+            else if (!string.IsNullOrEmpty(text) && text.Length > limit)
                 warnings.Add(new(e.ElementId, TextOverflow,
-                    $"Chữ {(string.IsNullOrEmpty(lang) ? "" : $"[{lang}] ")}dài {text.Length} ký tự, ước lượng hộp chỉ chứa khoảng {limit}. Hãy phóng to hộp hoặc rút gọn thoại.",
+                    $"Chữ {(string.IsNullOrEmpty(lang) ? "" : $"[{lang}] ")}dài {text.Length} ký tự, kể cả thu nhỏ tới {LetteringLimits.MinFontPx}px bóng chỉ chứa khoảng {limit}. Hãy phóng to bóng hoặc rút gọn thoại.",
                     Acknowledged: e.OverflowAckReason is not null, AcknowledgedReason: e.OverflowAckReason));
 
             foreach (var r in regions.Where(r => Intersects(e, r)))
                 warnings.Add(new(e.ElementId, OverlapsKeyRegion, "Đè lên Key Artwork Region do Artist đánh dấu.", r.ElementId));
+
+            if (e.ElementType == "SOUND_EFFECT" && e.PanelId is { } pid && panelRects?.TryGetValue(pid, out var p) == true
+                && NearEdgeGap(e, p) is { } gap)
+                warnings.Add(new(e.ElementId, SfxNearPanelEdge,
+                    $"SFX cách mép khung {gap:0.#}px: trông như chạm nhầm. Dời vào trong ít nhất {SfxEdgeGapPx:0}px hoặc cho đè hẳn ra ngoài khung."));
         }
 
         var bound = texts
@@ -66,6 +86,39 @@ public static class LetteringWarningRules
                     "Thoại này đứng sau trong script nhưng nằm trước thoại kia theo thứ tự đọc của Series.", bound[i - 1].ElementId));
 
         return warnings;
+    }
+
+    /// <summary>
+    /// Plan 14 §3.2 (TASK-14.2 #4): chữ có dáng/nghiêng/giãn/to dần kiểm tràn bằng hộp bao các grapheme sau biến đổi,
+    /// ở cỡ nhỏ nhất (chữ tự thu nhỏ tới đó). Trả số px tràn lớn nhất, null nếu nằm trong hộp (dung sai 1px).
+    /// </summary>
+    private static double? WarpedOverflow(string text, TextStyle style, double boxW, double boxH)
+    {
+        const double fontPx = LetteringLimits.MinFontPx;
+        var glyphW = fontPx * LetteringLimits.CharWidthEm;
+        var spacing = (style.LetterSpacing ?? 0) * fontPx;
+        var maxLineW = Math.Max(glyphW, boxW - 2 * LetteringLimits.PaddingPx);
+        var lines = new List<string>();
+        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = lines.Count == 0 ? word : $"{lines[^1]} {word}";
+            var n = new System.Globalization.StringInfo(candidate).LengthInTextElements;
+            if (lines.Count > 0 && n * glyphW + (n - 1) * spacing <= maxLineW) lines[^1] = candidate;
+            else lines.Add(word);
+        }
+
+        var (l, t, r, b) = SfxWarp.GlyphBounds(
+            lines, style, fontPx, glyphW, fontPx * style.LineHeight, boxW, boxH);
+        var over = new[] { -l, -t, r - boxW, b - boxH }.Max();
+        return over > 1 ? over : null;
+    }
+
+    /// <summary>Khoảng hở nhỏ nhất (0 &lt; d &lt; ngưỡng) giữa hộp SFX và mép khung ở phía SFX nằm trong khung; null nếu không có.</summary>
+    private static double? NearEdgeGap(ElementState e, (double X, double Y, double W, double H) p)
+    {
+        double[] gaps = [e.X - p.X, p.X + p.W - (e.X + e.Width), e.Y - p.Y, p.Y + p.H - (e.Y + e.Height)];
+        var near = gaps.Where(g => g > 0 && g < SfxEdgeGapPx).ToList();
+        return near.Count == 0 ? null : near.Min();
     }
 
     private static bool Intersects(ElementState a, ElementState b) =>

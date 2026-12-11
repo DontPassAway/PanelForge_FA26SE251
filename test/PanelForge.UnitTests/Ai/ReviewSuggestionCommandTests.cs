@@ -27,7 +27,7 @@ public class ReviewSuggestionCommandTests
         result.Value!.ChapterVersion.Should().Be(1);
 
         // Nội dung thật được áp dụng, dòng mang đúng LineId do ứng dụng cấp
-        var lines = await h.Db.ScriptLines.Where(l => l.SceneId == AiDemoSeeder.SceneId).OrderBy(l => l.LineOrder).ToListAsync();
+        var lines = await h.Db.ScriptLines.Where(l => l.ChapterId == AiDemoSeeder.ChapterId).OrderBy(l => l.LineOrder).ToListAsync();
         lines.Select(l => l.Id).Should().Equal(draft.Lines.OrderBy(l => l.Order).Select(l => l.LineId));
 
         // Content revision append-only + liên kết nguồn AI
@@ -130,7 +130,7 @@ public class ReviewSuggestionCommandTests
         var runId = await h.CompleteDemoRunAsync();
         var script = await h.SuggestionAsync(runId, AiSuggestionKind.Script);
         h.Db.ContentRevisions.Add(ContentRevision.Create(
-            AiDemoSeeder.ChapterId, AiDemoSeeder.SceneId, ContentRevisionKind.Script, 1, "người sửa tay", "{}", "h", null, null));
+            AiDemoSeeder.ChapterId, ContentRevisionKind.Script, 1, "người sửa tay", "{}", "h", null, null));
         await h.Db.SaveChangesAsync();
 
         var result = await h.ReviewAsync(script.Id, AiSuggestionStatus.Accepted);
@@ -159,8 +159,7 @@ public class ReviewSuggestionCommandTests
         pages.Should().HaveCount(layout.Pages.Count);
         var panels = await h.Db.Panels.ToListAsync();
         panels.Should().HaveCount(layout.Pages.Sum(p => p.Panels.Count));
-        // V1.2: Scene không chứa Page; Panel mang SceneId và ScriptLine được neo vào đúng một Panel
-        panels.Should().OnlyContain(p => p.SceneId == AiDemoSeeder.SceneId);
+        // ScriptLine được neo vào đúng một Panel của chương
         var anchored = await h.Db.ScriptLines.Where(l => l.PanelId != null).ToListAsync();
         anchored.Should().NotBeEmpty();
         anchored.Should().OnlyContain(l => panels.Any(p => p.Id == l.PanelId));
@@ -244,6 +243,27 @@ public class ReviewSuggestionCommandTests
     }
 
     [Fact]
+    public async Task Reject_ByMemberOfAnotherSeriesInSameWorkspace_IsForbidden()
+    {
+        var h = await AiHarness.CreateAsync();
+        var runId = await h.CompleteDemoRunAsync();
+        var script = await h.SuggestionAsync(runId, AiSuggestionKind.Script);
+
+        var otherSeries = Series.Create(AiDemoSeeder.WorkspaceId, "Series khác", ReadingDirection.RightToLeft);
+        var foreignWriter = Guid.NewGuid();
+        h.Db.Series.Add(otherSeries);
+        h.Db.WorkspaceMembers.Add(PanelForge.Domain.Entities.Workspaces.WorkspaceMember.Create(
+            AiDemoSeeder.WorkspaceId, foreignWriter, WorkspaceRole.Writer));
+        h.Db.SeriesMembers.Add(SeriesMember.Create(otherSeries.Id, foreignWriter, WorkspaceRole.Writer));
+        await h.Db.SaveChangesAsync();
+
+        var result = await h.ReviewAsync(script.Id, AiSuggestionStatus.Rejected, foreignWriter, reason: "Không phải series của tôi");
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await h.Db.AiSuggestions.SingleAsync(s => s.Id == script.Id)).Status.Should().Be(AiSuggestionStatus.Pending);
+    }
+
+    [Fact]
     public async Task SceneRevisions_ExposeProvenanceToMembersOnly_AndFeedTheNextRunBaseVersion()
     {
         var h = await AiHarness.CreateAsync();
@@ -252,10 +272,10 @@ public class ReviewSuggestionCommandTests
         var accepted = await h.ReviewAsync(script.Id, AiSuggestionStatus.Accepted);
         var handler = new PanelForge.Application.Features.AiAgents.Queries.GetContentRevisions.GetContentRevisionsQueryHandler(h.Db, h.Auth);
 
-        var ok = await handler.Handle(new(AiDemoSeeder.SeriesId, AiDemoSeeder.SceneId, AiHarness.Editor), default);
+        var ok = await handler.Handle(new(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, AiHarness.Editor), default);
 
         ok.Value.Should().ContainSingle(r => r.Id == accepted.Value!.ResultRevisionId && r.SourceSuggestionId == script.Id);
-        (await handler.Handle(new(AiDemoSeeder.SeriesId, AiDemoSeeder.SceneId, AiHarness.Reader), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await handler.Handle(new(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, AiHarness.Reader), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await handler.Handle(new(AiDemoSeeder.SeriesId, Guid.NewGuid(), AiHarness.Editor), default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
 
         // Chạy lại workflow: phải gửi đúng chapterVersion mới + revision script mới nhất

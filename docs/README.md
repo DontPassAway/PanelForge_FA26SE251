@@ -9,6 +9,7 @@
 | [`membership-architecture.md`](membership-architecture.md) | Workspace / Series membership trong code |
 | [`ai/ai-multi-agent-demo.md`](ai/ai-multi-agent-demo.md) | Cách chạy AI multi-agent đã triển khai |
 | [`api/openapi.json`](api/openapi.json) | OpenAPI xuất từ API |
+| [`api/account-profile-api.md`](api/account-profile-api.md) | API trang hồ sơ & bảo mật tài khoản (tích hợp FE) |
 | [`eval/`](eval/) | Dữ liệu đánh giá AI |
 | [`diagrams/report4/`](diagrams/report4/) | Sơ đồ PlantUML cho Report 4 (tài liệu báo cáo, không phải đặc tả hiện hành) |
 | [`research/`](research/) | Nghiên cứu nền về nghiệp vụ manga (tham khảo, không phải đặc tả) |

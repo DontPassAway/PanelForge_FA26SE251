@@ -2,7 +2,9 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Common;
 
@@ -17,7 +19,7 @@ internal static class PageImageBuilder
     public static async Task<ExportPageImage?> BuildAsync(
         IPanelForgeDbContext db, IAssetStorage storage, IPageRepository pageRepository, IPageLetteringCompositor compositor,
         Guid pageId, IReadOnlyCollection<Guid> assetReferenceIds, CancellationToken ct, string? languageCode = null,
-        long? canvasStreamVersion = null)
+        long? canvasStreamVersion = null, SnapshotPage? pinned = null, bool lettering = true)
     {
         // Snapshot có thể trỏ tới trang/Panel đã xoá sau khi duyệt: bỏ bộ lọc xoá mềm để dựng lại đúng bản đã duyệt
         var page = await db.Pages.IgnoreQueryFilters().AsNoTracking().Where(p => p.Id == pageId)
@@ -34,7 +36,10 @@ internal static class PageImageBuilder
         // BR-01/BR-12/BR-17: dựng đúng bản đã duyệt. ChapterSnapshot nào chứa đúng bộ artwork này của trang thì lấy khổ trang,
         // toạ độ khung và version canvas đã ghim trong đó — mở lại chương rồi sửa bố cục / lớp chữ không lọt vào link xem
         // thử, job xuất hay Reader của bản cũ. Không có snapshot (dữ liệu cũ / chương chưa duyệt) thì dùng dữ liệu sống.
-        var pin = await FindPinAsync(db, page.ChapterId, pageId, refs.Select(r => r.Id).ToHashSet(), ct);
+        // REL-08: người gọi đã có trang trong snapshot của đúng ấn bản (Reader) thì ghim theo nó; còn lại tìm trong snapshot bản gốc
+        var pin = pinned is { WidthPx: not null, HeightPx: not null }
+            ? pinned
+            : await FindPinAsync(db, page.ChapterId, pageId, refs.Select(r => r.Id).ToHashSet(), ct);
         int width = pin?.WidthPx ?? (page.WidthPx > 0 ? page.WidthPx : 1200);
         int height = pin?.HeightPx ?? (page.HeightPx > 0 ? page.HeightPx : 1800);
 
@@ -76,19 +81,30 @@ internal static class PageImageBuilder
             image = compositor.ComposePanels(page.PageNumber, width, height, layers);
         }
 
-        return await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
-            canvasStreamVersion, pin?.CanvasStreamVersion);
+        var result = !lettering ? image // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
+            : await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
+                canvasStreamVersion, pin?.CanvasStreamVersion);
+        // TASK-425.19 (mục 14, luật 4): trang có điểm ảnh AI trong bản cuối mang nhãn IPTC "ảnh ghép có AI" trong file,
+        // khớp cờ HasAiInFinal Producer thấy khi duyệt phát hành. Dùng chung cho Reader, xuất CBZ/ZIP, xem thử, ảnh ấn bản.
+        // PDF / Webtoon dựng lại ảnh nên không giữ nhãn trong file
+        var flags = await AiImageProvenanceRules.PageFlagsAsync(db, [pageId], ct);
+        return flags.GetValueOrDefault(pageId)?.HasAiInFinal == true
+            ? result with { Content = AiContentLabel.Embed(result.Content, AiContentLabel.CompositeWithTrainedAlgorithmicMedia) }
+            : result;
     }
 
     /// <summary>
-    /// Trang trong ChapterSnapshot mới nhất có đúng bộ artwork <paramref name="pageRefIds"/> và đủ dữ liệu ghim (khổ trang,
-    /// toạ độ khung). Null nếu không có — snapshot cũ chưa chụp toạ độ cũng trả null để dùng dữ liệu sống.
+    /// Trang trong ChapterSnapshot BẢN GỐC mới nhất có đúng bộ artwork <paramref name="pageRefIds"/> và đủ dữ liệu ghim (khổ trang,
+    /// toạ độ khung). Null nếu không có — snapshot cũ chưa chụp toạ độ cũng trả null để dùng dữ liệu sống. REL-08: ấn bản dịch dùng
+    /// chung artwork với bản gốc, nên tính cả snapshot ấn bản thì xuất file / xem thử bản gốc ghim nhầm version canvas của ấn bản
+    /// duyệt sau (lớp chữ sửa sau lần duyệt gốc lọt vào). Snapshot cấp chương luôn mang <see cref="ContentLanguages.Original"/>.
     /// </summary>
     // ponytail: đọc và giải mã manifest của mọi snapshot chương cho mỗi trang; chương có nhiều lần duyệt lại thì cache theo chapterId.
     internal static async Task<SnapshotPage?> FindPinAsync(
         IPanelForgeDbContext db, Guid chapterId, Guid pageId, IReadOnlySet<Guid> pageRefIds, CancellationToken ct)
     {
-        var manifests = await db.ChapterSnapshots.AsNoTracking().Where(s => s.ChapterId == chapterId)
+        var manifests = await db.ChapterSnapshots.AsNoTracking()
+            .Where(s => s.ChapterId == chapterId && s.LanguageCode == ContentLanguages.Original)
             .OrderByDescending(s => s.SnapshotNumber).Select(s => s.ManifestJson).ToListAsync(ct);
         foreach (var json in manifests)
         {
@@ -125,6 +141,16 @@ internal static class PageImageBuilder
             ? await pageRepository.GetAtVersionAsync(pageId, version.Value, ct)
             : await pageRepository.GetAsync(pageId, ct);
         if (page is null) return image;
+
+        // BR-34: ấn bản dịch rẽ nhánh có lớp bóng riêng → vẽ đúng lớp đó thay cho bóng gốc
+        if (!string.IsNullOrEmpty(languageCode) && page.TranslationLayers.ContainsKey(languageCode))
+            return compositor.Compose(image, page.WidthPx, page.HeightPx, page.ActiveTranslationLayer(languageCode)
+                .Where(e => e.EffectiveDisposition != TranslationDisposition.NotApplicable)
+                .Select(e => new ExportLetteringElement(e.ElementType, e.X, e.Y, e.Width, e.Height, e.Rotation, e.ZIndex,
+                    e.Content ?? "", e.Style, GlossOf(e, page.HeightPx, languageCode)))
+                .ToList());
+
+        // Bản gốc, hoặc dữ liệu cũ dịch thẳng trên bóng gốc (ElementState.Texts)
         var texts = page.Elements.Values
             .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
             .Select(e =>
@@ -142,6 +168,13 @@ internal static class PageImageBuilder
             })
             .ToList();
         return compositor.Compose(image, page.WidthPx, page.HeightPx, texts);
+    }
+
+    private static ExportGloss? GlossOf(ElementState e, int pageHeightPx, string languageCode)
+    {
+        if (e.Gloss is null || e.EffectiveDisposition != TranslationDisposition.KeepOriginal) return null;
+        var (x, y) = SfxGloss.Anchor(e);
+        return new ExportGloss(e.Gloss, x, y, SfxGloss.FontSize(pageHeightPx), FontCatalog.DialogueFontFor(languageCode));
     }
 
     private static async Task<byte[]?> ReadAsync(IAssetStorage storage, string key, CancellationToken ct)

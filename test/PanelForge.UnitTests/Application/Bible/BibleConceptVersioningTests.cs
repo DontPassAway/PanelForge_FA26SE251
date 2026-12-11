@@ -36,10 +36,13 @@ public class BibleConceptVersioningTests
         _db.SaveChanges();
     }
 
-    private Task<Result<BibleEntryRevisionDto>> Submit(string image = "/assets/concept-1.png", string? description = null) =>
-        new SubmitBibleConceptCommandHandler(_db, _sender.Object).Handle(
-            new SubmitBibleConceptCommand(_seriesId, _entry.Id, _artistId,
-                new SubmitConceptArtRequest(ReferenceImageUrl: image, Note: "Nộp bản vẽ", Description: description)),
+    private Task<Result<BibleEntryRevisionDto>> Submit(
+        string image = "/assets/concept-1.png", string? description = null, string? name = null,
+        string? stageName = null, string? artistNotes = null, Guid? entryId = null) =>
+        new SubmitBibleConceptCommandHandler(_db, _sender.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>()).Handle(
+            new SubmitBibleConceptCommand(_seriesId, entryId ?? _entry.Id, _artistId,
+                new SubmitConceptArtRequest(ReferenceImageUrl: image, Note: "Nộp bản vẽ", Description: description,
+                    Name: name, StageName: stageName, ArtistNotes: artistNotes)),
             default);
 
     [Fact]
@@ -93,15 +96,38 @@ public class BibleConceptVersioningTests
     }
 
     [Fact]
-    public async Task ConceptWithContentChange_GoesThroughNewVersionPath()
+    public async Task ArtistContentFields_AreIgnored_WriterDefinitionStays()
+    {
+        // TASK-41.6 #2 (Q19): Writer định nghĩa mục, Artist chỉ vẽ
+        var result = await Submit(description: "Thiếu niên luyện đan, mắt đỏ", name: "A Dược Đổi Tên",
+            stageName: "Giai đoạn Artist tự đặt", artistNotes: "Ghi chú của Artist");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.VersionNumber.Should().Be(1);
+        result.Value.ReviewStatus.Should().Be(BibleRevisionStatus.ConceptSubmitted);
+        _db.BibleEntryRevisions.Should().ContainSingle();
+        _entry.Name.Should().Be("A Dược");
+        _entry.Description.Should().Be("Thiếu niên luyện đan");
+        _v1.StageName.Should().Be("Mặc định");
+        _v1.ContentHash.Should().Be("C9279D77");
+        _sender.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task EntryWithoutRevision_CreatesFirstVersion_WithoutArtistContent()
     {
         _sender.Setup(s => s.Send(It.IsAny<AddBibleEntryRevisionCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<BibleEntryRevisionDto>.Failure("stub"));
+        var bible = _db.SeriesBibles.Local.Single();
+        var bare = bible.AddEntry(BibleEntryCategory.Prop, "DAN_LO", "Đan lô", "Lò luyện đan");
+        _db.BibleEntries.Add(bare);
+        await _db.SaveChangesAsync();
 
-        await Submit(description: "Thiếu niên luyện đan, mắt đỏ");
+        await Submit(description: "Lò bằng vàng", name: "Lò Vàng", entryId: bare.Id);
 
         _sender.Verify(s => s.Send(It.Is<AddBibleEntryRevisionCommand>(c =>
-            c.ArtistUserId == _artistId && c.ReferenceImageUrl == "/assets/concept-1.png"), It.IsAny<CancellationToken>()));
-        _v1.Events.Should().ContainSingle(e => e.Type == BibleRevisionEventType.Created);
+            c.ArtistUserId == _artistId && c.ReferenceImageUrl == "/assets/concept-1.png"
+            && c.Name == null && c.Description == null && c.DetailsJson == null && c.StageName == null),
+            It.IsAny<CancellationToken>()));
     }
 }

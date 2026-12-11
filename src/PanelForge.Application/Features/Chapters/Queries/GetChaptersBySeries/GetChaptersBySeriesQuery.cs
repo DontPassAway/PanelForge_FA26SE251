@@ -1,3 +1,4 @@
+using PanelForge.Domain.Enums;
 using MediatR;
 using PanelForge.Application.Features.Chapters.Commands.SetChapterCover;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,8 @@ namespace PanelForge.Application.Features.Chapters.Queries.GetChaptersBySeries;
 public sealed record GetChaptersBySeriesQuery(
     Guid SeriesId,
     int PageIndex = 1,
-    int PageSize = 20
+    int PageSize = 20,
+    bool Archived = false
 ) : IRequest<Result<PagedResult<ChapterDto>>>;
 
 public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChaptersBySeriesQuery, Result<PagedResult<ChapterDto>>>
@@ -30,13 +32,15 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
 
         var baseQuery = _dbContext.Chapters
             .AsNoTracking()
-            .Where(c => c.SeriesId == query.SeriesId);
+            .Where(c => c.SeriesId == query.SeriesId)
+            // REL-11: chương lưu trữ ẩn khỏi danh sách làm việc; ?archived=true để xem và khôi phục
+            .Where(c => (c.Status == ChapterStatus.Archived) == query.Archived);
 
         var totalCount = await baseQuery.CountAsync(cancellationToken);
 
         var items = await baseQuery
             .OrderBy(c => c.ChapterNumber)
-            .Skip((pageIndex - 1) * pageSize)
+            .Skip(PaginationGuard.SafeSkip(pageIndex, pageSize))
             .Take(pageSize)
             .Select(c => new ChapterDto(
                 c.Id,
@@ -48,7 +52,6 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
                 c.CreatedAt,
                 c.UpdatedAt,
                 c.CreatedBy,
-                c.Scenes.Count,
                 c.Pages.Count,
                 c.Status,
                 c.PublishedAt,
@@ -56,10 +59,6 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
                 c.IsScriptFrozen,
                 c.ScriptFrozenAt,
                 c.ScriptFrozenById,
-                c.ScriptReopenStatus,
-                c.ScriptReopenReason,
-                c.ScriptReopenRequestedById,
-                c.ScriptReopenRequestedAt,
                 SetChapterCoverCommandHandler.CoverUrl(c.Id, c.CoverImageSha256),
                 c.ScriptContentHash,
                 c.ScriptStatus,
@@ -68,7 +67,8 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
                 c.PreviousSubmittedVersionId,
                 c.IsHandedOff,
                 c.HandedOffAt,
-                c.HandedOffById
+                c.HandedOffById,
+                c.FrozenScriptVersionId
             ))
             .ToListAsync(cancellationToken);
 

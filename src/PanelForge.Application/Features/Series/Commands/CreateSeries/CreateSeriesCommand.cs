@@ -7,6 +7,7 @@ using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Bible;
 using DomainSeries = PanelForge.Domain.Entities.Content.Series;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.MasterData;
@@ -24,23 +25,29 @@ public sealed record CreateSeriesCommand(
     string? Synopsis = null,
     string? Genre = null,
     string? StoryArc = null,
-    Guid? PipelineTemplateId = null
+    AiImageLevel AiImageLevel = AiImageLevel.Off,
+    SeriesColorMode? ColorMode = null,
+    int? ColorFirstPageCount = null,
+    ReaderLayout? ReaderLayout = null
 ) : IRequest<Result<SeriesDto>>;
 
 /// <summary>
 /// Lightweight CreateSeriesCommandHandler (UC-03).
 /// Accepts minimal input (Title + Format) or full initial setup (ReadingDirection, Genre, Synopsis, StoryArc):
-/// - Defaults reading direction to RTL for Manga, Vertical for Webtoon if not specified.
+/// - Defaults reading direction to RTL for Manga, LTR otherwise; Webtoon defaults to vertical-scroll display.
 /// - Clones active or requested PipelineTemplate.
 /// - Initializes empty Series Bible v1.0.
 /// </summary>
 public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCommand, Result<SeriesDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
+    private readonly PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? _aiSettings;
 
-    public CreateSeriesCommandHandler(IPanelForgeDbContext dbContext)
+    public CreateSeriesCommandHandler(IPanelForgeDbContext dbContext,
+        PanelForge.Application.Features.AiAgents.Models.AiAgentSettings? aiSettings = null)
     {
         _dbContext = dbContext;
+        _aiSettings = aiSettings;
     }
 
     public async Task<Result<SeriesDto>> Handle(CreateSeriesCommand command, CancellationToken cancellationToken)
@@ -61,11 +68,21 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
         if (member.Role != WorkspaceRole.Producer)
             return Result<SeriesDto>.Failure("Chỉ người dùng có vai trò Producer mới có quyền tạo Series trong Workspace (UC-03).");
 
-        // 3. Tự động xác định Hướng đọc (ReadingDirection) dựa trên Format nếu không được chỉ định
+        // 3. Hướng sản xuất luôn trái/phải; cuộn dọc chỉ là cách hiển thị (quyết định 2026-12-09)
         var formatUpper = (command.Format ?? "MANGA").Trim().ToUpperInvariant();
         var readingDir = command.ReadingDirection ?? (formatUpper.Contains("MANGA")
             ? ReadingDirection.RightToLeft
-            : ReadingDirection.Vertical);
+            : ReadingDirection.LeftToRight);
+        var readerLayout = command.ReaderLayout ?? (formatUpper.Contains("WEBTOON")
+            ? ReaderLayout.VerticalScroll
+            : ReaderLayout.Paged);
+        if (!Enum.IsDefined(readingDir) || !Enum.IsDefined(readerLayout))
+            return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
+
+        // Q45: Producer bật AI sinh ảnh ở cấp Series ngay khi tạo, chỉ khi Studio đã bật AI
+        if (command.AiImageLevel != AiImageLevel.Off
+            && !await _dbContext.WorkspaceAiConfigs.AnyAsync(c => c.WorkspaceId == command.WorkspaceId, cancellationToken))
+            return Result<SeriesDto>.Failure("Studio chưa có cấu hình AI nên chưa bật được AI sinh ảnh cho Series.", ResultErrorCodes.AiDisabled);
 
         // 4. Tạo Series entity
         DomainSeries series;
@@ -78,7 +95,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 synopsis: string.IsNullOrWhiteSpace(command.Synopsis) ? null : command.Synopsis.Trim(),
                 genre: string.IsNullOrWhiteSpace(command.Genre) ? "Shonen Manga" : command.Genre.Trim(),
                 format: command.Format ?? "B5 Tankōbon (600 DPI)",
-                releaseScheduleJson: null
+                releaseScheduleJson: null,
+                readerLayout: readerLayout
             );
 
             if (!string.IsNullOrWhiteSpace(command.StoryArc))
@@ -86,6 +104,11 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 series.SetStoryArc(command.StoryArc.Trim());
             }
 
+            series.SetAiImageLevel(command.AiImageLevel);
+            // TASK-53: không gửi kiểu màu thì giữ hành vi cũ theo định dạng (Manga đen trắng, còn lại có màu)
+            series.SetColorMode(
+                command.ColorMode ?? (formatUpper.Contains("MANGA") ? SeriesColorMode.Monochrome : SeriesColorMode.FullColor),
+                command.ColorFirstPageCount);
             series.CreatedBy = command.UserId.ToString();
         }
         catch (ArgumentException ex)
@@ -93,23 +116,13 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             return Result<SeriesDto>.Failure(ex.Message);
         }
 
-        // 5. Khởi tạo PipelineDefinition (8 công đoạn sản xuất)
-        PipelineTemplate? template = null;
-        if (command.PipelineTemplateId.HasValue)
-        {
-            template = await _dbContext.PipelineTemplates
-                .Include(t => t.Stages)
-                .FirstOrDefaultAsync(t => t.Id == command.PipelineTemplateId.Value && t.IsActive, cancellationToken);
-        }
+        // 5. Mọi Series dùng chung mẫu quy trình của hệ thống (quyết định 2026-12-10); không có mẫu thì factory dựng bộ công đoạn chuẩn.
+        var template = await _dbContext.PipelineTemplates
+            .Include(t => t.Stages)
+            .FirstOrDefaultAsync(t => t.Code == SystemFlowPolicy.PipelineTemplateCode && t.IsActive, cancellationToken);
 
-        if (template is null)
-        {
-            template = await _dbContext.PipelineTemplates
-                .Include(t => t.Stages)
-                .FirstOrDefaultAsync(t => t.IsDefault && t.IsActive, cancellationToken);
-        }
-
-        var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template);
+        var pipeline = SeriesPipelineFactory.Create(command.WorkspaceId, series.Id, series.Title, formatUpper, template,
+            _aiSettings?.DisabledImageTools, colorEnabled: series.ColorMode != SeriesColorMode.Monochrome);
 
         series.SetPipelineDefinition(pipeline.Id);
         _dbContext.PipelineDefinitions.Add(pipeline);
@@ -143,7 +156,11 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             BannerUrl: SetSeriesImageCommandHandler.ImageUrl(series.Id, SeriesImageKind.Banner, series.BannerImageSha256),
             IsCompleted: series.IsCompleted,
             OriginalLanguage: series.OriginalLanguage,
-            ReleaseLanguages: series.ReleaseLanguages
+            ReleaseLanguages: series.ReleaseLanguages,
+            AiImageLevel: series.AiImageLevel,
+            ColorMode: series.ColorMode,
+            ColorFirstPageCount: series.ColorFirstPageCount,
+            ReaderLayout: series.ReaderLayout
         ));
     }
 }

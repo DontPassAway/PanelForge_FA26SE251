@@ -17,6 +17,10 @@ internal sealed class AiProviderCredentialConfiguration : IEntityTypeConfigurati
         builder.Property(c => c.ApiKeyEncrypted).HasColumnName("api_key_encrypted").HasColumnType("text").IsRequired();
         builder.Property(c => c.TextModel).HasColumnName("text_model").HasColumnType("varchar(200)").IsRequired();
         builder.Property(c => c.ImageModel).HasColumnName("image_model").HasColumnType("varchar(200)");
+        builder.Property(c => c.ImageFallbackModel).HasColumnName("image_fallback_model").HasColumnType("varchar(200)");
         builder.Property(c => c.IsEnabled).HasColumnName("is_enabled").HasDefaultValue(true).IsRequired();
+        builder.Property(c => c.DataUse).HasColumnName("data_use").HasConversion<string>().HasColumnType("varchar(20)")
+               .HasDefaultValue(PanelForge.Domain.Enums.AiKeyDataUse.Unknown).IsRequired();
+        builder.Property(c => c.LogRetentionDays).HasColumnName("log_retention_days");
     }
 }

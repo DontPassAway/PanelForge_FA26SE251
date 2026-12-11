@@ -35,15 +35,9 @@ public static class PaymentDemoSeeder
         if (!existingUsers.Contains(ProducerUser) || !existingUsers.Contains(ReaderUser))
             return false;
 
-        // 1. Studio Workspace KomaForge Studio với thông tin VietQR ngân hàng MB Bank
+        // 1. Studio Workspace KomaForge Studio (tiền VietQR vào tài khoản nền tảng, Q13: SePay:DefaultBank khi chưa cấu hình)
         var workspace = StudioWorkspace.Create("KomaForge Studio", ProducerUser);
         SetId(workspace, KomaWorkspaceId);
-        workspace.UpdateBankInfo(
-            bankBin: "970422",
-            bankName: "MB Bank",
-            bankAccountNo: "0123456789",
-            bankAccountName: "KOMAFORGE STUDIO"
-        );
         db.StudioWorkspaces.Add(workspace);
         db.WorkspaceMembers.Add(WorkspaceMember.Create(KomaWorkspaceId, ProducerUser, WorkspaceRole.Producer));
 
@@ -101,10 +95,10 @@ public static class PaymentDemoSeeder
             orderCode: "PF882910",
             type: PaymentTransactionType.ChapterUnlock,
             amountVnd: 10000m,
-            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=10000&addInfo=PF882910&accountName=KOMAFORGE%20STUDIO",
+            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=10000&addInfo=PF882910&accountName=PANELFORGE",
             bankBin: "970422",
             bankAccountNo: "0123456789",
-            bankAccountName: "KOMAFORGE STUDIO",
+            bankAccountName: "PANELFORGE",
             workspaceId: KomaWorkspaceId,
             seriesId: MacKiemLucSeriesId,
             chapterId: Chapter2Id
@@ -119,10 +113,10 @@ public static class PaymentDemoSeeder
             orderCode: "PF993812",
             type: PaymentTransactionType.Topup,
             amountVnd: 50000m,
-            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=50000&addInfo=PF993812&accountName=KOMAFORGE%20STUDIO",
+            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=50000&addInfo=PF993812&accountName=PANELFORGE",
             bankBin: "970422",
             bankAccountNo: "0123456789",
-            bankAccountName: "KOMAFORGE STUDIO",
+            bankAccountName: "PANELFORGE",
             workspaceId: KomaWorkspaceId
         );
         SetId(txPending, TxPendingId);

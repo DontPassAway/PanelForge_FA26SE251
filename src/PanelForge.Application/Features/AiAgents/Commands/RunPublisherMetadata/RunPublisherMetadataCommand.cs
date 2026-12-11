@@ -53,7 +53,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
 
-        var role = await _auth.GetMemberRoleAsync(cmd.UserId, series.WorkspaceId, ct);
+        var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
         var allowed = AiWorkflowPolicy.CopilotRoles(Task);
         if (role is null || !allowed.Contains(role.Value))
             return Fail($"Chỉ {string.Join("/", allowed)} của Workspace mới được dùng {Task}.", ResultErrorCodes.Forbidden);
@@ -79,23 +79,39 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
             .Where(b => b.Category == "Character").Take(MaxCharacters).ToList();
         var context = new CopilotSeriesContext(series.Title, series.Synopsis, series.Genre, series.Format, series.StoryArc, outlineTexts);
 
-        var run = AiWorkflowRun.Create(series.WorkspaceId, series.Id, chapter.Id, null, cmd.UserId, p.Provider, p.Model,
+        var run = AiWorkflowRun.Create(series.WorkspaceId, series.Id, chapter.Id, cmd.UserId, p.Provider, p.Model,
             string.IsNullOrWhiteSpace(cmd.Instruction) ? Task : $"{Task}: {cmd.Instruction}",
             series.ReadingDirection, 0, chapter.VersionVector, null,
             AiJson.Serialize(context), AiJson.Serialize(bible.Select(b => b.RevisionId)), AiWorkflowType.Copilot);
+        run.HoldReservation(p.ReservedTokens);
         _db.AiWorkflowRuns.Add(run);
         await _db.SaveChangesAsync(ct);
 
         var apiKey = CopilotGate.ApiKey(_keyProtector, p);
         if (apiKey is "")
         {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail("Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.", ResultErrorCodes.AiUnavailable);
         }
 
-        var response = await _aiClient.RunCopilotAsync(
-            new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, cmd.Instruction?.Trim(), Series: context, AccountId: p.AccountId), ct);
+        CopilotResponse response;
+        try
+        {
+            response = await _aiClient.RunCopilotAsync(
+                new CopilotRequest(Task, p.Provider, p.Model, apiKey, null, bible, null, cmd.Instruction?.Trim(), Series: context, AccountId: p.AccountId, Fallback: p.Fallback), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            if (run.ReservedTokens > 0)
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+            run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
+            await _db.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
         if (response.Succeeded && CopilotRules.ValidateMetadata(response.Metadata) is { Count: > 0 } errors)
             response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = string.Join(" ", errors) };
 
@@ -111,20 +127,21 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
         if (payload is null)
         {
             run.MarkFailed(response.ErrorCode ?? ResultErrorCodes.AiUnavailable, response.ErrorMessage);
+            AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
             return Fail(response.ErrorMessage ?? "AI không trả được kết quả.", CopilotGate.FailureCode(response));
         }
 
         var json = AiJson.Serialize(payload);
-        // SceneId = Empty: đề xuất cấp Series (cột không có khoá ngoại tới Scene)
-        var suggestion = AiSuggestion.Create(run.Id, step.Id, series.WorkspaceId, series.Id, chapter.Id, Guid.Empty,
+        var suggestion = AiSuggestion.Create(run.Id, step.Id, series.WorkspaceId, series.Id, chapter.Id,
             AiSuggestionKind.SeriesMetadata, json, AiContentValidator.Sha256(json),
             Truncate($"Gợi ý phát hành: {payload.Metadata.Logline}", 1000), chapter.VersionVector, null, run.BibleRevisionIdsJson, null, false);
         _db.AiSuggestions.Add(suggestion);
         run.MarkCompleted();
+        AiRunHelpers.NotifyRequesterOfFinish(_db, run);
         await _db.SaveChangesAsync(ct);
 
-        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role));
+        return Result<AiSuggestionDto>.Success(AiRunHelpers.ToDto(suggestion, [], role) with { IsFallbackUsed = response.IsFallbackUsed });
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

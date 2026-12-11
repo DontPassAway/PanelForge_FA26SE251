@@ -16,7 +16,7 @@ public sealed class EditorAgent
 
     public EditorAgent(AgentRunner runner) => _runner = runner;
 
-    /// <param name="layout">Null khi review script chưa có layout (workflow Editor trên Scene chưa Storyboard): checklist ghi rõ là chưa có.</param>
+    /// <param name="layout">Null khi review script chưa có layout (workflow Editor trên chương chưa Storyboard): checklist ghi rõ là chưa có.</param>
     public static IReadOnlyList<ChecklistItem> BuildChecklist(
         ScriptDraft script, ContinuityReport finalContinuity, StoryboardLayout? layout, string direction)
     {
@@ -26,7 +26,7 @@ public sealed class EditorAgent
             return
             [
                 new("Không còn finding chặn của Continuity", b == 0, $"{b} finding Blocking"),
-                new("Có layout đã duyệt để review", false, "Scene chưa có layout đã Accept: chỉ review được script"),
+                new("Có layout đã duyệt để review", false, "Chương chưa có layout đã Accept: chỉ review được script"),
                 new("Finding không chặn còn lại", finalContinuity.Findings.Count - b == 0, $"{finalContinuity.Findings.Count - b} finding Warning/Info")
             ];
         }
@@ -66,7 +66,7 @@ public sealed class EditorAgent
             sb.AppendLine($"- {f.Severity} dòng [{string.Join(",", f.ScriptLineIds.Select(i => lineKeysById[i]))}]: {f.Description}");
         if (finalContinuity.Findings.Count == 0) sb.AppendLine("(không có)");
         sb.AppendLine().AppendLine("## Layout Storyboard (dữ liệu)");
-        if (layout is null) sb.AppendLine("(Scene chưa có layout đã duyệt)");
+        if (layout is null) sb.AppendLine("(Chương chưa có layout đã duyệt)");
         foreach (var pg in layout?.Pages ?? [])
             foreach (var pn in pg.Panels)
                 sb.AppendLine($"Panel:{pg.PageNumber}.{pn.PanelNumber} đọc#{pn.ReadingOrder} camera={pn.Camera} dòng=[{string.Join(",", pn.SourceScriptLineIds.Where(lineKeysById.ContainsKey).Select(i => lineKeysById[i]))}] — {pn.Description}");
@@ -87,7 +87,7 @@ public sealed class EditorAgent
 
         var lineKeys = KeyMaps.LineKeys(script);
         var call = await _runner.RunAsync<ReviewReport>(Prompt, sb.ToString(),
-            text => Parse(text, ctx, script, lineKeys, checklist), ct);
+            text => Parse(text, ctx, script, lineKeys, checklist), ct, lowReasoning: true);
         return (call, inputJson);
     }
 
@@ -101,13 +101,18 @@ public sealed class EditorAgent
         var items = new List<ReviewItem>();
         foreach (var i in model.Items ?? [])
         {
+            if (i is null)
+            {
+                errors.Add("Mục review chứa phần tử null.");
+                continue;
+            }
             var ids = new List<Guid>();
             foreach (var key in i.LineKeys ?? [])
             {
-                if (lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
+                if (!string.IsNullOrWhiteSpace(key) && lineKeys.TryGetValue(key.Trim().ToUpperInvariant(), out var id)) ids.Add(id);
                 else errors.Add($"Mục '{i.Target}': lineKey '{key}' không có trong script.");
             }
-            items.Add(new ReviewItem(i.Target?.Trim() ?? "Scene", i.Severity?.Trim() ?? "Info", i.Comment?.Trim() ?? "", ids));
+            items.Add(new ReviewItem(i.Target?.Trim() ?? "Chapter", i.Severity?.Trim() ?? "Info", i.Comment?.Trim() ?? "", ids));
         }
         if (errors.Count > 0) return (null, errors);
 

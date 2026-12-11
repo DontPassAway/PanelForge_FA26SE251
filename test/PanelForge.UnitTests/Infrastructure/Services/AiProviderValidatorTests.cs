@@ -27,6 +27,7 @@ public class AiProviderValidatorTests
     [InlineData(HttpStatusCode.TooManyRequests, true)]
     [InlineData(HttpStatusCode.BadRequest, false)]
     [InlineData(HttpStatusCode.Forbidden, false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, false)]
     public async Task Gemini_UsesGoogleAnswer(HttpStatusCode status, bool ok)
     {
         var handler = new Handler(status);
@@ -34,34 +35,24 @@ public class AiProviderValidatorTests
         handler.Key.Should().Be("key-123");
     }
 
-    [Fact]
-    public async Task CloudflareModels_KeepsTextAndImageOnly_AndMarksCfModelsFree()
+    [Theory]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task ProbeAsync_Reports429And5xxHonestlyForTestButton(HttpStatusCode status, bool ok)
     {
-        const string body = """
-            {"success":true,"result":[
-              {"name":"@cf/meta/llama-3.1-8b-instruct","task":{"name":"Text Generation"},"description":"small"},
-              {"name":"pruna/z-image-turbo","task":{"name":"Text-to-Image"}},
-              {"name":"@cf/black-forest-labs/flux-1-schnell","task":{"name":"Text-to-Image"}},
-              {"name":"@cf/openai/whisper","task":{"name":"Automatic Speech Recognition"}}
-            ]}
-            """;
-        HttpRequestMessage? sent = null;
-        var http = new HttpClient(new StubHandler(r =>
-        {
-            sent = r;
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
-        }));
-        var validator = new AiProviderValidator(Mock.Of<IHttpClientFactory>(f => f.CreateClient(It.IsAny<string>()) == http));
+        var handler = new Handler(status);
+        (await Create(handler).ProbeAsync("Gemini", null, "key-123")).IsSuccess.Should().Be(ok);
+    }
 
-        var result = await validator.ListCloudflareModelsAsync("acc-1", "cf-token");
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.Select(m => (m.Id, m.Kind, m.Free)).Should().Equal(
-            ("@cf/black-forest-labs/flux-1-schnell", "image", true),
-            ("pruna/z-image-turbo", "image", false),
-            ("@cf/meta/llama-3.1-8b-instruct", "text", true));
-        sent!.RequestUri!.AbsolutePath.Should().Be("/client/v4/accounts/acc-1/ai/models/search");
-        sent.Headers.Authorization!.Parameter.Should().Be("cf-token");
+    [Theory]
+    [InlineData("••••abcd")]
+    [InlineData("key with spaces")]
+    public async Task MaskedOrInvalidToken_IsRejectedWithoutFormatException(string badToken)
+    {
+        var validator = new AiProviderValidator(Mock.Of<IHttpClientFactory>());
+        (await validator.ValidateCredentialsAsync("Gemini", badToken)).IsSuccess.Should().BeFalse();
+        (await validator.ValidateCredentialsAsync("OpenAI", badToken)).IsSuccess.Should().BeFalse();
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> f) : HttpMessageHandler
@@ -73,7 +64,25 @@ public class AiProviderValidatorTests
     public async Task OtherProviders_AreRejected_WithoutCallingNetwork()
     {
         var handler = new Handler(HttpStatusCode.OK);
-        (await Create(handler).ValidateCredentialsAsync("OpenAI", "sk-1234567890")).IsSuccess.Should().BeFalse();
+        (await Create(handler).ValidateCredentialsAsync("Unknown", "unused-token")).IsSuccess.Should().BeFalse();
         handler.Key.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    public async Task OpenAiProbe_UsesBearerAuthentication(HttpStatusCode status, bool success)
+    {
+        var http = new HttpClient(new StubHandler(request =>
+        {
+            request.RequestUri!.AbsoluteUri.Should().Be("https://api.openai.com/v1/models");
+            request.Headers.Authorization!.Scheme.Should().Be("Bearer");
+            request.Headers.Authorization.Parameter.Should().Be("test-token");
+            return new HttpResponseMessage(status);
+        }));
+        var validator = new AiProviderValidator(Mock.Of<IHttpClientFactory>(f => f.CreateClient(It.IsAny<string>()) == http));
+
+        (await validator.ProbeAsync("OpenAI", null, "test-token")).IsSuccess.Should().Be(success);
     }
 }

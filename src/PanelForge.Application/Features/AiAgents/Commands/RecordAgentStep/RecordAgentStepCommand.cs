@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
@@ -15,7 +16,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Commands.RecordAgentStep;
 
 /// <summary>
-/// Callback nội bộ từ AI service sau MỖI step. Phạm vi (workspace/series/chapter/scene/user) luôn lấy từ run đã lưu,
+/// Callback nội bộ từ AI service sau MỖI step. Phạm vi (workspace/series/chapter/user) luôn lấy từ run đã lưu,
 /// không lấy từ request. Idempotent theo (RunId, StepIndex): retry không nhân đôi step hay usage.
 /// Chuỗi step hợp lệ do <see cref="WorkflowRules"/> theo loại workflow của run (AI service chỉ là bên đề xuất, Backend kiểm lại).
 /// BR-01/10 (step append-only), BR-02 (suggestion), BR-18 (audit qua SaveChanges).
@@ -45,7 +46,14 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
 
         var duplicate = steps.FirstOrDefault(s => s.StepIndex == r.StepIndex);
         if (duplicate is not null)
+        {
+            if (duplicate.UsageRecordId is null
+                && (duplicate.PromptTokens is not null || duplicate.CompletionTokens is not null || (!run.IsActive && run.ReservedTokens > 0)))
+            {
+                await RecordUsageAsync(run, duplicate, cmd.Report.IsFallbackUsed, ct);
+            }
             return Result<AgentStepAck>.Success(Ack(duplicate, run, duplicate: true));
+        }
 
         if (!run.IsActive)
             return AiRunHelpers.Fail<AgentStepAck>($"Run đã kết thúc ({run.Status}).", ResultErrorCodes.Conflict);
@@ -54,7 +62,8 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
                 $"stepIndex phải là {steps.Count + 1}.", ResultErrorCodes.Conflict);
         if (!Enum.TryParse<AiAgentType>(r.Agent, ignoreCase: false, out var agent))
             return AiRunHelpers.Fail<AgentStepAck>($"Agent '{r.Agent}' không hợp lệ.", ResultErrorCodes.Validation);
-        if (r.Provider != run.Provider || r.Model != run.Model)
+        // Step chạy trên API dự phòng mang provider/model của API đó (plan 24)
+        if (!r.IsFallbackUsed && (r.Provider != run.Provider || r.Model != run.Model))
             return AiRunHelpers.Fail<AgentStepAck>("Provider/model của step không khớp run.", ResultErrorCodes.Validation);
         if (string.IsNullOrWhiteSpace(r.PromptVersion) || string.IsNullOrWhiteSpace(r.PromptRef)
             || !IsJson(r.ParametersJson) || !IsJson(r.InputJson))
@@ -96,6 +105,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             if (!r.Succeeded)
             {
                 run.MarkFailed(r.ErrorCode!, r.ErrorMessage);
+                AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             }
             else if (agent == AiAgentType.Continuity && !HasWriter(run.WorkflowType))
             {
@@ -116,11 +126,13 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
                         _db.AiSuggestions.Add(ScriptSuggestion(run, writer, hasBlocking: true,
                             $"Script lượt {writer.Round} còn {lastContinuity.Findings.Count(f => f.Severity == AiProtocol.SeverityBlocking)} finding chặn; Supervisor dừng sau {run.RevisionRounds} lượt sửa."));
                     run.MarkWaitingForHuman();
+                    AiRunHelpers.NotifyRequesterOfFinish(_db, run);
                 }
                 else if (action == WorkflowRules.ActionFinish)
                 {
                     AddFinishSuggestions(run, steps);
                     run.MarkCompleted();
+                    AiRunHelpers.NotifyRequesterOfFinish(_db, run);
                 }
             }
 
@@ -139,7 +151,10 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             return Result<AgentStepAck>.Success(Ack(saved, run, duplicate: true));
         }
 
-        await RecordUsageAsync(run, step, ct);
+        var answered = await AiRoutes.AnsweredAsync(_db, AiCapability.Text, r.IsFallbackUsed, ct);
+        if (AiAlerts.PrimaryRejected(r.ErrorCode, answered.IsRouteFallback, r.PrimaryAuthFailed))
+            await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, ct);
+        await RecordUsageAsync(run, step, r.IsFallbackUsed, ct);
         if (_streamPublisher is not null)
         {
             await _streamPublisher.PublishStepRecordedAsync(run.Id, r, run.Status.ToString(), ct);
@@ -187,25 +202,37 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
         }
     }
 
-    /// <summary>Ghi usage đúng một lần cho Gemini (mỗi step đã có lưu → retry callback không tới được đây); Mock không ghi.</summary>
-    private async Task RecordUsageAsync(AiWorkflowRun run, AiAgentStep step, CancellationToken ct)
+    /// <summary>
+    /// Ghi usage đúng một lần cho Gemini (mỗi step đã có lưu → retry callback không tới được đây); Mock không ghi.
+    /// OPS-03: bước đầu có token chốt phần giữ chỗ của run; run kết thúc mà còn giữ chỗ thì trả lại.
+    /// </summary>
+    private async Task RecordUsageAsync(AiWorkflowRun run, AiAgentStep step, bool fallback, CancellationToken ct)
     {
-        if (step.PromptTokens is null && step.CompletionTokens is null) return;
-
-        var status = step.Status == AiStepStatus.Succeeded ? AiUsageStatus.Succeeded
-            : step.ErrorCode == ResultErrorCodes.AiUnavailable ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed;
-        var record = await _usage.RecordAsync(new AiUsageEntry(
-            run.WorkspaceId, $"AiAgents.{step.Agent}", status, step.Model,
-            step.PromptTokens ?? 0, step.CompletionTokens ?? 0, null, step.ErrorMessage, step.DurationMs,
-            run.RequestedByUserId), ct);
-        step.LinkUsageRecord(record.Id);
-
-        if (run.IsActive)
+        if (step.PromptTokens is not null || step.CompletionTokens is not null)
         {
-            var availability = await _usage.CheckAvailabilityAsync(run.WorkspaceId, ct);
-            if (!availability.IsAvailable)
-                run.MarkFailed(ResultErrorCodes.AiQuotaExceeded, availability.Message);
+            var (credentialId, isRouteFallback) = await AiRoutes.AnsweredAsync(_db, AiCapability.Text, fallback, ct);
+            var status = step.Status == AiStepStatus.Succeeded ? AiUsageStatus.Succeeded
+                : step.ErrorCode == ResultErrorCodes.AiUnavailable ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed;
+            var record = await _usage.RecordAsync(new AiUsageEntry(
+                run.WorkspaceId, $"AiAgents.{step.Agent}", status, step.Model,
+                step.PromptTokens ?? 0, step.CompletionTokens ?? 0, null, step.ErrorMessage, step.DurationMs,
+                run.RequestedByUserId, Provider: step.Provider, ReservedTokens: run.TakeReservation(),
+                CredentialId: credentialId, Capability: AiCapability.Text, IsFallback: isRouteFallback), ct);
+            step.LinkUsageRecord(record.Id);
+
+            if (run.IsActive)
+            {
+                var availability = await _usage.CheckAvailabilityAsync(run.WorkspaceId, ct);
+                if (!availability.IsAvailable)
+                {
+                    run.MarkFailed(ResultErrorCodes.AiQuotaExceeded, availability.Message);
+                    AiRunHelpers.NotifyRequesterOfFinish(_db, run);
+                }
+            }
         }
+
+        if (!run.IsActive && run.ReservedTokens > 0)
+            await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), ct);
         await _db.SaveChangesAsync(ct);
     }
 
@@ -215,7 +242,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
     private static AiSuggestion Suggestion(
         AiWorkflowRun run, AiAgentStep step, AiSuggestionKind kind, string summary, Guid? parentSuggestionId, bool hasBlocking = false) =>
         AiSuggestion.Create(
-            run.Id, step.Id, run.WorkspaceId, run.SeriesId, run.ChapterId, run.SceneId!.Value, kind,
+            run.Id, step.Id, run.WorkspaceId, run.SeriesId, run.ChapterId, kind,
             step.OutputJson!, AiContentValidator.Sha256(step.OutputJson!), summary,
             run.BaseChapterVersion, run.BaseScriptRevisionId, run.BibleRevisionIdsJson, parentSuggestionId, hasBlocking);
 
@@ -305,7 +332,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
                 break;
         }
 
-        // Script nền: bản Writer mới nhất, hoặc script có sẵn của Scene khi workflow không có Writer
+        // Script nền: bản Writer mới nhất, hoặc script có sẵn của chương khi workflow không có Writer
         ScriptDraft? script = null;
         if (agent is AiAgentType.Continuity or AiAgentType.Storyboard or AiAgentType.Editor)
         {
@@ -318,7 +345,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             else
             {
                 script = AiContentValidator.BaselineDraft(run, snap);
-                if (script.Lines.Count == 0) return "Scene không có script để kiểm tra.";
+                if (script.Lines.Count == 0) return "Chương không có script để kiểm tra.";
             }
         }
 
@@ -373,9 +400,8 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
 
     private async Task SyncContinuityFindingsAsync(AiWorkflowRun run, ContinuityReport report, CancellationToken ct)
     {
-        if (run.SceneId is not { } sceneId) return;
         var existing = await _db.ConsistencyFindings
-            .Where(f => f.ChapterId == run.ChapterId && f.SceneId == sceneId
+            .Where(f => f.ChapterId == run.ChapterId
                 && f.RuleCode.StartsWith(ConsistencyChecker.AiContinuityPrefix))
             .ToListAsync(ct);
         var byFp = existing.ToDictionary(f => f.Fingerprint);
@@ -395,13 +421,13 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             var bibleId = f.Evidence.FirstOrDefault()?.BibleEntryId;
             var ev = string.Join(" | ", f.Evidence.Select(e => e.Quote));
             var msg = string.IsNullOrWhiteSpace(f.SuggestedFix) ? f.Description : $"{f.Description} (Gợi ý: {f.SuggestedFix})";
-            var fp = new DetectedFinding(ruleCode, sev, msg, ev, sceneId, lineId, bibleId, null).Fingerprint;
+            var fp = new DetectedFinding(ruleCode, sev, msg, ev, lineId, bibleId).Fingerprint;
             if (!active.Add(fp)) continue;
 
-            if (byFp.TryGetValue(fp, out var old)) old.Redetected(now);
+            if (byFp.TryGetValue(fp, out var old)) old.Redetected(now, msg, ev, sev);
             else
             {
-                var created = ConsistencyFinding.Create(run.ChapterId, ruleCode, sev, msg, fp, ev, sceneId, lineId, bibleId);
+                var created = ConsistencyFinding.Create(run.ChapterId, ruleCode, sev, msg, fp, ev, lineId, bibleId);
                 created.CreatedBy = run.RequestedByUserId.ToString();
                 _db.ConsistencyFindings.Add(created);
                 existing.Add(created);

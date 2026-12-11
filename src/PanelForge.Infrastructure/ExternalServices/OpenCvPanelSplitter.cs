@@ -1,52 +1,118 @@
 using OpenCvSharp;
 using PanelForge.Application.Common.Interfaces.Services;
+using SkiaSharp;
 
 namespace PanelForge.Infrastructure.ExternalServices;
 
 /// <summary>
 /// Tách panel + bong bóng thoại từ ảnh một trang manga bằng OpenCV, chạy trong tiến trình .NET.
-/// Port 1:1 từ <c>src/PanelForge.PanelSplitter/app.py</c> (giữ file đó làm nguồn đối chiếu parity): cùng ngưỡng, cùng thứ tự.
+/// Port 1:1 từ <c>src/PanelForge.PanelSplitter/app.py</c> (giữ file đó làm nguồn đối chiếu parity): cùng ngưỡng, cùng thứ tự trả về.
 /// Stateless, an toàn đa luồng (mỗi lần gọi dùng Mat riêng) → đăng ký Singleton.
 /// </summary>
 public sealed class OpenCvPanelSplitter : IPanelSplitter
 {
-    public async Task<PanelSplitResult> SplitAsync(
-        Stream image, string fileName, bool rightToLeft, CancellationToken cancellationToken = default)
+    internal const long MaxImagePixels = 100_000_000L;
+    internal const int MaxWorkingSidePx = 2400;
+
+    public async Task<PanelSplitResult> SplitAsync(Stream image, string fileName, CancellationToken cancellationToken = default)
     {
         using var buffer = new MemoryStream();
         await image.CopyToAsync(buffer, cancellationToken);
         var bytes = buffer.ToArray();
 
         // CPU nặng (ảnh tới 20MB): không chạy trên thread của request
-        return await Task.Run(() => Split(bytes, rightToLeft, cancellationToken), cancellationToken);
+        return await Task.Run(() => Split(bytes, cancellationToken), cancellationToken);
     }
 
-    internal static PanelSplitResult Split(byte[] bytes, bool rightToLeft, CancellationToken ct = default)
+    internal static PanelSplitResult Split(byte[] bytes, CancellationToken ct = default)
     {
         if (bytes.Length == 0) throw new InvalidImageException("File không phải ảnh hợp lệ.");
 
+        ValidateDimensionsBeforeDecode(bytes);
+
         using var img = Cv2.ImDecode(bytes, ImreadModes.Color);
-        if (img.Empty()) throw new InvalidImageException("File không phải ảnh hợp lệ.");
+        if (img.Empty() || img.Width <= 0 || img.Height <= 0)
+            throw new InvalidImageException("File không phải ảnh hợp lệ.");
+        if ((long)img.Width * img.Height > MaxImagePixels)
+            throw new InvalidImageException("Kích thước ảnh vượt quá giới hạn 100 megapixel.");
 
         int W = img.Width, H = img.Height;
         using var gray = new Mat();
         Cv2.CvtColor(img, gray, ColorConversionCodes.BGR2GRAY);
 
-        var panels = FindPanels(gray, W, H, rightToLeft);
-        ct.ThrowIfCancellationRequested();
-        var bubbles = FindBubbles(gray, W, H, panels);
+        var maxSide = Math.Max(W, H);
+        if (maxSide <= MaxWorkingSidePx)
+        {
+            var panels = FindPanels(gray, W, H);
+            ct.ThrowIfCancellationRequested();
+            var bubbles = FindBubbles(gray, W, H, panels);
 
-        return new PanelSplitResult(W, H,
-            panels.Select((p, i) => new SplitPanelDto(i + 1, [p.Box.X, p.Box.Y, p.Box.Width, p.Box.Height],
-                p.Polygon.Select(pt => new[] { pt.X, pt.Y }).ToArray())).ToList(),
-            bubbles);
+            return new PanelSplitResult(W, H,
+                panels.Select((p, i) => new SplitPanelDto(i + 1, [p.Box.X, p.Box.Y, p.Box.Width, p.Box.Height],
+                    p.Polygon.Select(pt => new[] { pt.X, pt.Y }).ToArray())).ToList(),
+                bubbles);
+        }
+
+        var downscale = (double)MaxWorkingSidePx / maxSide;
+        var workW = W >= H ? MaxWorkingSidePx : Math.Max(1, (int)Math.Round(W * downscale));
+        var workH = H > W ? MaxWorkingSidePx : Math.Max(1, (int)Math.Round(H * downscale));
+
+        using var resizedGray = new Mat();
+        Cv2.Resize(gray, resizedGray, new Size(workW, workH), 0, 0, InterpolationFlags.Area);
+
+        var scaledPanels = FindPanels(resizedGray, workW, workH);
+        ct.ThrowIfCancellationRequested();
+        var scaledBubbles = FindBubbles(resizedGray, workW, workH, scaledPanels);
+
+        var scaleX = (double)W / workW;
+        var scaleY = (double)H / workH;
+
+        var resultPanels = scaledPanels.Select((p, i) => new SplitPanelDto(
+            i + 1,
+            ScaleBox(p.Box.X, p.Box.Y, p.Box.Width, p.Box.Height, scaleX, scaleY, W, H),
+            ScalePolygon(p.Polygon.Select(pt => new[] { pt.X, pt.Y }), scaleX, scaleY, W, H))).ToList();
+
+        var resultBubbles = scaledBubbles.Select(b => new SplitBubbleDto(
+            b.PanelOrder,
+            ScaleBox(b.Bbox[0], b.Bbox[1], b.Bbox[2], b.Bbox[3], scaleX, scaleY, W, H),
+            ScalePolygon(b.Polygon, scaleX, scaleY, W, H))).ToList();
+
+        return new PanelSplitResult(W, H, resultPanels, resultBubbles);
     }
+
+    private static void ValidateDimensionsBeforeDecode(byte[] bytes)
+    {
+        using var skStream = new SKMemoryStream(bytes);
+        using var codec = SKCodec.Create(skStream);
+        if (codec is null) return;
+
+        var info = codec.Info;
+        if (info.Width <= 0 || info.Height <= 0 || (long)info.Width * info.Height > MaxImagePixels)
+            throw new InvalidImageException("Kích thước ảnh không hợp lệ hoặc vượt quá giới hạn 100 megapixel.");
+    }
+
+    private static int[] ScaleBox(int x, int y, int width, int height, double scaleX, double scaleY, int maxW, int maxH)
+    {
+        var x1 = Math.Clamp((int)Math.Round(x * scaleX), 0, maxW);
+        var y1 = Math.Clamp((int)Math.Round(y * scaleY), 0, maxH);
+        var x2 = Math.Clamp((int)Math.Round((x + width) * scaleX), x1, maxW);
+        var y2 = Math.Clamp((int)Math.Round((y + height) * scaleY), y1, maxH);
+        return [x1, y1, x2 - x1, y2 - y1];
+    }
+
+    private static int[][] ScalePolygon(IEnumerable<int[]> polygon, double scaleX, double scaleY, int maxW, int maxH) =>
+        polygon.Select(pt => new[]
+        {
+            Math.Clamp((int)Math.Round(pt[0] * scaleX), 0, maxW),
+            Math.Clamp((int)Math.Round(pt[1] * scaleY), 0, maxH)
+        }).ToArray();
 
     /// <summary>Khung tìm được: hộp bao (để sắp thứ tự đọc, giữ parity với app.py) + đa giác thật (khung cắt chéo).</summary>
     private sealed record PanelShape(Rect Box, Point[] Polygon);
 
-    // Panels: viền tối → contour ngoài cùng → bbox đủ lớn; thứ tự đọc theo hàng (y), trong hàng theo x (đảo nếu RTL)
-    private static List<PanelShape> FindPanels(Mat gray, int W, int H, bool rightToLeft)
+    // Panels: viền tối → contour ngoài cùng → bbox đủ lớn; chỉ sắp trên → dưới, trái → phải.
+    // Thứ tự đọc không tính ở đây (PanelReadingOrder theo hướng của Series).
+    private static List<PanelShape> FindPanels(Mat gray, int W, int H)
     {
         // Otsu thay ngưỡng cứng 100: viền xám / scan nhạt vẫn tách được; kẹp [100, 200] để trang gần trắng tinh không bị nhiễu
         using var dark = new Mat();
@@ -74,21 +140,7 @@ public sealed class OpenCvPanelSplitter : IPanelSplitter
                 found.Add(new PanelShape(box, Simplify(contours[i])));
         }
 
-        var panels = found.OrderBy(p => p.Box.Y).ToList(); // OrderBy ổn định như list.sort của Python
-        var rows = new List<List<PanelShape>>();
-        var row = new List<PanelShape>();
-        foreach (var p in panels)
-        {
-            if (row.Count > 0 && p.Box.Y > row[0].Box.Y + row[0].Box.Height * 0.5)
-            {
-                rows.Add(row);
-                row = [];
-            }
-            row.Add(p);
-        }
-        if (row.Count > 0) rows.Add(row);
-
-        return rows.SelectMany(r => rightToLeft ? r.OrderBy(p => -p.Box.X) : r.OrderBy(p => p.Box.X)).ToList();
+        return found.OrderBy(p => p.Box.Y).ThenBy(p => p.Box.X).ToList();
     }
 
     /// <summary>

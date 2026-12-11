@@ -9,6 +9,7 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Publishing;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Exports.Common;
 
@@ -26,22 +27,26 @@ internal static class OpenJsonExport
 
     private static readonly JsonSerializerOptions Indented = new(AiJson.Options) { WriteIndented = true };
 
-    /// <summary>Snapshot của đúng bản đã duyệt mà job chụp (cùng Chapter.VersionVector); chương duyệt trước CF4 thì lấy bản mới nhất.</summary>
+    /// <summary>
+    /// Snapshot bản gốc đã duyệt mà job chụp (cùng Chapter.VersionVector); không có thì lấy bản gốc mới nhất. Bỏ qua snapshot
+    /// của ấn bản dịch (ApproveEdition, BR-34): cùng ChapterVersion nhưng không phải bản Producer duyệt ở Gate 3.
+    /// </summary>
     public static async Task<ChapterSnapshot?> SnapshotOfAsync(
-        IPanelForgeDbContext db, Guid chapterId, long chapterVersion, CancellationToken ct) =>
-        await db.ChapterSnapshots.AsNoTracking()
-            .Where(s => s.ChapterId == chapterId && s.ChapterVersion == chapterVersion)
-            .OrderByDescending(s => s.SnapshotNumber).FirstOrDefaultAsync(ct)
-        ?? await db.ChapterSnapshots.AsNoTracking()
-            .Where(s => s.ChapterId == chapterId)
-            .OrderByDescending(s => s.SnapshotNumber).FirstOrDefaultAsync(ct);
+        IPanelForgeDbContext db, Guid chapterId, long chapterVersion, CancellationToken ct)
+    {
+        var original = db.ChapterSnapshots.AsNoTracking()
+            .Where(s => s.ChapterId == chapterId && s.LanguageCode == ContentLanguages.Original);
+        return await original.Where(s => s.ChapterVersion == chapterVersion)
+                   .OrderByDescending(s => s.SnapshotNumber).FirstOrDefaultAsync(ct)
+               ?? await original.OrderByDescending(s => s.SnapshotNumber).FirstOrDefaultAsync(ct);
+    }
 
     /// <summary>Lỗi dữ liệu ném <see cref="InvalidOperationException"/> để worker đánh dấu job Failed kèm lý do.</summary>
     public static async Task<(string FileName, ExportFile File)> BuildAsync(
         IPanelForgeDbContext db, ISender sender, ExportJob job, CancellationToken ct)
     {
         var info = await db.Chapters.AsNoTracking().Where(c => c.Id == job.ChapterId)
-            .Select(c => new { c.SeriesId, c.ChapterNumber, c.Title, SeriesTitle = c.Series.Title, c.Series.ReadingDirection })
+            .Select(c => new { c.SeriesId, c.ChapterNumber, c.Title, SeriesTitle = c.Series.Title, c.Series.ReadingDirection, c.Series.ReaderLayout })
             .FirstAsync(ct);
 
         var snapshot = await SnapshotOfAsync(db, job.ChapterId, job.ChapterVersion, ct)
@@ -50,7 +55,7 @@ internal static class OpenJsonExport
             throw new InvalidOperationException("Manifest của bản duyệt không khớp hash đã lưu, không xuất được.");
 
         // Quyền xem report (Producer/Editor) kiểm lại theo người yêu cầu tại lúc chạy job (BR-07)
-        var report = await sender.Send(new GetProvenanceReportQuery(info.SeriesId, job.ChapterId, null, job.RequestedByUserId), ct);
+        var report = await sender.Send(new GetProvenanceReportQuery(info.SeriesId, job.ChapterId, job.RequestedByUserId), ct);
         if (!report.IsSuccess)
             throw new InvalidOperationException($"Không dựng được Provenance Report: {report.ErrorMessage}");
 
@@ -61,7 +66,7 @@ internal static class OpenJsonExport
             schemaVersion = SchemaVersion,
             exportJobId = job.Id,
             exportedAtUtc = DateTime.UtcNow,
-            series = new { id = info.SeriesId, title = info.SeriesTitle, readingDirection = info.ReadingDirection },
+            series = new { id = info.SeriesId, title = info.SeriesTitle, readingDirection = info.ReadingDirection, readerLayout = info.ReaderLayout },
             chapter = new { id = job.ChapterId, chapterNumber = info.ChapterNumber, title = info.Title, chapterVersion = job.ChapterVersion },
             snapshot = new
             {

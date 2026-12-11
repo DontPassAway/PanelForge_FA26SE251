@@ -5,7 +5,10 @@ namespace PanelForge.Application.Common.Interfaces.Services;
 /// <summary>Một element chữ của trang cần vẽ vào bản xuất (toạ độ thô như lưu trong event store).</summary>
 public sealed record ExportLetteringElement(
     string ElementType, double X, double Y, double Width, double Height, double Rotation, int ZIndex,
-    string Text, TextStyle? Style);
+    string Text, TextStyle? Style, ExportGloss? Gloss = null);
+
+/// <summary>Chú thích SFX giữ gốc (plan 14 Q1): vẽ không xoay, tâm cạnh trên tại (X, Y), viền trắng mỏng.</summary>
+public sealed record ExportGloss(string Text, double X, double Y, int FontSize, string FontFamily);
 
 /// <summary>
 /// Vẽ lớp chữ (bóng thoại, dẫn truyện, SFX) lên ảnh trang theo đúng quy tắc của bàn Letterer / màn duyệt

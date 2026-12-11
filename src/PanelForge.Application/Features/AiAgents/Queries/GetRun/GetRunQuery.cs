@@ -26,7 +26,7 @@ public sealed class GetRunQueryHandler : IRequestHandler<GetRunQuery, Result<AiR
     {
         var run = await _db.AiWorkflowRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == q.RunId && r.SeriesId == q.SeriesId, ct);
         if (run is null) return AiRunHelpers.Fail<AiRunDto>("Run không tồn tại trong Series.", ResultErrorCodes.NotFound);
-        var viewerRole = await _auth.GetMemberRoleAsync(q.UserId, run.WorkspaceId, ct);
+        var viewerRole = await _auth.GetSeriesMemberRoleAsync(q.UserId, q.SeriesId, ct);
         if (viewerRole is null)
             return AiRunHelpers.Fail<AiRunDto>("Bạn không phải thành viên của Workspace này.", ResultErrorCodes.Forbidden);
 
@@ -36,7 +36,7 @@ public sealed class GetRunQueryHandler : IRequestHandler<GetRunQuery, Result<AiR
         var decisions = await _db.AiSuggestionDecisions.AsNoTracking().Where(d => ids.Contains(d.SuggestionId)).ToListAsync(ct);
 
         return Result<AiRunDto>.Success(new AiRunDto(
-            run.Id, run.SeriesId, run.ChapterId, run.SceneId, run.RequestedByUserId, run.Status, run.Provider, run.Model,
+            run.Id, run.SeriesId, run.ChapterId, run.RequestedByUserId, run.Status, run.Provider, run.Model,
             run.Brief, run.ReadingDirection, run.RevisionRounds, run.MaxRevisionRounds, run.BaseChapterVersion,
             run.BaseScriptRevisionId, AiRunHelpers.ReadGuidList(run.BibleRevisionIdsJson), run.ErrorCode, run.ErrorMessage,
             run.CreatedAt, run.LastActivityAtUtc, run.CompletedAtUtc,

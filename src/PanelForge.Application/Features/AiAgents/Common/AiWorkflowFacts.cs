@@ -52,7 +52,7 @@ internal sealed record AssignmentGate(bool RoleHasAssignments, string? BlockedRe
 
 /// <summary>
 /// Dữ kiện do CODE đọc từ DB để quyết định ai được chạy workflow nào và còn thiếu điều kiện gì:
-/// membership + vai trò, AI bật cho Workspace, trạng thái Chapter (khoá), assignment của người gọi, và context Scene.
+/// membership + vai trò, AI bật cho Workspace, trạng thái Chapter (khoá), assignment của người gọi, và context kịch bản của chương.
 /// Dùng chung cho RunWorkflow (chặn thật) và API availability (báo cho Frontend) nên hai nơi không thể lệch nhau.
 /// </summary>
 internal sealed record AiWorkflowFacts(
@@ -65,40 +65,38 @@ internal sealed record AiWorkflowFacts(
     int DialogueLineCount,
     Guid? LatestLayoutRevisionId,
     int LayoutPanelsAlive,
-    int ScenePageCount,
+    int ChapterPageCount,
     AssignmentGate Assignment,
     string? ScriptLockReason,
-    int LinkedLineCount)
+    int LinkedLineCount,
+    bool SeriesAiEnabled = true)
 {
-    private static readonly AssignmentStatus[] WorkingStatuses =
-        [AssignmentStatus.Assigned, AssignmentStatus.InProgress, AssignmentStatus.ReworkRequired];
+    public const string SeriesAiOffMessage = "Producer đã tắt AI cho Series này.";
 
     private static readonly StageTaskStatus[] GridWorkingStatuses = [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired];
 
     public static async Task<AiWorkflowFacts> LoadAsync(
         IPanelForgeDbContext db, IWorkspaceAuthorizationService auth, Guid userId, Guid workspaceId,
-        Chapter chapter, Scene? scene, CancellationToken ct)
+        Chapter chapter, CancellationToken ct)
     {
-        var role = await auth.GetMemberRoleAsync(userId, workspaceId, ct);
-        var aiEnabled = await db.WorkspaceAiConfigs.AsNoTracking().AnyAsync(c => c.WorkspaceId == workspaceId && c.IsEnabled, ct);
+        var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct); // spec D10: vai trò theo Series
+        var aiEnabled = await db.WorkspaceAiConfigs.AsNoTracking().AnyAsync(c => c.WorkspaceId == workspaceId, ct);
+        var seriesAiEnabled = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.AiEnabled).FirstOrDefaultAsync(ct);
         var hasBible = await db.SeriesBibles.AsNoTracking().AnyAsync(b => b.SeriesId == chapter.SeriesId, ct);
 
-        int lines = 0, dialogue = 0, pages = 0, alive = 0, linked = 0;
+        var lines = await db.ScriptLines.AsNoTracking().CountAsync(l => l.ChapterId == chapter.Id, ct);
+        var dialogue = await db.ScriptLines.AsNoTracking().CountAsync(
+            l => l.ChapterId == chapter.Id && l.DialogueText != null && l.DialogueText != "", ct);
+        var linked = await db.ScriptLines.AsNoTracking().CountAsync(l => l.ChapterId == chapter.Id && l.PanelId != null, ct);
+        var pages = await db.Pages.AsNoTracking().CountAsync(p => p.ChapterId == chapter.Id, ct);
+        var alive = 0;
         Guid? layoutRevisionId = null;
-        if (scene is not null)
+        var layout = await LatestLayoutAsync(db, chapter.Id, ct);
+        if (layout is not null)
         {
-            lines = await db.ScriptLines.AsNoTracking().CountAsync(l => l.SceneId == scene.Id, ct);
-            dialogue = await db.ScriptLines.AsNoTracking().CountAsync(
-                l => l.SceneId == scene.Id && l.DialogueText != null && l.DialogueText != "", ct);
-            linked = await db.ScriptLines.AsNoTracking().CountAsync(l => l.SceneId == scene.Id && l.PanelId != null, ct);
-            pages = await db.Panels.AsNoTracking().Where(p => p.SceneId == scene.Id).Select(p => p.PageId).Distinct().CountAsync(ct);
-            var layout = await LatestLayoutAsync(db, scene.Id, ct);
-            if (layout is not null)
-            {
-                layoutRevisionId = layout.Id;
-                var panelIds = AiLayoutMapping.Read(layout.MappingJson).Select(p => p.PanelId).ToList();
-                alive = await db.Panels.AsNoTracking().CountAsync(p => panelIds.Contains(p.Id), ct);
-            }
+            layoutRevisionId = layout.Id;
+            var panelIds = AiLayoutMapping.Read(layout.MappingJson).Select(p => p.PanelId).ToList();
+            alive = await db.Panels.AsNoTracking().CountAsync(p => panelIds.Contains(p.Id), ct);
         }
 
         var gate = role is null or WorkspaceRole.Producer
@@ -106,17 +104,17 @@ internal sealed record AiWorkflowFacts(
             : await EvaluateAssignmentAsync(db, userId, chapter, role.Value, ct);
 
         return new AiWorkflowFacts(workspaceId, role, aiEnabled, chapter.Status, hasBible, lines, dialogue,
-            layoutRevisionId, alive, pages, gate, chapter.ScriptLockReason, linked);
+            layoutRevisionId, alive, pages, gate, chapter.ScriptLockReason, linked, seriesAiEnabled);
     }
 
-    public static Task<ContentRevision?> LatestLayoutAsync(IPanelForgeDbContext db, Guid sceneId, CancellationToken ct) =>
+    public static Task<ContentRevision?> LatestLayoutAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct) =>
         db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == sceneId && r.Kind == ContentRevisionKind.Layout)
+            .Where(r => r.ChapterId == chapterId && r.Kind == ContentRevisionKind.Layout)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
 
     /// <summary>
-    /// Nếu Chapter đã giao việc cho vai trò này thì người gọi phải là người được giao và assignment phải đang ở trạng thái làm việc,
-    /// stage hiện tại phải dành cho vai trò đó. Chapter chưa giao việc cho vai trò này → việc mở cho mọi thành viên cùng vai trò.
+    /// Chương đã có lưới thì xét theo ô (xem EvaluateGridAssignmentAsync). Chương chưa có lưới (trước Gate 1) → việc mở cho mọi
+    /// thành viên cùng vai trò.
     /// </summary>
     internal static async Task<AssignmentGate> EvaluateAssignmentAsync(
         IPanelForgeDbContext db, Guid userId, Chapter chapter, WorkspaceRole role, CancellationToken ct)
@@ -124,32 +122,11 @@ internal sealed record AiWorkflowFacts(
         if (await WorkScopeGuard.UsesGridAsync(db, chapter.Id, ct))
             return await EvaluateGridAssignmentAsync(db, userId, chapter.Id, role, ct);
 
-        var all = await db.Assignments.AsNoTracking()
-            .Where(a => a.SeriesId == chapter.SeriesId && a.ChapterId == chapter.Id && a.AssignedRole == role)
-            .ToListAsync(ct);
-        if (all.Count == 0) return AssignmentGate.Open;
-
-        var mine = all.Where(a => a.AssigneeUserId == userId).ToList();
-        if (mine.Count == 0)
-            return new AssignmentGate(true, $"Chapter đã giao việc vai trò {role} cho thành viên khác; bạn chưa được giao assignment nào.");
-
-        var working = mine.Where(a => WorkingStatuses.Contains(a.Status)).ToList();
-        if (working.Count == 0)
-            return new AssignmentGate(true,
-                $"Assignment của bạn không ở trạng thái làm việc (hiện: {string.Join(", ", mine.Select(a => a.Status).Distinct())}).");
-
-        var stageIds = working.Select(a => a.PipelineStageId).Distinct().ToList();
-        var stages = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id)).ToListAsync(ct);
-        // Stage không đọc được (không xảy ra khi FK còn nguyên) thì không đủ căn cứ để chặn; stage có AllowedRole khác vai trò → chặn
-        var stageOk = working.Any(a => stages.FirstOrDefault(s => s.Id == a.PipelineStageId) is not { } s
-                                       || s.CanBeHeldBy(role));
-        return stageOk
-            ? new AssignmentGate(true, null)
-            : new AssignmentGate(true, $"Stage hiện tại của assignment không dành cho vai trò {role}.");
+        return AssignmentGate.Open;
     }
 
     /// <summary>
-    /// Chương dùng lưới V3: luật lưới thay luật V2, giống <see cref="WorkScopeGuard"/>. Artist/Letterer phải giữ ô đang làm, đầu vào còn hiệu lực.
+    /// Chương dùng lưới: giống <see cref="WorkScopeGuard"/>. Artist/Letterer phải giữ ô đang làm, đầu vào còn hiệu lực.
     /// Writer/Editor chỉ cần là người được giao; chưa giao lô nào cho hai vai trò này thì việc vẫn mở.
     /// </summary>
     private static async Task<AssignmentGate> EvaluateGridAssignmentAsync(
@@ -176,7 +153,7 @@ internal sealed record AiWorkflowFacts(
     }
 
     /// <summary>Danh sách điều kiện còn thiếu cho một loại workflow; rỗng = chạy được. Thứ tự: quyền → cấu hình → trạng thái → context.</summary>
-    public IReadOnlyList<AiMissingConditionDto> Evaluate(AiWorkflowType type)
+    public IReadOnlyList<AiMissingConditionDto> Evaluate(AiWorkflowType type, bool appendScript = false)
     {
         var missing = new List<AiMissingConditionDto>();
         void Add(string code, string kind, string message) => missing.Add(new AiMissingConditionDto(code, kind, message));
@@ -193,7 +170,8 @@ internal sealed record AiWorkflowFacts(
         else if (Assignment.BlockedReason is not null)
             Add("ASSIGNMENT_REQUIRED", "Permission", Assignment.BlockedReason);
 
-        if (!AiEnabled) Add("AI_DISABLED", "Config", "Tính năng AI chưa được bật cho Workspace này.");
+        if (!AiEnabled) Add("AI_DISABLED", "Config", "Studio chưa có cấu hình AI.");
+        else if (!SeriesAiEnabled) Add("AI_DISABLED", "Config", SeriesAiOffMessage);
 
         if (AiWorkflowPolicy.ProducesApplicableSuggestions(type) && ChapterStatus is not (ChapterStatus.PreProduction or ChapterStatus.InProduction))
             Add("CHAPTER_LOCKED", "State", $"Chapter đang ở trạng thái {ChapterStatus} (chỉ đọc), không thể tạo đề xuất áp dụng được.");
@@ -207,19 +185,20 @@ internal sealed record AiWorkflowFacts(
         switch (type)
         {
             case AiWorkflowType.Script or AiWorkflowType.FullScene:
-                if (LinkedLineCount > 0)
-                    Add("SCENE_LINES_LINKED", "State", "Scene có dòng đã gắn Panel; thay cả script bằng AI sẽ làm mất liên kết này.");
+                // Viết nối chỉ thêm dòng mới nên không đụng liên kết Panel của dòng cũ
+                if (LinkedLineCount > 0 && !(appendScript && type == AiWorkflowType.Script))
+                    Add("SCRIPT_LINES_LINKED", "State", "Kịch bản có dòng đã gắn Panel; thay cả script bằng AI sẽ làm mất liên kết này.");
                 break;
             case AiWorkflowType.Storyboard:
-                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Scene chưa có script. Chạy workflow Script và Accept trước.");
-                if (ScenePageCount > 0 || LinkedLineCount > 0)
-                    Add("SCENE_HAS_PAGES", "State", "Scene đã có Page hoặc dòng đã gắn Panel; layout AI chỉ áp dụng vào Scene chưa phân khung.");
+                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Chương chưa có script. Chạy workflow Script và Accept trước.");
+                if (ChapterPageCount > 0 || LinkedLineCount > 0)
+                    Add("CHAPTER_HAS_PAGES", "State", "Chương đã có Page hoặc dòng đã gắn Panel; layout AI chỉ áp dụng vào chương chưa phân khung.");
                 break;
             case AiWorkflowType.Editor:
-                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Scene chưa có script để review.");
+                if (ScriptLineCount == 0) Add("NO_SCRIPT", "Context", "Chương chưa có script để review.");
                 break;
             case AiWorkflowType.Artist:
-                if (LatestLayoutRevisionId is null) Add("NO_LAYOUT", "Context", "Scene chưa có layout đã Accept. Chạy Storyboard và Accept layout trước.");
+                if (LatestLayoutRevisionId is null) Add("NO_LAYOUT", "Context", "Chương chưa có layout đã Accept. Chạy Storyboard và Accept layout trước.");
                 else if (LayoutPanelsAlive == 0) Add("NO_PANELS", "Context", "Các Panel của layout đã Accept không còn tồn tại.");
                 break;
         }

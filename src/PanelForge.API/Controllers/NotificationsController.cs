@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Notifications.Commands.MarkNotificationsRead;
 using PanelForge.Application.Features.Notifications.Commands.SendAssignmentReminders;
+using PanelForge.Application.Features.Notifications.Commands.TrashNotification;
 using PanelForge.Application.Features.Notifications.Queries.GetMyNotifications;
 
 namespace PanelForge.API.Controllers;
@@ -22,14 +23,15 @@ public sealed class NotificationsController : ControllerBase
     private Guid GetCurrentUserId() =>
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
 
-    /// <summary>GET /api/notifications?unreadOnly=&amp;pageIndex=1&amp;pageSize=20 (pageSize tối đa 50).</summary>
+    /// <summary>GET /api/notifications?unreadOnly=&amp;pageIndex=1&amp;pageSize=20&amp;trashed= (pageSize tối đa 50; trashed=true: thùng rác).</summary>
     [HttpGet]
     [ProducesResponseType(typeof(NotificationListDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetMine(
         [FromQuery] bool unreadOnly = false, [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20,
+        [FromQuery] bool trashed = false,
         CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetMyNotificationsQuery(GetCurrentUserId(), unreadOnly, pageIndex, pageSize), ct);
+        var result = await _mediator.Send(new GetMyNotificationsQuery(GetCurrentUserId(), unreadOnly, pageIndex, pageSize, trashed), ct);
         return Ok(result.Value);
     }
 
@@ -43,6 +45,26 @@ public sealed class NotificationsController : ControllerBase
         return result.IsSuccess ? Ok(new { marked = result.Value }) : NotFound(new { error = result.ErrorMessage });
     }
 
+    /// <summary>DELETE /api/notifications/{id} — bỏ thông báo vào thùng rác (khôi phục được).</summary>
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Trash(Guid id, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new TrashNotificationCommand(GetCurrentUserId(), id), ct);
+        return result.IsSuccess ? Ok(new { changed = result.Value }) : NotFound(new { error = result.ErrorMessage });
+    }
+
+    /// <summary>POST /api/notifications/{id}/restore — khôi phục thông báo từ thùng rác.</summary>
+    [HttpPost("{id:guid}/restore")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Restore(Guid id, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new TrashNotificationCommand(GetCurrentUserId(), id, Restore: true), ct);
+        return result.IsSuccess ? Ok(new { changed = result.Value }) : NotFound(new { error = result.ErrorMessage });
+    }
+
     /// <summary>POST /api/notifications/read-all — đánh dấu mọi thông báo chưa đọc của mình.</summary>
     [HttpPost("read-all")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -52,7 +74,7 @@ public sealed class NotificationsController : ControllerBase
         return Ok(new { marked = result.Value });
     }
 
-    /// <summary>POST /api/notifications/send-reminders — Producer quét và gửi nhắc hạn cho Assignment & ChangeRequest trong các Workspace mình làm Producer (UC-14). Job nền AssignmentReminderWorker quét toàn hệ thống.</summary>
+    /// <summary>POST /api/notifications/send-reminders — Producer quét và gửi nhắc hạn cho lô giao việc & ChangeRequest trong các Workspace mình làm Producer (UC-14). Job nền AssignmentReminderWorker quét toàn hệ thống.</summary>
     [HttpPost("send-reminders")]
     [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
     public async Task<IActionResult> SendReminders([FromQuery] int leadHours = 24, CancellationToken ct = default)

@@ -1,0 +1,3 @@
+# Cấu hình quét bí mật (gitleaks) cho CI: dùng bộ luật mặc định. Chỉ thêm allowlist cho chỗ đã rà, kèm lý do.
+[extend]
+useDefault = true

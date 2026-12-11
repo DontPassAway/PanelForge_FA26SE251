@@ -34,7 +34,6 @@ public class DynamicEntityLinkingAndScriptFlowTests
     private readonly StudioWorkspace _studio = StudioWorkspace.Create("Studio", Guid.NewGuid());
     private readonly DomainSeries _series;
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
     private readonly Page _page;
     private readonly Panel _panel1;
     private readonly Panel _panel2;
@@ -49,14 +48,13 @@ public class DynamicEntityLinkingAndScriptFlowTests
     {
         _series = DomainSeries.Create(_studio.Id, "Manga V2.5", ReadingDirection.RightToLeft);
         _chapter = Chapter.Create(_series.Id, 1);
-        _scene = Scene.Create(_chapter.Id, 1);
         _page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         _panel1 = Panel.Create(_page.Id, 1, 1, "0,0,600,900");
         _panel2 = Panel.Create(_page.Id, 2, 2, "600,0,600,900");
 
-        _line1 = ScriptLine.Create(_scene.Id, 1, "Lời thoại panel 1", "Chỉ dẫn 1");
+        _line1 = ScriptLine.Create(_chapter.Id, 1, "Lời thoại panel 1", "Chỉ dẫn 1");
         _line1.AssignToPanel(_panel1.Id);
-        _line2 = ScriptLine.Create(_scene.Id, 2, "Lời thoại panel 2", "Chỉ dẫn 2");
+        _line2 = ScriptLine.Create(_chapter.Id, 2, "Lời thoại panel 2", "Chỉ dẫn 2");
         _line2.AssignToPanel(_panel2.Id);
 
         _bible = SeriesBible.Create(_series.Id, _studio.Id, "Series Bible", "Mô tả");
@@ -64,7 +62,6 @@ public class DynamicEntityLinkingAndScriptFlowTests
         _db.StudioWorkspaces.Add(_studio);
         _db.Series.Add(_series);
         _db.Chapters.Add(_chapter);
-        _db.Scenes.Add(_scene);
         _db.Pages.Add(_page);
         _db.Panels.AddRange(_panel1, _panel2);
         _db.ScriptLines.AddRange(_line1, _line2);
@@ -73,7 +70,11 @@ public class DynamicEntityLinkingAndScriptFlowTests
 
         _auth.Setup(a => a.GetMemberRoleAsync(_writer, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writer, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_producer, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producer, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Producer);
     }
 
@@ -109,11 +110,10 @@ public class DynamicEntityLinkingAndScriptFlowTests
         var updatedLink = await _db.ScriptLineBibleLinks.FirstAsync(l => l.ScriptLineId == _line1.Id);
         updatedLink.BibleEntryId.Should().Be(formalEntryId);
 
-        // Stub trở thành entry chính thức và vẫn active.
+        // Stub trở thành entry chính thức.
         var definedEntry = await _db.BibleEntries.FirstAsync(e => e.Id == stub.Id);
         definedEntry.IsStub.Should().BeFalse();
-        definedEntry.IsActive.Should().BeTrue();
-        definedEntry.Code.Should().Be("CHR_AKIRA");
+        definedEntry.Name.Should().Be("Akira");
     }
 
     [Fact]
@@ -144,67 +144,6 @@ public class DynamicEntityLinkingAndScriptFlowTests
 
         pageDb = await _db.Pages.FirstAsync(p => p.Id == _page.Id);
         pageDb.IsContentReady.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ScriptReopen_Governance_And_TargetedImpactAnalysis()
-    {
-        // Arrange: Tạo 2 assignments cho panel 1 và panel 2, cả hai đều Approved
-        var stageId = Guid.NewGuid();
-        var assignPanel1 = Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Panel, _panel1.Id, stageId, _artist, WorkspaceRole.Artist, "Vẽ panel 1");
-        assignPanel1.MarkApproved();
-
-        var assignPanel2 = Assignment.Create(
-            _series.Id, _chapter.Id, WorkflowEntityType.Panel, _panel2.Id, stageId, _artist, WorkspaceRole.Artist, "Vẽ panel 2");
-        assignPanel2.MarkApproved();
-
-        _db.Assignments.AddRange(assignPanel1, assignPanel2);
-
-        // Đóng băng chương ban đầu (D12: Writer nộp → Producer Start Production)
-        _chapter.SubmitScript(_writer);
-        _chapter.StartProduction(_producer, null);
-        await _db.SaveChangesAsync();
-
-        // Producer mở lại kịch bản (UnfreezeScript)
-        var unfreezeHandler = new UnfreezeChapterScriptCommandHandler(_db);
-        var unfreezeResult = await unfreezeHandler.Handle(
-            new UnfreezeChapterScriptCommand(_chapter.Id, _producer, "Cần sửa thoại Panel 2 do đổi twist"), default);
-
-        unfreezeResult.IsSuccess.Should().BeTrue();
-        unfreezeResult.Value!.IsScriptFrozen.Should().BeFalse();
-        unfreezeResult.Value!.ScriptContentHash.Should().BeNull();
-        // 3. Giả lập Writer sửa thoại dòng 2 (gắn trên Panel 2)
-        await Task.Delay(20);
-        _line2.UpdateContent("Thoại mới bí ẩn cho Panel 2", "Chỉ dẫn mới");
-        await _db.SaveChangesAsync();
-
-        // 4. Writer nộp lại, Producer đóng băng lại kịch bản (kích hoạt Targeted Impact Analysis)
-        _chapter.SubmitScript(_writer);
-        await _db.SaveChangesAsync();
-
-        var resolver = new ChapterCastInheritanceResolver(_db);
-        var castService = new ChapterCastService(_db, resolver);
-        var castGate = new ChapterCastGate(_db, castService, resolver);
-        var freezeHandler = new FreezeChapterScriptCommandHandler(_db, castGate);
-        var freezeResult = await freezeHandler.Handle(
-            new FreezeChapterScriptCommand(_chapter.Id, _producer), default);
-
-        freezeResult.IsSuccess.Should().BeTrue();
-        freezeResult.Value!.IsScriptFrozen.Should().BeTrue();
-        freezeResult.Value!.ScriptContentHash.Should().MatchRegex("^[0-9a-f]{64}$");
-
-        // 5. Kiểm tra Targeted Impact Scope:
-        // Panel 2 bị đổi thoại => Chuyển sang ReworkRequired và bật has_script_impact = true
-        var updatedAssign2 = await _db.Assignments.FirstAsync(a => a.Id == assignPanel2.Id);
-        updatedAssign2.HasScriptImpact.Should().BeTrue();
-        updatedAssign2.Status.Should().Be(AssignmentStatus.ReworkRequired);
-        updatedAssign2.ImpactedScriptLineId.Should().Be(_line2.Id);
-
-        // Panel 1 không bị đổi thoại => Giữ nguyên 100% trạng thái Approved!
-        var updatedAssign1 = await _db.Assignments.FirstAsync(a => a.Id == assignPanel1.Id);
-        updatedAssign1.HasScriptImpact.Should().BeFalse();
-        updatedAssign1.Status.Should().Be(AssignmentStatus.Approved);
     }
 }
 

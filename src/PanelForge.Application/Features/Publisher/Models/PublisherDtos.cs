@@ -15,7 +15,6 @@ public sealed record PublisherChapterDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     string? CreatedBy,
-    int ScenesCount,
     int PagesCount,
     ChapterStatus Status,
     DateTime? PublishedAt = null,
@@ -23,10 +22,6 @@ public sealed record PublisherChapterDto(
     bool IsScriptFrozen = false,
     DateTime? ScriptFrozenAt = null,
     Guid? ScriptFrozenById = null,
-    ScriptReopenStatus ScriptReopenStatus = ScriptReopenStatus.None,
-    string? ScriptReopenReason = null,
-    Guid? ScriptReopenRequestedById = null,
-    DateTime? ScriptReopenRequestedAt = null,
     string? CoverUrl = null,
     string? ScriptContentHash = null,
     // BR-33: Free/Trả phí và giá của ấn bản ngôn ngữ gốc; IsMonetizationConfigured=false → chưa đặt giá (D4)

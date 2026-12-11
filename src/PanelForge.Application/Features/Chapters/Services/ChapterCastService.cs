@@ -51,25 +51,26 @@ public sealed class ChapterCastService : IChapterCastService
 
         // 1. Lấy toàn bộ dòng kịch bản thuộc chương (sắp xếp theo thứ tự để giữ tên hiển thị đầu tiên)
         var lines = await _db.ScriptLines
-            .Where(l => (l.PanelId != null && l.Panel!.Page.ChapterId == chapterId) || l.Scene.ChapterId == chapterId)
+            .Where(l => l.ChapterId == chapterId)
             .OrderBy(l => l.LineOrder)
             .ToListAsync(ct);
 
-        // 2. SpeakerResolver: chuẩn hoá người nói của dòng Dialogue & Thought, khớp tên mục Nhân vật
+        // 2. SpeakerResolver: chuẩn hoá người nói của dòng Dialogue & Thought, khớp tên mục Nhân vật (tên chính + bí danh)
         var candidates = SpeakerResolver.ExtractSpeakerCandidates(lines);
-        var normKeys = candidates.Select(c => c.NormalizedName).ToList();
+        var normKeys = candidates.Select(c => c.NormalizedName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var existingEntries = await _db.BibleEntries
             .Where(e => e.SeriesBibleId == seriesBible.Id
-                && e.Category == BibleEntryCategory.Character
-                && e.IsActive
-                && normKeys.Contains(e.NormalizedName))
+                && e.Category == BibleEntryCategory.Character)
             .ToListAsync(ct);
 
         var resolvedSpeakerMap = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in existingEntries)
         {
-            resolvedSpeakerMap[entry.NormalizedName] = entry.Id;
+            if (normKeys.Contains(entry.NormalizedName))
+            {
+                resolvedSpeakerMap[entry.NormalizedName] = entry.Id;
+            }
         }
 
         foreach (var cand in candidates)
@@ -81,7 +82,6 @@ public sealed class ChapterCastService : IChapterCastService
             var localEntry = _db.BibleEntries.Local.FirstOrDefault(e =>
                 e.SeriesBibleId == seriesBible.Id
                 && e.Category == BibleEntryCategory.Character
-                && e.IsActive
                 && e.NormalizedName == cand.NormalizedName);
             if (localEntry is not null)
             {
@@ -211,7 +211,7 @@ public sealed class ChapterCastService : IChapterCastService
                 .ToListAsync(ct);
 
             var otherChapterLinkIds = await _db.ScriptLineBibleLinks
-                .Where(l => l.ScriptLine.Scene.ChapterId != chapterId && stubIds.Contains(l.BibleEntryId))
+                .Where(l => l.ScriptLine.ChapterId != chapterId && stubIds.Contains(l.BibleEntryId))
                 .Select(l => l.BibleEntryId)
                 .Distinct()
                 .ToListAsync(ct);

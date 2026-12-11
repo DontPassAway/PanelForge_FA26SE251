@@ -29,7 +29,8 @@ public sealed class ClaimStageTaskReviewCommandHandler : IRequestHandler<ClaimSt
         if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
-        await _db.LockChapterAsync(chapter.Id, ct);
+        if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
+            return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var task = await _db.StageTasks.FirstOrDefaultAsync(t => t.Id == cmd.TaskId && t.ChapterId == chapter.Id, ct);
         if (task is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
@@ -44,8 +45,9 @@ public sealed class ClaimStageTaskReviewCommandHandler : IRequestHandler<ClaimSt
         else if (task.ReviewerUserId != cmd.UserId)
         {
             var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
-            var isProducer = await _db.WorkspaceMembers.AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == cmd.UserId
-                                                                        && m.Role == WorkspaceRole.Producer, ct);
+            var isProducer = await _db.StudioWorkspaces.AnyAsync(w => w.Id == workspaceId && w.OwnerId == cmd.UserId, ct)
+                || await _db.WorkspaceMembers.AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == cmd.UserId
+                    && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active, ct);
             if (!isProducer)
                 return Fail("Chỉ người đang duyệt hoặc Producer mới nhả được khoá duyệt.", ResultErrorCodes.Forbidden);
         }

@@ -10,6 +10,7 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.CanvasElements.Commands.UpdateElementText;
+using PanelForge.Application.Features.Consistency.Commands;
 using PanelForge.Application.Features.ScriptLines.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Application.Features.TaskGrid.Commands.ResolveStageTaskImpact;
@@ -19,6 +20,7 @@ using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Services;
 
 namespace PanelForge.Application.Features.AiAgents.Commands.ReviewSuggestion;
 
@@ -38,7 +40,6 @@ public sealed record ReviewSuggestionCommand(
 public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSuggestionCommand, Result<ReviewSuggestionResponse>>
 {
     private const int PageWidthPx = 1200, PageHeightPx = 1800; // mặc định của CreatePageCommand
-    private const int WebtoonWidthPx = 1080, WebtoonHeightPx = 1920; // khổ dọc 9:16 của mẫu khung Webtoon
 
     private readonly IPanelForgeDbContext _db;
     private readonly IWorkspaceAuthorizationService _auth;
@@ -58,9 +59,20 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         _castService = castService;
     }
 
-    public Task<Result<ReviewSuggestionResponse>> Handle(ReviewSuggestionCommand cmd, CancellationToken ct)
-        // Marten (Page events) + EF cùng một transaction khi Accept layout; Script/Reject chỉ cần một SaveChanges nhưng dùng chung đường này.
-        => _unitOfWork.ExecuteInTransactionAsync(token => HandleAsync(cmd, token), ct);
+    public async Task<Result<ReviewSuggestionResponse>> Handle(ReviewSuggestionCommand cmd, CancellationToken ct)
+    {
+        try
+        {
+            // Marten (Page events) + EF cùng một transaction khi Accept layout; Script/Reject chỉ cần một SaveChanges nhưng dùng chung đường này.
+            return await _unitOfWork.ExecuteInTransactionAsync(token => HandleAsync(cmd, token), ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Chapter.VersionVector là concurrency token: có người sửa nội dung giữa chừng (BR-11).
+            return AiRunHelpers.Fail<ReviewSuggestionResponse>(
+                "Nội dung Chapter vừa bị thay đổi bởi người khác. Tải lại rồi quyết định lại.", ResultErrorCodes.Conflict);
+        }
+    }
 
     private async Task<Result<ReviewSuggestionResponse>> HandleAsync(ReviewSuggestionCommand cmd, CancellationToken ct)
     {
@@ -70,11 +82,14 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         var suggestion = await _db.AiSuggestions.FirstOrDefaultAsync(s => s.Id == cmd.SuggestionId && s.SeriesId == cmd.SeriesId, ct);
         if (suggestion is null)
             return AiRunHelpers.Fail<ReviewSuggestionResponse>("Đề xuất không tồn tại trong Series.", ResultErrorCodes.NotFound);
-        // Quyền duyệt theo LOẠI đề xuất (script/layout/prompt ảnh/thoại), không phải một danh sách chung
+        // Quyền duyệt theo LOẠI đề xuất (script/layout/prompt ảnh/thoại), kiểm tra theo phạm vi Series (tránh duyệt chéo Series)
         var reviewRoles = AiWorkflowPolicy.ReviewRoles(suggestion.Kind);
-        if (!await _auth.HasWorkspaceRoleAsync(cmd.UserId, suggestion.WorkspaceId, reviewRoles, ct))
+        var canReview = await _auth.HasSeriesRoleAsync(cmd.UserId, suggestion.SeriesId, reviewRoles, ct)
+            || (reviewRoles.Contains(WorkspaceRole.Publisher)
+                && await _auth.IsStudioPublisherAsync(cmd.UserId, suggestion.WorkspaceId, ct));
+        if (!canReview)
             return AiRunHelpers.Fail<ReviewSuggestionResponse>(
-                $"Chỉ {string.Join(", ", reviewRoles)} của Workspace mới được quyết định đề xuất {suggestion.Kind}.", ResultErrorCodes.Forbidden);
+                $"Chỉ {string.Join(", ", reviewRoles)} của Series mới được quyết định đề xuất {suggestion.Kind}.", ResultErrorCodes.Forbidden);
         if (suggestion.Status != AiSuggestionStatus.Pending)
             return AiRunHelpers.Fail<ReviewSuggestionResponse>(
                 $"Đề xuất đã được quyết định ({suggestion.Status}).", ResultErrorCodes.Conflict);
@@ -88,7 +103,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
 
         // Người làm chỉ từ chối hoặc yêu cầu sửa trong phạm vi việc được giao; Producer, Editor duyệt toàn chương (BR-07)
         if (cmd.Decision != AiSuggestionStatus.Accepted
-            && await _auth.GetMemberRoleAsync(cmd.UserId, suggestion.WorkspaceId, ct) is { } role
+            && await _auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct) is { } role
             && role is WorkspaceRole.Writer or WorkspaceRole.Artist or WorkspaceRole.Letterer
             && (await AiWorkflowFacts.EvaluateAssignmentAsync(_db, cmd.UserId, chapter, role, ct)).BlockedReason is { } outOfScope)
             return AiRunHelpers.Fail<ReviewSuggestionResponse>(outOfScope, ResultErrorCodes.Forbidden);
@@ -109,31 +124,28 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
                 or AiSuggestionKind.Lettering or AiSuggestionKind.BibleStub or AiSuggestionKind.ImpactRipple);
         _db.AiSuggestionDecisions.Add(decision);
 
-        try
+        await _db.SaveChangesAsync(ct);
+        // BR-12: trang do Layout tạo trên chương dùng lưới phải có ô công đoạn. Lỗi thì ném để transaction rollback cả lần Accept.
+        if (cmd.Decision == AiSuggestionStatus.Accepted && suggestion.Kind == AiSuggestionKind.Layout
+            && await WorkScopeGuard.UsesGridAsync(_db, chapter.Id, ct))
         {
+            var cells = await new GenerateStageTasksCommandHandler(_db).Handle(new GenerateStageTasksCommand(chapter.Id, cmd.UserId), ct);
+            if (!cells.IsSuccess) throw new InvalidOperationException(cells.ErrorMessage);
+        }
+        // BR-01/BR-11: đề xuất đã áp vào dòng/khung kịch bản phải thành một ScriptVersion (snapshot đọc DB nên sau khi lưu)
+        if (cmd.Decision == AiSuggestionStatus.Accepted &&
+            suggestion.Kind is AiSuggestionKind.Script or AiSuggestionKind.LineRewrite or AiSuggestionKind.ScriptLineInsert
+                or AiSuggestionKind.Layout)
+        {
+            await ScriptVersions.ScriptSnapshotBuilder.CommitAsync(
+                _db, chapter.Id, cmd.UserId, $"Chấp nhận đề xuất AI ({suggestion.Kind})", ct, _castService);
             await _db.SaveChangesAsync(ct);
-            // BR-12: trang do Layout tạo trên chương dùng lưới phải có ô công đoạn. Lỗi thì ném để transaction rollback cả lần Accept.
-            if (cmd.Decision == AiSuggestionStatus.Accepted && suggestion.Kind == AiSuggestionKind.Layout
-                && await WorkScopeGuard.UsesGridAsync(_db, chapter.Id, ct))
-            {
-                var cells = await new GenerateStageTasksCommandHandler(_db).Handle(new GenerateStageTasksCommand(chapter.Id, cmd.UserId), ct);
-                if (!cells.IsSuccess) throw new InvalidOperationException(cells.ErrorMessage);
-            }
-            // BR-01/BR-11: đề xuất đã áp vào dòng/khung kịch bản phải thành một ScriptVersion (snapshot đọc DB nên sau khi lưu)
-            if (cmd.Decision == AiSuggestionStatus.Accepted &&
-                suggestion.Kind is AiSuggestionKind.Script or AiSuggestionKind.LineRewrite or AiSuggestionKind.Layout)
-            {
-                await ScriptVersions.ScriptSnapshotBuilder.CommitAsync(
-                    _db, chapter.Id, cmd.UserId, $"Chấp nhận đề xuất AI ({suggestion.Kind})", ct, _castService);
-                await _db.SaveChangesAsync(ct);
-            }
         }
-        catch (DbUpdateConcurrencyException)
-        {
-            // Chapter.VersionVector là concurrency token: có người sửa nội dung giữa chừng (BR-11).
-            return AiRunHelpers.Fail<ReviewSuggestionResponse>(
-                "Nội dung Chapter vừa bị thay đổi bởi người khác. Tải lại rồi quyết định lại.", ResultErrorCodes.Conflict);
-        }
+        // CF3: dòng thoại AI viết đi qua cùng bộ kiểm bằng code như dòng người viết (người nói, chết, tiết lộ, luật Producer),
+        // ngay sau khi áp dụng để finding hiện ra luôn. Không chặn Accept: cổng chặn là ApproveChapter (cũng tự kiểm lại).
+        if (cmd.Decision == AiSuggestionStatus.Accepted &&
+            suggestion.Kind is AiSuggestionKind.Script or AiSuggestionKind.LineRewrite or AiSuggestionKind.ScriptLineInsert)
+            await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), ct);
 
         return Result<ReviewSuggestionResponse>.Success(new ReviewSuggestionResponse(
             suggestion.Id, suggestion.Status, decision.Id, revisionId, chapter.VersionVector));
@@ -188,7 +200,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
                 ResultErrorCodes.Conflict);
 
         var latestScript = await _db.ContentRevisions
-            .Where(r => r.SceneId == s.SceneId && r.Kind == ContentRevisionKind.Script)
+            .Where(r => r.ChapterId == s.ChapterId && r.Kind == ContentRevisionKind.Script)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
 
         var run = await _db.AiWorkflowRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == s.RunId, ct);
@@ -196,17 +208,32 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         if (run is null || snapshot is null)
             return Applied.Fail("Không đọc được run/snapshot nguồn của đề xuất (thiếu provenance).", ResultErrorCodes.Validation);
 
-        // BR-03: Scene vẫn thuộc đúng Chapter/Series
-        var scene = await _db.Scenes.FirstOrDefaultAsync(x => x.Id == s.SceneId && x.ChapterId == chapter.Id, ct);
-        if (scene is null || chapter.SeriesId != s.SeriesId)
-            return Applied.Fail("Scene không còn thuộc Chapter/Series của đề xuất.", ResultErrorCodes.Validation);
+        // BR-15/BR-11: Bible mà AI dựa vào phải còn là bản hiệu lực của chương lúc Accept. Đổi Bible (khoá/thay bản, đổi bản gắn)
+        // không tăng Chapter.VersionVector nên phải so trực tiếp từng revision với Bible hiện tại (cùng cách dựng snapshot cho AI).
+        if (snapshot.Bible.Count > 0)
+        {
+            var current = (await AiSnapshotBuilder.BuildBibleAsync(_db, chapter, ct) ?? [])
+                .ToDictionary(b => b.EntryId, b => b.RevisionId);
+            var changed = snapshot.Bible
+                .Where(b => !current.TryGetValue(b.EntryId, out var rev) || rev != b.RevisionId)
+                .Select(b => b.Name).Distinct().ToList();
+            if (changed.Count > 0)
+                return Applied.Fail(
+                    $"Series Bible đã đổi sau khi AI chạy ({string.Join(", ", changed.Take(5))}{(changed.Count > 5 ? ", ..." : "")}). " +
+                    "Chạy lại AI để đề xuất dựa trên Bible hiện tại.", ResultErrorCodes.Conflict);
+        }
+
+        // BR-03: Chapter vẫn thuộc đúng Series
+        if (chapter.SeriesId != s.SeriesId)
+            return Applied.Fail("Chương không còn thuộc Series của đề xuất.", ResultErrorCodes.Validation);
 
         var result = s.Kind switch
         {
-            AiSuggestionKind.Script => await ApplyScriptAsync(cmd, s, run, snapshot, scene, latestScript, ct),
-            AiSuggestionKind.Layout => await ApplyLayoutAsync(cmd, s, run, snapshot, scene, chapter, latestScript, ct),
+            AiSuggestionKind.Script => await ApplyScriptAsync(cmd, s, run, snapshot, latestScript, ct),
+            AiSuggestionKind.Layout => await ApplyLayoutAsync(cmd, s, run, snapshot, chapter, latestScript, ct),
             AiSuggestionKind.ImagePrompt => await ApplyImagePromptAsync(s, run, snapshot, ct),
             AiSuggestionKind.LineRewrite => await ApplyLineRewriteAsync(s, latestScript, ct),
+            AiSuggestionKind.ScriptLineInsert => await ApplyNextLineAsync(s, latestScript, ct),
             _ => Applied.Fail($"Loại đề xuất {s.Kind} không áp dụng được.", ResultErrorCodes.Validation)
         };
 
@@ -220,14 +247,14 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
     /// </summary>
     private async Task<Applied?> AcceptBlockedAsync(ReviewSuggestionCommand cmd, AiSuggestion s, Chapter chapter, CancellationToken ct)
     {
-        var role = await _auth.GetMemberRoleAsync(cmd.UserId, s.WorkspaceId, ct);
+        var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, s.SeriesId, ct);
         var acceptRoles = AiWorkflowPolicy.AcceptRoles(s.Kind);
         if (role is null || !acceptRoles.Contains(role.Value))
             return Applied.Fail(
                 $"Chỉ {string.Join(", ", acceptRoles)} mới được áp dụng đề xuất {s.Kind}; bạn có thể từ chối hoặc yêu cầu sửa.",
                 ResultErrorCodes.Forbidden);
 
-        if (s.Kind is AiSuggestionKind.Script or AiSuggestionKind.LineRewrite
+        if (s.Kind is AiSuggestionKind.Script or AiSuggestionKind.LineRewrite or AiSuggestionKind.ScriptLineInsert
             || (s.Kind == AiSuggestionKind.Layout && role == WorkspaceRole.Writer))
         {
             var allowed = await ScriptLineRules.AuthorizeAsync(_db, _auth, cmd.UserId, chapter.Id, expectedVersion: null, ct);
@@ -278,23 +305,24 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
     }
 
     private async Task<Applied> ApplyScriptAsync(
-        ReviewSuggestionCommand cmd, AiSuggestion s, AiWorkflowRun run, RunSnapshot snapshot, Scene scene,
+        ReviewSuggestionCommand cmd, AiSuggestion s, AiWorkflowRun run, RunSnapshot snapshot,
         ContentRevision? latest, CancellationToken ct)
     {
         if (latest?.Id != s.BaseScriptRevisionId)
-            return Applied.Fail("Script của Scene đã có revision mới hơn lúc AI chạy.", ResultErrorCodes.Conflict);
+            return Applied.Fail("Script của chương đã có revision mới hơn lúc AI chạy.", ResultErrorCodes.Conflict);
 
         var draft = AiContentValidator.TryParse<ScriptDraft>(s.PayloadJson, out var parseError);
         if (draft is null) return Applied.Fail($"Payload script không hợp lệ: {parseError}", ResultErrorCodes.Validation);
         var errors = AiContentValidator.ValidateScript(run, snapshot, draft);
         if (errors.Count > 0) return Applied.Fail(AiContentValidator.Join(errors), ResultErrorCodes.Validation);
 
-        var existing = await _db.ScriptLines.Where(l => l.SceneId == s.SceneId).OrderBy(l => l.LineOrder).ToListAsync(ct);
+        var existing = await _db.ScriptLines.Where(l => l.ChapterId == s.ChapterId).OrderBy(l => l.LineOrder).ToListAsync(ct);
+        if (snapshot.AppendScript) return await AppendScriptAsync(s, run, draft, existing, latest, ct);
         // Thay cả script sẽ xoá dòng và tạo dòng mới chưa gắn Panel: mất liên kết thoại và lọt cờ ảnh hưởng khi đóng băng lại
         if (existing.Any(l => l.PanelId is not null))
-            return Applied.Fail("Scene có dòng đã gắn Panel, không thể thay cả script bằng đề xuất AI.", ResultErrorCodes.Conflict);
+            return Applied.Fail("Kịch bản có dòng đã gắn Panel, không thể thay cả script bằng đề xuất AI.", ResultErrorCodes.Conflict);
 
-        // Chưa có revision nào nhưng Scene đang có dòng → chụp baseline để không mất lịch sử (BR-01)
+        // Chưa có revision nào nhưng chương đang có dòng → chụp baseline để không mất lịch sử (BR-01)
         var previousId = latest?.Id;
         var nextVersion = (latest?.VersionNumber ?? 0) + 1;
         if (latest is null && existing.Count > 0)
@@ -302,7 +330,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             var baselinePayload = AiJson.Serialize(existing.Select(l => new BaselineScriptLine(
                 l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)));
             var baseline = ContentRevision.Create(
-                s.ChapterId, s.SceneId, ContentRevisionKind.Script, 1, "Baseline: script có sẵn trước khi áp dụng đề xuất AI",
+                s.ChapterId, ContentRevisionKind.Script, 1, "Baseline: script có sẵn trước khi áp dụng đề xuất AI",
                 baselinePayload, AiContentValidator.Sha256(baselinePayload), null, null);
             _db.ContentRevisions.Add(baseline);
             previousId = baseline.Id;
@@ -316,29 +344,63 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             _db.ScriptLines.Remove(line); // soft-delete; nội dung cũ còn trong revision/baseline
         }
 
+        if (await AddDraftLinesAsync(s, run, draft, 0, ct) is { } addError) return Applied.Fail(addError, ResultErrorCodes.Validation);
+
+        var revision = ContentRevision.Create(
+            s.ChapterId, ContentRevisionKind.Script, nextVersion,
+            $"Script từ đề xuất AI {s.Id} (run {s.RunId})", s.PayloadJson, s.PayloadHash, previousId, s.Id,
+            AiJson.Serialize(new { lineIds = draft.Lines.OrderBy(l => l.Order).Select(l => l.LineId) }));
+        _db.ContentRevisions.Add(revision);
+        return Applied.Ok(revision.Id);
+    }
+
+    /// <summary>
+    /// Chế độ viết nối: giữ nguyên mọi dòng cũ (kể cả dòng đã gắn Panel, nên không đụng lettering), thêm dòng AI sau dòng cuối.
+    /// Revision mới = toàn bộ script sau khi nối (append-only, BR-01); BR-11 đã kiểm ở ApplyScriptAsync qua BaseScriptRevisionId.
+    /// </summary>
+    private async Task<Applied> AppendScriptAsync(
+        AiSuggestion s, AiWorkflowRun run, ScriptDraft draft, List<ScriptLine> existing, ContentRevision? latest, CancellationToken ct)
+    {
+        var (previousId, nextVersion) = CaptureBaseline(s, latest, existing);
+        var offset = existing.Count == 0 ? 0 : existing.Max(l => l.LineOrder);
+        if (await AddDraftLinesAsync(s, run, draft, offset, ct) is { } addError) return Applied.Fail(addError, ResultErrorCodes.Validation);
+
+        var lines = existing.Select(l => new ScriptDraftLine(l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection))
+            .Concat(draft.Lines.OrderBy(l => l.Order).Select(l => l with { Order = l.Order + offset })).ToList();
+        var payload = AiJson.Serialize(draft with { Lines = lines });
+        var revision = ContentRevision.Create(
+            s.ChapterId, ContentRevisionKind.Script, nextVersion,
+            $"Script viết nối {draft.Lines.Count} dòng từ đề xuất AI {s.Id} (run {s.RunId})", payload, AiContentValidator.Sha256(payload),
+            previousId, s.Id, AiJson.Serialize(new { mode = "Append", lineIds = lines.Select(l => l.LineId), appendedLineIds = draft.Lines.Select(l => l.LineId) }));
+        _db.ContentRevisions.Add(revision);
+        return Applied.Ok(revision.Id);
+    }
+
+    /// <summary>Tạo ScriptLine từ bản nháp AI (thứ tự dời thêm <paramref name="orderOffset"/>) kèm tham chiếu Bible; trả lỗi hoặc null.</summary>
+    private async Task<string?> AddDraftLinesAsync(AiSuggestion s, AiWorkflowRun run, ScriptDraft draft, int orderOffset, CancellationToken ct)
+    {
         SeriesBible? bible = null;
+        // Đề xuất cũ có thể gắn thẻ vào mục Thuật ngữ/Luật...: thẻ chỉ để tô sáng nên bỏ thẻ đó thay vì chặn cả Accept
+        var refIds = draft.Lines.SelectMany(l => l.Refs ?? []).Where(r => r.BibleEntryId is not null).Select(r => r.BibleEntryId!.Value).Distinct().ToList();
+        var taggable = (await _db.BibleEntries.AsNoTracking()
+            .Where(e => refIds.Contains(e.Id) && (e.Category == BibleEntryCategory.Character || e.Category == BibleEntryCategory.Location || e.Category == BibleEntryCategory.Prop))
+            .Select(e => e.Id).ToListAsync(ct)).ToHashSet();
         foreach (var line in draft.Lines.OrderBy(l => l.Order))
         {
             // Id do ứng dụng cấp ở draft → Storyboard.sourceScriptLineIds trỏ đúng dòng này
-            var created = ScriptLine.Create(s.SceneId, line.Order, line.Dialogue, line.StageDirection, line.LineId,
+            var created = ScriptLine.Create(s.ChapterId, line.Order + orderOffset, line.Dialogue, line.StageDirection, line.LineId,
                 kind: Enum.TryParse<ScriptLineKind>(line.Kind, out var kind) ? kind : null, speakerLabel: line.SpeakerLabel);
             _db.ScriptLines.Add(created);
             if (line.Refs is not { Count: > 0 }) continue;
 
             // Mục Bible chưa có được tạo thành mục nháp tại đây, tức chỉ khi người viết Accept
             bible ??= await ScriptBibleRefs.GetOrAddBibleAsync(_db, run.SeriesId, ct);
-            var refs = line.Refs.Select(r => new ScriptLineRefInput(r.SurfaceText, r.BibleEntryId,
+            var refs = line.Refs.Where(r => r.BibleEntryId is null || taggable.Contains(r.BibleEntryId.Value)).Select(r => new ScriptLineRefInput(r.SurfaceText, r.BibleEntryId,
                 r.NewName is null ? null : new NewDraftBibleEntryInput(r.NewName, Enum.Parse<BibleEntryCategory>(r.NewCategory!)))).ToList();
-            if (await ScriptBibleRefs.ApplyAsync(_db, bible, created, $"Dòng {line.Order}", refs, [], [], ct) is { } refError)
-                return Applied.Fail(refError, ResultErrorCodes.Validation);
+            if (await ScriptBibleRefs.ApplyAsync(_db, bible, created, $"Dòng {line.Order + orderOffset}", refs, [], [], ct) is { } refError)
+                return refError;
         }
-
-        var revision = ContentRevision.Create(
-            s.ChapterId, s.SceneId, ContentRevisionKind.Script, nextVersion,
-            $"Script từ đề xuất AI {s.Id} (run {s.RunId})", s.PayloadJson, s.PayloadHash, previousId, s.Id,
-            AiJson.Serialize(new { lineIds = draft.Lines.OrderBy(l => l.Order).Select(l => l.LineId) }));
-        _db.ContentRevisions.Add(revision);
-        return Applied.Ok(revision.Id);
+        return null;
     }
 
     /// <summary>
@@ -352,9 +414,9 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         var errors = AiContentValidator.ValidateArtist(run, snapshot, set);
         if (errors.Count > 0) return Applied.Fail(AiContentValidator.Join(errors), ResultErrorCodes.Validation);
 
-        var latestLayout = await AiWorkflowFacts.LatestLayoutAsync(_db, s.SceneId, ct);
+        var latestLayout = await AiWorkflowFacts.LatestLayoutAsync(_db, s.ChapterId, ct);
         if (latestLayout?.Id != set.LayoutRevisionId)
-            return Applied.Fail("Layout của Scene đã có revision mới hơn lúc AI soạn prompt.", ResultErrorCodes.Conflict);
+            return Applied.Fail("Layout của chương đã có revision mới hơn lúc AI soạn prompt.", ResultErrorCodes.Conflict);
 
         var panelIds = set.Panels.Select(p => p.PanelId).ToList();
         var alive = await _db.Panels.CountAsync(p => panelIds.Contains(p.Id), ct);
@@ -362,11 +424,11 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             return Applied.Fail("Có panel của đề xuất không còn tồn tại (liên kết sai).", ResultErrorCodes.Conflict);
 
         var latest = await _db.ContentRevisions
-            .Where(r => r.SceneId == s.SceneId && r.Kind == ContentRevisionKind.ImagePrompt)
+            .Where(r => r.ChapterId == s.ChapterId && r.Kind == ContentRevisionKind.ImagePrompt)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
 
         // Run chỉ soạn vài panel (panelIds): giữ mô tả đã duyệt của các panel còn lại trên cùng layout,
-        // vì Thumbnail đọc revision ImagePrompt mới nhất của Scene
+        // vì Thumbnail đọc revision ImagePrompt mới nhất của chương
         var (payload, hash) = (s.PayloadJson, s.PayloadHash);
         var previous = latest is null ? null : AiContentValidator.TryParse<ArtistPromptSet>(latest.PayloadJson, out _);
         if (previous?.LayoutRevisionId == set.LayoutRevisionId)
@@ -382,7 +444,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         }
 
         var revision = ContentRevision.Create(
-            s.ChapterId, s.SceneId, ContentRevisionKind.ImagePrompt, (latest?.VersionNumber ?? 0) + 1,
+            s.ChapterId, ContentRevisionKind.ImagePrompt, (latest?.VersionNumber ?? 0) + 1,
             $"Prompt ảnh từ đề xuất AI {s.Id} (run {s.RunId})", payload, hash, latest?.Id, s.Id,
             AiJson.Serialize(new
             {
@@ -423,18 +485,29 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             return Applied.Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc), không áp dụng được đề xuất.", ResultErrorCodes.Conflict);
         var sug = AiContentValidator.TryParse<ThumbnailSuggestion>(s.PayloadJson, out var pe);
         if (sug is null) return Applied.Fail($"Payload thumbnail không hợp lệ: {pe}", ResultErrorCodes.Validation);
+        var level = await _db.Series.AsNoTracking().Where(x => x.Id == s.SeriesId).Select(x => x.AiImageLevel).FirstOrDefaultAsync(ct);
+        if (level != AiImageLevel.DraftPerStep)
+            return Applied.Fail(level == AiImageLevel.SuggestOnly
+                ? "Series đang ở mức \"Chỉ gợi ý\": ảnh AI chỉ để xem, không gắn vào bản nộp."
+                : "AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.Forbidden);
 
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == sug.PanelId && p.PageId == sug.PageId, ct);
         if (panel is null || !await _db.Pages.AsNoTracking().AnyAsync(p => p.Id == sug.PageId && p.ChapterId == chapter.Id, ct))
             return Applied.Fail("Panel của thumbnail không còn tồn tại trong Chapter.", ResultErrorCodes.Conflict);
         var latestPrompt = await _db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == panel.SceneId && r.Kind == ContentRevisionKind.ImagePrompt)
+            .Where(r => r.ChapterId == chapter.Id && r.Kind == ContentRevisionKind.ImagePrompt)
             .OrderByDescending(r => r.VersionNumber).Select(r => (Guid?)r.Id).FirstOrDefaultAsync(ct);
         if (latestPrompt != sug.ImagePromptRevisionId)
             return Applied.Fail("Prompt ảnh của panel đã đổi sau khi sinh thumbnail. Sinh lại ảnh.", ResultErrorCodes.Conflict);
         var asset = await _db.Assets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == sug.AssetId && a.WorkspaceId == s.WorkspaceId, ct);
         if (asset is null || asset.Sha256 != sug.Sha256)
             return Applied.Fail("Ảnh của đề xuất không còn trong kho.", ResultErrorCodes.Conflict);
+
+        // BC-03: như tải artwork, ô (trang × công đoạn) đã duyệt thì không gắn ảnh mới, kể cả Producer
+        if (await _db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapter.Id && t.PageId == sug.PageId
+                && t.PipelineStageId == sug.StageId && t.Status == StageTaskStatus.Approved, ct))
+            return Applied.Fail("Trang đã được duyệt ở công đoạn này. Cần Editor/Producer mở lại trang trước khi gắn ảnh mới.",
+                ResultErrorCodes.PageApproved);
 
         // Cùng luật tải artwork: người đang giữ việc ở đúng stage, hoặc Producer khi phần đó chưa giao cho ai
         var isProducer = await _auth.HasWorkspaceRoleAsync(cmd.UserId, s.WorkspaceId, [WorkspaceRole.Producer], ct);
@@ -450,7 +523,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             .Where(r => r.PageId == sug.PageId && r.PanelId == sug.PanelId && r.PipelineStageId == sug.StageId)
             .Select(r => r.VersionNumber).ToListAsync(ct);
         var reference = AssetReference.Create(asset.Id, s.WorkspaceId, chapter.Id, sug.PageId, sug.StageId,
-            versions.Count == 0 ? 1 : versions.Max() + 1, null, $"ai-thumbnail-{s.Id:N}", cmd.UserId, sug.PanelId);
+            versions.Count == 0 ? 1 : versions.Max() + 1, null, $"ai-thumbnail-{s.Id:N}", cmd.UserId, sug.PanelId, s.Id);
         reference.CreatedBy = cmd.UserId.ToString();
         _db.AssetReferences.Add(reference);
         return new Applied(null, null, null);
@@ -467,9 +540,9 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         if (CopilotRules.Validate(sug.Task, sug.OriginalText, sug.SuggestedText, sug.MaxChars) is { Count: > 0 } errors)
             return Applied.Fail(string.Join(" ", errors), ResultErrorCodes.Validation);
         if (latestScript?.Id != s.BaseScriptRevisionId)
-            return Applied.Fail("Script của Scene đã có revision mới hơn lúc AI chạy.", ResultErrorCodes.Conflict);
+            return Applied.Fail("Script của chương đã có revision mới hơn lúc AI chạy.", ResultErrorCodes.Conflict);
 
-        var existing = await _db.ScriptLines.Where(l => l.SceneId == s.SceneId).OrderBy(l => l.LineOrder).ToListAsync(ct);
+        var existing = await _db.ScriptLines.Where(l => l.ChapterId == s.ChapterId).OrderBy(l => l.LineOrder).ToListAsync(ct);
         var line = existing.FirstOrDefault(l => l.Id == sug.SourceScriptLineId);
         if (line is null || line.DialogueText?.Trim() != sug.OriginalText)
             return Applied.Fail("Dòng thoại đã bị sửa hoặc xoá sau khi AI đề xuất.", ResultErrorCodes.Conflict);
@@ -480,11 +553,11 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         line.UpdateContent(sug.SuggestedText, line.StageDirection, line.NarrationMode, line.Kind, line.SpeakerLabel);
 
         var payload = AiJson.Serialize(new ScriptDraft(
-            AiProtocol.SchemaVersion, s.RunId, s.SceneId, 0,
+            AiProtocol.SchemaVersion, s.RunId, s.ChapterId, 0,
             existing.Select(l => new ScriptDraftLine(l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)).ToList(),
             AiRunHelpers.ReadGuidList(s.BibleRevisionIdsJson), $"Copilot {sug.Task}: sửa 1 dòng thoại."));
         var revision = ContentRevision.Create(
-            s.ChapterId, s.SceneId, ContentRevisionKind.Script, nextVersion,
+            s.ChapterId, ContentRevisionKind.Script, nextVersion,
             $"Copilot {sug.Task} từ đề xuất AI {s.Id}", payload, AiContentValidator.Sha256(payload), previousId, s.Id,
             AiJson.Serialize(new
             {
@@ -497,21 +570,70 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         return Applied.Ok(revision.Id);
     }
 
-    /// <summary>Chưa có revision nào nhưng Scene đang có dòng → chụp baseline để không mất lịch sử (BR-01).</summary>
+    /// <summary>
+    /// TASK-358: chèn MỘT ScriptLine mới sau AfterLineId (null = cuối kịch bản), các dòng sau dời xuống một bậc; revision Script MỚI
+    /// (append-only, BR-01). Chặn khi script đã có revision mới hơn lúc AI chạy hoặc dòng làm mốc đã bị xoá (BR-11).
+    /// </summary>
+    private async Task<Applied> ApplyNextLineAsync(AiSuggestion s, ContentRevision? latestScript, CancellationToken ct)
+    {
+        var sug = AiContentValidator.TryParse<NextLineSuggestion>(s.PayloadJson, out var pe);
+        if (sug is null) return Applied.Fail($"Payload Copilot không hợp lệ: {pe}", ResultErrorCodes.Validation);
+        if (NextLineRules.Validate(sug.Kind, sug.Speaker, sug.Text, sug.AllowedSpeakers) is { Count: > 0 } errors)
+            return Applied.Fail(string.Join(" ", errors), ResultErrorCodes.Validation);
+        if (latestScript?.Id != s.BaseScriptRevisionId)
+            return Applied.Fail("Script của chương đã có revision mới hơn lúc AI chạy.", ResultErrorCodes.Conflict);
+
+        var existing = await _db.ScriptLines.Where(l => l.ChapterId == s.ChapterId).OrderBy(l => l.LineOrder).ToListAsync(ct);
+        var after = sug.AfterLineId is { } afterId ? existing.FirstOrDefault(l => l.Id == afterId) : existing.LastOrDefault();
+        if (sug.AfterLineId is not null && after is null)
+            return Applied.Fail("Dòng làm mốc đã bị xoá sau khi AI đề xuất.", ResultErrorCodes.Conflict);
+
+        var (previousId, nextVersion) = CaptureBaseline(s, latestScript, existing);
+        var order = (after?.LineOrder ?? 0) + 1;
+        foreach (var l in existing.Where(l => l.LineOrder >= order).OrderByDescending(l => l.LineOrder)) l.Reorder(l.LineOrder + 1);
+        var kind = sug.Kind switch
+        {
+            NextLineRules.Dialogue => ScriptLineKind.Dialogue,
+            NextLineRules.Sfx => ScriptLineKind.Sfx,
+            _ => ScriptLineKind.Action
+        };
+        var line = ScriptLine.Create(s.ChapterId, order, kind: kind, speakerLabel: sug.Speaker, text: sug.Text);
+        _db.ScriptLines.Add(line);
+        var lines = existing.Append(line).OrderBy(l => l.LineOrder).ToList();
+
+        var payload = AiJson.Serialize(new ScriptDraft(
+            AiProtocol.SchemaVersion, s.RunId, s.ChapterId, 0,
+            lines.Select(l => new ScriptDraftLine(l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)).ToList(),
+            AiRunHelpers.ReadGuidList(s.BibleRevisionIdsJson), $"Copilot {CopilotTasks.WriterNextLine}: thêm 1 dòng {sug.Kind}."));
+        var revision = ContentRevision.Create(
+            s.ChapterId, ContentRevisionKind.Script, nextVersion,
+            $"Copilot {CopilotTasks.WriterNextLine} từ đề xuất AI {s.Id}", payload, AiContentValidator.Sha256(payload), previousId, s.Id,
+            AiJson.Serialize(new
+            {
+                source = "Copilot",
+                task = CopilotTasks.WriterNextLine,
+                lineIds = lines.Select(l => l.Id),
+                inserted = new { lineId = line.Id, sug.AfterLineId, sug.Kind, sug.Speaker, sug.Text }
+            }));
+        _db.ContentRevisions.Add(revision);
+        return Applied.Ok(revision.Id);
+    }
+
+    /// <summary>Chưa có revision nào nhưng chương đang có dòng → chụp baseline để không mất lịch sử (BR-01).</summary>
     private (Guid? PreviousId, int NextVersion) CaptureBaseline(AiSuggestion s, ContentRevision? latest, List<ScriptLine> existing)
     {
         if (latest is not null || existing.Count == 0) return (latest?.Id, (latest?.VersionNumber ?? 0) + 1);
         var baselinePayload = AiJson.Serialize(existing.Select(l => new BaselineScriptLine(
             l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)));
         var baseline = ContentRevision.Create(
-            s.ChapterId, s.SceneId, ContentRevisionKind.Script, 1, "Baseline: script có sẵn trước khi áp dụng đề xuất AI",
+            s.ChapterId, ContentRevisionKind.Script, 1, "Baseline: script có sẵn trước khi áp dụng đề xuất AI",
             baselinePayload, AiContentValidator.Sha256(baselinePayload), null, null);
         _db.ContentRevisions.Add(baseline);
         return (baseline.Id, 2);
     }
 
     private async Task<Applied> ApplyLayoutAsync(
-        ReviewSuggestionCommand cmd, AiSuggestion s, AiWorkflowRun run, RunSnapshot snapshot, Scene scene,
+        ReviewSuggestionCommand cmd, AiSuggestion s, AiWorkflowRun run, RunSnapshot snapshot,
         Chapter chapter, ContentRevision? latestScript, CancellationToken ct)
     {
         string? se = null;
@@ -526,9 +648,9 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         }
         else
         {
-            // Layout từ workflow Storyboard dựa trên script có sẵn của Scene lúc chạy: script đó không được đổi kể từ đó
+            // Layout từ workflow Storyboard dựa trên script có sẵn của chương lúc chạy: script đó không được đổi kể từ đó
             if (latestScript?.Id != s.BaseScriptRevisionId)
-                return Applied.Fail("Script của Scene đã có revision mới hơn lúc AI chạy.", ResultErrorCodes.Conflict);
+                return Applied.Fail("Script của chương đã có revision mới hơn lúc AI chạy.", ResultErrorCodes.Conflict);
             script = AiContentValidator.BaselineDraft(run, snapshot);
         }
         var layout = AiContentValidator.TryParse<StoryboardLayout>(s.PayloadJson, out var le);
@@ -537,32 +659,32 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         var errors = AiContentValidator.ValidateLayout(run, snapshot, layout, script);
         if (errors.Count > 0) return Applied.Fail(AiContentValidator.Join(errors), ResultErrorCodes.Validation);
 
-        // Các ScriptLine mà layout trỏ tới phải thật sự tồn tại trong Scene (BR-03)
+        // Các ScriptLine mà layout trỏ tới phải thật sự tồn tại trong chương (BR-03)
         var lineIds = script.Lines.Select(l => l.LineId).ToList();
-        var liveLines = await _db.ScriptLines.Where(l => l.SceneId == s.SceneId && lineIds.Contains(l.Id)).ToListAsync(ct);
+        var liveLines = await _db.ScriptLines.Where(l => l.ChapterId == s.ChapterId && lineIds.Contains(l.Id)).ToListAsync(ct);
         if (liveLines.Count != lineIds.Count)
-            return Applied.Fail("Script của Scene không còn khớp script đã Accept (đã bị sửa).", ResultErrorCodes.Conflict);
+            return Applied.Fail("Script của chương không còn khớp script đã Accept (đã bị sửa).", ResultErrorCodes.Conflict);
 
-        // V1.2: Scene không chứa Page. Không ghi đè/xoá Panel có sẵn của Scene: layout AI chỉ thêm vào Scene chưa có Panel
-        // Lưu kịch bản tạo khung có Panel chưa mang SceneId, nên phải xét cả dòng đã gắn Panel để không tạo trùng khung
-        if (await _db.Panels.AnyAsync(p => p.SceneId == s.SceneId, ct)
-            || await _db.ScriptLines.AnyAsync(l => l.SceneId == s.SceneId && l.PanelId != null, ct))
-            return Applied.Fail("Scene đã có Panel; xoá hoặc gỡ gán thủ công trước khi áp dụng layout AI.", ResultErrorCodes.Conflict);
+        // Không ghi đè/xoá Panel có sẵn: layout AI chỉ thêm vào chương chưa có Panel
+        if (await _db.Panels.AnyAsync(p => p.Page.ChapterId == s.ChapterId, ct)
+            || await _db.ScriptLines.AnyAsync(l => l.ChapterId == s.ChapterId && l.PanelId != null, ct))
+            return Applied.Fail("Chương đã có Panel; xoá hoặc gỡ gán thủ công trước khi áp dụng layout AI.", ResultErrorCodes.Conflict);
 
         var maxPage = await _db.Pages.Where(p => p.ChapterId == chapter.Id).MaxAsync(p => (int?)p.PageNumber, ct) ?? 0;
         var mapping = new List<object>();
-        var (format, widthPx, heightPx) = run.ReadingDirection == ReadingDirection.Vertical
-            ? (LayoutFormat.WebtoonLongstrip, WebtoonWidthPx, WebtoonHeightPx)
-            : (LayoutFormat.StandardPage, PageWidthPx, PageHeightPx);
+        // Khổ trang sản xuất không phụ thuộc cách hiển thị (cuộn dọc chỉ là cách đọc, quyết định 2026-12-09)
+        var (format, widthPx, heightPx) = (LayoutFormat.StandardPage, PageWidthPx, PageHeightPx);
+        var direction = await _db.Series.Where(x => x.Id == chapter.SeriesId).Select(x => x.ReadingDirection).FirstAsync(ct);
         foreach (var lp in layout.Pages.OrderBy(p => p.PageNumber))
         {
             var page = Page.CreateNew(chapter.Id, maxPage + lp.PageNumber, format, widthPx, heightPx, 300);
             await _pages.SaveAsync(page, ct);
             _db.Pages.Add(page);
 
-            // Panel.ReadingOrder trong DB là thứ tự trong từng Page (xem CreatePanelCommand) → xếp hạng lại theo readingOrder toàn scene
+            // Panel.ReadingOrder trong DB là thứ tự trong từng Page (xem CreatePanelCommand) → xếp hạng lại theo readingOrder toàn chương
             var ranked = lp.Panels.OrderBy(p => p.ReadingOrder).Select((p, i) => (Panel: p, Rank: i + 1)).ToList();
             var panelMap = new List<object>();
+            var pagePanels = new List<Panel>();
             foreach (var (lpPanel, rank) in ranked)
             {
                 // Dữ liệu Panel có sẵn dùng toạ độ pixel {x,y,width,height} trên canvas của Page → ghi dạng đó để tương thích,
@@ -575,8 +697,9 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
                     unit = "px", pageWidthPx = widthPx, pageHeightPx = heightPx,
                     normalized = new { x = b.X, y = b.Y, w = b.W, h = b.H, coordinateSpace = lpPanel.CoordinateSpace }
                 });
-                var panel = Panel.Create(page.Id, lpPanel.PanelNumber, rank, bbox, s.SceneId);
+                var panel = Panel.Create(page.Id, lpPanel.PanelNumber, rank, bbox);
                 _db.Panels.Add(panel);
+                pagePanels.Add(panel);
                 // Neo ScriptLine vào Panel (tối đa một Panel mỗi dòng: dòng xuất hiện ở nhiều panel thì giữ panel đầu theo thứ tự đọc)
                 foreach (var line in liveLines.Where(l => l.PanelId is null && lpPanel.SourceScriptLineIds.Contains(l.Id)))
                     line.AssignToPanel(panel.Id);
@@ -586,18 +709,19 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
                     sourceScriptLineIds = lpPanel.SourceScriptLineIds
                 });
             }
+            PanelReadingOrder.Apply(pagePanels, direction);
             mapping.Add(new { layoutPageNumber = lp.PageNumber, pageNumber = page.PageNumber, pageId = page.Id, panels = panelMap });
         }
 
         var latest = await _db.ContentRevisions
-            .Where(r => r.SceneId == s.SceneId && r.Kind == ContentRevisionKind.Layout)
+            .Where(r => r.ChapterId == s.ChapterId && r.Kind == ContentRevisionKind.Layout)
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
         var scriptRevision = await _db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == s.SceneId && r.Kind == ContentRevisionKind.Script)
+            .Where(r => r.ChapterId == s.ChapterId && r.Kind == ContentRevisionKind.Script)
             .OrderByDescending(r => r.VersionNumber).Select(r => r.Id).FirstOrDefaultAsync(ct);
 
         var revision = ContentRevision.Create(
-            s.ChapterId, s.SceneId, ContentRevisionKind.Layout, (latest?.VersionNumber ?? 0) + 1,
+            s.ChapterId, ContentRevisionKind.Layout, (latest?.VersionNumber ?? 0) + 1,
             $"Layout từ đề xuất AI {s.Id} (run {s.RunId})", s.PayloadJson, s.PayloadHash, latest?.Id, s.Id,
             AiJson.Serialize(new { scriptRevisionId = scriptRevision, pages = mapping }));
         _db.ContentRevisions.Add(revision);

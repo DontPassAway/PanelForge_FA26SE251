@@ -11,12 +11,13 @@ namespace PanelForge.Application.Features.Auth.Commands.RefreshToken;
 
 /// <summary>
 /// POST /api/auth/refresh — đổi refresh token lấy access JWT mới. Xoay vòng: token cũ bị thu hồi, phát token mới.
-/// Token đã thu hồi mà bị dùng lại (nghi bị đánh cắp) → thu hồi toàn bộ phiên của user.
+/// Token ĐÃ ĐƯỢC THAY bằng token mới mà bị dùng lại (nghi bị đánh cắp) → thu hồi toàn bộ phiên của user.
+/// Token cuối cùng của một phiên bị đăng xuất thì chỉ bị từ chối: thiết bị vừa bị đăng xuất từ xa luôn thử làm mới một lần.
 /// </summary>
 public sealed record RefreshTokenCommand(
     string RefreshToken,
     string? IpAddress = null,
-    string? UserAgent = null) : IRequest<Result<AuthResponse>>;
+    string? UserAgent = null) : IRequest<Result<AuthResponse>>, ITransactionalCommand;
 
 public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, Result<AuthResponse>>
 {
@@ -37,18 +38,36 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
             return Unauthorized();
 
         var hash = AuthSecrets.HashToken(command.RefreshToken.Trim());
-        var stored = await _dbContext.RefreshTokens
-            .Include(t => t.User)
-            .FirstOrDefaultAsync(t => t.TokenHash == hash, cancellationToken);
-        if (stored is null)
+        var presented = await _dbContext.RefreshTokens.AsNoTracking()
+            .Where(t => t.TokenHash == hash)
+            .Select(t => new { t.UserId, t.SessionId, t.CreatedAt, t.RevokedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (presented is null)
             return Unauthorized();
 
-        if (stored.IsRevoked)
+        if (presented.RevokedAt is not null)
         {
-            await RefreshTokenRevocation.RevokeAllAsync(_dbContext, stored.UserId, cancellationToken, reason: "phát hiện refresh token bị dùng lại");
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            var wasRotated = await _dbContext.RefreshTokens.AnyAsync(
+                t => t.SessionId == presented.SessionId && t.CreatedAt > presented.CreatedAt, cancellationToken);
+            if (wasRotated)
+            {
+                await RefreshTokenRevocation.RevokeAllAsync(_dbContext, presented.UserId, cancellationToken, reason: "phát hiện refresh token bị dùng lại");
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
             return Unauthorized();
         }
+
+        // Từ đây việc thu hồi phiên phải chờ, và ngược lại. Đọc lại từ DB sau khi có khoá: token còn hiệu lực, hoặc vừa được
+        // một request song song (hai tab) xoay vòng trong cùng phiên; phiên đã bị thu hồi thì không phát token mới.
+        await _dbContext.LockUserAsync(presented.UserId, cancellationToken);
+        var isCurrent = await _dbContext.RefreshTokens.AnyAsync(t => t.TokenHash == hash && t.RevokedAt == null, cancellationToken);
+        if (!isCurrent && !await _dbContext.RefreshTokens.AnyAsync(
+                t => t.SessionId == presented.SessionId && t.RevokedAt == null, cancellationToken))
+            return Unauthorized();
+
+        var stored = await _dbContext.RefreshTokens
+            .Include(t => t.User)
+            .FirstAsync(t => t.TokenHash == hash, cancellationToken);
 
         if (stored.IsExpired || !stored.User.IsActive)
             return Unauthorized();
@@ -60,7 +79,7 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
         if (policy.IsSessionExpired(stored.SessionStartedAt, now) || policy.IsIdle(stored.LastActiveAt, now))
             return Unauthorized();
 
-        stored.Revoke();
+        if (isCurrent) stored.Revoke();
         var newToken = AuthSecrets.NewRefreshToken();
         var ip = command.IpAddress ?? stored.IpAddress;
         var ua = command.UserAgent ?? stored.UserAgent;

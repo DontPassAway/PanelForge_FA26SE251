@@ -28,7 +28,7 @@ public class AgentRunnerReasoningTests
         }
     }
 
-    private static async Task<JsonElement> SendAsync(string model, bool light, bool lowReasoning = false)
+    private static async Task<JsonElement> SendAsync(string model, bool light, bool lowReasoning = false, string? provider = null)
     {
         var handler = new CaptureHandler();
         var client = new OpenAIClient(new ApiKeyCredential("test"), new OpenAIClientOptions
@@ -37,7 +37,7 @@ public class AgentRunnerReasoningTests
             Transport = new HttpClientPipelineTransport(new HttpClient(handler))
         });
         IChatClient chat = client.GetChatClient(model).AsIChatClient();
-        var runner = new AgentRunner(chat, Options.Create(new ProviderOptions()), model);
+        var runner = new AgentRunner(chat, Options.Create(new ProviderOptions()), model, provider);
         var prompt = new PromptInfo("t", "sys", "t@1", "ref");
 
         var call = await runner.RunAsync<string>(prompt, "hi", t => (t, []), CancellationToken.None, light: light, lowReasoning: lowReasoning);
@@ -67,6 +67,16 @@ public class AgentRunnerReasoningTests
 
         Assert.Equal("low", body.GetProperty("reasoning_effort").GetString());
         Assert.Equal(new ProviderOptions().MaxOutputTokens, Cap(body));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task OpenAi_never_receives_gemini_reasoning_effort(bool light, bool lowReasoning)
+    {
+        var body = await SendAsync("gpt-4.1-mini", light, lowReasoning, PanelForge.AI.Contracts.AiProtocol.ProviderOpenAi);
+
+        Assert.False(body.TryGetProperty("reasoning_effort", out _));
     }
 
     [Fact]

@@ -8,6 +8,8 @@ using PanelForge.Application.Features.Panels.Models;
 using PanelForge.Application.Features.Panels.Services;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Services;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.FrameTemplates.Commands.ApplyFrameTemplate;
 
@@ -41,7 +43,7 @@ public sealed class ApplyFrameTemplateCommandHandler
             join c in _db.Chapters on p.ChapterId equals c.Id
             join s in _db.Series on c.SeriesId equals s.Id
             where p.Id == cmd.PageId
-            select new { p.WidthPx, p.HeightPx, p.LayoutFormat, c.Status, s.WorkspaceId, s.ReadingDirection })
+            select new { p.WidthPx, p.HeightPx, p.LayoutFormat, p.ChapterId, c.Status, s.WorkspaceId, s.ReadingDirection })
             .FirstOrDefaultAsync(ct);
         if (page is null) return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
 
@@ -51,10 +53,12 @@ public sealed class ApplyFrameTemplateCommandHandler
                 .FirstOrDefaultAsync(t => t.Id == cmd.TemplateId && t.WorkspaceId == page.WorkspaceId, ct);
         if (template is null) return Fail("Frame template không tồn tại.", ResultErrorCodes.NotFound);
 
+        if (await ScriptLayoutLock.PreProductionDeniedAsync(_db, page.ChapterId, cmd.UserId, ct) is { } preProduction)
+            return Fail(preProduction.Message, preProduction.Code);
         if (page.Status != ChapterStatus.InProduction)
             return Fail("Chương không còn ở trạng thái sản xuất, không dựng lại bố cục được (BR-12).", ResultErrorCodes.Conflict);
-        if (await WorkScopeGuard.DenyReasonAsync(_db, cmd.UserId, cmd.PageId, null, ct, layout: true) is { } outOfScope)
-            return Fail(outOfScope, ResultErrorCodes.Forbidden);
+        if (await WorkScopeGuard.DenyAsync(_db, cmd.UserId, cmd.PageId, null, ct, layout: true) is { } outOfScope)
+            return Fail(outOfScope.Message, outOfScope.Code);
         if (template.LayoutFormat == LayoutFormat.SpreadDouble && page.LayoutFormat != LayoutFormat.SpreadDouble)
             return Fail($"Template dành cho trang đôi (SpreadDouble), không thể áp dụng cho trang đơn ({page.LayoutFormat}).", ResultErrorCodes.Validation);
 
@@ -80,34 +84,22 @@ public sealed class ApplyFrameTemplateCommandHandler
             panels.Add(panel);
         }
 
+        if (await ScriptLayoutLock.PanelSetMismatchAsync(_db, cmd.PageId, panels.Select(p => p.PanelNumber), ct) is { } mismatch)
+            return Fail(mismatch.Message, mismatch.Code);
+
         var replacement = await _replacer.ReplaceAsync(pageAggregate, panels, cmd.UserId, ct);
         var panelDtos = replacement.Panels.Select(p => new PanelDto(
             p.Id, p.PageId, p.PanelNumber, p.BoundingBox, p.ReadingOrder, p.CurrentStageId,
-            p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.SceneId, p.Version, p.Direction)).ToList();
+            p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.Version, p.Direction)).ToList();
         return Result<PageLayoutDto>.Success(new PageLayoutDto(panelDtos, replacement.UnassignedArtworkCount));
     }
 
     /// <summary>
-    /// Thứ tự đọc là hàm của ReadingDirection: chia khung thành hàng từ trên xuống (khung bắt đầu trước khi nửa trên của
-    /// hàng hiện tại kết thúc thì cùng hàng), trong hàng xếp theo hướng đọc (RightToLeft: phải → trái; còn lại: trái → phải).
+    /// Khung đánh số theo thứ tự đọc (PanelReadingOrder) để Panel N của template khớp Panel N của kịch bản sau Gate 1.
     /// </summary>
     public static IEnumerable<(FrameSlot Slot, int Order)> OrderForReading(IReadOnlyList<FrameSlot> slots, ReadingDirection dir)
     {
-        var rows = new List<List<FrameSlot>>();
-        foreach (var s in slots.OrderBy(s => s.Y).ThenBy(s => s.X))
-        {
-            var row = rows.LastOrDefault();
-            if (row is not null && s.Y < row.Min(r => r.Y + r.H / 2)) row.Add(s);
-            else rows.Add([s]);
-        }
-
-        var order = 0;
-        foreach (var row in rows)
-        {
-            var sorted = dir == ReadingDirection.RightToLeft
-                ? row.OrderByDescending(s => s.X + s.W)
-                : row.OrderBy(s => s.X);
-            foreach (var s in sorted) yield return (s, ++order);
-        }
+        var orders = PanelReadingOrder.Compute(slots.Select(s => new PanelReadingOrder.Box(s.X, s.Y, s.W, s.H)).ToList(), dir);
+        return slots.Select((s, i) => (s, orders[i])).OrderBy(x => x.Item2);
     }
 }

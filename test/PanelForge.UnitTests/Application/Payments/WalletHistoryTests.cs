@@ -95,4 +95,59 @@ public class WalletHistoryTests
             ("PF200002", 10_000),
             ("PF200000", 30_000));
     }
+
+    // ─── AUD-BE-05: GET /api/wallet/transactions/{orderCode}/status ──────────
+
+    [Fact]
+    public async Task GetTransactionStatus_OwnerGetsStatus_OtherUserGetsNotFound_PrivilegedGetsStatus()
+    {
+        Tx("PF555123", PaymentTransactionType.Topup, 50_000).Approve(Guid.NewGuid(), _t0);
+        await _db.SaveChangesAsync();
+
+        var handler = new PanelForge.Application.Features.Payments.Queries.GetTransactionStatus.GetTransactionStatusQueryHandler(_db);
+
+        var ownerResult = await handler.Handle(new("PF555123", _readerId, IsPrivileged: false), default);
+        ownerResult.IsSuccess.Should().BeTrue();
+        ownerResult.Value!.Status.Should().Be("Approved");
+        ownerResult.Value.IsCompleted.Should().BeTrue();
+        ownerResult.Value.AmountVnd.Should().Be(50_000);
+
+        var otherUserResult = await handler.Handle(new("PF555123", Guid.NewGuid(), IsPrivileged: false), default);
+        otherUserResult.IsSuccess.Should().BeFalse();
+        otherUserResult.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.NotFound);
+
+        var staffResult = await handler.Handle(new("PF555123", Guid.NewGuid(), IsPrivileged: true), default);
+        staffResult.IsSuccess.Should().BeTrue();
+        staffResult.Value!.OrderCode.Should().Be("PF555123");
+    }
+
+    [Fact]
+    public void WalletController_GetTransactionStatus_RequiresAuthentication_NotAllowAnonymous()
+    {
+        var controllerType = typeof(PanelForge.API.Controllers.WalletController);
+        controllerType.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: true)
+            .Should().NotBeEmpty();
+
+        var method = controllerType.GetMethod(nameof(PanelForge.API.Controllers.WalletController.GetTransactionStatus))!;
+        method.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), inherit: true)
+            .Should().BeEmpty("endpoint must require authentication (AUD-BE-05)");
+    }
+
+    [Fact]
+    public async Task AdminRefund_IsRecordedAsRefund_AndShownAsCredit_OPS06()
+    {
+        _db.Users.Add(PanelForge.Domain.Entities.Identity.User.Create("reader@test.com", "Reader"));
+        await _db.SaveChangesAsync();
+        var reader = _db.Users.Single();
+        var refund = await new PanelForge.Application.Features.Payments.Commands.AdminRefundWallet.AdminRefundWalletCommandHandler(_db)
+            .Handle(new PanelForge.Application.Features.Payments.Commands.AdminRefundWallet.AdminRefundWalletCommand(
+                Guid.NewGuid(), reader.Id, 15_000, "Lỗi mở khoá chương", "PF123"), default);
+        refund.IsSuccess.Should().BeTrue(refund.ErrorMessage);
+
+        var tx = _db.PaymentTransactions.Single(t => t.UserId == reader.Id);
+        tx.Type.Should().Be(PaymentTransactionType.Refund, "hoàn tiền không được tính là tiền nạp");
+
+        var wallet = (await new GetMyWalletQueryHandler(_db).Handle(new GetMyWalletQuery(reader.Id), default)).Value!;
+        wallet.Transactions.Should().ContainSingle(t => t.AmountVnd == 15_000 && t.Title.StartsWith("Hoàn tiền"));
+    }
 }

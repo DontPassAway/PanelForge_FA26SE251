@@ -35,6 +35,7 @@ Lần đầu chép toàn bộ ảnh nên lâu; các đêm sau chỉ chép ảnh 
 3. Thêm domain Netlify (vd `panelforge.netlify.app`) vào:
    - Firebase Console → Authentication → Settings → Authorized domains.
    - VM: `MAIN_FE_ORIGIN_2=https://panelforge.netlify.app` trong `.env`, rồi `sudo docker compose up -d api-main`.
+4. Bản test: Branch deploys thêm nhánh `deploy` (domain `deploy--<site>.netlify.app`). Biến `VITE_API_URL` / `VITE_APP_URL` của context *Branch deploys* lấy từ `.env.staging.example` (cổng 8443). Thêm domain đó vào Firebase và `DEV_FE_ORIGIN_2` trên VM, rồi `sudo docker compose up -d api-dev`.
 
 ### 3. Thử Render một lần (lớp B)
 

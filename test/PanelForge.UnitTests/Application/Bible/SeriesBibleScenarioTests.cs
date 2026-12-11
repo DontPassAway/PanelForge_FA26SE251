@@ -5,7 +5,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Bible.Commands.AddBibleEntryRevision;
-using PanelForge.Application.Features.Bible.Commands.CancelReplacementRevision;
+using PanelForge.Application.Features.Bible.Commands.DeleteBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.ConceptComments;
 using PanelForge.Application.Features.Bible.Commands.ConfirmBibleEntryRevision;
 using PanelForge.Application.Features.Bible.Commands.DefineBibleEntry;
@@ -41,7 +41,7 @@ namespace PanelForge.UnitTests.Application.Bible;
 /// - Define draft entry promoting stub
 /// - Concept versioning, Producer request-rework, threaded comments, and Editor confirm = lock
 /// - Chapter cast inheritance across Ch1-Ch3, per-panel variant stages
-/// - Supersede and cancel replacement rollback
+/// - New era bound from a chapter; deleting an era in use is blocked (Q53)
 /// - Submit Gate and Gate 1 (Start Production) freeze rules
 /// </summary>
 public class SeriesBibleScenarioTests
@@ -84,11 +84,19 @@ public class SeriesBibleScenarioTests
         // RBAC setup for roles
         _auth.Setup(a => a.GetMemberRoleAsync(_writerId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Writer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
         _auth.Setup(a => a.GetMemberRoleAsync(_artistId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Artist);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_artistId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Artist);
         _auth.Setup(a => a.GetMemberRoleAsync(_editorId, _studio.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Editor);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_editorId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Editor);
         _auth.Setup(a => a.GetMemberRoleAsync(_producerId, _studio.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Producer);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_producerId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(WorkspaceRole.Producer);
     }
 
@@ -105,8 +113,6 @@ public class SeriesBibleScenarioTests
 
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh mở đầu");
-        _db.Scenes.Add(scene);
         await _db.SaveChangesAsync();
 
         var saveHandler = new SaveChapterScriptCommandHandler(_db, _auth.Object, _pageRepo.Object, _castService, new PassThroughUnitOfWork());
@@ -212,12 +218,10 @@ public class SeriesBibleScenarioTests
     {
         var chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh phố");
-        _db.Scenes.Add(scene);
 
         // Add script lines with speakers - RecomputeAsync will auto-create stub entries for them
-        var line1 = ScriptLine.Create(scene.Id, 1, text: "Tránh đường!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sasuke");
-        var line2 = ScriptLine.Create(scene.Id, 2, text: "Cháy rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Dân làng");
+        var line1 = ScriptLine.Create(chapter.Id, 1, text: "Tránh đường!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sasuke");
+        var line2 = ScriptLine.Create(chapter.Id, 2, text: "Cháy rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Dân làng");
         _db.ScriptLines.AddRange(line1, line2);
         await _db.SaveChangesAsync();
 
@@ -256,8 +260,7 @@ public class SeriesBibleScenarioTests
             BibleEntryId: sasukeStub.Id,
             UserId: _writerId,
             Name: "Sasuke",
-            Description: "Hậu duệ cuối cùng của gia tộc Uchiha",
-            Subtitle: "Thiên tài Làng Lá"
+            Description: "Hậu duệ cuối cùng của gia tộc Uchiha"
         );
 
         var defineResult = await defineHandler.Handle(defineCmd, CancellationToken.None);
@@ -266,7 +269,6 @@ public class SeriesBibleScenarioTests
         // Stub is promoted, v1 overwritten with Draft
         var reloadedSasuke = await _db.BibleEntries.Include(e => e.Revisions).FirstAsync(e => e.Id == sasukeStub.Id);
         reloadedSasuke.IsStub.Should().BeFalse();
-        reloadedSasuke.Code.Should().NotStartWith("STUB_");
         reloadedSasuke.Description.Should().Be("Hậu duệ cuối cùng của gia tộc Uchiha");
         reloadedSasuke.Revisions.Should().HaveCount(1);
         reloadedSasuke.Revisions.First().ReviewStatus.Should().Be(BibleRevisionStatus.Draft);
@@ -297,7 +299,7 @@ public class SeriesBibleScenarioTests
         _db.BibleEntryRevisions.Add(rev);
         await _db.SaveChangesAsync();
 
-        var submitConceptHandler = new SubmitBibleConceptCommandHandler(_db, _sender.Object);
+        var submitConceptHandler = new SubmitBibleConceptCommandHandler(_db, _sender.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
         var reworkHandler = new RequestReworkBibleEntryRevisionCommandHandler(_db);
         var commentHandler = new CreateBibleConceptCommentCommandHandler(_db);
         var replyHandler = new ReplyBibleConceptCommentCommandHandler(_db);
@@ -406,7 +408,7 @@ public class SeriesBibleScenarioTests
     }
 
     [Fact]
-    public async Task Scenario_ChapterProgression_InheritanceCh1ToCh3_PerPanelStage_Supersede_CancelReplacement_And_Gate1()
+    public async Task Scenario_ChapterProgression_InheritanceCh1ToCh3_PerPanelStage_NewEra_DeleteGuard_And_Gate1()
     {
         // 1. Setup Character with v1 CanonLocked
         var naruto = _bible.AddEntry(BibleEntryCategory.Character, "CHR03", "Naruto", "Ninja Làng Lá");
@@ -443,8 +445,6 @@ public class SeriesBibleScenarioTests
         _db.ChapterBibleBindings.Add(bindCh3);
 
         // Setup Ch2 scenes, pages and panels
-        var ch2Scene = Scene.Create(ch2.Id, 1, "Cảnh Ch2");
-        _db.Scenes.Add(ch2Scene);
         var ch2Page = Page.CreateNew(ch2.Id, 1, default, 1200, 1800, 300);
         _db.Pages.Add(ch2Page);
         var ch2Panel1 = Panel.Create(ch2Page.Id, 1, 1);
@@ -452,7 +452,7 @@ public class SeriesBibleScenarioTests
         _db.Panels.AddRange(ch2Panel1, ch2Panel2);
 
         // Script line in Ch2 referencing Naruto
-        var lineCh2 = ScriptLine.Create(ch2Scene.Id, 1, text: "Tôi đã lớn rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Naruto");
+        var lineCh2 = ScriptLine.Create(ch2.Id, 1, text: "Tôi đã lớn rồi!", kind: ScriptLineKind.Dialogue, speakerLabel: "Naruto");
         lineCh2.AssignToPanel(ch2Panel1.Id);
         _db.ScriptLines.Add(lineCh2);
 
@@ -462,55 +462,43 @@ public class SeriesBibleScenarioTests
 
         await _db.SaveChangesAsync();
 
-        var addRevHandler = new AddBibleEntryRevisionCommandHandler(_db);
-        var cancelHandler = new CancelReplacementRevisionCommandHandler(_db);
+        var addRevHandler = new AddBibleEntryRevisionCommandHandler(_db, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), null, _resolver);
+        var deleteHandler = new DeleteBibleEntryRevisionCommandHandler(_db);
         var confirmHandler = new ConfirmBibleEntryRevisionCommandHandler(_db, _resolver);
         var freezeHandler = new FreezeChapterScriptCommandHandler(_db, _castGate);
 
-        // 3. Writer creates replacement revision v2 (supersedes v1) from Ch2
-        var supersedeCmd = new AddBibleEntryRevisionCommand(
+        // 3. Writer creates a new era "Trưởng thành" from Ch2 and binds it to Ch2 (Q53: no replacement of a locked version)
+        var newEraResult = await addRevHandler.Handle(new AddBibleEntryRevisionCommand(
             SeriesId: _series.Id,
             BibleEntryId: naruto.Id,
             UserId: _writerId,
-            Summary: "Tạo hình Naruto Trẻ em v2",
+            Summary: "Naruto trưởng thành",
             Description: "Naruto cập nhật trang phục",
-            SupersedesRevisionId: v1.Id,
-            SupersedeReason: "Cập nhật chi tiết trang phục chuẩn",
             ChapterId: ch2.Id,
-            StageName: "Trẻ em"
-        );
-        var supersedeResult = await addRevHandler.Handle(supersedeCmd, CancellationToken.None);
-        supersedeResult.IsSuccess.Should().BeTrue();
-        var v2Id = supersedeResult.Value.Id;
+            IsNewVariant: true,
+            VariantLabel: "Trưởng thành",
+            BindTo: "chapter"
+        ), CancellationToken.None);
+        newEraResult.IsSuccess.Should().BeTrue(newEraResult.ErrorMessage);
+        var reV2Id = newEraResult.Value!.Id;
 
-        // Verify Ch2 binding points to v2 with chosen_by_writer = true
-        var ch2BindingAfterSupersede = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch2.Id && b.BibleEntryId == naruto.Id);
-        ch2BindingAfterSupersede.BoundRevisionId.Should().Be(v2Id);
-        ch2BindingAfterSupersede.ChosenByWriter.Should().BeTrue();
+        var ch2BindingAfterNewEra = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch2.Id && b.BibleEntryId == naruto.Id);
+        ch2BindingAfterNewEra.BoundRevisionId.Should().Be(reV2Id);
+        ch2BindingAfterNewEra.ChosenByWriter.Should().BeTrue();
 
-        // 4. Test Cancel Replacement: Writer cancels v2 before any review event
-        var cancelResult = await cancelHandler.Handle(
-            new CancelReplacementRevisionCommand(_series.Id, naruto.Id, v2Id, _writerId),
-            CancellationToken.None);
-        cancelResult.IsSuccess.Should().BeTrue();
+        // 4. The new era is in use by Ch2, so the Writer cannot delete it (Q53)
+        var deleteInUse = await deleteHandler.Handle(
+            new DeleteBibleEntryRevisionCommand(_series.Id, naruto.Id, reV2Id, _writerId), CancellationToken.None);
+        deleteInUse.IsSuccess.Should().BeFalse();
+        deleteInUse.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        deleteInUse.ErrorMessage.Should().Contain("chương 2");
 
-        // Verify Ch2 binding rolled back to inherited v1
-        var ch2BindingAfterCancel = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch2.Id && b.BibleEntryId == naruto.Id);
-        ch2BindingAfterCancel.BoundRevisionId.Should().Be(v1.Id);
-        ch2BindingAfterCancel.ChosenByWriter.Should().BeFalse();
-
-        // 5. Re-create replacement revision v2 for Ch2
-        var reSupersedeResult = await addRevHandler.Handle(supersedeCmd, CancellationToken.None);
-        reSupersedeResult.IsSuccess.Should().BeTrue();
-        var reV2Id = reSupersedeResult.Value.Id;
-
-        // 6. Ch3 inheritance: Ch3 has chosen_by_writer = false.
-        // Ch3 inherits from Ch2 (closest previous chapter with binding), which bound reV2 (Q23: kế thừa về phía sau từ chương gần nhất)
+        // 6. Ch3 inherits from Ch2 (closest previous chapter with binding)
         await _resolver.ResolveInheritedAsync(_series.Id, 2);
         var ch3BindingBeforeLock = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch3.Id && b.BibleEntryId == naruto.Id);
         ch3BindingBeforeLock.BoundRevisionId.Should().Be(reV2Id);
 
-        // Ch1 keeps v1 (Q23 / 8A: supersede không tự chuyển chương cũ)
+        // Ch1 (frozen) keeps v1
         var ch1BindingBeforeLock = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch1.Id && b.BibleEntryId == naruto.Id);
         ch1BindingBeforeLock.BoundRevisionId.Should().Be(v1.Id);
 
@@ -539,12 +527,8 @@ public class SeriesBibleScenarioTests
             CancellationToken.None);
         confirmV2Result.IsSuccess.Should().BeTrue();
 
-        // Confirming reV2 marks v1 as Superseded, and updates inheritance for un-frozen Ch3!
-        var reloadedV1 = await _db.BibleEntryRevisions.Include(r => r.Events).FirstAsync(r => r.Id == v1.Id);
-        reloadedV1.Events.Should().Contain(e => e.Type == BibleRevisionEventType.Superseded);
-
         var ch3BindingAfterLock = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch3.Id && b.BibleEntryId == naruto.Id);
-        ch3BindingAfterLock.BoundRevisionId.Should().Be(reV2Id); // Ch3 now inherits reV2!
+        ch3BindingAfterLock.BoundRevisionId.Should().Be(reV2Id);
 
         // Frozen Ch1 still keeps v1
         var ch1Binding = await _db.ChapterBibleBindings.FirstAsync(b => b.ChapterId == ch1.Id && b.BibleEntryId == naruto.Id);
@@ -571,11 +555,9 @@ public class SeriesBibleScenarioTests
     {
         var chapter = Chapter.Create(_series.Id, 101, "Chương Thoại");
         _db.Chapters.Add(chapter);
-        var scene = Scene.Create(chapter.Id, 1, "Cảnh 1");
-        _db.Scenes.Add(scene);
 
-        var line1 = ScriptLine.Create(scene.Id, 1, text: "Tôi là Sakura!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sakura");
-        var line2 = ScriptLine.Create(scene.Id, 2, text: "Mình phải cố lên...", kind: ScriptLineKind.Thought, speakerLabel: "Sakura (nghĩ)");
+        var line1 = ScriptLine.Create(chapter.Id, 1, text: "Tôi là Sakura!", kind: ScriptLineKind.Dialogue, speakerLabel: "Sakura");
+        var line2 = ScriptLine.Create(chapter.Id, 2, text: "Mình phải cố lên...", kind: ScriptLineKind.Thought, speakerLabel: "Sakura (nghĩ)");
         _db.ScriptLines.AddRange(line1, line2);
         await _db.SaveChangesAsync();
 
@@ -614,9 +596,7 @@ public class SeriesBibleScenarioTests
         // Ch2 has a line with speaker "Kakashi"
         var ch2 = Chapter.Create(_series.Id, 202, "Chương 202");
         _db.Chapters.Add(ch2);
-        var scene2 = Scene.Create(ch2.Id, 1, "Cảnh Ch2");
-        _db.Scenes.Add(scene2);
-        var lineCh2 = ScriptLine.Create(scene2.Id, 1, text: "Nhìn vào mắt ta!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi");
+        var lineCh2 = ScriptLine.Create(ch2.Id, 1, text: "Nhìn vào mắt ta!", kind: ScriptLineKind.Dialogue, speakerLabel: "Kakashi");
         _db.ScriptLines.Add(lineCh2);
         await _db.SaveChangesAsync();
 

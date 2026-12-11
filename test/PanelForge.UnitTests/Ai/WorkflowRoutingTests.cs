@@ -27,18 +27,18 @@ public class WorkflowRoutingTests
     private static readonly string[] AllUsers = ["Producer", "Writer", "Artist", "Letterer", "Editor", "Reader"];
     private static readonly string[] Members = ["Producer", "Writer", "Artist", "Letterer", "Editor"];
 
-    /// <summary>(workflow, người dùng, kết quả mong đợi trên Scene mới seed: Forbidden | Conflict(thiếu context) | Ok).</summary>
+    /// <summary>(workflow, người dùng, kết quả mong đợi trên chương mới seed: Forbidden | Conflict(thiếu context) | Ok).</summary>
     public static IEnumerable<object[]> Matrix()
     {
         string[] RolesOf(AiWorkflowType t) => t switch
         {
             AiWorkflowType.FullScene or AiWorkflowType.Script => ["Producer", "Writer"],
             AiWorkflowType.Storyboard => ["Producer", "Writer", "Artist"],
-            AiWorkflowType.Artist => ["Artist"],
+            AiWorkflowType.Artist => [],
             AiWorkflowType.Editor => ["Producer", "Editor"],
             _ => ["Producer"]
         };
-        foreach (var type in Enum.GetValues<AiWorkflowType>().Where(t => t is not (AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.Letterer or AiWorkflowType.Producer)))
+        foreach (var type in Enum.GetValues<AiWorkflowType>().Where(t => t is not (AiWorkflowType.Copilot or AiWorkflowType.Thumbnail or AiWorkflowType.ImageDraft or AiWorkflowType.Letterer or AiWorkflowType.Producer)))
             foreach (var user in AllUsers)
             {
                 var allowedRole = RolesOf(type).Contains(user);
@@ -60,23 +60,25 @@ public class WorkflowRoutingTests
         {
             case "Ok": result.IsSuccess.Should().BeTrue(result.ErrorMessage); break;
             case "Forbidden": result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden); break;
-            default: result.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "đúng vai trò nhưng Scene chưa có script/layout/thoại"); break;
+            default: result.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "đúng vai trò nhưng chương chưa có script/layout/thoại"); break;
         }
         h.Db.AiWorkflowRuns.Count().Should().Be(result.IsSuccess ? 1 : 0, "bị chặn thì không tạo run và không gọi AI service");
         if (!result.IsSuccess) h.AiClient.Verify(c => c.StartRunAsync(It.IsAny<PanelForge.AI.Contracts.AiRunJob>(), default), Times.Never);
     }
 
     [Fact]
-    public async Task Run_Artist_ByProducerOrWriter_IsForbidden_EvenWithCompleteContext()
+    public async Task Run_Artist_IsForbiddenForEveryRole_EvenWithCompleteContext()
     {
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
 
-        foreach (var user in new[] { AiHarness.Producer, AiHarness.Writer, AiHarness.Editor, AiHarness.Letterer })
-            (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist, user), default))
-                .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist, AiHarness.Artist), default))
-            .IsSuccess.Should().BeTrue();
+        foreach (var user in new[] { AiHarness.Producer, AiHarness.Writer, AiHarness.Artist, AiHarness.Editor, AiHarness.Letterer })
+        {
+            var result = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist, user), default);
+            result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            result.ErrorMessage.Should().Contain("AI Studio").And.NotContain("Chỉ  của");
+        }
+        h.Db.AiWorkflowRuns.Count(r => r.WorkflowType == AiWorkflowType.Artist).Should().Be(0);
     }
 
     [Fact]
@@ -88,16 +90,6 @@ public class WorkflowRoutingTests
         (await h.RunHandler().Handle(cmd with { SeriesId = Guid.NewGuid() }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         (await h.RunHandler().Handle(cmd with { ChapterId = Guid.NewGuid() }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
 
-        // Scene của Chapter khác trong cùng Series không dùng được với Chapter trên request (BR-03)
-        var otherChapter = Chapter.Create(AiDemoSeeder.SeriesId, 4, "Chương khác");
-        h.Db.Chapters.Add(otherChapter);
-        var otherScene = Scene.Create(otherChapter.Id, 1, "Cảnh chương khác", "x");
-        h.Db.Scenes.Add(otherScene);
-        await h.Db.SaveChangesAsync();
-        (await h.RunHandler().Handle(cmd with { SceneId = otherScene.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
-
-        // Không có sceneId → 400
-        (await h.RunHandler().Handle(cmd with { SceneId = null }, default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await h.RunHandler().Handle(cmd with { WorkflowType = (AiWorkflowType)99 }, default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
@@ -113,7 +105,7 @@ public class WorkflowRoutingTests
     }
 
     [Fact]
-    public async Task Run_Assignment_GivenToSomeoneElse_BlocksTheRole_ButNotTheProducer()
+    public async Task Run_GridLot_GivenToSomeoneElse_BlocksTheRole_ButNotTheProducer()
     {
         var h = await AiHarness.CreateAsync();
         await AssignAsync(h, AiHarness.Editor, WorkspaceRole.Writer);   // việc Writer đã giao cho người khác
@@ -126,49 +118,25 @@ public class WorkflowRoutingTests
             .Should().BeTrue();
     }
 
+    /// <summary>Lưới: Writer chỉ cần là người được giao lô (ô chưa huỷ), không xét trạng thái ô như Artist/Letterer.</summary>
     [Theory]
-    [InlineData(AssignmentStatus.Assigned, true)]
-    [InlineData(AssignmentStatus.InProgress, true)]
-    [InlineData(AssignmentStatus.ReworkRequired, true)]
-    [InlineData(AssignmentStatus.Submitted, false)]
-    [InlineData(AssignmentStatus.Approved, false)]
-    public async Task Run_Assignment_MustBeInWorkingState(AssignmentStatus status, bool allowed)
+    [InlineData(StageTaskStatus.Assigned)]
+    [InlineData(StageTaskStatus.InProgress)]
+    [InlineData(StageTaskStatus.ReworkRequired)]
+    public async Task Run_GridWriterLot_AssigneeCanRun(StageTaskStatus status)
     {
         var h = await AiHarness.CreateAsync();
         await AssignAsync(h, AiHarness.Writer, WorkspaceRole.Writer, status);
 
         var result = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Script, AiHarness.Writer), default);
 
-        result.IsSuccess.Should().Be(allowed, result.ErrorMessage);
-        if (!allowed) result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
     }
 
     [Fact]
-    public async Task Run_Assignment_StageMustBelongToTheRole()
+    public void Policy_ArtistRunRoles_IsEmpty()
     {
-        var h = await AiHarness.CreateAsync();
-        var artistStage = PipelineStage.Create(Guid.NewGuid(), "Pencil", "pencil", 2, allowedRole: WorkspaceRole.Artist);
-        h.Db.PipelineStages.Add(artistStage);
-        await h.Db.SaveChangesAsync();
-        await AssignAsync(h, AiHarness.Writer, WorkspaceRole.Writer, stageId: artistStage.Id);   // Writer đứng ở stage dành cho Artist
-
-        var result = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Script, AiHarness.Writer), default);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        result.ErrorMessage.Should().Contain("Stage");
-    }
-
-    [Fact]
-    public async Task Run_Artist_RequiresOwnAssignmentWhenChapterHasArtistAssignments()
-    {
-        var h = await AiHarness.CreateAsync();
-        await h.AcceptScriptAndLayoutAsync();
-        await AssignAsync(h, AiHarness.Producer /* người khác */, WorkspaceRole.Artist);
-
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-
-        await AssignAsync(h, AiHarness.Artist, WorkspaceRole.Artist, AssignmentStatus.InProgress);
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).IsSuccess.Should().BeTrue();
+        PanelForge.Application.Features.AiAgents.Common.AiWorkflowPolicy.RunRoles(AiWorkflowType.Artist).Should().BeEmpty();
     }
 
     [Fact]
@@ -178,12 +146,11 @@ public class WorkflowRoutingTests
 
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Storyboard), default)).ErrorMessage.Should().Contain("script");
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Editor), default)).ErrorMessage.Should().Contain("script");
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).ErrorMessage.Should().Contain("layout");
+        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
         await h.AcceptScriptAndLayoutAsync();
-        (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Artist), default)).IsSuccess.Should().BeTrue();
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Editor), default)).IsSuccess.Should().BeTrue();
-        // Scene đã có Page do layout đã Accept → Storyboard không còn áp dụng được
+        // Chương đã có Page do layout đã Accept → Storyboard không còn áp dụng được
         var storyboard = await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Storyboard), default);
         storyboard.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         storyboard.ErrorMessage.Should().Contain("Page");
@@ -195,7 +162,7 @@ public class WorkflowRoutingTests
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
 
-        foreach (var type in new[] { AiWorkflowType.Artist, AiWorkflowType.Editor })
+        foreach (var type in new[] { AiWorkflowType.Editor })
         {
             var cmd = await h.CommandAsync(type);
             (await h.RunHandler().Handle(cmd with { ChapterVersion = cmd.ChapterVersion - 1 }, default)).ErrorCode
@@ -206,20 +173,19 @@ public class WorkflowRoutingTests
     }
 
     [Fact]
-    public async Task Run_AiDisabled_StillReportsAiDisabled()
+    public async Task Run_WithoutAiConfig_StillReportsAiDisabled()
     {
         var h = await AiHarness.CreateAsync();
-        (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings("Google Gemini", "ciphertext", false, 1_000_000, "[]");
+        h.Db.WorkspaceAiConfigs.Remove(await h.Db.WorkspaceAiConfigs.SingleAsync());
         await h.Db.SaveChangesAsync();
 
         (await h.RunHandler().Handle(await h.CommandAsync(AiWorkflowType.Script), default)).ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
     }
 
     // ── API availability: cùng bộ luật với RunWorkflow ───────────────────────
-    private static Task<Result<AiWorkflowAvailabilityResponse>> Availability(AiHarness h, Guid user, Guid? scene = null, bool withScene = true) =>
+    private static Task<Result<AiWorkflowAvailabilityResponse>> Availability(AiHarness h, Guid user) =>
         new GetWorkflowAvailabilityQueryHandler(h.Db, h.Auth, h.Settings).Handle(
-            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, user, AiDemoSeeder.ChapterId,
-                withScene ? scene ?? AiDemoSeeder.SceneId : null), default);
+            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, user, AiDemoSeeder.ChapterId), default);
 
     [Fact]
     public async Task Availability_ListsAllSevenWorkflows_WithAgentsRolesAndMissingConditions()
@@ -237,7 +203,7 @@ public class WorkflowRoutingTests
         artist.CanRun.Should().BeFalse();
         artist.Missing.Should().Contain(m => m.Code == "ROLE_NOT_ALLOWED" && m.Kind == "Permission");
         artist.Missing.Should().Contain(m => m.Code == "NO_LAYOUT" && m.Kind == "Context");
-        artist.RequiredRoles.Should().Equal(WorkspaceRole.Artist);
+        artist.RequiredRoles.Should().BeEmpty();
         artist.ResultKinds.Should().Equal("ImagePrompt");
 
         var storyboard = res.Workflows.Single(w => w.WorkflowType == AiWorkflowType.Storyboard);
@@ -252,11 +218,9 @@ public class WorkflowRoutingTests
 
         (await Availability(h, AiHarness.Reader)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await new GetWorkflowAvailabilityQueryHandler(h.Db, h.Auth, h.Settings).Handle(
-            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, AiHarness.Writer, Guid.NewGuid(), null), default))
+            new GetWorkflowAvailabilityQuery(AiDemoSeeder.SeriesId, AiHarness.Writer, Guid.NewGuid()), default))
             .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
 
-        var noScene = (await Availability(h, AiHarness.Writer, withScene: false)).Value!;
-        noScene.Workflows.Single(w => w.WorkflowType == AiWorkflowType.Script).Missing.Should().Contain(m => m.Code == "SCENE_REQUIRED");
     }
 
     [Fact]
@@ -271,7 +235,7 @@ public class WorkflowRoutingTests
         (await Availability(h, AiHarness.Producer)).Value!.Workflows.Single(w => w.WorkflowType == AiWorkflowType.Script)
             .Missing.Should().Contain(m => m.Code == "CHAPTER_LOCKED");
 
-        (await h.Db.WorkspaceAiConfigs.SingleAsync()).UpdateSettings("Google Gemini", "ciphertext", false, 1_000_000, "[]");
+        h.Db.WorkspaceAiConfigs.Remove(await h.Db.WorkspaceAiConfigs.SingleAsync());
         await h.Db.SaveChangesAsync();
         (await Availability(h, AiHarness.Producer)).Value!.Workflows.Should().OnlyContain(w => !w.CanRun && w.Missing.Any(m => m.Code == "AI_DISABLED"));
     }
@@ -303,20 +267,23 @@ public class WorkflowRoutingTests
         await h.Db.SaveChangesAsync();
     }
 
+    /// <summary>Giao một ô lưới (trang mới) của chương demo cho <paramref name="assignee"/> qua lô vai trò <paramref name="role"/>.</summary>
     private static async Task AssignAsync(
-        AiHarness h, Guid assignee, WorkspaceRole role, AssignmentStatus status = AssignmentStatus.Assigned,
-        DateTime? due = null, Guid? stageId = null)
+        AiHarness h, Guid assignee, WorkspaceRole role, StageTaskStatus status = StageTaskStatus.Assigned)
     {
-        var a = Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, Guid.NewGuid(),
-            stageId ?? Guid.NewGuid(), assignee, role, "Brief giao việc", dueDate: due);
-        switch (status)
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, assignee, role, AiHarness.Producer,
+            "Brief giao việc", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, Guid.NewGuid());
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        if (status != StageTaskStatus.Assigned) cell.Start(prerequisitesApproved: true);
+        if (status == StageTaskStatus.ReworkRequired)
         {
-            case AssignmentStatus.InProgress: a.StartWork(); break;
-            case AssignmentStatus.Submitted: a.SubmitForReview(); break;
-            case AssignmentStatus.Approved: a.MarkApproved(); break;
-            case AssignmentStatus.ReworkRequired: a.RequestRework("Sửa lại"); break;
+            cell.Submit(null, isApprovalGate: true);
+            cell.OpenReview(AiHarness.Editor);
+            cell.RequestChanges(prerequisitesApproved: true);
         }
-        h.Db.Assignments.Add(a);
+        h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
     }
 

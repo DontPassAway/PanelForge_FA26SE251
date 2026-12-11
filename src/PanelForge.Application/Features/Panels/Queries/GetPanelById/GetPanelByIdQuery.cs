@@ -43,7 +43,6 @@ public sealed class GetPanelByIdQueryHandler : IRequestHandler<GetPanelByIdQuery
             CreatedAt: panel.CreatedAt,
             UpdatedAt: panel.UpdatedAt,
             CreatedBy: panel.CreatedBy,
-            SceneId: panel.SceneId,
             ScriptLineIds: lineIds,
             Version: panel.Version
         );

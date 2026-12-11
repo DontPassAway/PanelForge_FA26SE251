@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Panels.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Services;
 
 namespace PanelForge.Application.Features.Panels.Services;
 
@@ -32,20 +34,24 @@ public sealed class PageLayoutReplacer
                 .ThenBy(p => p.PanelNumber)
                 .ToListAsync(ct);
 
-            var replacements = oldPanels
-                .Select((panel, index) => new
-                {
-                    panel.Id,
-                    NewPanelId = index < newPanels.Count ? newPanels[index].Id : (Guid?)null
-                })
-                .ToDictionary(x => x.Id, x => x.NewPanelId);
+            // TASK-74.1: khung là của kịch bản nên ghép theo PanelNumber, không theo thứ tự đọc: đổi thứ tự đọc không được
+            // chuyển dòng, artwork hay ghim của khung này sang khung khác.
+            var newByNumber = newPanels.GroupBy(p => p.PanelNumber).ToDictionary(g => g.Key, g => g.First());
+            var replacements = oldPanels.ToDictionary(
+                p => p.Id, p => newByNumber.TryGetValue(p.PanelNumber, out var next) ? next.Id : (Guid?)null);
             var oldPanelIds = replacements.Keys.ToList();
+            // Nạp dòng trước khi xoá khung: dòng đang được theo dõi sẽ bị EF gán PanelId = null khi khung cũ bị xoá.
+            var scriptLines = (await _db.ScriptLines
+                    .Where(l => l.PanelId.HasValue && oldPanelIds.Contains(l.PanelId.Value))
+                    .ToListAsync(ct))
+                .Select(l => (Line: l, OldPanelId: l.PanelId!.Value)).ToList();
 
             foreach (var panel in oldPanels)
                 panel.DeletedBy = userId.ToString();
             _db.Panels.RemoveRange(oldPanels);
             await _db.SaveChangesAsync(ct);
 
+            PanelReadingOrder.Apply(newPanels, await PageReadingOrder.DirectionOfPageAsync(_db, page.Id, ct));
             _db.Panels.AddRange(newPanels);
             await _db.SaveChangesAsync(ct);
 
@@ -68,17 +74,8 @@ public sealed class PageLayoutReplacer
             foreach (var variant in variants)
                 variant.ReassignPanel(replacements[variant.PanelId!.Value]);
 
-            var scriptLines = await _db.ScriptLines
-                .Where(l => l.PanelId.HasValue && oldPanelIds.Contains(l.PanelId.Value))
-                .ToListAsync(ct);
-            foreach (var line in scriptLines)
-                line.AssignToPanel(replacements[line.PanelId!.Value]);
-
-            var stageProgresses = await _db.StageProgresses
-                .Where(s => s.PanelId.HasValue && oldPanelIds.Contains(s.PanelId.Value))
-                .ToListAsync(ct);
-            foreach (var progress in stageProgresses)
-                progress.ReassignPanel(replacements[progress.PanelId!.Value]);
+            foreach (var (line, oldPanelId) in scriptLines)
+                line.AssignToPanel(replacements[oldPanelId]);
 
             var changeRequests = await _db.ChangeRequests
                 .Where(r => r.PanelId.HasValue && oldPanelIds.Contains(r.PanelId.Value))

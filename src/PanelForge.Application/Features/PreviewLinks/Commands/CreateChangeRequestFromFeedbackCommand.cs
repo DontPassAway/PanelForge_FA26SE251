@@ -14,10 +14,9 @@ namespace PanelForge.Application.Features.PreviewLinks.Commands;
 
 /// <summary>
 /// CF5 bước 7 / CF3 (việc 5.7, 3.7): sau khi chương được mở lại, Producer/Editor chuyển một phản hồi "cần sửa" thành
-/// ChangeRequest của một việc trong chương. Việc đã duyệt bị trả về làm lại (Approved → ReworkRequired, StageProgress
-/// Approved → ChangesRequested); việc chưa duyệt chỉ nhận thêm yêu cầu sửa. Người làm được báo (BR-14). Chương chỉ duyệt
-/// lại được khi yêu cầu đã được xác minh (ApproveChapter chặn ChangeRequest Open/Resolved).
-/// CF4 4.7: việc ở các stage sau của cùng Panel cũng bị trả về theo (xem StageProgressRules.InvalidateLaterStagesAsync).
+/// yêu cầu sửa của một ô lưới trong chương. Ô đã duyệt bị mở lại (Approved → ReworkRequired); ô chưa duyệt chỉ nhận thông
+/// báo yêu cầu sửa. Người làm được báo (BR-14). Chương chỉ duyệt lại được khi yêu cầu đã được xác minh
+/// (ApproveChapter chặn ChangeRequest Open/Resolved).
 /// </summary>
 public sealed record CreateChangeRequestFromFeedbackCommand(
     Guid ChapterId, Guid FeedbackId, Guid UserId, Guid AssignmentId, string? Description, DateTime? DueDate)
@@ -38,7 +37,7 @@ public sealed class CreateChangeRequestFromFeedbackCommandHandler
         if (feedback is null) return Fail("Phản hồi không tồn tại.", ResultErrorCodes.NotFound);
         if (feedback.Status != PreviewFeedbackStatus.NeedsChange)
             return Fail("Chỉ phản hồi đã phân loại \"cần sửa\" mới chuyển thành yêu cầu sửa.", ResultErrorCodes.Conflict);
-        if (feedback.ChangeRequestId.HasValue)
+        if (feedback.ChangeRequestId.HasValue || feedback.StageTaskId.HasValue)
             return Fail("Phản hồi này đã được chuyển thành yêu cầu sửa.", ResultErrorCodes.Conflict);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstAsync(c => c.Id == cmd.ChapterId, ct);
@@ -51,39 +50,9 @@ public sealed class CreateChangeRequestFromFeedbackCommandHandler
               (feedback.TriageNote is { } note ? $"\nGhi chú triage: {note}" : "")
             : cmd.Description.Trim();
 
-        var assignment = await _db.Assignments.FirstOrDefaultAsync(a => a.Id == cmd.AssignmentId && a.ChapterId == cmd.ChapterId, ct);
-        if (assignment is null)
-        {
-            // Lưới V3: AssignmentId mang id của ô lưới
-            var task = await _db.StageTasks.FirstOrDefaultAsync(t => t.Id == cmd.AssignmentId && t.ChapterId == cmd.ChapterId, ct);
-            if (task is null) return Fail("Việc được chọn không thuộc chương này.", ResultErrorCodes.NotFound);
-            return await FromGridAsync(cmd, feedback, task, description, ct);
-        }
-        if (assignment.Status is AssignmentStatus.Submitted or AssignmentStatus.UnderReview)
-            return Fail("Việc đang chờ duyệt: hãy trả về qua cổng duyệt (CF3) kèm yêu cầu sửa.", ResultErrorCodes.Conflict);
-
-        // Việc đã duyệt: mở lại stage đã đóng của các Panel việc bao phủ để người làm Start lại được
-        if (assignment.Status == AssignmentStatus.Approved)
-        {
-            if (await StageProgressRules.TransitionAsync(_db, assignment, r => r.ReopenForRework(), ct) is { } error)
-                return Fail(error, ResultErrorCodes.Conflict);
-            assignment.RequestRework(description);
-            assignment.UpdatedBy = cmd.UserId.ToString();
-
-            // CF4 4.7: kết quả stage này sẽ đổi nên việc đã dựa vào nó được đánh dấu cần kiểm tra ảnh hưởng (không tự làm lại)
-            await StageProgressRules.FlagImpactedWorkAsync(_db, assignment, description, ct);
-        }
-
-        var cr = ChangeRequest.Create(assignment.Id, chapter.Id, null, assignment.AssigneeUserId, cmd.UserId,
-            description, dueDate: cmd.DueDate, assetReferenceId: feedback.AssetReferenceId, panelId: feedback.PanelId);
-        _db.ChangeRequests.Add(cr);
-        feedback.LinkChangeRequest(cr.Id);
-        feedback.UpdatedBy = cmd.UserId.ToString();
-        _db.Notifications.Add(Notification.Create(assignment.AssigneeUserId, NotificationType.AssignmentChangesRequested,
-            "Có yêu cầu sửa từ phản hồi xem thử", description, assignment.Id, assignment.ChapterId));
-
-        await _db.SaveChangesAsync(ct);
-        return Result<PreviewFeedbackDto>.Success(await PreviewLinkRules.FeedbackDtoAsync(_db, feedback, ct));
+        var task = await _db.StageTasks.FirstOrDefaultAsync(t => t.Id == cmd.AssignmentId && t.ChapterId == cmd.ChapterId, ct);
+        if (task is null) return Fail("Việc được chọn không thuộc chương này.", ResultErrorCodes.NotFound);
+        return await FromGridAsync(cmd, feedback, task, description, ct);
     }
 
     /// <summary>

@@ -21,6 +21,7 @@ public class Series : BaseEntity
     /// <summary>V1.2: story arc của Series (Producer/Writer ghi), đưa vào input Writer Agent.</summary>
     public string? StoryArc { get; private set; }
     public ReadingDirection ReadingDirection { get; private set; }
+    public ReaderLayout ReaderLayout { get; private set; }
     public string Genre { get; private set; } = "Action";
     public string Format { get; private set; } = "Manga";
     public string? ReleaseScheduleJson { get; private set; }
@@ -33,21 +34,38 @@ public class Series : BaseEntity
     /// <summary>Producer đánh dấu bộ truyện đã hoàn thành (Reader thấy "Hoàn thành" thay vì "Đang ra").</summary>
     public bool IsCompleted { get; private set; }
 
-    /// <summary>Ngôn ngữ kịch bản gốc (BR-34, mặc định 'vi').</summary>
+    /// <summary>Cho phép một người vừa vẽ Concept vừa khoá Canon (nới lỏng BR-06 cho solo-creator, mặc định false).</summary>
+    public bool AllowSoloCreatorReview { get; private set; }
+    /// <summary>Plan 28 Q8: Producer bật/tắt AI (viết, dịch, gợi ý) cho riêng Series này. Mặc định bật.</summary>
+    public bool AiEnabled { get; private set; } = true;
+    /// <summary>Mức AI sinh ảnh của Series (Tắt / Chỉ gợi ý / Nháp theo bước); Producer đặt, mặc định Tắt.</summary>
+    public AiImageLevel AiImageLevel { get; private set; } = AiImageLevel.Off;
+    /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt: giữ chờ duyệt (mặc định) hay cho qua kèm dấu (TASK-425.22).</summary>
+    public AiReviewMode AiReviewMode { get; private set; } = AiReviewMode.HoldForReview;
+    /// <summary>
+    /// TASK-425.34: model ảnh ghim cho Series (ghim lúc có ảnh AI đầu tiên) để phong cách không trôi khi Admin đổi model của Studio.
+    /// Null = chưa ghim. Producer bỏ ghim thì ảnh kế tiếp ghim lại theo model hiện tại.
+    /// </summary>
+    public string? AiImageProvider { get; private set; }
+    public string? AiImageModel { get; private set; }
+    public string? AiImageFallbackModel { get; private set; }
+
+    /// <summary>TASK-53: kiểu màu chọn lúc tạo Series (đen trắng, màu mọi trang, màu N trang đầu mỗi chương).</summary>
+    public SeriesColorMode ColorMode { get; private set; } = SeriesColorMode.Monochrome;
+    /// <summary>Số trang đầu mỗi chương được tô màu khi <see cref="ColorMode"/> là ColorFirstPages; null ở kiểu khác.</summary>
+    public int? ColorFirstPageCount { get; private set; }
+
+    public const int MaxColorFirstPageCount = 100;
+
+    /// <summary>Ngôn ngữ kịch bản gốc (BR-34), luôn là 'vi' (Q49c).</summary>
     public string OriginalLanguage { get; private set; } = ContentLanguages.Original;
 
-    /// <summary>Các ngôn ngữ phát hành (BR-34, luôn chứa OriginalLanguage, mặc định ['vi', 'en']).</summary>
-    public List<string> ReleaseLanguages { get; private set; } = [ContentLanguages.Vietnamese, ContentLanguages.English];
+    /// <summary>Các ngôn ngữ phát hành (BR-34): cố định Việt, Anh, Nhật cho mọi Series (quyết định 2026-12-10).</summary>
+    public List<string> ReleaseLanguages { get; private set; } = [.. ContentLanguages.All];
 
     public StudioWorkspace Workspace { get; private set; } = default!;
     public SeriesBible? Bible { get; private set; }
     public PipelineDefinition? PipelineDefinition { get; private set; }
-
-    /// <summary>Task 8: Series-level typography presets (replaces SeriesPreset.TypographyPresetsJson).</summary>
-    public ICollection<TypographyPreset> TypographyPresets { get; private set; } = [];
-
-    /// <summary>Task 9: Series-level consistency rules (replaces SeriesPreset.ConsistencyRulesJson).</summary>
-    public ICollection<ConsistencyRule> ConsistencyRules { get; private set; } = [];
 
     public ICollection<Chapter> Chapters { get; private set; } = [];
     public ICollection<SeriesMember> Members { get; private set; } = [];
@@ -61,7 +79,8 @@ public class Series : BaseEntity
         string? synopsis = null,
         string genre = "Action",
         string format = "Manga",
-        string? releaseScheduleJson = null)
+        string? releaseScheduleJson = null,
+        ReaderLayout readerLayout = ReaderLayout.Paged)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
 
@@ -71,6 +90,7 @@ public class Series : BaseEntity
             Title = title.Trim(),
             Synopsis = synopsis?.Trim(),
             ReadingDirection = readingDirection,
+            ReaderLayout = readerLayout,
             Genre = string.IsNullOrWhiteSpace(genre) ? "Action" : genre.Trim(),
             Format = string.IsNullOrWhiteSpace(format) ? "Manga" : format.Trim(),
             ReleaseScheduleJson = releaseScheduleJson?.Trim()
@@ -84,11 +104,83 @@ public class Series : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Producer thiết lập ngôn ngữ gốc và danh sách ngôn ngữ phát hành (BR-34).</summary>
+    public void SetColorMode(SeriesColorMode mode, int? firstPageCount = null)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentException($"Kiểu màu '{mode}' không hợp lệ.", nameof(mode));
+        if (mode == SeriesColorMode.ColorFirstPages
+            && firstPageCount is not (>= 1 and <= MaxColorFirstPageCount))
+            throw new ArgumentException(
+                $"Kiểu màu vài trang đầu cần số trang màu từ 1 đến {MaxColorFirstPageCount}.", nameof(firstPageCount));
+
+        ColorMode = mode;
+        ColorFirstPageCount = mode == SeriesColorMode.ColorFirstPages ? firstPageCount : null;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Trang số <paramref name="pageNumber"/> của một chương có việc Color không (Color của pipeline vẫn phải bật).</summary>
+    public bool IsColorPage(int pageNumber) => ColorMode switch
+    {
+        SeriesColorMode.Monochrome => false,
+        SeriesColorMode.ColorFirstPages => pageNumber <= (ColorFirstPageCount ?? 0),
+        _ => true
+    };
+
+    public void SetAiImageLevel(AiImageLevel level)
+    {
+        if (!Enum.IsDefined(level)) throw new ArgumentException($"Mức AI sinh ảnh '{level}' không hợp lệ.", nameof(level));
+        if (AiImageLevel == level) return;
+        AiImageLevel = level;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void PinAiImageModel(string provider, string model, string? fallbackModel)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+        ArgumentException.ThrowIfNullOrWhiteSpace(model);
+        AiImageProvider = provider;
+        AiImageModel = model;
+        AiImageFallbackModel = string.IsNullOrWhiteSpace(fallbackModel) || fallbackModel == model ? null : fallbackModel;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void ClearAiImageModelPin()
+    {
+        if (AiImageModel is null) return;
+        AiImageProvider = AiImageModel = AiImageFallbackModel = null;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetAiReviewMode(AiReviewMode mode)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentException($"Chế độ duyệt ảnh AI '{mode}' không hợp lệ.", nameof(mode));
+        if (AiReviewMode == mode) return;
+        AiReviewMode = mode;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetAiEnabled(bool enabled)
+    {
+        if (AiEnabled == enabled) return;
+        AiEnabled = enabled;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetAllowSoloCreatorReview(bool allowSoloCreatorReview)
+    {
+        if (AllowSoloCreatorReview == allowSoloCreatorReview) return;
+        AllowSoloCreatorReview = allowSoloCreatorReview;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Đặt danh sách ngôn ngữ phát hành (BR-34). Ngôn ngữ gốc cố định là tiếng Việt (Q49c). Không còn API cho Producer đổi.</summary>
     public void SetLanguages(string originalLanguage, IEnumerable<string> releaseLanguages)
     {
         var original = ContentLanguages.Normalize(originalLanguage)
             ?? throw new ArgumentException($"Ngôn ngữ gốc '{originalLanguage}' không thuộc ContentLanguages.", nameof(originalLanguage));
+        if (original != ContentLanguages.Original)
+            throw new ArgumentException(
+                $"Ngôn ngữ gốc của Series cố định là '{ContentLanguages.Original}'; '{original}' chỉ là ngôn ngữ dịch.",
+                nameof(originalLanguage));
 
         var releases = new List<string>();
         foreach (var l in releaseLanguages)
@@ -114,13 +206,15 @@ public class Series : BaseEntity
         string? genre = null,
         string? format = null,
         string? releaseScheduleJson = null,
-        string? storyArc = null)
+        string? storyArc = null,
+        ReaderLayout? readerLayout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         Title = title.Trim();
         if (storyArc != null) StoryArc = string.IsNullOrWhiteSpace(storyArc) ? null : storyArc.Trim();
         Synopsis = synopsis?.Trim();
         ReadingDirection = readingDirection;
+        if (readerLayout is { } layout) ReaderLayout = layout;
         if (!string.IsNullOrWhiteSpace(genre)) Genre = genre.Trim();
         if (!string.IsNullOrWhiteSpace(format)) Format = format.Trim();
         if (releaseScheduleJson != null) ReleaseScheduleJson = releaseScheduleJson.Trim();

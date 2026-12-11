@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -26,9 +27,6 @@ public static class ChapterLockGate
         if (!await db.Pages.AnyAsync(p => p.ChapterId == chapter.Id, ct))
             items.Add(new("NO_PAGES", true, 0, "Chapter chưa có Page nào, chưa thể duyệt."));
 
-        var unfinished = await db.Assignments.CountAsync(a => a.ChapterId == chapter.Id && a.Status != AssignmentStatus.Approved, ct);
-        Block("ASSIGNMENTS_NOT_APPROVED", unfinished, $"Còn {unfinished} việc chưa được duyệt, chưa thể duyệt Chapter.");
-
         // Lưới V3: chương đã sinh ô (kể cả chưa giao lô) là chương dùng lưới; ô Unassigned cũng chặn duyệt chương.
         var usesGrid = await WorkScopeGuard.UsesGridAsync(db, chapter.Id, ct);
         var gridUnfinished = usesGrid
@@ -41,29 +39,40 @@ public static class ChapterLockGate
             (c.Status == ChangeRequestStatus.Open || c.Status == ChangeRequestStatus.Resolved), ct);
         Block("OPEN_CHANGE_REQUESTS", openRequests, $"Còn {openRequests} yêu cầu sửa chưa đóng, chưa thể duyệt Chapter.");
 
-        var blockingFindings = await db.ConsistencyFindings.CountAsync(f => f.ChapterId == chapter.Id &&
+        var blockingFindings = await db.ConsistencyFindings.Where(ConsistencyFinding.OpenFilter).CountAsync(f => f.ChapterId == chapter.Id &&
             f.Severity == ConsistencyFindingSeverity.Blocking &&
             // Finding ảnh kiểu cũ dùng điểm giả (hash) → không được chặn duyệt chương
-            f.RuleCode != PanelForge.Application.Features.Consistency.Common.ConsistencyChecker.VisualCharacterDeviation &&
-            (f.Status == ConsistencyFindingStatus.Open || f.Status == ConsistencyFindingStatus.Confirmed ||
-             f.Status == ConsistencyFindingStatus.NeedsClarification), ct);
+            f.RuleCode != PanelForge.Application.Features.Consistency.Common.ConsistencyChecker.VisualCharacterDeviation, ct);
         Block("BLOCKING_FINDINGS", blockingFindings, $"Còn {blockingFindings} lỗi nhất quán mức Blocking chưa xử lý, chưa thể duyệt Chapter.");
 
-        // BR-12: cờ ảnh hưởng ⚑ chưa quyết định Keep/Rework. FlagImpactReview giữ nguyên trạng thái Approved của việc,
-        // nên ASSIGNMENTS_NOT_APPROVED không bắt được trường hợp này.
-        var chapterPanelIds = db.Panels.Where(p => db.Pages.Any(pg => pg.Id == p.PageId && pg.ChapterId == chapter.Id)).Select(p => p.Id);
+        // BR-12: cờ ảnh hưởng ⚑ chưa quyết định Keep/Rework. Ô đã duyệt vẫn có thể mang cờ nên TASK_GRID_NOT_APPROVED không bắt được.
         var impactFlags =
-            await db.Assignments.CountAsync(a => a.ChapterId == chapter.Id && (a.ImpactReviewRequestedAt != null || a.HasScriptImpact), ct) +
-            await db.StageProgresses.CountAsync(sp => sp.PanelId.HasValue && chapterPanelIds.Contains(sp.PanelId.Value) && sp.HasScriptImpact, ct) +
             await db.StageTasks.CountAsync(t => t.ChapterId == chapter.Id && t.IsInputOutdated && t.Status != StageTaskStatus.Cancelled, ct);
         Block("IMPACT_FLAGS", impactFlags, $"Còn {impactFlags} cờ ảnh hưởng ⚑ chưa quyết định Keep/Rework, chưa thể duyệt Chapter.");
 
-        // Trang chưa từng được giao cho Artist/Letterer thì không có lượt duyệt Gate 2 nào. Đang để cảnh báo vì luồng cũ
-        // vẫn cho phép duyệt chương không qua giao việc; chuyển thành Block khi Gate 1 tự giao Page (P1-02).
-        var unassignedPages = await PagesWithoutProductionWorkAsync(db, chapter.Id, ct);
-        if (unassignedPages.Count > 0)
-            items.Add(new("PAGES_WITHOUT_WORK", false, unassignedPages.Count,
-                $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa qua duyệt Gate 2."));
+        // Q45 (Plan 19 §2.6): chương AI không dùng lưới thì cổng là Producer duyệt ảnh AI từng trang (thay cho duyệt ô lưới)
+        var aiSeries = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId)
+            .Select(s => s.AiImageLevel).FirstOrDefaultAsync(ct) == AiImageLevel.DraftPerStep;
+        if (aiSeries && !usesGrid)
+        {
+            // Plan 19 §6: Editor rút chương về chỉnh sửa thì Producer chưa duyệt chương được, kể cả khi mọi trang còn "Đã duyệt"
+            var submission = await AiChapterSubmissionRules.EvaluateAsync(db, chapter.Id, ct);
+            Block("AI_CHAPTER_NOT_SUBMITTED", submission.State == AiChapterSubmissionState.Editing ? 1 : 0,
+                "Editor chưa nộp chương ảnh AI (hoặc đã rút về để chỉnh sửa), chưa thể duyệt Chapter.");
+            var aiPages = await AiPageReviewRules.EvaluateAsync(db, chapter.SeriesId, chapter.Id, ct);
+            var notApproved = aiPages.Where(p => p.State != AiPageState.Approved).Select(p => p.PageNumber).ToList();
+            Block("AI_PAGES_NOT_APPROVED", notApproved.Count,
+                $"Trang {string.Join(", ", notApproved)} chưa được Producer duyệt ảnh AI, chưa thể duyệt Chapter.");
+        }
+        else
+        {
+            // Trang chưa từng được giao cho Artist/Letterer thì không có lượt duyệt Gate 2 nào. Đang để cảnh báo vì luồng cũ
+            // vẫn cho phép duyệt chương không qua giao việc; chuyển thành Block khi Gate 1 tự giao Page (P1-02).
+            var unassignedPages = await PagesWithoutProductionWorkAsync(db, chapter.Id, ct);
+            if (unassignedPages.Count > 0)
+                items.Add(new("PAGES_WITHOUT_WORK", false, unassignedPages.Count,
+                    $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa qua duyệt Gate 2."));
+        }
 
         // Cảnh báo (không chặn Approve): script chưa đóng băng, đề xuất AI còn chờ quyết định (sẽ không Accept được sau khi duyệt)
         if (!chapter.IsScriptFrozen) items.Add(new("SCRIPT_NOT_FROZEN", false, 0, "Kịch bản chưa được đóng băng (freeze-script)."));
@@ -75,28 +84,12 @@ public static class ChapterLockGate
 
     private static async Task<List<int>> PagesWithoutProductionWorkAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
     {
-        var work = await db.Assignments.AsNoTracking()
-            .Where(a => a.ChapterId == chapterId &&
-                        (a.AssignedRole == WorkspaceRole.Artist || a.AssignedRole == WorkspaceRole.Letterer))
-            .Select(a => new { a.EntityType, a.TargetEntityId })
-            .ToListAsync(ct);
-        if (work.Any(a => a.EntityType == WorkflowEntityType.Chapter)) return [];
-
-        var panelTargets = work.Where(a => a.EntityType == WorkflowEntityType.Panel).Select(a => a.TargetEntityId).ToList();
-        var covered = work.Where(a => a.EntityType == WorkflowEntityType.Page).Select(a => a.TargetEntityId).ToHashSet();
-        covered.UnionWith(await db.Panels.AsNoTracking().Where(p => panelTargets.Contains(p.Id)).Select(p => p.PageId).ToListAsync(ct));
-        // Lưới V3: ô cấp Trang đã giao (theo lô) cho Artist/Letterer cũng tính là trang đã có việc.
-        covered.UnionWith(await (from t in db.StageTasks.AsNoTracking()
-                                 join l in db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
-                                 where t.ChapterId == chapterId && t.PageId != null && t.Status != StageTaskStatus.Cancelled &&
-                                       (l.AssignedRole == WorkspaceRole.Artist || l.AssignedRole == WorkspaceRole.Letterer)
-                                 select t.PageId!.Value).ToListAsync(ct));
-        // Ô lưới V3 cấp Trang đã có người nhận ở công đoạn của Artist/Letterer cũng tính là trang đã được giao
-        covered.UnionWith(await (from t in db.StageTasks.AsNoTracking()
-                                 join l in db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
-                                 where t.ChapterId == chapterId && t.PageId != null &&
-                                       (l.AssignedRole == WorkspaceRole.Artist || l.AssignedRole == WorkspaceRole.Letterer)
-                                 select t.PageId!.Value).ToListAsync(ct));
+        // Ô cấp Trang đã giao (theo lô) cho Artist/Letterer là trang đã có việc.
+        var covered = await (from t in db.StageTasks.AsNoTracking()
+                             join l in db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
+                             where t.ChapterId == chapterId && t.PageId != null && t.Status != StageTaskStatus.Cancelled &&
+                                   (l.AssignedRole == WorkspaceRole.Artist || l.AssignedRole == WorkspaceRole.Letterer)
+                             select t.PageId!.Value).Distinct().ToListAsync(ct);
 
         return await db.Pages.AsNoTracking()
             .Where(p => p.ChapterId == chapterId && !covered.Contains(p.Id))

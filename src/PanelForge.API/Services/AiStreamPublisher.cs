@@ -2,41 +2,33 @@ using Microsoft.AspNetCore.SignalR;
 using PanelForge.AI.Contracts;
 using PanelForge.API.Hubs;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Queries.CanJoinRunStream;
 
 namespace PanelForge.API.Services;
 
-public sealed class AiStreamPublisher : IAiStreamPublisher
+public sealed class AiStreamPublisher(
+    IHubContext<AiStreamHub> hub, AuthorizedHubSubscriptions<AiStreamHub> subscriptions) : IAiStreamPublisher
 {
-    private readonly IHubContext<AiStreamHub> _hub;
-
-    public AiStreamPublisher(IHubContext<AiStreamHub> hub) => _hub = hub;
-
-    public async Task PublishStepRecordedAsync(Guid runId, AgentStepReport report, string runStatus, CancellationToken ct = default)
-    {
-        var group = $"run_{runId.ToString().ToLowerInvariant()}";
-        await _hub.Clients.Group(group).SendAsync("StepRecorded", new
+    public Task PublishStepRecordedAsync(Guid runId, AgentStepReport report, string runStatus, CancellationToken ct = default)
+        => PublishAsync(runId, "StepRecorded", new
         {
             runId,
             stepIndex = report.StepIndex,
             agent = report.Agent,
             round = report.Round,
             succeeded = report.Succeeded,
-            outputJson = report.OutputJson,
-            errorCode = report.ErrorCode,
-            errorMessage = report.ErrorMessage,
             runStatus
         }, ct);
-    }
 
-    public async Task PublishRunStatusChangedAsync(Guid runId, string status, string? errorCode = null, string? errorMessage = null, CancellationToken ct = default)
+    public Task PublishRunStatusChangedAsync(
+        Guid runId, string status, string? errorCode = null, string? errorMessage = null, CancellationToken ct = default)
+        => PublishAsync(runId, "RunStatusChanged", new { runId, status, errorCode, errorMessage }, ct);
+
+    private async Task PublishAsync(Guid runId, string eventName, object payload, CancellationToken ct)
     {
-        var group = $"run_{runId.ToString().ToLowerInvariant()}";
-        await _hub.Clients.Group(group).SendAsync("RunStatusChanged", new
-        {
-            runId,
-            status,
-            errorCode,
-            errorMessage
-        }, ct);
+        var recipients = await subscriptions.GetAuthorizedConnectionIdsAsync(
+            AiStreamHub.RunGroup(runId), userId => new CanJoinRunStreamQuery(runId, userId), ct);
+        if (recipients.Count > 0)
+            await hub.Clients.Clients(recipients).SendAsync(eventName, payload, ct);
     }
 }

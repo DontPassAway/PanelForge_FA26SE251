@@ -23,7 +23,7 @@ public sealed class ArtistAgent
         var panels = artist.Panels.OrderBy(p => p.ReadingOrder).ToList();
         var panelKeys = panels.Select((p, i) => (Key: $"P{i + 1}", Panel: p)).ToList();
         var lineText = ctx.BaselineScript.ToDictionary(l => l.LineId);
-        var codeById = keys.CharactersByCode.Values.ToDictionary(c => c.EntryId, c => c.Code);
+        var codeById = keys.CharactersByCode.Values.DistinctBy(c => c.EntryId).ToDictionary(c => c.EntryId, c => c.Code);
 
         var sb = new StringBuilder();
         sb.AppendLine($"[[agent:artist]] [[panels:{panels.Count}]] [[direction:{ctx.ReadingDirection}]]");
@@ -32,7 +32,7 @@ public sealed class ArtistAgent
             sb.AppendLine("## Story arc của Series (dữ liệu)").AppendLine(ctx.SeriesStoryArc).AppendLine();
         if (!string.IsNullOrWhiteSpace(ctx.ChapterOutline))
             sb.AppendLine($"## Outline chương {ctx.ChapterNumber} (dữ liệu)").AppendLine(ctx.ChapterOutline).AppendLine();
-        sb.AppendLine("## Scene (dữ liệu)").AppendLine($"{ctx.SceneHeading} — {ctx.SceneSummary}").AppendLine();
+        sb.AppendLine("## Chương (dữ liệu)").AppendLine($"{ctx.ChapterTitle}").AppendLine();
         sb.AppendLine($"## Style rules của Series (dữ liệu)");
         if (artist.StyleRules.Count == 0) sb.AppendLine("(Series chưa có style rule nào)");
         foreach (var r in artist.StyleRules)
@@ -59,7 +59,7 @@ public sealed class ArtistAgent
         });
 
         var call = await _runner.RunAsync<ArtistPromptSet>(Prompt, sb.ToString(),
-            text => Parse(text, ctx, keys, artist, panelKeys.ToDictionary(x => x.Key, x => x.Panel)), ct);
+            text => Parse(text, ctx, keys, artist, panelKeys.ToDictionary(x => x.Key, x => x.Panel)), ct, lowReasoning: true);
         return (call, inputJson);
     }
 
@@ -74,6 +74,11 @@ public sealed class ArtistAgent
         var result = new List<ArtistPanelPrompt>();
         foreach (var p in model.Panels)
         {
+            if (p is null)
+            {
+                errors.Add("Mảng panels chứa phần tử null.");
+                continue;
+            }
             if (p.PanelKey is null || !panelsByKey.TryGetValue(p.PanelKey.Trim().ToUpperInvariant(), out var panel))
             {
                 errors.Add($"panelKey '{p.PanelKey}' không có trong danh sách panel.");
@@ -82,7 +87,7 @@ public sealed class ArtistAgent
             var refs = new List<Guid>();
             foreach (var key in p.ReferenceKeys ?? [])
             {
-                if (keys.Bible.TryGetValue(key.Trim().ToUpperInvariant(), out var b))
+                if (!string.IsNullOrWhiteSpace(key) && keys.Bible.TryGetValue(key.Trim().ToUpperInvariant(), out var b))
                 {
                     if (!refs.Contains(b.EntryId)) refs.Add(b.EntryId);
                 }
@@ -93,9 +98,9 @@ public sealed class ArtistAgent
         }
         if (errors.Count > 0) return (null, errors);
 
-        var set = new ArtistPromptSet(AiProtocol.SchemaVersion, ctx.RunId, ctx.SceneId, artist.LayoutRevisionId,
+        var set = new ArtistPromptSet(AiProtocol.SchemaVersion, ctx.RunId, ctx.ChapterId, artist.LayoutRevisionId,
             result.OrderBy(r => panelsByKey.Values.First(v => v.PanelId == r.PanelId).ReadingOrder).ToList(), model.StyleSummary?.Trim());
-        var validation = ContentRules.ValidateArtist(set, ctx.RunId, ctx.SceneId, artist, ctx.Bible.Select(b => b.EntryId).ToHashSet());
+        var validation = ContentRules.ValidateArtist(set, ctx.RunId, ctx.ChapterId, artist, ctx.Bible.Select(b => b.EntryId).ToHashSet());
         return validation.Count == 0 ? (set, []) : (null, validation);
     }
 

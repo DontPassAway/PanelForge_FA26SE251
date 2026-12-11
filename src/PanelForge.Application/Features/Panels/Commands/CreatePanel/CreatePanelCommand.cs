@@ -8,6 +8,8 @@ using DomainPanel = PanelForge.Domain.Entities.Content.Panel;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.ScriptLines.Common;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Panels.Commands.CreatePanel;
 
@@ -15,7 +17,6 @@ public sealed record CreatePanelCommand(
     Guid PageId,
     Guid UserId,
     int? PanelNumber = null,
-    int? ReadingOrder = null,
     string? BoundingBox = null,
     string? Direction = null
 ) : IRequest<Result<PanelDto>>;
@@ -34,22 +35,26 @@ public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelComma
     public async Task<Result<PanelDto>> Handle(CreatePanelCommand command, CancellationToken cancellationToken)
     {
         // 1. Kiểm tra Page có tồn tại không
-        var chapterId = await _dbContext.Pages
+        var chapterInfo = await _dbContext.Pages
             .Where(p => p.Id == command.PageId)
-            .Select(p => (Guid?)p.ChapterId)
+            .Select(p => new { ChapterId = (Guid?)p.ChapterId })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (chapterId is null)
+        if (chapterInfo?.ChapterId is null)
             return Result<PanelDto>.Failure($"Page {command.PageId} không tồn tại.");
+
+        var chapterId = chapterInfo.ChapterId.Value;
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, command.PageId, cancellationToken) is { } readOnly)
             return Result<PanelDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, chapterId, command.UserId, cancellationToken, _auth) is { } locked)
+            return Result<PanelDto>.Failure(locked.Message, locked.Code);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyReasonAsync(_dbContext, command.UserId, command.PageId, null, cancellationToken, layout: true) is { } outOfScope)
-            return Result<PanelDto>.Failure(outOfScope, ResultErrorCodes.Forbidden);
-        if (await ScriptLineRules.WriterStructureBlockedReasonAsync(_dbContext, _auth, command.UserId, chapterId.Value, cancellationToken) is { } writerBlock)
+        if (await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, command.PageId, null, cancellationToken, layout: true) is { } outOfScope)
+            return Result<PanelDto>.Failure(outOfScope.Message, outOfScope.Code);
+        if (await ScriptLineRules.WriterStructureBlockedReasonAsync(_dbContext, _auth, command.UserId, chapterId, cancellationToken) is { } writerBlock)
             return Result<PanelDto>.Failure(writerBlock.Error, writerBlock.Code);
 
-        // 2. Tính số Panel và ReadingOrder tự động nếu chưa truyền vào
+        // 2. Tính số Panel tự động nếu chưa truyền vào; thứ tự đọc tính lại cả trang theo hướng của Series
         int panelNumber;
         if (command.PanelNumber.HasValue && command.PanelNumber.Value > 0)
         {
@@ -63,19 +68,6 @@ public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelComma
             panelNumber = (maxNum ?? 0) + 1;
         }
 
-        int readingOrder;
-        if (command.ReadingOrder.HasValue && command.ReadingOrder.Value > 0)
-        {
-            readingOrder = command.ReadingOrder.Value;
-        }
-        else
-        {
-            var maxOrder = await _dbContext.Panels
-                .Where(p => p.PageId == command.PageId)
-                .MaxAsync(p => (int?)p.ReadingOrder, cancellationToken);
-            readingOrder = (maxOrder ?? 0) + 1;
-        }
-
         // 3. Khởi tạo Panel
         DomainPanel panel;
         try
@@ -83,7 +75,7 @@ public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelComma
             panel = DomainPanel.Create(
                 pageId: command.PageId,
                 panelNumber: panelNumber,
-                readingOrder: readingOrder,
+                readingOrder: 1,
                 boundingBox: command.BoundingBox ?? "{}",
                 direction: command.Direction
             );
@@ -94,6 +86,7 @@ public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelComma
             return Result<PanelDto>.Failure(ex.Message);
         }
 
+        await PageReadingOrder.RecomputeAsync(_dbContext, command.PageId, cancellationToken, added: panel);
         _dbContext.Panels.Add(panel);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
@@ -107,7 +100,6 @@ public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelComma
             CreatedAt: panel.CreatedAt,
             UpdatedAt: panel.UpdatedAt,
             CreatedBy: panel.CreatedBy,
-            SceneId: panel.SceneId,
             Version: panel.Version,
             Direction: panel.Direction
         ));

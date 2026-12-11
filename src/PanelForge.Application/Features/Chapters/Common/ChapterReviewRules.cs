@@ -29,7 +29,8 @@ internal static class ChapterReviewRules
     public static async Task<List<Guid>> MemberIdsAsync(
         IPanelForgeDbContext db, Guid workspaceId, WorkspaceRole role, Guid excludeUserId, CancellationToken ct) =>
         await db.WorkspaceMembers.AsNoTracking()
-            .Where(m => m.WorkspaceId == workspaceId && m.Role == role && m.UserId != excludeUserId)
+            .Where(m => m.WorkspaceId == workspaceId && m.Role == role && m.UserId != excludeUserId
+                        && m.Status == WorkspaceMemberStatus.Active)
             .Select(m => m.UserId).ToListAsync(ct);
 
     public static string Label(Chapter c) => c.Title is { Length: > 0 } t ? $"Chương {c.ChapterNumber}: {t}" : $"Chương {c.ChapterNumber}";

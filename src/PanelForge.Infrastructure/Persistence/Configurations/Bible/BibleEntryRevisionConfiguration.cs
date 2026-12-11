@@ -29,12 +29,11 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("version_number")
                .HasColumnType("integer")
                .IsRequired();
-        // Chỉ duy nhất trong các bản còn sống: xoá mềm bản cuối rồi thêm bản mới (Max(VersionNumber)+1 không thấy dòng đã xoá)
-        // không còn đụng số version của dòng đã xoá (BR-01, BR-15)
-        builder.HasIndex(r => new { r.BibleEntryId, r.VersionNumber })
+        // BIB-01: Ràng buộc duy nhất theo từng biến thể (bible_entry_id, stage_name, version_number)
+        builder.HasIndex(r => new { r.BibleEntryId, r.StageName, r.VersionNumber })
                .IsUnique()
                .HasFilter("is_deleted = false")
-               .HasDatabaseName("ix_bible_entry_revisions_bible_entry_id_version");
+               .HasDatabaseName("ix_bible_entry_revisions_bible_entry_id_stage_version");
 
         builder.Property(r => r.Summary)
                .HasColumnName("summary")
@@ -63,7 +62,9 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
 
         builder.Property(r => r.StageName)
                .HasColumnName("stage_name")
-               .HasColumnType("varchar(100)");
+               .HasColumnType("varchar(100)")
+               .HasDefaultValue("Mặc định")
+               .IsRequired();
 
         builder.Property(r => r.IsInitialVersion)
                .HasColumnName("is_initial_version")
@@ -74,6 +75,22 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
         builder.Property(r => r.ArtistUserId)
                .HasColumnName("artist_user_id")
                .HasColumnType("uuid");
+
+        builder.Property(r => r.AssignedArtistUserId)
+               .HasColumnName("assigned_artist_user_id")
+               .HasColumnType("uuid");
+
+        builder.Property(r => r.AssignedById)
+               .HasColumnName("assigned_by_id")
+               .HasColumnType("uuid");
+
+        builder.Property(r => r.AssignedAt)
+               .HasColumnName("assigned_at")
+               .HasColumnType("timestamptz");
+
+        builder.Property(r => r.AssignmentDueDate)
+               .HasColumnName("assignment_due_date")
+               .HasColumnType("date");
 
         builder.Property(r => r.ReviewStatus)
                .HasColumnName("review_status")
@@ -90,6 +107,18 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("current_concept_event_id")
                .HasColumnType("uuid");
 
+        builder.Property(r => r.WriterEndorsedByUserId)
+               .HasColumnName("writer_endorsed_by_user_id")
+               .HasColumnType("uuid");
+
+        builder.Property(r => r.WriterEndorsedAt)
+               .HasColumnName("writer_endorsed_at")
+               .HasColumnType("timestamptz");
+
+        builder.Property(r => r.WriterEndorsedConceptVersion)
+               .HasColumnName("writer_endorsed_concept_version")
+               .HasColumnType("integer");
+
         builder.HasOne(r => r.CurrentConceptEvent)
                .WithMany()
                .HasForeignKey(r => r.CurrentConceptEventId)
@@ -99,6 +128,12 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("rework_feedback")
                .HasColumnType("varchar(1000)");
 
+        builder.Property(r => r.ReworkRound)
+               .HasColumnName("rework_round")
+               .HasColumnType("integer")
+               .HasDefaultValue(0)
+               .IsRequired();
+
         builder.Property(r => r.LockedAt)
                .HasColumnName("locked_at")
                .HasColumnType("timestamptz");
@@ -107,20 +142,9 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("locked_by_id")
                .HasColumnType("uuid");
 
-        builder.Property(r => r.SupersedesRevisionId)
-               .HasColumnName("supersedes_revision_id")
-               .HasColumnType("uuid");
-        builder.HasIndex(r => r.SupersedesRevisionId)
-               .HasDatabaseName("ix_bible_entry_revisions_supersedes_revision_id");
-
         builder.Property(r => r.CreatedAt)
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")
                .IsRequired();
-
-        builder.HasOne(r => r.SupersedesRevision)
-               .WithMany()
-               .HasForeignKey(r => r.SupersedesRevisionId)
-               .OnDelete(DeleteBehavior.Restrict);
     }
 }

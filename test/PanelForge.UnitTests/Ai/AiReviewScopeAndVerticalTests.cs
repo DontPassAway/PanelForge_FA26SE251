@@ -8,19 +8,23 @@ using Xunit;
 
 namespace PanelForge.UnitTests.Ai;
 
-/// <summary>Phạm vi khi từ chối đề xuất (BR-07) và layout AI cho Webtoon cuộn dọc.</summary>
+/// <summary>Phạm vi khi từ chối đề xuất (BR-07) và layout AI cho series hiển thị cuộn dọc.</summary>
 public sealed class AiReviewScopeAndVerticalTests
 {
     [Theory]
     [InlineData(AiSuggestionStatus.Rejected)]
     [InlineData(AiSuggestionStatus.ChangesRequested)]
-    public async Task WriterOutsideAssignment_CannotDecide_ButProducerCan(AiSuggestionStatus decision)
+    public async Task WriterOutsideGridLot_CannotDecide_ButProducerCan(AiSuggestionStatus decision)
     {
         var h = await AiHarness.CreateAsync();
         var runId = await h.RunMockAsync(AiWorkflowType.FullScene);
         var script = await h.SuggestionAsync(runId, AiSuggestionKind.Script);
-        h.Db.Assignments.Add(Assignment.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, WorkflowEntityType.Page, Guid.NewGuid(),
-            Guid.NewGuid(), Guid.NewGuid(), WorkspaceRole.Writer, "Việc của người khác"));
+        var stageId = Guid.NewGuid();
+        var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, Guid.NewGuid(), WorkspaceRole.Writer,
+            AiHarness.Producer, "Việc của người khác", null);
+        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, stageId, null);
+        cell.AssignTo(lot.Id);
+        h.Db.AddRange(lot, cell);
         await h.Db.SaveChangesAsync();
 
         (await h.ReviewAsync(script.Id, decision, AiHarness.Writer, reason: "Chưa đạt")).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
@@ -28,10 +32,13 @@ public sealed class AiReviewScopeAndVerticalTests
     }
 
     [Fact]
-    public async Task VerticalLayout_CreatesWebtoonPages()
+    public async Task VerticalScrollSeries_StillCreatesStandardPages_WithComputedReadingOrder()
     {
         var h = await AiHarness.CreateAsync();
-        var cmd = await h.CommandAsync(AiWorkflowType.FullScene) with { ReadingDirection = ReadingDirection.Vertical };
+        var series = await h.Db.Series.SingleAsync(s => s.Id == AiDemoSeeder.SeriesId);
+        series.UpdateDetails(series.Title, series.Synopsis, ReadingDirection.LeftToRight, readerLayout: ReaderLayout.VerticalScroll);
+        await h.Db.SaveChangesAsync();
+        var cmd = await h.CommandAsync(AiWorkflowType.FullScene) with { ReadingDirection = ReadingDirection.LeftToRight };
         var started = await h.RunHandler().Handle(cmd, default);
         started.IsSuccess.Should().BeTrue(started.ErrorMessage);
         await h.ExecuteWorkflowAsync(started.Value!.RunId);
@@ -44,6 +51,11 @@ public sealed class AiReviewScopeAndVerticalTests
         accepted.IsSuccess.Should().BeTrue(accepted.ErrorMessage);
 
         var created = await h.Db.Pages.Where(p => !before.Contains(p.Id)).ToListAsync();
-        created.Should().NotBeEmpty().And.OnlyContain(p => p.LayoutFormat == LayoutFormat.WebtoonLongstrip && p.HeightPx > p.WidthPx);
+        created.Should().NotBeEmpty().And.OnlyContain(p => p.LayoutFormat == LayoutFormat.StandardPage);
+        foreach (var page in created)
+        {
+            var orders = await h.Db.Panels.Where(p => p.PageId == page.Id).Select(p => p.ReadingOrder).ToListAsync();
+            orders.Order().Should().Equal(Enumerable.Range(1, orders.Count));
+        }
     }
 }

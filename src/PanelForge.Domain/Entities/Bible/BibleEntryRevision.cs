@@ -20,8 +20,8 @@ public class BibleEntryRevision : BaseEntity
     public string ContentHash { get; private set; } = default!;
     public Guid? AssociatedChapterId { get; private set; }
 
-    /// <summary>Tên giai đoạn do người dùng đặt, vd. "Lúc nhỏ", "Trưởng thành". Không phải số phiên bản.</summary>
-    public string? StageName { get; private set; }
+    /// <summary>Tên biến thể tạo hình do người dùng đặt, vd. "Mặc định", "Lúc nhỏ", "Trưởng thành". Không phải số phiên bản.</summary>
+    public string StageName { get; private set; } = "Mặc định";
 
     public bool IsInitialVersion { get; private set; } = false;
 
@@ -33,6 +33,7 @@ public class BibleEntryRevision : BaseEntity
 
     /// <summary>V2.5: Nhận xét/yêu cầu sửa của Writer, Editor hoặc Producer khi chuyển sang trạng thái ReworkRequired.</summary>
     public string? ReworkFeedback { get; private set; }
+    public int ReworkRound { get; private set; }
 
     /// <summary>
     /// Ảnh Concept hiện hành của phiên bản (ảnh của sự kiện ConceptSubmitted mới nhất). Là trạng thái chiếu từ Events,
@@ -44,24 +45,39 @@ public class BibleEntryRevision : BaseEntity
     public Guid? CurrentConceptEventId { get; private set; }
     public BibleRevisionEvent? CurrentConceptEvent { get; private set; }
 
+    /// <summary>Soft endorsement (non-blocking) của Writer cho phiên bản Concept hiện hành.</summary>
+    public Guid? WriterEndorsedByUserId { get; private set; }
+    public DateTime? WriterEndorsedAt { get; private set; }
+    public int? WriterEndorsedConceptVersion { get; private set; }
+
+    /// <summary>Người vẽ Editor giao riêng cho thời kỳ này; ưu tiên hơn người giao cho cả mục (BibleEntry).</summary>
+    public Guid? AssignedArtistUserId { get; private set; }
+    public Guid? AssignedById { get; private set; }
+    public DateTime? AssignedAt { get; private set; }
+    public DateOnly? AssignmentDueDate { get; private set; }
+
+    public int? CurrentConceptVersionNumber =>
+        CurrentConceptEventId.HasValue
+            ? Events.FirstOrDefault(e => e.Id == CurrentConceptEventId.Value)?.ConceptVersionNumber
+            : null;
+
+    public bool IsWriterEndorsedForCurrentConcept =>
+        WriterEndorsedAt.HasValue
+        && WriterEndorsedConceptVersion.HasValue
+        && CurrentConceptVersionNumber.HasValue
+        && WriterEndorsedConceptVersion.Value == CurrentConceptVersionNumber.Value;
+
     /// <summary>Dòng thời gian duyệt append-only của phiên bản này.</summary>
     public ICollection<BibleRevisionEvent> Events { get; private set; } = [];
 
     /// <summary>Đã qua ít nhất một bước kiểm duyệt (ngoài sự kiện Created): xoá đi sẽ mất provenance.</summary>
-    public bool HasReviewHistory => Events.Any(e => e.Type is not (BibleRevisionEventType.Created or BibleRevisionEventType.DraftOverwritten));
+    public bool HasReviewHistory => Events.Any(e => e.Type is not (
+        BibleRevisionEventType.Created or BibleRevisionEventType.DraftOverwritten or BibleRevisionEventType.DesignStarted));
 
     /// <summary>Editor đã xác nhận và khoá revision này làm Canon tham chiếu. Chỉ thêm metadata, nội dung vẫn bất biến; không có thao tác mở khoá.</summary>
     public DateTime? LockedAt { get; private set; }
     public Guid? LockedById { get; private set; }
-    public bool IsLocked => LockedAt.HasValue || ReviewStatus == BibleRevisionStatus.CanonLocked;
-    public bool IsSuperseded => Events.Any(e => e.Type == BibleRevisionEventType.Superseded);
-
-    /// <summary>
-    /// BIB-09 & Q23: Revision mà bản này thay thế (cùng biến thể).
-    /// Bản cũ vẫn giữ trạng thái CanonLocked cho tới khi bản thay thế được Editor khoá Canon (BIB-10).
-    /// </summary>
-    public Guid? SupersedesRevisionId { get; private set; }
-    public BibleEntryRevision? SupersedesRevision { get; private set; }
+    public bool IsLocked => ReviewStatus == BibleRevisionStatus.CanonLocked;
 
     public BibleEntry BibleEntry { get; internal set; } = default!;
 
@@ -85,9 +101,9 @@ public class BibleEntryRevision : BaseEntity
 
     /// <summary>
     /// V2.6 (Q20): Editor xác nhận = khoá Canon. Chỉ từ ConceptSubmitted, conceptEventId phải là phiên bản đang nộp.
-    /// Editor phải khác Artist đã nộp phiên bản đó (BR-06).
+    /// Editor phải khác Artist đã nộp phiên bản đó (BR-06), trừ khi Series bật AllowSoloCreatorReview.
     /// </summary>
-    public void ConfirmCanon(Guid editorId, Guid conceptEventId)
+    public void ConfirmCanon(Guid editorId, Guid conceptEventId, bool allowSoloCreatorReview = false)
     {
         if (IsLocked) throw new InvalidOperationException("Revision đã được khoá.");
         if (ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
@@ -101,8 +117,9 @@ public class BibleEntryRevision : BaseEntity
             throw new InvalidOperationException("Phiên bản concept xác nhận không phải phiên bản đang nộp.");
 
         var currentEvt = Events.FirstOrDefault(e => e.Id == conceptEventId);
-        if ((currentEvt?.ActorId.HasValue == true && currentEvt.ActorId.Value == editorId)
-            || (ArtistUserId.HasValue && ArtistUserId.Value == editorId))
+        var isSelfApproval = (currentEvt?.ActorId.HasValue == true && currentEvt.ActorId.Value == editorId)
+            || (ArtistUserId.HasValue && ArtistUserId.Value == editorId);
+        if (isSelfApproval && !allowSoloCreatorReview)
         {
             throw new UnauthorizedAccessException("Editor không thể tự xác nhận bản vẽ do chính mình nộp (BR-06).");
         }
@@ -119,18 +136,70 @@ public class BibleEntryRevision : BaseEntity
             assetSha256: currentEvt?.AssetSha256));
     }
 
+    public void ClearWriterEndorsement()
+    {
+        WriterEndorsedByUserId = null;
+        WriterEndorsedAt = null;
+        WriterEndorsedConceptVersion = null;
+    }
+
+    /// <summary>
+    /// Soft endorsement (non-blocking) của Writer cho phiên bản ConceptSubmitted hiện tại.
+    /// </summary>
+    public void SetWriterEndorsement(Guid writerId, bool? endorse = null)
+    {
+        if (IsLocked)
+            throw new InvalidOperationException("Revision đã được khoá Canon.");
+        if (ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
+            throw new InvalidOperationException("Chỉ xác nhận tạo hình được khi phiên bản đang ở trạng thái ConceptSubmitted.");
+
+        var currentEvt = CurrentConceptEventId.HasValue
+            ? Events.FirstOrDefault(e => e.Id == CurrentConceptEventId.Value)
+            : null;
+        if (currentEvt is null || !currentEvt.ConceptVersionNumber.HasValue)
+            throw new InvalidOperationException("Revision chưa có bản vẽ Concept đang nộp.");
+
+        var currentVersion = currentEvt.ConceptVersionNumber.Value;
+        var shouldEndorse = endorse ?? !IsWriterEndorsedForCurrentConcept;
+
+        if (!shouldEndorse)
+        {
+            ClearWriterEndorsement();
+            return;
+        }
+
+        if (IsWriterEndorsedForCurrentConcept && WriterEndorsedByUserId == writerId)
+        {
+            return;
+        }
+
+        WriterEndorsedByUserId = writerId;
+        WriterEndorsedAt = DateTime.UtcNow;
+        WriterEndorsedConceptVersion = currentVersion;
+        Events.Add(BibleRevisionEvent.Create(
+            Id,
+            BibleRevisionEventType.Endorsed,
+            writerId,
+            comment: $"Writer xác nhận tạo hình v{currentVersion}",
+            imageUrl: ConceptImageUrl,
+            conceptVersionNumber: currentVersion,
+            assetSha256: currentEvt.AssetSha256));
+    }
+
     /// <summary>
     /// Artist nộp bản vẽ Concept (v1, v2, ...). Trạng thái chuyển thành ConceptSubmitted, tăng ConceptVersionNumber.
     /// Cho phép nộp từ Draft, ReworkRequired hoặc ConceptSubmitted (nộp đè phiên bản mới khi chưa duyệt).
+    /// Luôn xoá soft endorsement cũ để không áp dụng nhầm sang bản vẽ mới.
     /// </summary>
     public void SubmitConcept(Guid artistId, string imageUrl, string? note, string? assetSha256 = null)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá Canon; muốn đổi thiết kế phải dùng /supersede.");
+        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá Canon; muốn đổi thiết kế hãy tạo thời kỳ mới.");
         ArgumentException.ThrowIfNullOrWhiteSpace(imageUrl);
         ArtistUserId = artistId;
         ConceptImageUrl = imageUrl.Trim();
         ReviewStatus = BibleRevisionStatus.ConceptSubmitted;
         ReworkFeedback = null;
+        ClearWriterEndorsement();
 
         var nextVersion = (Events
             .Where(e => e.Type == BibleRevisionEventType.ConceptSubmitted && e.ConceptVersionNumber.HasValue)
@@ -151,20 +220,58 @@ public class BibleEntryRevision : BaseEntity
         Events.Add(ev);
     }
 
-    /// <summary>Bản khoá này vừa bị một phiên bản mới thay thế; chỉ ghi sự kiện, nội dung và khoá giữ nguyên.</summary>
-    public void MarkSuperseded(Guid userId, int byVersionNumber, string reason) =>
-        Events.Add(BibleRevisionEvent.Create(Id, BibleRevisionEventType.Superseded, userId, $"Bị thay bởi v{byVersionNumber}: {reason}"));
+    /// <summary>
+    /// Giao (hoặc bỏ giao khi artistUserId = null) người vẽ cho riêng thời kỳ này. Chỉ giao bản đang chờ vẽ
+    /// (Draft / ReworkRequired); bản đã khoá Canon không giao hay bỏ giao được nữa. Yêu cầu vẽ lại giữ nguyên người được giao.
+    /// </summary>
+    public void SetDesignAssignee(Guid? artistUserId, DateOnly? dueDate, Guid byUserId)
+    {
+        if (IsLocked)
+            throw new InvalidOperationException("Phiên bản đã khoá Canon, không giao người vẽ được nữa.");
+        if (artistUserId is not null && ReviewStatus is not (BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired))
+            throw new InvalidOperationException("Chỉ giao người vẽ cho bản đang chờ vẽ (Nháp hoặc Cần vẽ lại).");
+
+        if (AssignedArtistUserId != artistUserId)
+            AssignedAt = artistUserId is null ? null : DateTime.UtcNow;
+        AssignedArtistUserId = artistUserId;
+        AssignmentDueDate = artistUserId is null ? null : dueDate;
+        AssignedById = artistUserId is null ? null : byUserId;
+    }
+
+    public bool HasStartedDesign(Guid artistId, DateTime? assignedAt)
+        => Events.Any(e => e.Type == BibleRevisionEventType.DesignStarted && e.ActorId == artistId
+            && (assignedAt is null || e.CreatedAt >= assignedAt));
+
+    public void StartDesign(Guid artistId, DateTime? assignedAt)
+    {
+        if (IsLocked || ReviewStatus is not (BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired))
+            throw new InvalidOperationException("Chỉ bắt đầu thiết kế khi bản đang chờ vẽ.");
+
+        if (!HasStartedDesign(artistId, assignedAt))
+            Events.Add(BibleRevisionEvent.Create(Id, BibleRevisionEventType.DesignStarted, artistId));
+    }
+
+    internal void CarryDesignAssigneeFrom(BibleEntryRevision previous)
+    {
+        if (previous.AssignedArtistUserId is null || IsLocked) return;
+        AssignedArtistUserId = previous.AssignedArtistUserId;
+        AssignmentDueDate = previous.AssignmentDueDate;
+        AssignedById = previous.AssignedById;
+        AssignedAt = previous.AssignedAt;
+    }
 
     public void RequestRework(Guid reviewerId, string feedback)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá, không thể yêu cầu sửa trực tiếp; phải dùng /supersede.");
+        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá, không thể yêu cầu vẽ lại; muốn đổi thiết kế hãy tạo thời kỳ mới.");
         ArgumentException.ThrowIfNullOrWhiteSpace(feedback);
         if (ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
             throw new InvalidOperationException(ReviewStatus == BibleRevisionStatus.ReworkRequired
                 ? "Phiên bản này đang chờ vẽ lại."
                 : "Chưa có Concept để yêu cầu vẽ lại; muốn sửa nội dung hãy tạo bản sửa mới.");
         ReviewStatus = BibleRevisionStatus.ReworkRequired;
+        ReworkRound++;
         ReworkFeedback = feedback.Trim();
+        ClearWriterEndorsement();
         var currentEvt = CurrentConceptEventId.HasValue ? Events.FirstOrDefault(e => e.Id == CurrentConceptEventId.Value) : null;
         Events.Add(BibleRevisionEvent.Create(
             Id,
@@ -179,11 +286,6 @@ public class BibleEntryRevision : BaseEntity
     public void AssignArtist(Guid artistId)
     {
         ArtistUserId = artistId;
-    }
-
-    public void SetSupersedesRevisionId(Guid? supersedesRevisionId)
-    {
-        SupersedesRevisionId = supersedesRevisionId;
     }
 
     /// <summary>
@@ -203,6 +305,22 @@ public class BibleEntryRevision : BaseEntity
         Events.Add(BibleRevisionEvent.Create(Id, BibleRevisionEventType.DraftOverwritten, authorId, summary));
     }
 
+    /// <summary>
+    /// Sửa nội dung nháp Draft: cập nhật nội dung văn bản đặc tả, giữ nguyên VersionNumber và RevisionId.
+    /// Không áp dụng cho bản đã khóa Canon (đổi thiết kế thì tạo thời kỳ mới).
+    /// </summary>
+    public void UpdateDraft(string summary, string snapshotJson, string contentHash, Guid authorId, string? stageName = null)
+    {
+        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá; muốn đổi thiết kế hãy tạo thời kỳ mới.");
+        if (HasReviewHistory) throw new InvalidOperationException("Không thể sửa nháp đã có lịch sử kiểm duyệt; hãy tạo revision mới.");
+        Summary = summary.Trim();
+        SnapshotJson = string.IsNullOrWhiteSpace(snapshotJson) ? "{}" : snapshotJson.Trim();
+        ContentHash = contentHash.Trim();
+        AuthorId = authorId;
+        if (!string.IsNullOrWhiteSpace(stageName)) StageName = stageName.Trim();
+        Events.Add(BibleRevisionEvent.Create(Id, BibleRevisionEventType.DraftOverwritten, authorId, Summary));
+    }
+
     public static BibleEntryRevision Create(
         Guid bibleEntryId,
         int versionNumber,
@@ -215,13 +333,13 @@ public class BibleEntryRevision : BaseEntity
         string? stageName = null,
         Guid? artistUserId = null,
         BibleRevisionStatus reviewStatus = BibleRevisionStatus.Draft,
-        string? reworkFeedback = null,
-        Guid? supersedesRevisionId = null)
+        string? reworkFeedback = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(versionNumber);
         ArgumentException.ThrowIfNullOrWhiteSpace(summary);
         ArgumentException.ThrowIfNullOrWhiteSpace(contentHash);
-        if (stageName?.Trim().Length > 100)
+        var effectiveStage = string.IsNullOrWhiteSpace(stageName) ? "Mặc định" : stageName.Trim();
+        if (effectiveStage.Length > 100)
             throw new ArgumentException("Tên giai đoạn tối đa 100 ký tự.");
 
         var revision = new BibleEntryRevision
@@ -233,12 +351,11 @@ public class BibleEntryRevision : BaseEntity
             ContentHash = contentHash.Trim(),
             AuthorId = authorId,
             AssociatedChapterId = associatedChapterId,
-            StageName = string.IsNullOrWhiteSpace(stageName) ? null : stageName.Trim(),
+            StageName = effectiveStage,
             IsInitialVersion = isInitialVersion,
             ArtistUserId = artistUserId,
             ReviewStatus = reviewStatus,
             ReworkFeedback = reworkFeedback?.Trim(),
-            SupersedesRevisionId = supersedesRevisionId,
             CreatedAt = DateTime.UtcNow
         };
         revision.Events.Add(BibleRevisionEvent.Create(revision.Id, BibleRevisionEventType.Created, authorId, revision.Summary));

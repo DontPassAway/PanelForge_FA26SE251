@@ -3,6 +3,7 @@ using PanelForge.Application.Features.Series.Commands.SetSeriesImage;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
@@ -50,6 +51,8 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             ))
             .ToList();
 
+        var imageKey = await AiRoutes.PrimaryPolicyAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken);
+
         var detail = new SeriesDetailDto(
             Id: series.Id,
             WorkspaceId: series.WorkspaceId,
@@ -73,7 +76,23 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             ReleaseLanguages: series.ReleaseLanguages,
             Logline: series.Logline,
             Teaser: series.Teaser,
-            AgeRating: series.AgeRating
+            AgeRating: series.AgeRating,
+            AllowSoloCreatorReview: series.AllowSoloCreatorReview,
+            AiImageLevel: series.AiImageLevel,
+            AiReviewMode: series.AiReviewMode,
+            CurrentUserRole: query.UserId is { } uid
+                ? await _authorizationService.GetSeriesMemberRoleAsync(uid, series.Id, cancellationToken)
+                : null,
+            AiImageKeyDataUse: imageKey.DataUse,
+            AiImageKeyLogRetentionDays: imageKey.LogRetentionDays,
+            AiImageDisabledByAdmin: await AiRoutes.IsDisabledAsync(_dbContext, PanelForge.Domain.Enums.AiCapability.Image, cancellationToken),
+            AiImageProvider: series.AiImageProvider,
+            AiImageModel: series.AiImageModel,
+            AiImageFallbackModel: series.AiImageFallbackModel,
+            ColorMode: series.ColorMode,
+            ColorFirstPageCount: series.ColorFirstPageCount,
+            ReaderLayout: series.ReaderLayout,
+            AiEnabled: series.AiEnabled
         );
 
         return Result<SeriesDetailDto>.Success(detail);

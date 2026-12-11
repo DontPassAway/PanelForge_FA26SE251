@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Domain.Common;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
@@ -12,7 +13,7 @@ namespace PanelForge.Infrastructure.Persistence.Seeders;
 
 /// <summary>
 /// Dữ liệu mẫu cho demo AI Multi-Agent (CHỈ chạy khi bật AiService:SeedDemoData, môi trường Development).
-/// Studio Moonlight / Series "Thành phố mưa" / Chapter 3 / một Scene. Bible ghi rõ An chỉ nhận chìa khóa bạc từ Chapter 5.
+/// Studio Moonlight / Series "Thành phố mưa" / Chapter 3. Bible ghi rõ An chỉ nhận chìa khóa bạc từ Chapter 5.
 /// Idempotent: nếu Workspace mẫu (Id cố định) đã có thì không làm gì, không bao giờ sửa dữ liệu có sẵn.
 /// Cần tài khoản dev của DevUserSeeder (producer, writer, editor, artist).
 /// </summary>
@@ -21,7 +22,6 @@ public static class AiDemoSeeder
     public static readonly Guid WorkspaceId = Guid.Parse("a1000000-0000-0000-0000-000000000001");
     public static readonly Guid SeriesId = Guid.Parse("a1000000-0000-0000-0000-000000000002");
     public static readonly Guid ChapterId = Guid.Parse("a1000000-0000-0000-0000-000000000003");
-    public static readonly Guid SceneId = Guid.Parse("a1000000-0000-0000-0000-000000000004");
 
     private static readonly Guid ProducerUser = Guid.Parse("33333333-3333-3333-3333-333333333333");
     private static readonly Guid WriterUser = Guid.Parse("44444444-4444-4444-4444-444444444444");
@@ -54,15 +54,31 @@ public static class AiDemoSeeder
         // Letterer (tài khoản dev letterer@) là tuỳ chọn: có thì thêm để demo đủ nhiệm vụ Letterer; không có thì bỏ qua
         if (await db.Users.AnyAsync(u => u.Id == LettererUser, ct))
             db.WorkspaceMembers.Add(WorkspaceMember.Create(WorkspaceId, LettererUser, WorkspaceRole.Letterer));
+        // Spec D10: vai trò chuyên môn nằm ở Series
+        db.SeriesMembers.AddRange(
+            SeriesMember.Create(SeriesId, WriterUser, WorkspaceRole.Writer),
+            SeriesMember.Create(SeriesId, EditorUser, WorkspaceRole.Editor),
+            SeriesMember.Create(SeriesId, ArtistUser, WorkspaceRole.Artist));
+        if (await db.Users.AnyAsync(u => u.Id == LettererUser, ct))
+            db.SeriesMembers.Add(SeriesMember.Create(SeriesId, LettererUser, WorkspaceRole.Letterer));
 
-        // Mock không cần API key; Gemini: Admin nhập key qua PUT /api/Admin/workspaces/{id}/ai-config
-        db.WorkspaceAiConfigs.Add(WorkspaceAiConfig.Create(
-            WorkspaceId, "Google Gemini", apiKey: null, monthlyTokenQuota: 1_000_000,
-            allowedModelsJson: WorkspaceAiConfig.DefaultAllowedModelsJson));
+        // TASK-350: Studio chỉ dùng API dùng chung; key giả được IAiKeyProtector mock giải mã
+        var cred = AiProviderCredential.Create("Gemini demo", AiProviderCredential.Gemini, null, "enc:demo",
+            "gemini-3.8-flash", "gemini-2.5-flash-image");
+        db.AiProviderCredentials.Add(cred);
+        var aiConfig = WorkspaceAiConfig.Create(WorkspaceId, monthlyTokenQuota: 1_000_000);
+        db.WorkspaceAiConfigs.Add(aiConfig);
+        // Plan 24: ảnh không còn mượn API chữ, mỗi loại việc cần tuyến riêng
+        db.AiRoutes.AddRange(
+            PanelForge.Domain.Entities.Ai.AiRoute.Create(
+                PanelForge.Domain.Enums.AiCapability.Text, cred.Id, null, null, DateTime.UtcNow),
+            PanelForge.Domain.Entities.Ai.AiRoute.Create(
+                PanelForge.Domain.Enums.AiCapability.Image, cred.Id, null, null, DateTime.UtcNow));
 
         var series = Series.Create(WorkspaceId, "Thành phố mưa", ReadingDirection.RightToLeft,
             "Thợ học việc An lần theo chiếc chìa khóa bạc bí ẩn giữa thành phố luôn có mưa.", "Mystery", "Manga");
         SetId(series, SeriesId);
+        series.SetAiImageLevel(AiImageLevel.DraftPerStep);
         db.Series.Add(series);
 
         var bible = SeriesBible.Create(SeriesId, WorkspaceId, "Series Bible – Thành phố mưa");
@@ -80,10 +96,6 @@ public static class AiDemoSeeder
         var chapter = Chapter.Create(SeriesId, 3, "Tiếng mưa đêm");
         SetId(chapter, ChapterId);
         db.Chapters.Add(chapter);
-        var scene = Scene.Create(ChapterId, 1, "Tiệm đồng hồ trong đêm mưa",
-            "An dọn tiệm đồng hồ lúc nửa đêm thì thấy bà Lan đứng ngoài hiên, nhìn chằm chằm vào ổ khóa chiếc tủ cũ.");
-        SetId(scene, SceneId);
-        db.Scenes.Add(scene);
 
         await db.SaveChangesAsync(ct);
         return true;
@@ -95,7 +107,7 @@ public static class AiDemoSeeder
         if (db != null)
         {
         }
-        var snapshot = JsonSerializer.Serialize(new { Name = name, Description = description });
+        var snapshot = JsonSerializer.Serialize(new { Code = code, Name = name, Description = description });
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot))).ToLowerInvariant();
         var revision = entry.AddRevision("Khởi tạo (dữ liệu mẫu demo AI)", snapshot, hash, isInitialVersion: true);
         // AI chỉ dùng bản thiết kế đã khoá: khoá sẵn để demo có nhân vật, địa điểm, đạo cụ trong context

@@ -67,7 +67,7 @@ public class PreviewFeedback : BaseEntity
         if (decision == PreviewFeedbackStatus.NeedsChange && string.IsNullOrWhiteSpace(note))
             throw new ArgumentException("Cần sửa bắt buộc ghi chú (sẽ dùng làm lý do mở lại chương).", nameof(note));
 
-        if (ChangeRequestId.HasValue)
+        if (ChangeRequestId.HasValue || StageTaskId.HasValue)
             throw new InvalidOperationException("Phản hồi đã thành yêu cầu sửa, không phân loại lại được.");
 
         Status = decision;
@@ -89,7 +89,7 @@ public class PreviewFeedback : BaseEntity
 
     public void ReassignPanel(Guid? panelId) => PanelId = panelId;
 
-    /// <summary>Lưới V3: gắn phản hồi với ô lưới được trả về làm lại (ô không có ChangeRequest vì ChangeRequest gắn Assignment cũ).</summary>
+    /// <summary>Gắn phản hồi với ô lưới được trả về làm lại.</summary>
     public void LinkStageTask(Guid stageTaskId)
     {
         EnsureConvertible();

@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Pages.Common;
 using PanelForge.Application.Features.Pages.Models;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Pages.Commands.ReorderPage;
 
@@ -46,6 +47,8 @@ public sealed class ReorderPageCommandHandler : IRequestHandler<ReorderPageComma
             return Result<PageDto>.Failure($"Page {command.PageId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<PageDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, page.ChapterId, command.UserId, cancellationToken) is { } locked)
+            return Result<PageDto>.Failure(locked.Message, locked.Code);
 
         // 2. Rút trang ra rồi chèn vào vị trí mới; các trang khác dời theo và được đánh số liền 1..N
         var order = await _dbContext.Pages.AsNoTracking()
@@ -56,11 +59,7 @@ public sealed class ReorderPageCommandHandler : IRequestHandler<ReorderPageComma
         order.Insert(Math.Min(command.NewPageNumber, order.Count + 1) - 1, page.Id);
         var newNumbers = order.Select((id, i) => (id, n: i + 1)).ToDictionary(x => x.id, x => x.n);
 
-        // 3. Không cho đảo/cắt thứ tự Scene
-        if (await PageOrdering.SceneOrderViolationAsync(_dbContext, page.ChapterId, newNumbers, cancellationToken) is { } violation)
-            return Result<PageDto>.Failure(violation, ResultErrorCodes.Conflict);
-
-        // 4. Append event vào Marten + cập nhật read model cho mọi trang đổi số
+        // 3. Append event vào Marten + cập nhật read model cho mọi trang đổi số
         if (await PageOrdering.ApplyAsync(_dbContext, _pageRepository, page.ChapterId, newNumbers,
                 command.UserId.ToString(), cancellationToken) is { } error)
             return Result<PageDto>.Failure(error);

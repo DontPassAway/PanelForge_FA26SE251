@@ -2,10 +2,6 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.SeriesPipeline.Queries.GetSeriesPipeline;
-using PanelForge.Application.Features.SeriesPipeline.Commands.AddPipelineStage;
-using PanelForge.Application.Features.SeriesPipeline.Commands.UpdatePipelineStage;
-using PanelForge.Application.Features.SeriesPipeline.Commands.ReorderPipelineStages;
-using PanelForge.Application.Features.SeriesPipeline.Commands.DeletePipelineStage;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
@@ -68,165 +64,15 @@ public class SeriesPipelineHandlerTests
     }
 
     [Fact]
-    public async Task AddStage_ShouldPersistStage_AndRebuildTransitions()
+    public void ApplyDefaults_LeavesDisabledToolsOff()
     {
-        await using (var db = NewDb())
-        {
-            var result = await new AddPipelineStageCommandHandler(db).Handle(new AddPipelineStageCommand(
-                _seriesId, "Ink", null, 3, "#10B981", WorkspaceRole.Artist, false, 2), default);
-            result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        }
+        var pipeline = PipelineDefinition.CreateDefaultMangaPipeline(Guid.NewGuid());
 
-        await using var verify = NewDb();
-        var stages = await verify.PipelineStages.OrderBy(s => s.StageOrder).ToListAsync();
-        stages.Select(s => s.Name).Should().Equal("Script", "Pencil", "Ink", "Review", "Approved");
+        PanelForge.Application.Features.SeriesPipeline.Common.AiImageStageRules.ApplyDefaults(pipeline.Stages, [AiImageTool.LineArt]);
 
-        var ink = stages.Single(s => s.Name == "Ink");
-        var pencil = stages.Single(s => s.Name == "Pencil");
-        var active = await verify.StageTransitions.ToListAsync();
-        active.Should().Contain(t => t.FromStageId == pencil.Id && t.ToStageId == ink.Id);
-        active.Should().NotContain(t => t.FromStageId == pencil.Id && t.ToStageId == stages.Single(s => s.Name == "Review").Id,
-            "transition cũ Pencil → Review phải bị gỡ khi chèn Ink vào giữa");
+        pipeline.Stages.Single(s => s.Slug == "ink").AiImageTool.Should().Be(AiImageTool.None);
+        pipeline.Stages.Single(s => s.Slug == "color").AiImageTool.Should().Be(AiImageTool.FlatColor);
+        pipeline.Stages.Single(s => s.Slug == "pencil").AiImageTool.Should().Be(AiImageTool.TextToImage);
     }
 
-    [Fact]
-    public async Task Reorder_ShouldPersistNewOrder()
-    {
-        await using (var db = NewDb())
-        {
-            var result = await new ReorderPipelineStagesCommandHandler(db).Handle(new ReorderPipelineStagesCommand(
-                _seriesId, [_stageIds[1], _stageIds[0], _stageIds[2], _stageIds[3]]), default);
-            result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        }
-
-        await using var verify = NewDb();
-        var first = await verify.PipelineStages.SingleAsync(s => s.StageOrder == 1);
-        first.Id.Should().Be(_stageIds[1]);
-        first.IsInitial.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Update_ShouldChangeRole_AndRequiredRoleOfOutgoingTransition()
-    {
-        await using (var db = NewDb())
-        {
-            var result = await new UpdatePipelineStageCommandHandler(db).Handle(new UpdatePipelineStageCommand(
-                _seriesId, _stageIds[0], "Kịch bản", "#6B7280", WorkspaceRole.Producer, false, 3), default);
-            result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        }
-
-        await using var verify = NewDb();
-        (await verify.PipelineStages.SingleAsync(s => s.Id == _stageIds[0])).Name.Should().Be("Kịch bản");
-        var outgoing = await verify.StageTransitions.SingleAsync(t => t.FromStageId == _stageIds[0]);
-        outgoing.RequiredRole.Should().Be(WorkspaceRole.Producer);
-    }
-
-    /// <summary>
-    /// Tắt stage: ô đã duyệt của chương cũ không chặn, và ô chưa giao bị huỷ (nếu không cổng duyệt chương kẹt vì đếm chúng).
-    /// </summary>
-    [Fact]
-    public async Task Disable_StageWithOnlyApprovedAndUnassignedCells_CancelsUnassignedCells()
-    {
-        var pencil = _stageIds[1];
-        Guid freeCellId;
-        await using (var db = NewDb())
-        {
-            var oldChapterCell = StageTask.Create(_seriesId, Guid.NewGuid(), pencil, Guid.NewGuid());
-            oldChapterCell.AssignTo(Guid.NewGuid());
-            oldChapterCell.Start(prerequisitesApproved: true);
-            oldChapterCell.Submit(null, isApprovalGate: false);   // Approved
-            var freeCell = StageTask.Create(_seriesId, Guid.NewGuid(), pencil, Guid.NewGuid());
-            freeCellId = freeCell.Id;
-            db.StageTasks.AddRange(oldChapterCell, freeCell);
-            await db.SaveChangesAsync();
-
-            var result = await new UpdatePipelineStageCommandHandler(db).Handle(new UpdatePipelineStageCommand(
-                _seriesId, pencil, "Pencil", null, WorkspaceRole.Artist, false, null, IsEnabled: false), default);
-            result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        }
-
-        await using var verify = NewDb();
-        (await verify.StageTasks.SingleAsync(t => t.Id == freeCellId)).Status.Should().Be(StageTaskStatus.Cancelled);
-        (await verify.PipelineStages.SingleAsync(s => s.Id == pencil)).IsEnabled.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Update_DisableGatedLastStageOfBranch_MovesGateToPreviousStageOfSameBranch()
-    {
-        Guid ink, color;
-        await using (var db = NewDb())
-        {
-            var pipeline = await db.PipelineDefinitions.Include(p => p.Stages).SingleAsync();
-            var inkStage = pipeline.InsertStage("Ink", null, 3, null, WorkspaceRole.Artist, false, null);
-            var colorStage = pipeline.InsertStage("Color", null, 4, null, WorkspaceRole.Artist, true, null);
-            inkStage.SetTrack("A");
-            colorStage.SetTrack("A");
-            await db.SaveChangesAsync();
-            (ink, color) = (inkStage.Id, colorStage.Id);
-        }
-
-        await using (var db = NewDb())
-        {
-            var result = await new UpdatePipelineStageCommandHandler(db).Handle(new UpdatePipelineStageCommand(
-                _seriesId, color, "Color", null, WorkspaceRole.Artist, true, null, IsEnabled: false), default);
-            result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        }
-
-        await using var verify = NewDb();
-        (await verify.PipelineStages.SingleAsync(s => s.Id == ink)).IsApprovalGate.Should().BeTrue("truyện trắng đen vẫn qua Editor duyệt ở Ink");
-    }
-
-    [Fact]
-    public async Task Update_StageOfAnotherPipeline_ShouldReturnNotFound()
-    {
-        await using var db = NewDb();
-
-        var result = await new UpdatePipelineStageCommandHandler(db).Handle(new UpdatePipelineStageCommand(
-            _seriesId, Guid.NewGuid(), "X", null, null, false, null), default);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
-    }
-
-    [Fact]
-    public async Task Delete_UnusedStage_ShouldSoftDelete_AndAllowReusingSlug()
-    {
-        await using (var db = NewDb())
-        {
-            var result = await new DeletePipelineStageCommandHandler(db).Handle(
-                new DeletePipelineStageCommand(_seriesId, _stageIds[1]), default);
-            result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-            result.Value!.Stages.Select(s => s.Name).Should().Equal("Script", "Review", "Approved");
-        }
-
-        await using (var db = NewDb())
-        {
-            // AsNoTracking: không để stage đã xóa bị fixup vào pipeline.Stages của context này
-            (await db.PipelineStages.IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.Id == _stageIds[1]))
-                .IsDeleted.Should().BeTrue();
-
-            // Slug "pencil" của stage đã xóa không giữ chỗ
-            var readd = await new AddPipelineStageCommandHandler(db).Handle(new AddPipelineStageCommand(
-                _seriesId, "Pencil", "pencil", 2, null, WorkspaceRole.Artist, false, null), default);
-            readd.IsSuccess.Should().BeTrue(readd.ErrorMessage);
-        }
-    }
-
-    [Fact]
-    public async Task Delete_StageWithActiveAssignment_ShouldReturnConflict()
-    {
-        await using (var db = NewDb())
-        {
-            db.Assignments.Add(Assignment.Create(
-                _seriesId, Guid.NewGuid(), WorkflowEntityType.Page, Guid.NewGuid(),
-                _stageIds[1], Guid.NewGuid(), WorkspaceRole.Artist, "Pencil page 3"));
-            await db.SaveChangesAsync();
-        }
-
-        await using var verify = NewDb();
-        var result = await new DeletePipelineStageCommandHandler(verify).Handle(
-            new DeletePipelineStageCommand(_seriesId, _stageIds[1]), default);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        (await verify.PipelineStages.CountAsync()).Should().Be(4);
-    }
 }
