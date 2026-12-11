@@ -31,8 +31,6 @@ public sealed class ApproveQuotaIncreaseRequestCommandHandler(IPanelForgeDbConte
             return Result<QuotaIncreaseRequestDto>.Failure("Không tìm thấy yêu cầu.", ResultErrorCodes.NotFound);
         if (request.Status != QuotaIncreaseRequestStatus.Pending)
             return Result<QuotaIncreaseRequestDto>.Failure("Yêu cầu này đã được xử lý.", ResultErrorCodes.Conflict);
-        if (QuotaResourceTypes.IsRetired(request.ResourceType))
-            return Result<QuotaIncreaseRequestDto>.Failure(QuotaResourceTypes.RetiredMessage, ResultErrorCodes.Conflict);
 
         try
         {

@@ -174,8 +174,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM users WHERE id = {userId} FOR NO KEY UPDATE", cancellationToken)
             : Task.CompletedTask;
 
-    public DbSet<TranslationUsageEntry> TranslationUsageEntries => Set<TranslationUsageEntry>();
-
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         // Chặn trước mọi bước khác: sau đó soft-delete đổi Deleted→Modified và audit mới được ghi.

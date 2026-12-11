@@ -43,6 +43,9 @@ internal static class CopilotGate
         if (config is null)
             return Result<CopilotProvider>.Failure("Studio chưa có cấu hình AI.", ResultErrorCodes.AiDisabled);
 
+        if (await db.Series.AsNoTracking().AnyAsync(s => s.Id == seriesId && !s.AiEnabled, ct))
+            return Result<CopilotProvider>.Failure(AiWorkflowFacts.SeriesAiOffMessage, ResultErrorCodes.AiDisabled);
+
         var availability = await usage.CheckAvailabilityAsync(workspaceId, ct);
         if (!availability.IsAvailable)
         {

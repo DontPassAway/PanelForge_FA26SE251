@@ -29,7 +29,8 @@ public sealed record SeriesDto(
     AiReviewMode AiReviewMode = AiReviewMode.HoldForReview,
     SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
     int? ColorFirstPageCount = null,
-    ReaderLayout ReaderLayout = ReaderLayout.Paged
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    bool AiEnabled = true
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -83,7 +84,9 @@ public sealed record SeriesDetailDto(
     SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
     int? ColorFirstPageCount = null,
     /// <summary>Cách trình đọc hiển thị (trang | cuộn dọc); tách khỏi hướng sản xuất ReadingDirection.</summary>
-    ReaderLayout ReaderLayout = ReaderLayout.Paged
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    /// <summary>Plan 28 Q8: AI của Series đang bật.</summary>
+    bool AiEnabled = true
 );
 
 public sealed record CreateSeriesRequest(
@@ -119,5 +122,7 @@ public sealed record UpdateSeriesRequest(
     SeriesColorMode? ColorMode = null,
     int? ColorFirstPageCount = null,
     /// <summary>Kiểu hiển thị cho người đọc; null = giữ nguyên.</summary>
-    ReaderLayout? ReaderLayout = null
+    ReaderLayout? ReaderLayout = null,
+    /// <summary>Plan 28 Q8: bật/tắt AI cho Series; null = giữ nguyên.</summary>
+    bool? AiEnabled = null
 );
