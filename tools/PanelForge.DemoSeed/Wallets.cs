@@ -13,14 +13,15 @@ namespace PanelForge.DemoSeed;
 /// Nạp Ví và mua chương của độc giả demo. Tiền chỉ vào Ví qua giao dịch Nạp đã duyệt (mã PFDSD, không khớp mẫu
 /// webhook SePay <c>PF\d…</c>) và PaymentFulfillment.GrantAsync; chỉ ra Ví qua UnlockChapterCommand. Nhờ vậy số dư
 /// luôn bằng tổng giao dịch (plan 29 §4.4) và doanh thu Studio/Admin đến từ đúng luồng mua thật.
-/// Độc giả đã có giao dịch PFDSD thì bỏ qua.
+/// Chỉ mua ở bộ chưa có lượt mua demo nào, nên chạy lại sau khi nhập bộ mới chỉ thêm lượt mua cho bộ mới. Mỗi đợt
+/// có lần nạp riêng ngay trước lượt mua, để số dư trong lịch sử Ví không bao giờ âm dù đợt mới ghi lùi ngày.
 /// </summary>
 public static class Wallets
 {
     private static readonly int[] TopupSizes = [20_000, 50_000, 100_000];
 
     private sealed record Purchase(PublishedEdition Edition, DateTime At);
-    private sealed record Plan(Guid UserId, int Key, List<(DateTime At, int Amount)> Topups, List<Purchase> Purchases);
+    private sealed record Plan(Guid UserId, int Key, int FirstSeq, List<(DateTime At, int Amount)> Topups, List<Purchase> Purchases);
 
     public static async Task RunAsync(SeedContext ctx)
     {
@@ -30,21 +31,26 @@ public static class Wallets
         if (loginReader is not null) users.Add((0, loginReader.Id, ctx.Now.AddDays(-ctx.Options.Days)));
 
         var ids = users.Select(u => u.Id).ToList();
-        var done = await ctx.Db.PaymentTransactions.AsNoTracking()
-            .Where(t => ids.Contains(t.UserId) && t.OrderCode.StartsWith(DemoIds.OrderPrefix)).Select(t => t.UserId).Distinct().ToListAsync();
+        var codes = await ctx.Db.PaymentTransactions.AsNoTracking()
+            .Where(t => ids.Contains(t.UserId) && t.OrderCode.StartsWith(DemoIds.OrderPrefix))
+            .GroupBy(t => t.UserId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
+        var seededSeries = (await ctx.Db.ChapterEntitlements.AsNoTracking()
+            .Where(e => ids.Contains(e.UserId) && e.PricePaidVnd > 0).Select(e => e.SeriesId).Distinct().ToListAsync()).ToHashSet();
+        paid = paid.Where(e => !seededSeries.Contains(e.SeriesId)).ToList();
         var owned = (await ctx.Db.ChapterEntitlements.AsNoTracking().Where(e => ids.Contains(e.UserId))
             .Select(e => new { e.UserId, e.ChapterId, e.Language }).ToListAsync()).Select(e => (e.UserId, e.ChapterId, e.Language)).ToHashSet();
 
         var plans = new List<Plan>();
-        foreach (var (key, id, since) in users.Where(u => !done.Contains(u.Id)))
+        foreach (var (key, id, since) in users)
         {
             var rng = SeedContext.Rng($"wallet-{key}");
             // reader@ (key 0) luôn có Ví và vài chương đã mua để màn Ví/Thư viện của tài khoản đăng nhập có số.
             if (key != 0 && rng.NextDouble() > 0.55) continue;
             var buys = paid
                 .Where(e => !owned.Contains((id, e.ChapterId, e.Language)) && Ratings.Max(e.PublishedAt, since) < ctx.Now.AddHours(-3))
-                .Where(_ => rng.NextDouble() < (key == 0 ? 0.5 : 0.3))
-                .Select(e => new Purchase(e, Ratings.Between(Ratings.Max(e.PublishedAt, since).AddHours(1), ctx.Now, rng)))
+                .Select(e => (Edition: e, Rng: SeedContext.Rng($"buy-{key}-{e.ChapterId}-{e.Language}")))
+                .Where(x => x.Rng.NextDouble() < (key == 0 ? 0.5 : 0.3))
+                .Select(x => new Purchase(x.Edition, Ratings.Between(Ratings.Max(x.Edition.PublishedAt, since).AddHours(1), ctx.Now, x.Rng)))
                 .OrderBy(p => p.At).ToList();
             if (buys.Count == 0) continue;
 
@@ -60,7 +66,7 @@ public static class Wallets
                 }
                 balance -= b.Edition.PriceVnd;
             }
-            plans.Add(new Plan(id, key, topups, buys));
+            plans.Add(new Plan(id, key, codes.GetValueOrDefault(id), topups, buys));
         }
 
         ctx.Log($"[Ví] {plans.Count} người nạp/mua: {plans.Sum(p => p.Topups.Count)} lần nạp " +
@@ -77,7 +83,7 @@ public static class Wallets
             var events = plan.Topups.Select(t => (t.At, Topup: (int?)t.Amount, Buy: (Purchase?)null))
                 .Concat(plan.Purchases.Select(b => (b.At, Topup: (int?)null, Buy: (Purchase?)b)))
                 .OrderBy(e => e.At).ToList();
-            var seq = 0;
+            var seq = plan.FirstSeq;
             foreach (var ev in events)
             {
                 if (ev.Topup is { } amount)
