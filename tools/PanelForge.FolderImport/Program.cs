@@ -1,0 +1,123 @@
+// Nạp một lần các chương đã hoàn chỉnh (ảnh trang có sẵn thoại) vào một bộ truyện đã có, theo manifest.json.
+// Chạy trong container api-main để dùng đúng cấu hình DB và AssetStorage của môi trường đó:
+//   dotnet PanelForge.FolderImport.dll <thư mục chứa manifest.json> [--apply]
+// Mặc định chỉ chạy thử (in kế hoạch, không ghi). Chương đã có số trùng trong bộ truyện thì bỏ qua.
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using PanelForge.Application;
+using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.Chapters.Commands.SetChapterCover;
+using PanelForge.Domain.Entities.Assets;
+using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Enums;
+using PanelForge.Infrastructure;
+using PanelForge.Infrastructure.Persistence;
+
+if (args.Length == 0) { Console.Error.WriteLine("usage: <dir> [--apply]"); return 2; }
+var dir = args[0];
+var apply = args.Contains("--apply");
+var manifest = JsonSerializer.Deserialize<ImportManifest>(
+    await File.ReadAllTextAsync(Path.Combine(dir, "manifest.json")),
+    new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+
+var builder = Host.CreateApplicationBuilder();
+builder.Services.AddApplication();
+builder.Services.AddInfrastructure(builder.Configuration);
+using var host = builder.Build();
+using var scope = host.Services.CreateScope();
+var db = scope.ServiceProvider.GetRequiredService<PanelForgeDbContext>();
+var pageRepo = scope.ServiceProvider.GetRequiredService<IPageRepository>();
+var storage = scope.ServiceProvider.GetRequiredService<IAssetStorage>();
+
+var series = await db.Series.Include(s => s.Workspace).FirstOrDefaultAsync(s => s.Id == manifest.SeriesId)
+             ?? throw new InvalidOperationException($"Không thấy bộ truyện {manifest.SeriesId}");
+var workspaceId = series.WorkspaceId;
+var ownerId = series.Workspace.OwnerId;
+var artistId = await db.WorkspaceMembers.Where(m => m.WorkspaceId == workspaceId && m.Role == WorkspaceRole.Artist)
+    .Select(m => (Guid?)m.UserId).FirstOrDefaultAsync() ?? ownerId;
+var finalStageId = await db.PipelineStages.Where(p => p.PipelineDefinitionId == series.PipelineDefinitionId)
+    .OrderByDescending(p => p.StageOrder).Select(p => p.Id).FirstAsync();
+var existing = await db.Chapters.Where(c => c.SeriesId == series.Id).Select(c => c.ChapterNumber).ToListAsync();
+var releaseLangs = series.ReleaseLanguages ?? [series.OriginalLanguage];
+
+Console.WriteLine($"Series '{series.Title}' ws={workspaceId} owner={ownerId} artist={artistId} finalStage={finalStageId}");
+Console.WriteLine($"Chương đã có: {string.Join(", ", existing)}; ngôn ngữ: {string.Join(",", releaseLangs)}; apply={apply}");
+
+foreach (var ch in manifest.Chapters.OrderBy(c => c.Number))
+{
+    if (existing.Contains(ch.Number)) { Console.WriteLine($"- Chương {ch.Number}: đã có, bỏ qua"); continue; }
+    Console.WriteLine($"- Chương {ch.Number} '{ch.Title}': {ch.Pages.Count} trang, bìa={ch.Cover ?? "-"}");
+    if (!apply) continue;
+
+    var chapter = Chapter.Create(series.Id, ch.Number, ch.Title);
+    chapter.CreatedBy = ownerId.ToString();
+    chapter.SubmitScript(ownerId);
+    chapter.StartProduction(ownerId, null);
+    chapter.Approve();
+    chapter.HandOff(ownerId);
+    chapter.Publish(DateTime.UtcNow);
+    if (ch.Cover is { } coverFile)
+    {
+        var cover = await File.ReadAllBytesAsync(Path.Combine(dir, coverFile));
+        var coverSha = Sha256(cover);
+        await Reserve(SetChapterCoverCommandHandler.StorageKey(chapter.Id, coverSha), cover.Length);
+        await storage.SaveAsync(SetChapterCoverCommandHandler.StorageKey(chapter.Id, coverSha), cover,
+            new AssetObjectInfo("image/jpeg", new Dictionary<string, string> { ["kind"] = "chapter-cover" }));
+        chapter.SetCover(coverSha);
+    }
+    db.Chapters.Add(chapter);
+
+    // BR-34: ấn bản ngôn ngữ gốc phát hành (trả phí); các ngôn ngữ phát hành khác để Draft như khi tạo chương
+    foreach (var lang in releaseLangs)
+    {
+        var isOriginal = lang == series.OriginalLanguage;
+        var edition = ChapterEdition.Create(chapter.Id, lang, isOriginal ? EditionStatus.Published : EditionStatus.Draft);
+        edition.CreatedBy = ownerId.ToString();
+        if (isOriginal) edition.SetMonetization(manifest.PriceVnd > 0, manifest.PriceVnd, manifest.FreePreviewPages, ownerId);
+        db.ChapterEditions.Add(edition);
+    }
+    await db.SaveChangesAsync();
+
+    foreach (var p in ch.Pages)
+    {
+        var page = Page.CreateNew(chapter.Id, p.Number, LayoutFormat.StandardPage, p.Width, p.Height, 300);
+        await pageRepo.SaveAsync(page);
+        db.Pages.Add(page);
+
+        var bytes = await File.ReadAllBytesAsync(Path.Combine(dir, p.File));
+        var sha = Sha256(bytes);
+        var asset = await db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == workspaceId && a.Sha256 == sha);
+        if (asset is null)
+        {
+            asset = Asset.Create(workspaceId, sha, bytes.Length, p.ContentType);
+            await Reserve(asset.StorageKey, bytes.Length);
+            await storage.SaveAsync(asset.StorageKey, bytes,
+                new AssetObjectInfo(p.ContentType, new Dictionary<string, string> { ["kind"] = "artwork" }));
+            db.Assets.Add(asset);
+        }
+        db.AssetReferences.Add(AssetReference.Create(asset.Id, workspaceId, chapter.Id, page.Id, finalStageId, 1,
+            "ARTWORK_LAYER", Path.GetFileName(p.File), artistId));
+    }
+    await db.SaveChangesAsync();
+    Console.WriteLine($"  -> chapter {chapter.Id} đã nạp");
+}
+return 0;
+
+// Tính dung lượng vào hạn mức Studio như khi tải ảnh qua API; vượt hạn mức thì dừng, không ghi ảnh.
+async Task Reserve(string key, long bytes)
+{
+    await using (var stored = await storage.OpenReadAsync(key)) { if (stored is not null) return; }
+    var workspace = await db.StudioWorkspaces.FirstAsync(w => w.Id == workspaceId);
+    if (!workspace.TryReserveStorage(bytes))
+        throw new InvalidOperationException($"Studio vượt hạn mức lưu trữ khi thêm {key}");
+}
+
+static string Sha256(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
+
+sealed record ImportManifest(Guid SeriesId, decimal PriceVnd, int FreePreviewPages, List<ImportChapter> Chapters);
+sealed record ImportChapter(decimal Number, string Title, string? Cover, List<ImportPage> Pages);
+sealed record ImportPage(int Number, string File, int Width, int Height, string ContentType);
