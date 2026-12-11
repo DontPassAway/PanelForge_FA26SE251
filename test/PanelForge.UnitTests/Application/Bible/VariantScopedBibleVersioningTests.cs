@@ -68,6 +68,27 @@ public class VariantScopedBibleVersioningTests
     }
 
     [Fact]
+    public async Task AddBibleEntryRevision_NewStageWithOnlyNotes_UsesNotesAsDescription_NotOldStageDescription()
+    {
+        var handler = new AddBibleEntryRevisionCommandHandler(_db.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());
+        var command = new AddBibleEntryRevisionCommand(
+            _seriesId,
+            _characterEntry.Id,
+            _writerId,
+            Summary: "Tạo thời kỳ Trưởng thành",
+            StageName: "Trưởng thành",
+            IsNewVariant: true,
+            ArtistNotes: "23 tuổi, tóc ngắn"
+        );
+
+        var result = await handler.Handle(command, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        var snapshot = System.Text.Json.JsonDocument.Parse(result.Value!.SnapshotJson).RootElement;
+        snapshot.GetProperty("Description").GetString().Should().Be("23 tuổi, tóc ngắn");
+    }
+
+    [Fact]
     public async Task AddBibleEntryRevision_WhenDuplicateStageName_ReturnsConflict()
     {
         var handler = new AddBibleEntryRevisionCommandHandler(_db.Object, Moq.Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>());

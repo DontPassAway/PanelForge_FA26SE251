@@ -83,6 +83,20 @@ internal static class SubmittedScriptManifestBuilder
             .OrderBy(c => c.EntryName).ThenBy(c => c.PanelId ?? Guid.Empty).ToList();
     }
 
+    /// <summary>
+    /// Các thay đổi chặn Gate 1: phiên bản Editor đã đọc bị đổi hoặc gỡ, hoặc mục đã có lúc gửi nay thêm biến thể Panel.
+    /// Mục chưa có phiên bản nào lúc gửi (nhân vật mới chỉ có tên, gửi duyệt không chặn theo Bible) nay có bản đầu tiên
+    /// thì không chặn: Editor chưa đọc bản thiết kế nào của mục đó để mà lệch (Kiên chốt 2026-12-11, D2).
+    /// </summary>
+    public static IReadOnlyList<ManifestBibleChange> OutdatedChanges(
+        IReadOnlyList<ManifestBibleItem> submitted, IReadOnlyList<ManifestBibleItem> current)
+    {
+        var entriesAtSubmit = submitted.Select(i => i.BibleEntryId).ToHashSet();
+        return Diff(submitted, current)
+            .Where(c => c.SubmittedRevisionId is not null || entriesAtSubmit.Contains(c.BibleEntryId))
+            .ToList();
+    }
+
     // Local null khi DbSet là mock trong test (Add đã ghi thẳng vào nguồn truy vấn)
     private static IEnumerable<T> Live<T>(DbSet<T> set) where T : class => (IEnumerable<T>?)set.Local ?? [];
 }
