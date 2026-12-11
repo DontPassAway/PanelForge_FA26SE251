@@ -7,7 +7,7 @@ namespace PanelForge.DemoSeed;
 
 /// <summary>
 /// Lùi ngày phát hành của bộ truyện vừa nhập (mọi chương phát hành trong 14 ngày gần nhất) thành lịch ra chương
-/// cách nhau 14 ngày, chương cuối 1–7 ngày trước (Kiên chốt 2026-12-12). Không có lịch sử thì xếp hạng tháng,
+/// cách nhau 14 ngày, chương cuối 1–13 ngày trước (Kiên chốt 2026-12-12). Không có lịch sử thì xếp hạng tháng,
 /// "Thịnh hành" và doanh thu nhiều tháng trống. Chỉ đổi cột thời điểm; snapshot và audit (append-only) giữ ngày thật.
 /// Bộ đã lùi (chương sớm nhất cũ hơn 14 ngày) không bị đụng lại.
 /// </summary>
@@ -36,7 +36,9 @@ public static class Releases
         for (var i = 0; i < targets.Count; i++)
         {
             var s = targets[i];
-            var last = ctx.Now.Date.AddDays(-(1 + 3 * i)).AddHours(12);
+            // Bộ nhập ở các lần chạy khác nhau đều là i = 0: lệch thêm theo Id bộ để các bộ không ra chương cùng ngày.
+            var offset = (i + SeedContext.Rng($"release-{s.Id}").Next(0, 5)) % 5;
+            var last = ctx.Now.Date.AddDays(-(1 + 3 * offset)).AddHours(12);
             var first = last.AddDays(-IntervalDays * (s.Chapters.Count - 1));
             ctx.Log($"  {s.Title}: {s.Chapters.Count} chương, {first:yyyy-MM-dd} → {last:yyyy-MM-dd}");
 
