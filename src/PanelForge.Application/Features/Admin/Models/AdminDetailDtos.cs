@@ -69,9 +69,7 @@ public sealed record AdminUserStudioPoolRowDto(
     long AllocatedStorageBytes,
     long UsedStorageBytes,
     long AllocatedTokens,
-    long UsedTokens,
-    long AllocatedTranslationCharacters,
-    long UsedTranslationCharacters);
+    long UsedTokens);
 
 public sealed record AdminUserResourcePoolDto(
     long TotalStorageBytes,
@@ -80,9 +78,6 @@ public sealed record AdminUserResourcePoolDto(
     long TotalTokens,
     long AllocatedTokens,
     long UsedTokens,
-    long TotalTranslationCharacters,
-    long AllocatedTranslationCharacters,
-    long UsedTranslationCharacters,
     IReadOnlyList<AdminUserStudioPoolRowDto> Studios);
 
 /// <param name="FailedCalls">Lượt gọi lỗi, hết hạn mức hoặc nhà cung cấp không phản hồi.</param>

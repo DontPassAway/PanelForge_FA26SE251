@@ -17,11 +17,12 @@ public sealed class CopilotAgent
     {
         [CopilotTasks.WriterRewrite] = PromptLibrary.Load("copilot_writer_rewrite"),
         [CopilotTasks.LettererShorten] = PromptLibrary.Load("copilot_letterer_shorten"),
-        [CopilotTasks.LettererTranslate] = PromptLibrary.Load("copilot_letterer_translate"),
         [CopilotTasks.PublisherMetadata] = PromptLibrary.Load("copilot_publisher_metadata"),
         [CopilotTasks.BibleStubDraft] = PromptLibrary.Load("copilot_bible_stub"),
         [CopilotTasks.ImpactRipple] = PromptLibrary.Load("copilot_impact_ripple"),
-        [CopilotTasks.WriterNextLine] = PromptLibrary.Load("copilot_writer_next_line")
+        [CopilotTasks.WriterNextLine] = PromptLibrary.Load("copilot_writer_next_line"),
+        [CopilotTasks.TranslationBatch] = PromptLibrary.Load("copilot_translation_batch"),
+        [CopilotTasks.TranslationSfx] = PromptLibrary.Load("copilot_translation_sfx")
     };
 
     /// <summary>Đếm ký tự là việc model hay sai vài ký tự, nên rút gọn được sửa thêm một lần.</summary>
@@ -40,17 +41,14 @@ public sealed class CopilotAgent
         if (req.Task == CopilotTasks.BibleStubDraft) return await RunStubDraftAsync(prompt, req, ct);
         if (req.Task == CopilotTasks.ImpactRipple) return await RunImpactAsync(prompt, req, ct);
         if (req.Task == CopilotTasks.WriterNextLine) return await RunNextLineAsync(prompt, req, ct);
+        if (req.Task == CopilotTasks.TranslationBatch) return await RunTranslationBatchAsync(prompt, req, ct);
+        if (req.Task == CopilotTasks.TranslationSfx) return await RunSfxAsync(prompt, req, ct);
         var line = req.Line!;
         var bible = req.Bible ?? [];
         var speaker = bible.FirstOrDefault(b => b.EntryId == line.SpeakerId);
 
         var sb = new StringBuilder();
         sb.AppendLine($"[[agent:copilot]] [[task:{req.Task}]]");
-        if (req.Translation is { } translation)
-        {
-            sb.AppendLine($"sourceLanguage={translation.SourceLanguage} | targetLanguage={translation.TargetLanguage}");
-            sb.AppendLine($"chapter=\"{Flat(translation.ChapterTitle)}\"");
-        }
         sb.AppendLine("## Bible liên quan (dữ liệu)");
         foreach (var b in bible)
             sb.AppendLine($"- code={b.Code} | category={b.Category} | {Flat(b.EvidenceText)}");
@@ -80,6 +78,64 @@ public sealed class CopilotAgent
         return new CopilotResponse(call.Succeeded, call.Payload?.Text, call.Payload?.Reason, prompt.Version, prompt.Ref,
             call.PromptTokens, call.CompletionTokens, call.RepairAttempts, call.StartedAtUtc, call.CompletedAtUtc,
             call.ErrorCode, call.ErrorMessage);
+    }
+
+    private sealed record BatchOutput(List<TranslationText>? Elements);
+
+    private async Task<CopilotResponse> RunTranslationBatchAsync(PromptInfo prompt, CopilotRequest req, CancellationToken ct)
+    {
+        var batch = req.Translation!;
+        var sb = new StringBuilder();
+        sb.AppendLine($"[[agent:copilot]] [[task:{req.Task}]]");
+        sb.AppendLine($"sourceLanguage={batch.SourceLanguage} | targetLanguage={batch.TargetLanguage}");
+        sb.AppendLine().AppendLine("## Thuật ngữ (dữ liệu)");
+        foreach (var t in batch.Glossary ?? []) sb.AppendLine($"- \"{Flat(t.Source)}\" => \"{Flat(t.Target)}\"");
+        if (batch.Glossary is not { Count: > 0 }) sb.AppendLine("(không có)");
+        sb.AppendLine().AppendLine("## Các câu khác của trang (dữ liệu, không dịch)");
+        foreach (var line in batch.PageContext ?? []) sb.AppendLine($"- \"{Flat(line)}\"");
+        if (batch.PageContext is not { Count: > 0 }) sb.AppendLine("(không có)");
+        sb.AppendLine().AppendLine("## Bóng cần dịch (dữ liệu)");
+        foreach (var e in batch.Elements) sb.AppendLine($"- elementId={e.ElementId} | \"{Flat(e.Text)}\"");
+        sb.AppendLine().AppendLine("Hãy trả về JSON theo đúng định dạng đã nêu.");
+
+        var call = await _runner.RunAsync<List<TranslationText>>(prompt, sb.ToString(), text =>
+        {
+            var o = OutputParser.Parse<BatchOutput>(text, out var error);
+            if (o is null) return (null, [error!]);
+            var matched = TranslationRules.Match(batch.Elements, o.Elements);
+            return matched is null
+                ? (null, ["elements phải chứa đúng mỗi elementId của lô một lần, chữ không rỗng."])
+                : (matched, []);
+        }, ct, light: true);
+
+        return new CopilotResponse(call.Succeeded, null, null, prompt.Version, prompt.Ref,
+            call.PromptTokens, call.CompletionTokens, call.RepairAttempts, call.StartedAtUtc, call.CompletedAtUtc,
+            call.ErrorCode, call.ErrorMessage, Translations: call.Payload);
+    }
+
+    private sealed record SfxOutput(string? Reading, string? Meaning, List<string>? Options, string? Gloss);
+
+    private async Task<CopilotResponse> RunSfxAsync(PromptInfo prompt, CopilotRequest req, CancellationToken ct)
+    {
+        var sfx = req.Sfx!;
+        var sb = new StringBuilder();
+        sb.AppendLine($"[[agent:copilot]] [[task:{req.Task}]]");
+        sb.AppendLine($"sourceLanguage={sfx.SourceLanguage} | targetLanguage={sfx.TargetLanguage}");
+        sb.AppendLine($"actionContext=\"{Flat(sfx.ActionContext)}\"");
+        sb.AppendLine($"sfx=\"{Flat(sfx.SourceText)}\"");
+        sb.AppendLine().AppendLine("Hãy trả về JSON theo đúng định dạng đã nêu.");
+
+        var call = await _runner.RunAsync<SfxHint>(prompt, sb.ToString(), text =>
+        {
+            var o = OutputParser.Parse<SfxOutput>(text, out var error);
+            if (o is null) return (null, [error!]);
+            var hint = new SfxHint(o.Reading, o.Meaning, o.Options ?? [], o.Gloss).Normalized();
+            return hint is null ? (null, [$"options cần 2–3 chữ, mỗi chữ tối đa {SfxHint.MaxOptionLength} ký tự."]) : (hint, []);
+        }, ct, light: true);
+
+        return new CopilotResponse(call.Succeeded, null, null, prompt.Version, prompt.Ref,
+            call.PromptTokens, call.CompletionTokens, call.RepairAttempts, call.StartedAtUtc, call.CompletedAtUtc,
+            call.ErrorCode, call.ErrorMessage, Sfx: call.Payload);
     }
 
     private sealed record NextLineOutput(string? Speaker, string? Text, string? Reason);

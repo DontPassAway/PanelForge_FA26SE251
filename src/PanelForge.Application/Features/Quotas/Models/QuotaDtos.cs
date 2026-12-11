@@ -78,19 +78,7 @@ public sealed record AdminWorkspaceResourceDto(
     ResourceHealth Health,
     UsageMeterDto? AiRequests = null,
     int? RequestsPerMinuteLimit = null,
-    TranslationMeterDto? TranslationCharacters = null,
-    TranslationMeterDto? TranslationTokens = null,
-    DateTime? TranslationNextResetAt = null,
-    IReadOnlyList<TranslationProviderUsageDto>? TranslationProviderUsage = null,
     bool SharedTokenPool = false);
-
-public sealed record TranslationMeterDto(long Used, long Reserved, long? Quota, long? Remaining, bool Exhausted);
-
-public sealed record TranslationProviderUsageDto(
-    PanelForge.Domain.Entities.Content.TranslationProvider Provider,
-    QuotaResourceType Meter,
-    long Used,
-    long Reserved);
 
 /// <summary>GET /api/admin/resources: số liệu tổng cho Overview + từng Studio. Đọc thẳng bộ đếm, không ước tính.</summary>
 public sealed record AdminResourceOverviewDto(
@@ -115,9 +103,7 @@ public sealed record UpdateWorkspaceResourcesRequest(
     long? MonthlyImageQuota,
     string? Reason,
     long? MonthlyRequestQuota = null,
-    int? RequestsPerMinute = null,
-    long? MonthlyTranslationCharacterQuota = null,
-    long? MonthlyTranslationTokenQuota = null);
+    int? RequestsPerMinute = null);
 
 /// <summary>
 /// Kết quả đối soát kho file (OPS-22). Không xoá file nào: chỉ so dung lượng đang ghi với dung lượng file còn được dùng,

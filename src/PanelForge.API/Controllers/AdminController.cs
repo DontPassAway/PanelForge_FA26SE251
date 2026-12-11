@@ -518,8 +518,8 @@ public class AdminController : ControllerBase
     }
 
     /// <summary>
-    /// PUT /api/admin/ai-routes/{capability} — đặt API chính và dự phòng. 400 khi API tắt, thiếu model, trùng nhau, hoặc tuyến Dịch
-    /// không phải Gemini/OpenAI; 409 khi version cũ.
+    /// PUT /api/admin/ai-routes/{capability} — đặt API chính và dự phòng. 400 khi API tắt, thiếu model, trùng nhau, API
+    /// không phải Gemini/OpenAI, hoặc tuyến Dịch đã bỏ (plan 28); 409 khi version cũ.
     /// </summary>
     [HttpPut("ai-routes/{capability}")]
     [ProducesResponseType(typeof(AiRouteDto), StatusCodes.Status200OK)]

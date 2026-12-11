@@ -1,7 +1,10 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Features.Translation;
@@ -31,7 +34,8 @@ public interface ITranslationSuggestionTokens
 }
 
 public sealed class AutoTranslateCommandHandler(
-    IPanelForgeDbContext db, IPageRepository pages, TranslationOrchestrator translator, ITranslationSuggestionTokens tokens)
+    IPanelForgeDbContext db, IPageRepository pages, ITranslationSuggestionTokens tokens, IAiUsageService usage,
+    AiAgentSettings settings, IAiKeyProtector protector, IAiClient aiClient)
     : IRequestHandler<AutoTranslateCommand, Result<TranslationSuggestionBatch>>
 {
     public async Task<Result<TranslationSuggestionBatch>> Handle(AutoTranslateCommand cmd, CancellationToken ct)
@@ -70,12 +74,13 @@ public sealed class AutoTranslateCommandHandler(
             .Select(e => (e.RenderedText ?? e.Content)!.Trim())
             .ToArray();
 
-        var result = await translator.TranslateAsync(new(ctx.WorkspaceId, ctx.Chapter.SeriesId, ctx.Chapter.Id,
-            cmd.RequestId, new(ctx.Chapter.Series.OriginalLanguage, ctx.Language, elements, PageContext: pageContext)), ct);
+        var result = await TranslationCopilot.TranslateAsync(db, usage, settings, protector, aiClient, ctx.WorkspaceId,
+            ctx.Chapter, cmd.UserId,
+            new(ctx.Chapter.Series.OriginalLanguage, ctx.Language, elements, PageContext: pageContext), ct);
         if (!result.IsSuccess) return Fail(result.ErrorCode!, result.ErrorMessage!);
         var translated = result.Value!;
         var targets = page.ActiveTranslationLayer(ctx.Language).ToLookup(e => e.SourceElementId);
-        var suggestions = translated.Elements.Select((element, index) =>
+        var suggestions = translated.Value.Select((element, index) =>
         {
             var target = targets[element.ElementId].FirstOrDefault();
             var ticket = new TranslationSuggestionTicket(cmd.UserId, ctx.Edition.Id, page.Id,

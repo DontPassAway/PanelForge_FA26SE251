@@ -7,16 +7,19 @@ public static class CopilotTasks
 {
     public const string WriterRewrite = "writer.rewrite";
     public const string LettererShorten = "letterer.shorten";
-    public const string LettererTranslate = "letterer.translate";
+    /// <summary>Plan 28: dịch một lô bóng thoại của trang (ấn bản ngôn ngữ). Không phải một "loại AI" riêng, chỉ là tác vụ.</summary>
+    public const string TranslationBatch = "translation.batch";
+    /// <summary>Plan 28: gợi ý phiên âm, nghĩa và chữ tương đương cho một SFX.</summary>
+    public const string TranslationSfx = "translation.sfx";
     public const string PublisherMetadata = "publisher.metadata";
     public const string BibleStubDraft = "bible.stub_draft";
     public const string ImpactRipple = "impact.ripple";
     /// <summary>TASK-358: viết MỘT dòng kịch bản mới (thoại / SFX / hành động) chèn sau một dòng trong kịch bản chương.</summary>
     public const string WriterNextLine = "writer.next_line";
 
-    public static readonly string[] All = [WriterRewrite, LettererShorten, LettererTranslate, PublisherMetadata, BibleStubDraft, ImpactRipple, WriterNextLine];
+    public static readonly string[] All = [WriterRewrite, LettererShorten, PublisherMetadata, BibleStubDraft, ImpactRipple, WriterNextLine, TranslationBatch, TranslationSfx];
     /// <summary>Task làm trên MỘT dòng thoại (cần Line); còn lại làm ở cấp Series (cần Series).</summary>
-    public static bool IsLineTask(string task) => task is WriterRewrite or LettererShorten or LettererTranslate;
+    public static bool IsLineTask(string task) => task is WriterRewrite or LettererShorten;
 }
 
 /// <summary>Backend → AI service: một tác vụ Copilot trên MỘT dòng thoại. ApiKey chỉ trong bộ nhớ, không log.</summary>
@@ -35,8 +38,9 @@ public sealed record CopilotRequest(
     ImpactRippleContext? Ripple = null,
     string? AccountId = null,
     NextLineContext? NextLine = null,
-    TranslationContext? Translation = null,
-    AiEndpoint? Fallback = null)
+    TranslationBatchContext? Translation = null,
+    AiEndpoint? Fallback = null,
+    SfxContext? Sfx = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {
@@ -45,7 +49,64 @@ public sealed record CopilotRequest(
     }
 }
 
-public sealed record TranslationContext(string SourceLanguage, string TargetLanguage, string? ChapterTitle);
+public sealed record TranslationText(Guid ElementId, string Text);
+
+/// <summary>Một tên/thuật ngữ gốc và cách viết bắt buộc ở ngôn ngữ đích (Series Bible).</summary>
+public sealed record TranslationTerm(string Source, string Target);
+
+/// <param name="PageContext">Các câu gốc khác của trang theo thứ tự, chỉ để hiểu nghĩa, không dịch.</param>
+public sealed record TranslationBatchContext(
+    string SourceLanguage, string TargetLanguage, IReadOnlyList<TranslationText> Elements,
+    IReadOnlyList<TranslationTerm>? Glossary = null, IReadOnlyList<string>? PageContext = null);
+
+/// <param name="ActionContext">Dòng mô tả hành động của khung chứa SFX (kịch bản), nếu có.</param>
+public sealed record SfxContext(string SourceLanguage, string TargetLanguage, string SourceText, string? ActionContext);
+
+/// <summary>Phiên âm, nghĩa ngắn, 2–3 chữ tương đương và một chú thích cho phương án giữ gốc.</summary>
+public sealed record SfxHint(string? Reading, string? Meaning, IReadOnlyList<string> Options, string? Gloss)
+{
+    public const int MaxOptionLength = 12;
+    public const int MaxOptions = 3;
+    public const int MaxGlossLength = 40;
+    public const int MaxReadingLength = 40;
+    public const int MaxMeaningLength = 120;
+
+    /// <summary>Cắt bớt về đúng hợp đồng; null nếu không còn phương án dùng được.</summary>
+    public SfxHint? Normalized()
+    {
+        static string? Clean(string? s, int max) =>
+            string.IsNullOrWhiteSpace(s) ? null : s.Trim() is { } t && t.Length <= max ? t : null;
+        var options = (Options ?? []).Select(o => Clean(o, MaxOptionLength)).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxOptions).ToArray();
+        return options.Length == 0 ? null
+            : new(Clean(Reading, MaxReadingLength), Clean(Meaning, MaxMeaningLength), options, Clean(Gloss, MaxGlossLength));
+    }
+}
+
+/// <summary>Luật kiểm kết quả dịch, dùng ở cả AI service và Backend.</summary>
+public static class TranslationRules
+{
+    public const int MaxElements = 25;
+    public const int MaxTextLength = 2_000;
+
+    /// <summary>Bản dịch khớp đúng từng bóng của lô, theo thứ tự lô; null nếu thiếu, thừa, trùng hoặc rỗng.</summary>
+    public static List<TranslationText>? Match(IReadOnlyList<TranslationText> input, IReadOnlyList<TranslationText>? output)
+    {
+        if (output is null || output.Count != input.Count) return null;
+        var byId = new Dictionary<Guid, TranslationText>(output.Count);
+        foreach (var element in output)
+            if (element is null || string.IsNullOrWhiteSpace(element.Text) || element.Text.Trim().Length > MaxTextLength
+                || !byId.TryAdd(element.ElementId, element))
+                return null;
+        var ordered = new List<TranslationText>(input.Count);
+        foreach (var element in input)
+        {
+            if (!byId.TryGetValue(element.ElementId, out var translation)) return null;
+            ordered.Add(translation with { Text = translation.Text.Trim() });
+        }
+        return ordered;
+    }
+}
 
 /// <summary>Dòng thoại cần xử lý + vài dòng xung quanh (chỉ để giữ mạch, không được sửa).</summary>
 public sealed record CopilotLine(
@@ -90,7 +151,9 @@ public sealed record CopilotResponse(
     string? Provider = null,
     string? Model = null,
     bool IsFallbackUsed = false,
-    bool PrimaryAuthFailed = false);
+    bool PrimaryAuthFailed = false,
+    IReadOnlyList<TranslationText>? Translations = null,
+    SfxHint? Sfx = null);
 
 public sealed record ImpactLineChange(string Type, string? Label, string? Before, string? After);
 public sealed record ImpactRippleContext(string StageName, string Role, int PageNumber, IReadOnlyList<ImpactLineChange> Changes);
@@ -209,13 +272,13 @@ public static class CopilotRules
         var text = suggested?.Trim() ?? "";
         var source = original.Trim();
         if (text.Length == 0) errors.Add("text rỗng.");
-        else if (text == source && task != CopilotTasks.LettererTranslate) errors.Add("text trùng nguyên văn bản gốc.");
+        else if (text == source) errors.Add("text trùng nguyên văn bản gốc.");
         if (task == CopilotTasks.LettererShorten)
         {
             if (text.Length >= source.Length) errors.Add("text phải ngắn hơn bản gốc.");
             if (maxChars is { } m && text.Length > m) errors.Add($"text dài {text.Length} ký tự, vượt giới hạn {m}; cần bớt ít nhất {text.Length - m} ký tự.");
         }
-        else if (text.Length > Math.Max(source.Length * (task == CopilotTasks.LettererTranslate ? 5 : 2), 200))
+        else if (text.Length > Math.Max(source.Length * 2, 200))
             errors.Add("text dài bất thường so với bản gốc.");
         return errors;
     }

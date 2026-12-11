@@ -141,9 +141,8 @@ public sealed class GetTranslationWorkspaceQueryHandler
                 openRequests[page.Id].ToList()));
         }
 
-        var strategy = SystemFlowPolicy.Translation.Strategy;
         return Result<TranslationWorkspaceDto>.Success(new TranslationWorkspaceDto(
             ChapterEditionMapping.ToDto(edition, originalLanguage: chapter.Series.OriginalLanguage),
-            chapter.Series.OriginalLanguage, canEdit, pages, strategy));
+            chapter.Series.OriginalLanguage, canEdit, pages));
     }
 }

@@ -31,7 +31,7 @@ public sealed class SubmitQuotaIncreaseRequestCommandHandler(IPanelForgeDbContex
             return Result<QuotaIncreaseRequestDto>.Failure("Không tìm thấy Studio.", ResultErrorCodes.NotFound);
 
         var ai = await WorkspaceQuotas.LoadAiConfigAsync(db, workspace.Id, ct);
-        if (!Enum.IsDefined(command.ResourceType))
+        if (!Enum.IsDefined(command.ResourceType) || QuotaResourceTypes.IsRetired(command.ResourceType))
             return Result<QuotaIncreaseRequestDto>.Failure("Loại hạn mức không hợp lệ.", ResultErrorCodes.Validation);
         // Studio chưa có cấu hình AI = chưa được cấp AI: việc bật AI do Admin quyết, không qua yêu cầu tăng
         if (WorkspaceQuotas.Current(command.ResourceType, workspace, ai) is not { } current)
