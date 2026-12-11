@@ -4120,6 +4120,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(10)")
                         .HasColumnName("age_rating");
 
+                    b.Property<bool>("AiEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("ai_enabled");
+
                     b.Property<string>("AiImageFallbackModel")
                         .HasColumnType("varchar(200)")
                         .HasColumnName("ai_image_fallback_model");

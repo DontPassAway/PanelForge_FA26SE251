@@ -27,7 +27,8 @@ public sealed record UpdateSeriesCommand(
     bool ResetAiImageModelPin = false,
     SeriesColorMode? ColorMode = null,
     int? ColorFirstPageCount = null,
-    ReaderLayout? ReaderLayout = null
+    ReaderLayout? ReaderLayout = null,
+    bool? AiEnabled = null
 ) : IRequest<Result<SeriesDto>>;
 
 public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCommand, Result<SeriesDto>>
@@ -70,6 +71,7 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             );
             if (command.IsCompleted is { } completed) series.SetCompleted(completed);
             if (command.AllowSoloCreatorReview is { } allowSolo) series.SetAllowSoloCreatorReview(allowSolo);
+            if (command.AiEnabled is { } aiEnabled) series.SetAiEnabled(aiEnabled);
             if (command.AiImageLevel is { } aiLevel) series.SetAiImageLevel(aiLevel);
             if (command.AiReviewMode is { } aiReview) series.SetAiReviewMode(aiReview);
             if (command.ResetAiImageModelPin) series.ClearAiImageModelPin();
@@ -112,7 +114,8 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             AiReviewMode: series.AiReviewMode,
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
-            ReaderLayout: series.ReaderLayout
+            ReaderLayout: series.ReaderLayout,
+            AiEnabled: series.AiEnabled
         ));
     }
 
