@@ -385,7 +385,8 @@ public class StudioResourcePoolTests
         second.Summary.PackageSales!.Sum(x => x.RevenueVnd).Should().Be(170_000m);
         var extra = (await handler.Handle(range with { PackageType = "StudioResources" }, default)).Value!;
         extra.Summary.TotalRevenueVnd.Should().Be(70_000m);
-        (await handler.Handle(range with { PackageType = "ChapterUnlock" }, default)).IsSuccess.Should().BeFalse();
+        // Admin rebuild: lọc theo mọi loại giao dịch hợp lệ; sổ nền tảng không có doanh thu mở chương.
+        (await handler.Handle(range with { PackageType = "ChapterUnlock" }, default)).Value!.Summary.TotalRevenueVnd.Should().Be(0m);
         (await handler.Handle(range with { To = range.From }, default)).IsSuccess.Should().BeFalse();
     }
 }

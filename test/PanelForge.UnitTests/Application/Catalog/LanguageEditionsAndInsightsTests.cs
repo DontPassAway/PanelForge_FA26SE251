@@ -269,7 +269,8 @@ public class LanguageEditionsAndInsightsTests
             .Handle(new PanelForge.Application.Features.Payments.Commands.CreateTopup.CreateTopupCommand(
                 reader, new TopupRequest(ChapterId: draft.Id, Purpose: "ChapterUnlock")), default);
         topup.IsSuccess.Should().BeFalse();
-        topup.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        // Topup chỉ còn nạp ví; mở chương trực tiếp qua QR đã gỡ nên Purpose=ChapterUnlock bị từ chối.
+        topup.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     [Fact]
@@ -295,7 +296,8 @@ public class LanguageEditionsAndInsightsTests
             .Handle(new PanelForge.Application.Features.Payments.Commands.CreateTopup.CreateTopupCommand(
                 reader, new TopupRequest(ChapterId: _chapter.Id, Purpose: "ChapterUnlock", Language: "en")), default);
         topup.IsSuccess.Should().BeFalse();
-        topup.ErrorCode.Should().Be(ResultErrorCodes.EditionNotPublished);
+        // Topup chỉ còn nạp ví; mở chương trực tiếp qua QR đã gỡ nên Purpose=ChapterUnlock bị từ chối.
+        topup.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     [Fact]

@@ -252,8 +252,8 @@ public class SeriesCommandTests
         stages.Single(s => s.Slug == "review").Track.Should().BeNull();
         stages.Single(s => s.Slug == "review").AllowedRole.Should().Be(WorkspaceRole.Editor);
         stages.Single(s => s.Slug == "review").IsApprovalGate.Should().BeTrue();
-        // Quyết định 2026-11-28: chỉ Gate 2 theo trang + Gate 3 chốt chương; Review cấp chương tắt mặc định
-        stages.Single(s => s.Slug == "review").IsEnabled.Should().BeFalse();
+        // fe9aaf75: bật lại Review cấp chương (Producer giao hoặc tự duyệt)
+        stages.Single(s => s.Slug == "review").IsEnabled.Should().BeTrue();
         // Quyết định 2026-11-29: Editor duyệt Pencil (trước Ink) và Letter (trang ghép, bước cuối); Ink không có cổng
         stages.Where(s => s.Slug is "pencil" or "letter").Should().OnlyContain(s => s.IsApprovalGate);
         stages.Single(s => s.Slug == "ink").IsApprovalGate.Should().BeFalse();
