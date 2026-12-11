@@ -60,6 +60,7 @@ public sealed class GetMyWorkQueryHandler : IRequestHandler<GetMyWorkQuery, Resu
             from series in _db.Series.AsNoTracking()
             join chapter in _db.Chapters.AsNoTracking() on series.Id equals chapter.SeriesId
             where studioIds.Contains(series.WorkspaceId) && writerSeries.Contains(series.Id)
+                && chapter.Status == ChapterStatus.PreProduction
                 && !chapter.IsScriptFrozen && chapter.ScriptStatus != ScriptStatus.Frozen
             select new
             {
