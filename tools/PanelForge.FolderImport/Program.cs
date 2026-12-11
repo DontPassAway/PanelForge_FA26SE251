@@ -1,4 +1,5 @@
-// Nạp một lần các chương đã hoàn chỉnh (ảnh trang có sẵn thoại) vào một bộ truyện đã có, theo manifest.json.
+// Nạp một lần các chương đã hoàn chỉnh (ảnh trang có sẵn thoại) vào một bộ truyện, theo manifest.json.
+// Trang có thể kèm ảnh bản dịch (translations: {"en": "..."}) để phát hành thêm ấn bản ngôn ngữ đó.
 // Chạy trong container api-main để dùng đúng cấu hình DB và AssetStorage của môi trường đó:
 //   dotnet PanelForge.FolderImport.dll <thư mục chứa manifest.json> [--apply]
 // Mặc định chỉ chạy thử (in kế hoạch, không ghi). Chương đã có số trùng trong bộ truyện thì bỏ qua.
@@ -10,7 +11,9 @@ using Microsoft.Extensions.Hosting;
 using PanelForge.Application;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.AI.Contracts;
 using PanelForge.Application.Features.Chapters.Commands.SetChapterCover;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Series.Commands.CreateSeries;
 using PanelForge.Application.Features.Series.Commands.SetSeriesCover;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
@@ -47,6 +50,9 @@ var artistId = await db.WorkspaceMembers.Where(m => m.WorkspaceId == workspaceId
     .Select(m => (Guid?)m.UserId).FirstOrDefaultAsync() ?? ownerId;
 var finalStageId = await db.PipelineStages.Where(p => p.PipelineDefinitionId == series.PipelineDefinitionId)
     .OrderByDescending(p => p.StageOrder).Select(p => p.Id).FirstAsync();
+// Ảnh bản dịch (chữ đã vẽ sẵn) gắn ở stage đầu để FinalArtwork vẫn chọn ảnh gốc; ấn bản dịch đọc ảnh qua snapshot riêng.
+var firstStageId = await db.PipelineStages.Where(p => p.PipelineDefinitionId == series.PipelineDefinitionId)
+    .OrderBy(p => p.StageOrder).Select(p => p.Id).FirstAsync();
 var existing = await db.Chapters.Where(c => c.SeriesId == series.Id).Select(c => c.ChapterNumber).ToListAsync();
 var releaseLangs = series.ReleaseLanguages ?? [series.OriginalLanguage];
 
@@ -56,7 +62,12 @@ Console.WriteLine($"Chương đã có: {string.Join(", ", existing)}; ngôn ng�
 foreach (var ch in manifest.Chapters.OrderBy(c => c.Number))
 {
     if (existing.Contains(ch.Number)) { Console.WriteLine($"- Chương {ch.Number}: đã có, bỏ qua"); continue; }
-    Console.WriteLine($"- Chương {ch.Number} '{ch.Title}': {ch.Pages.Count} trang, bìa={ch.Cover ?? "-"}");
+    var translated = ch.Pages.SelectMany(p => p.Translations?.Keys ?? Enumerable.Empty<string>()).Distinct().ToList();
+    Console.WriteLine($"- Chương {ch.Number} '{ch.Title}': {ch.Pages.Count} trang, bìa={ch.Cover ?? "-"}, bản dịch={string.Join(",", translated)}");
+    if (translated.Except(releaseLangs).FirstOrDefault() is { } badLang)
+        throw new InvalidOperationException($"Ngôn ngữ {badLang} không nằm trong ngôn ngữ phát hành của bộ truyện");
+    if (ch.Pages.Any(p => translated.Any(l => p.Translations is null || !p.Translations.ContainsKey(l))))
+        throw new InvalidOperationException($"Chương {ch.Number}: bản dịch phải có đủ mọi trang");
     if (!apply) continue;
 
     var chapter = Chapter.Create(series.Id, ch.Number, ch.Title);
@@ -77,37 +88,63 @@ foreach (var ch in manifest.Chapters.OrderBy(c => c.Number))
     }
     db.Chapters.Add(chapter);
 
-    // BR-34: ấn bản ngôn ngữ gốc phát hành (trả phí); các ngôn ngữ phát hành khác để Draft như khi tạo chương
+    // BR-34: ấn bản gốc và ấn bản có ảnh dịch được duyệt (ghim snapshot) rồi phát hành, cùng giá;
+    // các ngôn ngữ phát hành còn lại để Draft như khi tạo chương
+    var price = ch.PriceVnd ?? manifest.PriceVnd;
+    var editions = new Dictionary<string, ChapterEdition>();
     foreach (var lang in releaseLangs)
     {
-        var isOriginal = lang == series.OriginalLanguage;
-        var edition = ChapterEdition.Create(chapter.Id, lang, isOriginal ? EditionStatus.Published : EditionStatus.Draft);
+        var edition = ChapterEdition.Create(chapter.Id, lang);
         edition.CreatedBy = ownerId.ToString();
-        var price = ch.PriceVnd ?? manifest.PriceVnd;
-        if (isOriginal) edition.SetMonetization(price > 0, price, manifest.FreePreviewPages, ownerId);
+        if (lang == series.OriginalLanguage || translated.Contains(lang))
+        {
+            edition.SetMonetization(price > 0, price, manifest.FreePreviewPages, ownerId);
+            editions[lang] = edition;
+        }
         db.ChapterEditions.Add(edition);
     }
     await db.SaveChangesAsync();
 
+    var snapPages = editions.Keys.ToDictionary(l => l, _ => new List<SnapshotPage>());
     foreach (var p in ch.Pages)
     {
         var page = Page.CreateNew(chapter.Id, p.Number, LayoutFormat.StandardPage, p.Width, p.Height, 300);
         await pageRepo.SaveAsync(page);
         db.Pages.Add(page);
 
-        var bytes = await File.ReadAllBytesAsync(Path.Combine(dir, p.File));
-        var sha = Sha256(bytes);
-        var asset = await db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == workspaceId && a.Sha256 == sha);
-        if (asset is null)
+        var files = new Dictionary<string, string> { [series.OriginalLanguage] = p.File };
+        foreach (var (lang, file) in p.Translations ?? []) files[lang] = file;
+        foreach (var (lang, file) in files)
         {
-            asset = Asset.Create(workspaceId, sha, bytes.Length, p.ContentType);
-            await Reserve(asset.StorageKey, bytes.Length);
-            await storage.SaveAsync(asset.StorageKey, bytes,
-                new AssetObjectInfo(p.ContentType, new Dictionary<string, string> { ["kind"] = "artwork" }));
-            db.Assets.Add(asset);
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(dir, file));
+            var sha = Sha256(bytes);
+            var asset = await db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == workspaceId && a.Sha256 == sha);
+            if (asset is null)
+            {
+                asset = Asset.Create(workspaceId, sha, bytes.Length, p.ContentType);
+                await Reserve(asset.StorageKey, bytes.Length);
+                await storage.SaveAsync(asset.StorageKey, bytes,
+                    new AssetObjectInfo(p.ContentType, new Dictionary<string, string> { ["kind"] = "artwork" }));
+                db.Assets.Add(asset);
+            }
+            var reference = AssetReference.Create(asset.Id, workspaceId, chapter.Id, page.Id,
+                lang == series.OriginalLanguage ? finalStageId : firstStageId, 1,
+                "ARTWORK_LAYER", Path.GetFileName(file), artistId);
+            db.AssetReferences.Add(reference);
+            snapPages[lang].Add(new SnapshotPage(page.Id, p.Number, -1, reference.Id, sha, null, p.Width, p.Height));
         }
-        db.AssetReferences.Add(AssetReference.Create(asset.Id, workspaceId, chapter.Id, page.Id, finalStageId, 1,
-            "ARTWORK_LAYER", Path.GetFileName(p.File), artistId));
+    }
+    await db.SaveChangesAsync();
+
+    var snapshotNumber = 0;
+    foreach (var (lang, edition) in editions)
+    {
+        var json = AiJson.Serialize(new SnapshotManifest(chapter.Id, chapter.VersionVector, snapPages[lang], null, [], []));
+        var snapshot = ChapterSnapshot.Create(chapter.Id, ++snapshotNumber, chapter.VersionVector, ownerId, json,
+            Sha256(System.Text.Encoding.UTF8.GetBytes(json)), lang);
+        db.ChapterSnapshots.Add(snapshot);
+        edition.Approve(snapshot.Id, ownerId);
+        edition.Publish();
     }
     await db.SaveChangesAsync();
     Console.WriteLine($"  -> chapter {chapter.Id} đã nạp");
@@ -155,4 +192,5 @@ static string Sha256(byte[] content) => Convert.ToHexStringLower(SHA256.HashData
 sealed record ImportManifest(Guid? SeriesId, NewSeriesSpec? NewSeries, decimal PriceVnd, int FreePreviewPages, List<ImportChapter> Chapters);
 sealed record NewSeriesSpec(Guid OwnerUserId, string StudioName, string Title, string Format, string? Synopsis, string? Genre, string? Cover);
 sealed record ImportChapter(decimal Number, string Title, string? Cover, List<ImportPage> Pages, decimal? PriceVnd = null);
-sealed record ImportPage(int Number, string File, int Width, int Height, string ContentType);
+sealed record ImportPage(int Number, string File, int Width, int Height, string ContentType,
+    Dictionary<string, string>? Translations = null);
