@@ -11,6 +11,9 @@ using PanelForge.Application;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Chapters.Commands.SetChapterCover;
+using PanelForge.Application.Features.Series.Commands.CreateSeries;
+using PanelForge.Application.Features.Series.Commands.SetSeriesCover;
+using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -33,8 +36,11 @@ var db = scope.ServiceProvider.GetRequiredService<PanelForgeDbContext>();
 var pageRepo = scope.ServiceProvider.GetRequiredService<IPageRepository>();
 var storage = scope.ServiceProvider.GetRequiredService<IAssetStorage>();
 
-var series = await db.Series.Include(s => s.Workspace).FirstOrDefaultAsync(s => s.Id == manifest.SeriesId)
-             ?? throw new InvalidOperationException($"Không thấy bộ truyện {manifest.SeriesId}");
+var seriesId = manifest.SeriesId ?? await EnsureNewSeriesAsync(manifest.NewSeries
+    ?? throw new InvalidOperationException("manifest cần seriesId hoặc newSeries"));
+if (seriesId == Guid.Empty) return 0;
+var series = await db.Series.Include(s => s.Workspace).FirstOrDefaultAsync(s => s.Id == seriesId)
+             ?? throw new InvalidOperationException($"Không thấy bộ truyện {seriesId}");
 var workspaceId = series.WorkspaceId;
 var ownerId = series.Workspace.OwnerId;
 var artistId = await db.WorkspaceMembers.Where(m => m.WorkspaceId == workspaceId && m.Role == WorkspaceRole.Artist)
@@ -77,7 +83,8 @@ foreach (var ch in manifest.Chapters.OrderBy(c => c.Number))
         var isOriginal = lang == series.OriginalLanguage;
         var edition = ChapterEdition.Create(chapter.Id, lang, isOriginal ? EditionStatus.Published : EditionStatus.Draft);
         edition.CreatedBy = ownerId.ToString();
-        if (isOriginal) edition.SetMonetization(manifest.PriceVnd > 0, manifest.PriceVnd, manifest.FreePreviewPages, ownerId);
+        var price = ch.PriceVnd ?? manifest.PriceVnd;
+        if (isOriginal) edition.SetMonetization(price > 0, price, manifest.FreePreviewPages, ownerId);
         db.ChapterEditions.Add(edition);
     }
     await db.SaveChangesAsync();
@@ -107,6 +114,33 @@ foreach (var ch in manifest.Chapters.OrderBy(c => c.Number))
 }
 return 0;
 
+// Studio và bộ truyện mới đi qua đúng handler của API (BR-22: chủ Studio là Producer; UC-03: Producer tạo Series).
+// Chạy lại thì dùng lại Studio/bộ truyện cùng tên của chủ đó. Chạy thử (không --apply) trả Guid.Empty.
+async Task<Guid> EnsureNewSeriesAsync(NewSeriesSpec spec)
+{
+    var mediator = scope.ServiceProvider.GetRequiredService<MediatR.ISender>();
+    var owner = await db.Users.FirstAsync(u => u.Id == spec.OwnerUserId);
+    var ws = await db.StudioWorkspaces.FirstOrDefaultAsync(w => w.OwnerId == owner.Id && w.Name == spec.StudioName);
+    var existingSeries = ws is null ? null
+        : await db.Series.FirstOrDefaultAsync(s => s.WorkspaceId == ws.Id && s.Title == spec.Title);
+    Console.WriteLine($"Studio '{spec.StudioName}' của {owner.FullName}: {(ws is null ? "tạo mới" : "đã có")}; " +
+                      $"bộ truyện '{spec.Title}': {(existingSeries is null ? "tạo mới" : "đã có")}");
+    if (existingSeries is not null) return existingSeries.Id;
+    if (!apply) return Guid.Empty;
+
+    var wsId = ws?.Id ?? Unwrap(await mediator.Send(new CreateWorkspaceCommand(owner.Id, spec.StudioName))).Id;
+    var created = Unwrap(await mediator.Send(new CreateSeriesCommand(wsId, owner.Id, spec.Title, spec.Format,
+        Synopsis: spec.Synopsis, Genre: spec.Genre, ColorMode: SeriesColorMode.FullColor)));
+    if (spec.Cover is { } coverFile)
+        Unwrap(await mediator.Send(new SetSeriesCoverCommand(created.Id, owner.Id,
+            await File.ReadAllBytesAsync(Path.Combine(dir, coverFile)))));
+    Console.WriteLine($"  -> studio {wsId}, series {created.Id}");
+    return created.Id;
+}
+
+static T Unwrap<T>(PanelForge.Application.Common.Result<T> result) =>
+    result.IsSuccess ? result.Value! : throw new InvalidOperationException(result.ErrorMessage);
+
 // Tính dung lượng vào hạn mức Studio như khi tải ảnh qua API; vượt hạn mức thì dừng, không ghi ảnh.
 async Task Reserve(string key, long bytes)
 {
@@ -118,6 +152,7 @@ async Task Reserve(string key, long bytes)
 
 static string Sha256(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
 
-sealed record ImportManifest(Guid SeriesId, decimal PriceVnd, int FreePreviewPages, List<ImportChapter> Chapters);
-sealed record ImportChapter(decimal Number, string Title, string? Cover, List<ImportPage> Pages);
+sealed record ImportManifest(Guid? SeriesId, NewSeriesSpec? NewSeries, decimal PriceVnd, int FreePreviewPages, List<ImportChapter> Chapters);
+sealed record NewSeriesSpec(Guid OwnerUserId, string StudioName, string Title, string Format, string? Synopsis, string? Genre, string? Cover);
+sealed record ImportChapter(decimal Number, string Title, string? Cover, List<ImportPage> Pages, decimal? PriceVnd = null);
 sealed record ImportPage(int Number, string File, int Width, int Height, string ContentType);
