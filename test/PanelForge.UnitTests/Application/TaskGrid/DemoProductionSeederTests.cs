@@ -82,11 +82,34 @@ public sealed class DemoProductionSeederTests
     }
 
     [Fact]
+    public async Task SeedOnEmptyDb_EverySubmittedPencilCellHasAWholePageSketch()
+    {
+        var db = await SeedEmptyDbAsync();
+
+        var pencilStageIds = await db.PipelineStages
+            .Where(s => s.PipelineDefinition.SeriesId == DemoProductionSeeder.SeriesId && s.Slug == "pencil")
+            .Select(s => s.Id).ToListAsync();
+        var submittedPencil = await db.StageTasks
+            .Where(t => pencilStageIds.Contains(t.PipelineStageId) && t.Status != StageTaskStatus.Assigned)
+            .ToListAsync();
+        submittedPencil.Should().HaveCount(2)
+            .And.Contain(t => t.Status == StageTaskStatus.Approved);
+
+        foreach (var cell in submittedPencil)
+        {
+            var sketch = await db.AssetReferences.SingleAsync(r => r.PageId == cell.PageId && r.PipelineStageId == cell.PipelineStageId);
+            sketch.PanelId.Should().BeNull();
+            sketch.UploadedByUserId.Should().Be(Artist);
+            (await db.Assets.SingleAsync(a => a.Id == sketch.AssetId)).ContentType.Should().Be("image/png");
+        }
+    }
+
+    [Fact]
     public async Task SeedTwice_DoesNotDuplicateProductionSeries()
     {
         var db = await SeedEmptyDbAsync();
 
-        (await DemoProductionSeeder.SeedAsync(db, Mock.Of<IPageRepository>())).Should().BeFalse();
+        (await DemoProductionSeeder.SeedAsync(db, Mock.Of<IPageRepository>(), Mock.Of<IAssetStorage>())).Should().BeFalse();
         (await db.Chapters.CountAsync(c => c.SeriesId == DemoProductionSeeder.SeriesId)).Should().Be(2);
         (await db.StageTaskLots.CountAsync(l => l.AssigneeUserId == Artist)).Should().Be(2);
     }
