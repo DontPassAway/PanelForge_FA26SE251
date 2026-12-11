@@ -75,7 +75,7 @@ backup_db() {
 wait_healthy() {
   local env=$1 waited=0
   while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
-    if curl -fsS -o /dev/null "http://127.0.0.1:${PORT[$env]}/swagger/v1/swagger.json"; then return 0; fi
+    if curl -fsS -o /dev/null "http://127.0.0.1:${PORT[$env]}/api/catalog/studio-plans"; then return 0; fi
     sleep 5
     waited=$((waited + 5))
   done
