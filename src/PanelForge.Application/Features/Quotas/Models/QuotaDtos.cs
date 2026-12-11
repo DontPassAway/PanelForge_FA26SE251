@@ -60,7 +60,7 @@ public enum ResourceHealth { Ok = 0, NearLimit = 1, Exhausted = 2 }
 
 /// <summary>
 /// Một dòng ở màn Tài nguyên của Admin (OPS-23). Quota 0 = không giới hạn. AiTokens/AiImages null = Studio chưa có cấu hình AI.
-/// AiNextResetAt: đầu tháng UTC kế tiếp (AiUsageService đặt lại bộ đếm theo tháng UTC).
+/// AiNextResetAt: 0 giờ ngày 1 tháng sau theo giờ VN, trả dạng UTC (AiUsageService đặt lại bộ đếm theo <see cref="PanelForge.Domain.Common.AiMonth"/>).
 /// </summary>
 public sealed record AdminWorkspaceResourceDto(
     Guid WorkspaceId,

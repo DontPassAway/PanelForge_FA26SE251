@@ -162,6 +162,22 @@ public sealed class SuggestSfxCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Handle_SeriesAiTurnedOff_ReturnsAiDisabled_WithoutCallingAi()
+    {
+        _series.SetAiEnabled(false);
+        await _db.SaveChangesAsync();
+        var provider = LlmProvider();
+
+        var result = await CreateHandler(provider).Handle(
+            new SuggestSfxCommand(_chapter.Id, "en", _page.Id, _sfxElementId, Guid.NewGuid(), _lettererId),
+            default);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+        provider.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Handle_NonLettererUser_ReturnsForbidden()
     {
         var provider = LlmProvider();

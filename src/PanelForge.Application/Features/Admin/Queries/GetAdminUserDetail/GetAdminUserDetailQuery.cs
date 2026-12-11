@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Admin.Models;
 using PanelForge.Application.Features.Audit.Common;
 using PanelForge.Application.Features.Auth.Common;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Admin.Queries.GetAdminUserDetail;
@@ -22,7 +23,7 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             return Result<AdminUserDetailDto>.Failure("Không tìm thấy tài khoản.", ResultErrorCodes.NotFound);
 
         var now = DateTime.UtcNow;
-        var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var monthStart = AiMonth.Start(now);
 
         // Cùng điều kiện "phiên còn hiệu lực" với màn Thiết bị đăng nhập của chính người dùng (GetActiveSessions).
         var policy = await SessionPolicy.ForUserAsync(db, user.Id, ct);

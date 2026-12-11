@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Quotas.Common;
 using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceUsage;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 
@@ -71,7 +72,7 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
             .ToListAsync(ct);
 
         var now = DateTime.UtcNow;
-        var nextReset = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
+        var nextReset = AiMonth.Next(now);
         return rows.Select(r =>
         {
             // OPS-22: bộ đếm của tháng trước (chưa có lượt gọi AI nào trong tháng này) hiện là 0

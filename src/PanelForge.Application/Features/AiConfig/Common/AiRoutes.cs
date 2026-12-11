@@ -119,7 +119,7 @@ public static class AiRoutes
     /// <summary>Tuyến đang dùng từng API (màn danh sách API, chặn tắt/xoá).</summary>
     public static async Task<Dictionary<Guid, List<AiRouteUseDto>>> UsesAsync(IPanelForgeDbContext db, CancellationToken ct)
     {
-        var routes = await db.AiRoutes.AsNoTracking().Where(r => r.Capability != AiCapability.Translation).ToListAsync(ct);
+        var routes = await db.AiRoutes.AsNoTracking().ToListAsync(ct);
         return routes
             .SelectMany(r => r.FallbackCredentialId is { } f
                 ? new[] { (Id: r.PrimaryCredentialId, Use: new AiRouteUseDto(r.Capability, false)), (Id: f, Use: new AiRouteUseDto(r.Capability, true)) }

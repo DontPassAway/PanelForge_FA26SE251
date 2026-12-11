@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Queries.GetAiImageUsage;
@@ -60,7 +61,7 @@ public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsag
         if (!await _auth.HasWorkspaceRoleAsync(q.UserId, workspaceId, [WorkspaceRole.Producer, WorkspaceRole.Editor], ct))
             return AiRunHelpers.Fail<AiImageUsageDto>("Chỉ Producer hoặc Editor của Studio xem được chi phí AI sinh ảnh.", ResultErrorCodes.Forbidden);
         var now = DateTime.UtcNow;
-        var from = q.From ?? new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var from = q.From ?? AiMonth.Start(now);
         var to = q.To ?? now.AddSeconds(1);
         if (from >= to) return AiRunHelpers.Fail<AiImageUsageDto>("from phải trước to.", ResultErrorCodes.Validation);
 

@@ -4123,6 +4123,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(10)")
                         .HasColumnName("age_rating");
 
+                    b.Property<bool>("AiEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("ai_enabled");
+
                     b.Property<string>("AiImageFallbackModel")
                         .HasColumnType("varchar(200)")
                         .HasColumnName("ai_image_fallback_model");
@@ -7813,93 +7819,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("studio_workspaces", (string)null);
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.TranslationUsageEntry", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("workspace_id");
-
-                    b.Property<Guid>("RequestId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("request_id");
-
-                    b.Property<int>("Attempt")
-                        .HasColumnType("integer")
-                        .HasColumnName("attempt");
-
-                    b.Property<Guid>("ChapterId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("chapter_id");
-
-                    b.Property<long>("Characters")
-                        .HasColumnType("bigint")
-                        .HasColumnName("characters");
-
-                    b.Property<long>("ChargedUnits")
-                        .HasColumnType("bigint")
-                        .HasColumnName("charged_units");
-
-                    b.Property<DateTime?>("CompletedAtUtc")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("completed_at_utc");
-
-                    b.Property<Guid?>("CredentialId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("credential_id");
-
-                    b.Property<DateTime>("ExpiresAtUtc")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("expires_at_utc");
-
-                    b.Property<bool>("IsFallback")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false)
-                        .HasColumnName("is_fallback");
-
-                    b.Property<int>("LatencyMs")
-                        .HasColumnType("integer")
-                        .HasColumnName("latency_ms");
-
-                    b.Property<int>("Meter")
-                        .HasColumnType("integer")
-                        .HasColumnName("meter");
-
-                    b.Property<DateTime>("PeriodStartUtc")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("period_start_utc");
-
-                    b.Property<int>("Provider")
-                        .HasColumnType("integer")
-                        .HasColumnName("provider");
-
-                    b.Property<DateTime>("ReservedAtUtc")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("reserved_at_utc");
-
-                    b.Property<long>("ReservedUnits")
-                        .HasColumnType("bigint")
-                        .HasColumnName("reserved_units");
-
-                    b.Property<Guid>("SeriesId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("series_id");
-
-                    b.Property<int>("Status")
-                        .HasColumnType("integer")
-                        .HasColumnName("status");
-
-                    b.Property<long>("Tokens")
-                        .HasColumnType("bigint")
-                        .HasColumnName("tokens");
-
-                    b.HasKey("WorkspaceId", "RequestId", "Attempt");
-
-                    b.HasIndex("WorkspaceId", "PeriodStartUtc", "Meter");
-
-                    b.ToTable("translation_usage_ledger", (string)null);
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8035,14 +7954,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasDefaultValue(1000000L)
                         .HasColumnName("monthly_token_quota");
-
-                    b.Property<long?>("MonthlyTranslationCharacterQuota")
-                        .HasColumnType("bigint")
-                        .HasColumnName("monthly_translation_character_quota");
-
-                    b.Property<long?>("MonthlyTranslationTokenQuota")
-                        .HasColumnType("bigint")
-                        .HasColumnName("monthly_translation_token_quota");
 
                     b.Property<DateTime?>("RateWindowStartedAt")
                         .HasColumnType("timestamptz")
@@ -9275,15 +9186,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Owner");
-                });
-
-            modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.TranslationUsageEntry", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Workspaces.StudioWorkspace", null)
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy", b =>
