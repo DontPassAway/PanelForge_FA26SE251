@@ -10,7 +10,7 @@ namespace PanelForge.Application.Features.PreviewLinks.Common;
 public static class PreviewLinkRules
 {
     public const int DefaultHours = 72;
-    public const int MaxHours = 720;
+    public const int MaxHours = 72;
     public static readonly TimeSpan ImageLinkLifetime = TimeSpan.FromMinutes(10);
 
     /// <summary>
