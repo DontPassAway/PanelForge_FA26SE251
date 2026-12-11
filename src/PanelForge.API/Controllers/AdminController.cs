@@ -28,9 +28,6 @@ using PanelForge.Application.Features.Admin.Models;
 using PanelForge.Application.Features.StudioPlans.Commands.SaveStudioPlan;
 using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.StudioPlans.Queries.GetAdminStudioPlans;
-using PanelForge.Application.Features.StudioResources.Commands.SetStudioResourcePrice;
-using PanelForge.Application.Features.StudioResources.Models;
-using PanelForge.Application.Features.StudioResources.Queries.GetAdminStudioResourcePrice;
 using PanelForge.Application.Features.Admin.Queries.GetAdminUsers;
 using PanelForge.Application.Features.Admin.Queries.GetAdminWorkspaces;
 using PanelForge.Application.Features.Admin.Queries.GetSystemStats;
@@ -1108,32 +1105,4 @@ public class AdminController : ControllerBase
 
     private Guid? CurrentUserId()
         => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var id) ? id : null;
-
-    // ─── D12: Tài nguyên Studio bán cho Producer ───────────────────────────────
-
-    /// <summary>GET /api/admin/studio-resources/price — đơn giá mỗi GB và mỗi 1 triệu token đang bán.</summary>
-    [HttpGet("studio-resources/price")]
-    [ProducesResponseType(typeof(AdminStudioResourcePriceDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetStudioResourcePrice(CancellationToken cancellationToken)
-    {
-        var result = await _mediator.Send(new GetAdminStudioResourcePriceQuery(), cancellationToken);
-        return Ok(result.Value);
-    }
-
-    /// <summary>PUT /api/admin/studio-resources/price — đặt đơn giá tài nguyên Studio (append-only, có audit).</summary>
-    [HttpPut("studio-resources/price")]
-    [ProducesResponseType(typeof(AdminStudioResourcePriceDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> SetStudioResourcePrice(
-        [FromBody] SetStudioResourcePriceRequest request,
-        CancellationToken cancellationToken)
-    {
-        var adminId = CurrentUserId();
-        if (adminId is null) return Unauthorized(new { message = "Chưa xác thực người dùng." });
-
-        var result = await _mediator.Send(
-            new SetStudioResourcePriceCommand(adminId.Value, request.PricePerGbVnd, request.PricePerMillionTokensVnd),
-            cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
-    }
 }

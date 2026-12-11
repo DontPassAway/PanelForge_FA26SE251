@@ -44,14 +44,3 @@ public sealed record PurchaseStudioResourcesResponse(
     string OrderCode,
     StudioResourcesDto Resources);
 
-/// <summary>Đơn giá tài nguyên cho màn Admin (null = chưa bán).</summary>
-public sealed record AdminStudioResourcePriceDto(
-    int? PricePerGbVnd,
-    int? PricePerMillionTokensVnd,
-    DateTime? ChangedAt,
-    string? ChangedByName,
-    int MinPriceVnd,
-    int MaxPriceVnd);
-
-public sealed record SetStudioResourcePriceRequest(int PricePerGbVnd, int PricePerMillionTokensVnd);
-
