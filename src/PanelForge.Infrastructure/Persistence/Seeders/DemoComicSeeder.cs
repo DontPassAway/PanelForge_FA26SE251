@@ -67,7 +67,7 @@ public static class DemoComicSeeder
 
         await EnsureMembersAsync(db, workspaceId, ct);
         // Gọi ở đây (trước điểm thoát sớm) để DB dev đã có 4 bộ truyện hoàn thành vẫn nhận thêm bộ đang sản xuất.
-        await DemoProductionSeeder.SeedAsync(db, pages, ct);
+        await DemoProductionSeeder.SeedAsync(db, pages, storage, ct);
 
         if (await db.Series.IgnoreQueryFilters().AnyAsync(s => s.Id == SeriesList[0].Id, ct)) return 0;
 

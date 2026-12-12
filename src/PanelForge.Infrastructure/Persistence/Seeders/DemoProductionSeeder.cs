@@ -1,11 +1,15 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.ScriptVersions;
 using PanelForge.Domain.Common;
+using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
+using SkiaSharp;
 
 namespace PanelForge.Infrastructure.Persistence.Seeders;
 
@@ -13,6 +17,7 @@ namespace PanelForge.Infrastructure.Persistence.Seeders;
 /// Seed một bộ truyện đang sản xuất trong KomaForge Studio để kiểm màn người đóng góp (TASK-77.10):
 /// Ch.1 đi đúng Gate 1 (kịch bản có dòng, nộp phiên bản rồi chốt Frozen) và có lưới ô theo trang; Ch.2 còn ở tiền sản xuất,
 /// kịch bản nháp cho Writer. Artist có ô Pencil trang 2 và Letterer có ô Letter trang 1 ở trạng thái Cần sửa, mỗi ô một yêu cầu sửa theo khung.
+/// Ô Pencil nào đã nộp đều có ảnh phác thảo cả trang (khung theo bố cục seed), để màn duyệt hiện ảnh và khoanh vùng được.
 /// Mọi chuyển trạng thái đi qua phương thức Domain, không gán thẳng. Idempotent theo Id bộ truyện.
 /// </summary>
 public static class DemoProductionSeeder
@@ -47,7 +52,8 @@ public static class DemoProductionSeeder
     ];
 
     /// <returns>true nếu vừa seed; false nếu đã có hoặc thiếu dữ liệu nền (studio, tài khoản).</returns>
-    public static async Task<bool> SeedAsync(PanelForgeDbContext db, IPageRepository pages, CancellationToken ct = default)
+    public static async Task<bool> SeedAsync(
+        PanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, CancellationToken ct = default)
     {
         var workspaceId = PaymentDemoSeeder.KomaWorkspaceId;
         if (!await db.StudioWorkspaces.AnyAsync(w => w.Id == workspaceId, ct)) return false;
@@ -107,12 +113,13 @@ public static class DemoProductionSeeder
         chapter.StartProduction(Producer, snapshot.Hash, version.Id);
         await db.SaveChangesAsync(ct);
 
-        await SeedGridAsync(db, chapter, pagePanels, ct);
+        await SeedGridAsync(db, storage, workspaceId, chapter, pagePanels, ct);
         return true;
     }
 
     private static async Task SeedGridAsync(
-        PanelForgeDbContext db, Chapter chapter, List<(Page Page, Panel[] Panels)> pagePanels, CancellationToken ct)
+        PanelForgeDbContext db, IAssetStorage storage, Guid workspaceId, Chapter chapter,
+        List<(Page Page, Panel[] Panels)> pagePanels, CancellationToken ct)
     {
         var stages = await db.PipelineStages
             .Where(s => s.PipelineDefinition.SeriesId == chapter.SeriesId && s.IsEnabled)
@@ -151,6 +158,7 @@ public static class DemoProductionSeeder
         // Trang 1: Pencil đã duyệt, Ink sẵn sàng làm, Letter bị trả sửa ở khung 2.
         var pencil1 = Cell(pencil, 0);
         pencil1.AssignTo(pencilLot.Id, prerequisitesApproved: true);
+        await PencilSketchAsync(0);
         var pencil1Submission = Submit(pencil1, Artist, isApprovalGate: true);
         pencil1.OpenReview(Editor);
         pencil1.Approve();
@@ -165,6 +173,7 @@ public static class DemoProductionSeeder
         // Trang 2: Pencil bị trả sửa ở khung 1; Ink và Letter chờ Pencil.
         var pencil2 = Cell(pencil, 1);
         pencil2.AssignTo(pencilLot.Id, prerequisitesApproved: true);
+        await PencilSketchAsync(1);
         Rework(pencil2, Artist, pagePanels[1].Panels[0], ChangeRequestLayer.Artwork,
             "Khung 1: cửa tháp lệch phối cảnh so với trang 1, vẽ lại theo đường chân trời thấp.",
             """{"x":0.2,"y":0.1,"w":0.5,"h":0.35}""");
@@ -174,6 +183,19 @@ public static class DemoProductionSeeder
         foreach (var lot in new[] { pencilLot, inkLot, letterLot })
             lot.RefreshStatus(cells.Where(c => c.LotId == lot.Id).Select(c => c.Status).ToList());
         await db.SaveChangesAsync(ct);
+
+        // Như Artist tải ảnh cả trang lên ô Pencil trước khi nộp (không layerType, không gắn khung).
+        async Task PencilSketchAsync(int pageIndex)
+        {
+            var page = pagePanels[pageIndex].Page;
+            var png = RenderPencilSketch(page.PageNumber);
+            var asset = Asset.Create(workspaceId, Convert.ToHexStringLower(SHA256.HashData(png)), png.Length, "image/png");
+            await storage.SaveAsync(asset.StorageKey, png,
+                new AssetObjectInfo("image/png", new Dictionary<string, string> { ["kind"] = "artwork" }), ct);
+            db.Assets.Add(asset);
+            db.AssetReferences.Add(AssetReference.Create(asset.Id, workspaceId, chapter.Id, page.Id, pencil.Id, 1,
+                null, $"ch1-p{page.PageNumber}-pencil.png", Artist));
+        }
 
         StageTaskSubmission Submit(StageTask cell, Guid holder, bool isApprovalGate)
         {
@@ -193,6 +215,41 @@ public static class DemoProductionSeeder
             db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(cell.Id, chapter.Id, holder, Editor, comment,
                 region, panel.Id, layer: layer, dueDate: DateTime.UtcNow.AddDays(2)));
         }
+    }
+
+    /// <summary>Phác thảo giả: nền giấy, khung đúng <see cref="PanelBoxes"/>, đường chân trời và vài nét dựng hình mỗi khung.</summary>
+    private static byte[] RenderPencilSketch(int pageNumber)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(PageWidth, PageHeight));
+        var canvas = surface.Canvas;
+        canvas.Clear(new SKColor(0xFA, 0xF9, 0xF5));
+        using var frame = new SKPaint { Color = new SKColor(0x44, 0x40, 0x3C), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5 };
+        using var sketch = new SKPaint { Color = new SKColor(0x78, 0x71, 0x6C), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2 };
+        for (var i = 0; i < 2; i++)
+        {
+            var top = i == 0 ? 40f : 620f;
+            canvas.DrawRect(40, top, 720, 540, frame);
+            var horizon = top + 540 * (pageNumber == 1 ? 0.62f : 0.7f);
+            canvas.DrawLine(60, horizon, 740, horizon, sketch);
+            // Tháp hải đăng ở khung trên, hai bóng người ở khung dưới
+            if (i == 0)
+            {
+                canvas.DrawRect(560, top + 120, 70, horizon - top - 120, sketch);
+                canvas.DrawLine(540, top + 120, 650, top + 120, sketch);
+            }
+            else
+            {
+                foreach (var x in new[] { 260f, 420f })
+                {
+                    canvas.DrawCircle(x, top + 200, 34, sketch);
+                    canvas.DrawLine(x, top + 234, x, top + 400, sketch);
+                }
+            }
+        }
+
+        using var image = surface.Snapshot();
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
     }
 
     private static void SetId(BaseEntity entity, Guid id) =>
