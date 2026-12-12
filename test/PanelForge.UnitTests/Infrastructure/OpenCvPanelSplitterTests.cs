@@ -42,6 +42,19 @@ public class OpenCvPanelSplitterTests
         bubble.Polygon.Length.Should().BeGreaterThan(4);
     }
 
+    // Trang thật (chương 6 "Cú Ném cuối mùa hè"): khung dưới nền sáng không viền kín từng vỡ thành 7 mảng tối → 9 khung
+    [Fact]
+    public async Task MergesFragmentsOfAnUnframedShadedPanel()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "TestData", "panel-splitter", "shaded-three.jpg");
+
+        var result = await Split(await File.ReadAllBytesAsync(path));
+
+        result.Panels.Should().HaveCount(3);
+        result.Panels.Select(p => p.Bbox[1]).Should().BeInAscendingOrder();
+        result.Panels[2].Bbox[3].Should().BeGreaterThan(700);
+    }
+
     // Parity với app.py: expected.json do split_page (Python, OpenCV) sinh ra trên đúng các ảnh này
     // (script sinh: xem TestData/panel-splitter/README.md). Bbox bong bóng cho phép lệch ±1px do khác bản OpenCV.
     [Theory]
