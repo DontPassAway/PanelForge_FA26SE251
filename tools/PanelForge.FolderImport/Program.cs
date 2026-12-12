@@ -57,6 +57,13 @@ var existing = await db.Chapters.Where(c => c.SeriesId == series.Id).Select(c =>
 var releaseLangs = series.ReleaseLanguages ?? [series.OriginalLanguage];
 
 Console.WriteLine($"Series '{series.Title}' ws={workspaceId} owner={ownerId} artist={artistId} finalStage={finalStageId}");
+if (manifest.SeriesId is not null && manifest.SeriesCover is { } seriesCoverFile)
+{
+    Console.WriteLine($"Bìa bộ truyện: {seriesCoverFile}");
+    if (apply)
+        Unwrap(await scope.ServiceProvider.GetRequiredService<MediatR.ISender>().Send(new SetSeriesCoverCommand(series.Id, ownerId,
+            await File.ReadAllBytesAsync(Path.Combine(dir, seriesCoverFile)))));
+}
 Console.WriteLine($"Chương đã có: {string.Join(", ", existing)}; ngôn ngữ: {string.Join(",", releaseLangs)}; apply={apply}");
 
 foreach (var ch in manifest.Chapters.OrderBy(c => c.Number))
@@ -189,7 +196,8 @@ async Task Reserve(string key, long bytes)
 
 static string Sha256(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
 
-sealed record ImportManifest(Guid? SeriesId, NewSeriesSpec? NewSeries, decimal PriceVnd, int FreePreviewPages, List<ImportChapter> Chapters);
+sealed record ImportManifest(Guid? SeriesId, NewSeriesSpec? NewSeries, decimal PriceVnd, int FreePreviewPages, List<ImportChapter> Chapters,
+    string? SeriesCover = null);
 sealed record NewSeriesSpec(Guid OwnerUserId, string StudioName, string Title, string Format, string? Synopsis, string? Genre, string? Cover);
 sealed record ImportChapter(decimal Number, string Title, string? Cover, List<ImportPage> Pages, decimal? PriceVnd = null);
 sealed record ImportPage(int Number, string File, int Width, int Height, string ContentType,
