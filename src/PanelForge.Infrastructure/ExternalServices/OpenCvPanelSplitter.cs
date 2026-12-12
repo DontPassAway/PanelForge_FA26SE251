@@ -140,7 +140,38 @@ public sealed class OpenCvPanelSplitter : IPanelSplitter
                 found.Add(new PanelShape(box, Simplify(contours[i])));
         }
 
-        return found.OrderBy(p => p.Box.Y).ThenBy(p => p.Box.X).ToList();
+        return MergeOverlapping(found).OrderBy(p => p.Box.Y).ThenBy(p => p.Box.X).ToList();
+    }
+
+    /// <summary>
+    /// Khung tranh xám không viền kín (nền sáng, người tối) vỡ thành nhiều mảng tối rời nhau, mỗi mảng thành một "khung".
+    /// Khung thật không đè lên nhau, kể cả khung cắt chéo; nên gộp các mảng có bao lồi chồng nhau thành một khung.
+    /// Bước này không có trong app.py: các trang mẫu parity không có bao lồi chồng nhau nên kết quả vẫn giống.
+    /// </summary>
+    private static List<PanelShape> MergeOverlapping(List<PanelShape> shapes)
+    {
+        var groups = shapes.Select(s => Cv2.ConvexHull(s.Polygon)).ToList();
+        var merged = true;
+        while (merged)
+        {
+            merged = false;
+            for (var i = 0; i < groups.Count && !merged; i++)
+            for (var j = i + 1; j < groups.Count && !merged; j++)
+            {
+                var overlap = Cv2.IntersectConvexConvex(ToFloat(groups[i]), ToFloat(groups[j]), out _);
+                var smaller = Math.Min(Cv2.ContourArea(groups[i]), Cv2.ContourArea(groups[j]));
+                if (smaller <= 0 || overlap < 0.1 * smaller) continue;
+                groups[i] = Cv2.ConvexHull(groups[i].Concat(groups[j]));
+                groups.RemoveAt(j);
+                merged = true;
+            }
+        }
+
+        if (groups.Count == shapes.Count) return shapes;
+        return groups.Select(g => shapes.FirstOrDefault(s => Cv2.ConvexHull(s.Polygon).SequenceEqual(g))
+            ?? new PanelShape(Cv2.BoundingRect(g), Simplify(g))).ToList();
+
+        static Point2f[] ToFloat(Point[] pts) => pts.Select(p => new Point2f(p.X, p.Y)).ToArray();
     }
 
     /// <summary>
