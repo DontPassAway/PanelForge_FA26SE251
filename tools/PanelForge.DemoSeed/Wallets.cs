@@ -94,7 +94,7 @@ public static class Wallets
         }
     }
 
-    private static async Task TopupAsync(SeedContext ctx, PlatformBank.Account bank, Guid userId, string code, int amount, DateTime at)
+    internal static async Task TopupAsync(SeedContext ctx, PlatformBank.Account bank, Guid userId, string code, int amount, DateTime at)
     {
         var qr = $"https://img.vietqr.io/image/{bank.Bin}-{bank.AccountNo}-compact2.png?amount={amount}&addInfo={code}" +
                  $"&accountName={Uri.EscapeDataString(bank.AccountName)}";
@@ -124,7 +124,8 @@ public static class Wallets
     /// <summary>Số dư Ví của mọi độc giả demo phải bằng tổng giao dịch; lệch thì dừng để không để lại số liệu sai.</summary>
     public static async Task CheckLedgerAsync(SeedContext ctx)
     {
-        var ids = Enumerable.Range(1, DemoIds.ReaderCount).Select(DemoIds.Reader).Append(DemoIds.LoginReader).ToList();
+        var ids = Enumerable.Range(1, DemoIds.ReaderCount).Select(DemoIds.Reader).Append(DemoIds.LoginReader)
+            .Concat(Enumerable.Range(1, StudioPlanSales.CreatorCount).Select(StudioPlanSales.Creator)).ToList();
         var wallets = await ctx.Db.ReaderWallets.AsNoTracking().Where(w => ids.Contains(w.UserId)).ToListAsync();
         var txs = await ctx.Db.PaymentTransactions.AsNoTracking()
             .Where(t => ids.Contains(t.UserId) && t.Status == PaymentTransactionStatus.Approved).ToListAsync();

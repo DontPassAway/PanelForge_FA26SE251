@@ -1,5 +1,6 @@
 // Seed dữ liệu demo cho các dashboard (plan 29 `DSD`, panelforge-hub/docs/note/plans/29_DEMO_DASHBOARD_SEED_PLAN.md).
-// Dùng các bộ truyện đã phát hành có sẵn trong DB đích: lượt đọc, phiên đọc, đánh giá, Ví và lượt mua của độc giả demo;
+// Dùng các bộ truyện đã phát hành có sẵn trong DB đích: lượt đọc, phiên đọc, đánh giá, Ví và lượt mua của độc giả demo,
+// lượt mua gói Studio của người sáng tác demo;
 // lùi ngày phát hành của bộ vừa nhập để có lịch sử; tuỳ chọn thêm Studio demo đang sản xuất (--studio).
 // Mặc định chỉ in kế hoạch; ghi khi có --apply. Chạy lại chỉ bổ sung phần còn thiếu.
 //   dotnet PanelForge.DemoSeed.dll [--apply] [--config <appsettings.json>] [--login-accounts] [--studio] [--days 60]
@@ -55,6 +56,7 @@ await Releases.RunAsync(ctx);
 await Readership.RunAsync(ctx);
 await Ratings.RunAsync(ctx);
 await Wallets.RunAsync(ctx);
+await StudioPlanSales.RunAsync(ctx);
 if (options.Studio) await DemoStudio.RunAsync(ctx);
 if (options.Apply) await Wallets.CheckLedgerAsync(ctx);
 Console.WriteLine("Xong.");
