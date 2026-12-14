@@ -149,7 +149,7 @@ public class PreviewLinkTests
     [Theory]
     [InlineData("khong-phai-email", null)]
     [InlineData("a@b.com", 0)]
-    [InlineData("a@b.com", 721)]
+    [InlineData("a@b.com", 73)]
     public async Task Create_InvalidEmailOrDuration_IsValidation(string email, int? hours)
     {
         var f = new Fixture();

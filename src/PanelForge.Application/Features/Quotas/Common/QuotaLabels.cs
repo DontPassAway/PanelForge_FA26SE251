@@ -11,8 +11,6 @@ internal static class QuotaLabels
         QuotaResourceType.AiTokens => "token AI mỗi tháng",
         QuotaResourceType.AiImages => "ảnh AI mỗi tháng",
         QuotaResourceType.AiRequests => "lượt gọi AI mỗi tháng",
-        QuotaResourceType.TranslationCharacters => "ký tự dịch mỗi tháng",
-        QuotaResourceType.TranslationTokens => "token dịch mỗi tháng",
         _ => type.ToString()
     };
 }

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using OtpNet;
 using PanelForge.Application.Common;
@@ -1105,5 +1106,61 @@ public class AuthCommandHandlerTests
             .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
 
         result.Value!.Token.Should().Be("jwt");
+    }
+
+    /// <summary>Giống PostgresException: DbErrors đọc SqlState / ConstraintName qua reflection.</summary>
+    private sealed class FakeUniqueViolation(string constraintName) : Exception($"duplicate key value violates unique constraint \"{constraintName}\"")
+    {
+        public string SqlState => "23505";
+        public string ConstraintName => constraintName;
+    }
+
+    [Theory]
+    [InlineData("ix_users_email")]
+    [InlineData("ix_users_firebase_uid")]
+    public async Task ExternalLogin_WhenConcurrentRequestCreatedSameNewUser_ShouldSignInExistingAccountNot500(string index)
+    {
+        // Prod 2026-12-11: web gọi external-login hai lần cùng lúc; cả hai không thấy user, request thua đụng unique index.
+        var users = new List<User>();
+        SetupUsers(users);
+        var winner = User.Create("new@gmail.com", "Winner", firebaseUid: "fb-uid");
+        winner.ConfirmEmail();
+        var saves = 0;
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                if (++saves == 1)
+                {
+                    users.Add(winner);
+                    throw new DbUpdateException("insert users failed", new FakeUniqueViolation(index));
+                }
+                return Task.FromResult(1);
+            });
+        _jwtTokenGeneratorMock.Setup(j => j.GenerateToken(It.IsAny<User>(), It.IsAny<Guid>())).Returns(("jwt", DateTime.UtcNow.AddDays(1)));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: "New@Gmail.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Token.Should().Be("jwt");
+        result.Value.User!.Id.Should().Be(winner.Id);
+        users.Should().ContainSingle().Which.Should().BeSameAs(winner);
+    }
+
+    [Fact]
+    public async Task ExternalLogin_WhenInsertKeepsHittingUniqueIndex_ShouldReturnConflictNot500()
+    {
+        var users = new List<User>();
+        SetupUsers(users);
+        _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DbUpdateException("insert users failed", new FakeUniqueViolation("ix_users_email")));
+
+        var result = await ExternalLogin(new ExternalIdentityResult(
+                ExternalIdentityStatus.Valid, Uid: "fb-uid", Email: "new@gmail.com", EmailVerified: true))
+            .Handle(new ExternalLoginCommand("x"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        users.Should().BeEmpty();
     }
 }

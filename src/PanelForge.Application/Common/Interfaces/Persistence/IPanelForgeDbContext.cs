@@ -116,7 +116,6 @@ public interface IPanelForgeDbContext
     Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default);
     /// <summary>Xếp hàng các thao tác trên phiên đăng nhập của một user (xoay vòng token ↔ thu hồi). Cần transaction như LockChapterAsync.</summary>
     Task LockUserAsync(Guid userId, CancellationToken cancellationToken = default);
-    DbSet<TranslationUsageEntry> TranslationUsageEntries { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

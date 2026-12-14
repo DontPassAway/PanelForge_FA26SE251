@@ -37,7 +37,7 @@ public sealed class TranslationGovernanceAuthorizationTests
             AuditLog.Create("UPDATE_SCRIPTLINE", "ScriptLine", changesJson: "{\"Text\":\"private-dialogue\"}",
                 details: "private-dialogue"),
             AuditLog.Create("UPDATE_AIWORKFLOWRUN", "AiWorkflowRun", changesJson: "{\"Prompt\":\"private-dialogue\"}"),
-            AuditLog.Create("UPDATE_WORKSPACEAICONFIG", "WorkspaceAiConfig", changesJson: "{\"MonthlyTranslationTokenQuota\":500}"));
+            AuditLog.Create("UPDATE_WORKSPACEAICONFIG", "WorkspaceAiConfig", changesJson: "{\"MonthlyRequestQuota\":500}"));
         await db.SaveChangesAsync();
 
         var query = new GetAuditLogsQuery(HideContent: true);
@@ -46,7 +46,7 @@ public sealed class TranslationGovernanceAuthorizationTests
             .Should().OnlyContain(a => a.ChangesJson == null && a.Details == null);
         var csv = (await new ExportAuditLogsQueryHandler(db).Handle(new(query), default)).Value!;
         System.Text.Encoding.UTF8.GetString(csv.Content).Should().NotContain("private-dialogue")
-            .And.Contain("MonthlyTranslationTokenQuota");
+            .And.Contain("MonthlyRequestQuota");
         var producer = (await new GetAuditLogsQueryHandler(db).Handle(new(EntityName: "ScriptLine"), default)).Value!.Items;
         producer.Single().ChangesJson.Should().Contain("private-dialogue");
     }

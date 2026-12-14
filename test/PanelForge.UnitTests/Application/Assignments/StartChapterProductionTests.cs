@@ -225,7 +225,7 @@ public sealed class StartChapterProductionTests
     // ── D2: manifest lúc gửi duyệt ──
 
     /// <summary>Chương dùng Hero bản <paramref name="revisionId"/>; ghi manifest cho bản kịch bản đã gửi.</summary>
-    private static async Task<ChapterBibleBinding> SubmitWithManifest(Fixture f, Guid heroId, Guid revisionId)
+    private static async Task<ChapterBibleBinding> SubmitWithManifest(Fixture f, Guid heroId, Guid? revisionId)
     {
         var binding = ChapterBibleBinding.Create(f.Chapter.Id, heroId, revisionId, ChapterBibleBindingSource.Speaker);
         f.Db.ChapterBibleBindings.Add(binding);
@@ -269,5 +269,38 @@ public sealed class StartChapterProductionTests
         f.Chapter.Status.Should().Be(ChapterStatus.PreProduction);
         f.Chapter.ScriptStatus.Should().NotBe(ScriptStatus.Frozen);
         f.Db.StageTasks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EntryWithoutDesignAtSubmit_GetsFirstRevisionLater_StartsProduction()
+    {
+        var f = new Fixture();
+        var heroId = Guid.NewGuid();
+        // Nhân vật mới chỉ có tên lúc gửi: chưa có phiên bản nên manifest rỗng
+        var binding = await SubmitWithManifest(f, heroId, revisionId: null);
+        binding.UpdateBinding(Guid.NewGuid(), ChapterBibleBindingSource.Speaker, chosenByWriter: false);
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    [Fact]
+    public async Task BibleRevisionRemovedSinceSubmit_Returns409()
+    {
+        var f = new Fixture();
+        var heroId = Guid.NewGuid();
+        var v1 = Guid.NewGuid();
+        var binding = await SubmitWithManifest(f, heroId, v1);
+        binding.UpdateBinding(null, ChapterBibleBindingSource.Speaker, chosenByWriter: false);
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.ScriptManifestOutdated);
+        result.ErrorDetails.Should().BeOfType<ScriptManifestOutdatedDto>().Subject.Changes
+            .Should().ContainSingle(c => c.BibleEntryId == heroId && c.SubmittedRevisionId == v1 && c.CurrentRevisionId == null);
     }
 }

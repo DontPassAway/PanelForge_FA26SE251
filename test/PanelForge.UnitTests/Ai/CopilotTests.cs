@@ -248,7 +248,7 @@ public sealed class CopilotTests
         var (h, lineId) = await SetupAsync();
 
         var translate = await Handler(h).Handle(
-            new RunCopilotCommand(AiDemoSeeder.SeriesId, AiHarness.Letterer, CopilotTasks.LettererTranslate, lineId, null, null), default);
+            new RunCopilotCommand(AiDemoSeeder.SeriesId, AiHarness.Letterer, CopilotTasks.TranslationBatch, lineId, null, null), default);
         translate.ErrorCode.Should().Be(ResultErrorCodes.Validation);
 
         h.KeyProtector.Setup(k => k.Unprotect(It.IsAny<string>())).Returns("");

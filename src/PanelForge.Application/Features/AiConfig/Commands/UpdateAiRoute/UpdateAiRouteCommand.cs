@@ -20,7 +20,7 @@ public sealed class UpdateAiRouteCommandHandler(IPanelForgeDbContext db) : IRequ
     public async Task<Result<AiRouteDto>> Handle(UpdateAiRouteCommand command, CancellationToken ct)
     {
         var (capability, r) = (command.Capability, command.Request);
-        if (!Enum.IsDefined(capability))
+        if (!AiCapabilities.IsActive(capability))
             return Result<AiRouteDto>.Failure("Loại việc AI không hợp lệ.", ResultErrorCodes.Validation);
         if (r.FallbackCredentialId == r.PrimaryCredentialId)
             return Result<AiRouteDto>.Failure("API dự phòng phải khác API chính.", ResultErrorCodes.Validation);
@@ -37,7 +37,7 @@ public sealed class UpdateAiRouteCommandHandler(IPanelForgeDbContext db) : IRequ
             if (!AiRoutes.Supports(c, capability))
                 return Result<AiRouteDto>.Failure(capability == AiCapability.Image
                     ? $"{role} \"{c.Name}\" chưa có model ảnh."
-                    : $"{role} \"{c.Name}\" không dịch được: tuyến Dịch chỉ nhận Gemini hoặc OpenAI.", ResultErrorCodes.Validation);
+                    : $"{role} \"{c.Name}\" không dùng được: tuyến AI chỉ nhận Gemini hoặc OpenAI.", ResultErrorCodes.Validation);
         }
 
         var route = await db.AiRoutes.FirstOrDefaultAsync(x => x.Capability == capability, ct);

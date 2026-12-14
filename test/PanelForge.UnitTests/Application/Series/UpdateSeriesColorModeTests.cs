@@ -64,6 +64,21 @@ public class UpdateSeriesColorModeTests
             ColorMode: mode, ColorFirstPageCount: count), default);
     }
 
+    [Fact]
+    public async Task Update_AiEnabledFalse_TurnsSeriesAiOff_AndNullKeepsIt()
+    {
+        await using (var db = NewDb())
+        {
+            var off = await new UpdateSeriesCommandHandler(db).Handle(new UpdateSeriesCommand(
+                _seriesId, Guid.NewGuid(), "Series", null, ReadingDirection.RightToLeft, AiEnabled: false), default);
+            off.IsSuccess.Should().BeTrue(off.ErrorMessage);
+            off.Value!.AiEnabled.Should().BeFalse();
+        }
+
+        var kept = await UpdateColor(SeriesColorMode.Monochrome);
+        kept.Value!.AiEnabled.Should().BeFalse();
+    }
+
     private async Task<List<StageTaskStatus>> ColorCellStatuses()
     {
         await using var db = NewDb();

@@ -88,11 +88,12 @@ app.MapPost("/copilot/{task}", async (string task, CopilotRequest req, HttpConte
         || (task == CopilotTasks.WriterNextLine ? NextLineRules.NormalizeKind(req.NextLine?.Kind) is null
             : task == CopilotTasks.ImpactRipple ? req.Ripple is not { Changes.Count: > 0 }
             : task == CopilotTasks.BibleStubDraft ? req.Stub is not { Evidence.Count: > 0 }
+            : task == CopilotTasks.TranslationBatch ? req.Translation is not { Elements.Count: > 0 and <= TranslationRules.MaxElements }
+                || string.IsNullOrWhiteSpace(req.Translation.SourceLanguage) || string.IsNullOrWhiteSpace(req.Translation.TargetLanguage)
+            : task == CopilotTasks.TranslationSfx ? req.Sfx is null || string.IsNullOrWhiteSpace(req.Sfx.SourceText)
+                || string.IsNullOrWhiteSpace(req.Sfx.SourceLanguage) || string.IsNullOrWhiteSpace(req.Sfx.TargetLanguage)
             : CopilotTasks.IsLineTask(task) ? string.IsNullOrWhiteSpace(req.Line?.Dialogue) : req.Series is null)
-        || (task == CopilotTasks.LettererShorten && req.MaxChars is not (> 0 and <= CopilotRules.MaxCharsLimit))
-        || (task == CopilotTasks.LettererTranslate && (req.Translation is null
-            || string.IsNullOrWhiteSpace(req.Translation.SourceLanguage)
-            || string.IsNullOrWhiteSpace(req.Translation.TargetLanguage))))
+        || (task == CopilotTasks.LettererShorten && req.MaxChars is not (> 0 and <= CopilotRules.MaxCharsLimit)))
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request Copilot không hợp lệ."), statusCode: 400);
 
     using var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId,

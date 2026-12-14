@@ -21,9 +21,6 @@ public static class SystemFlowPolicy
     /// <summary>R3: quá hạn bao nhiêu giờ thì báo thêm Producer/Owner.</summary>
     public static readonly int EscalationHours = 24;
 
-    /// <summary>Dịch luôn có hai chế độ song song: nhập tay và gợi ý AI kèm ngữ cảnh Bible; người dịch quyết định.</summary>
-    public static readonly TranslationSettings Translation = new(TranslationStrategy.Ai, UseBibleContext: true);
-
     /// <summary>Mọi Series phát hành đủ ba ngôn ngữ (BR-34).</summary>
     public static IReadOnlyList<string> ReleaseLanguages => ContentLanguages.All;
 }

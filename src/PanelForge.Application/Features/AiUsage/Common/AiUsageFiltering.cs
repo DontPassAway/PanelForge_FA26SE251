@@ -1,3 +1,4 @@
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Application.Features.AiUsage.Models;
 using PanelForge.Application.Features.AiUsage.Queries.GetAiUsageRecords;
@@ -39,7 +40,7 @@ internal static class AiUsageFiltering
         var now = DateTime.UtcNow;
         var resolvedFrom = from.HasValue
             ? DateTime.SpecifyKind(from.Value, DateTimeKind.Utc)
-            : new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            : AiMonth.Start(now);
         var resolvedTo = to.HasValue ? DateTime.SpecifyKind(to.Value, DateTimeKind.Utc) : now.AddSeconds(1);
 
         return resolvedFrom >= resolvedTo

@@ -68,8 +68,11 @@ internal sealed record AiWorkflowFacts(
     int ChapterPageCount,
     AssignmentGate Assignment,
     string? ScriptLockReason,
-    int LinkedLineCount)
+    int LinkedLineCount,
+    bool SeriesAiEnabled = true)
 {
+    public const string SeriesAiOffMessage = "Producer đã tắt AI cho Series này.";
+
     private static readonly StageTaskStatus[] GridWorkingStatuses = [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired];
 
     public static async Task<AiWorkflowFacts> LoadAsync(
@@ -78,6 +81,7 @@ internal sealed record AiWorkflowFacts(
     {
         var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct); // spec D10: vai trò theo Series
         var aiEnabled = await db.WorkspaceAiConfigs.AsNoTracking().AnyAsync(c => c.WorkspaceId == workspaceId, ct);
+        var seriesAiEnabled = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.AiEnabled).FirstOrDefaultAsync(ct);
         var hasBible = await db.SeriesBibles.AsNoTracking().AnyAsync(b => b.SeriesId == chapter.SeriesId, ct);
 
         var lines = await db.ScriptLines.AsNoTracking().CountAsync(l => l.ChapterId == chapter.Id, ct);
@@ -100,7 +104,7 @@ internal sealed record AiWorkflowFacts(
             : await EvaluateAssignmentAsync(db, userId, chapter, role.Value, ct);
 
         return new AiWorkflowFacts(workspaceId, role, aiEnabled, chapter.Status, hasBible, lines, dialogue,
-            layoutRevisionId, alive, pages, gate, chapter.ScriptLockReason, linked);
+            layoutRevisionId, alive, pages, gate, chapter.ScriptLockReason, linked, seriesAiEnabled);
     }
 
     public static Task<ContentRevision?> LatestLayoutAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct) =>
@@ -167,6 +171,7 @@ internal sealed record AiWorkflowFacts(
             Add("ASSIGNMENT_REQUIRED", "Permission", Assignment.BlockedReason);
 
         if (!AiEnabled) Add("AI_DISABLED", "Config", "Studio chưa có cấu hình AI.");
+        else if (!SeriesAiEnabled) Add("AI_DISABLED", "Config", SeriesAiOffMessage);
 
         if (AiWorkflowPolicy.ProducesApplicableSuggestions(type) && ChapterStatus is not (ChapterStatus.PreProduction or ChapterStatus.InProduction))
             Add("CHAPTER_LOCKED", "State", $"Chapter đang ở trạng thái {ChapterStatus} (chỉ đọc), không thể tạo đề xuất áp dụng được.");

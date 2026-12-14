@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Admin.Models;
 using PanelForge.Application.Features.Audit.Common;
 using PanelForge.Application.Features.Auth.Common;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Admin.Queries.GetAdminUserDetail;
@@ -22,7 +23,7 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             return Result<AdminUserDetailDto>.Failure("Không tìm thấy tài khoản.", ResultErrorCodes.NotFound);
 
         var now = DateTime.UtcNow;
-        var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var monthStart = AiMonth.Start(now);
 
         // Cùng điều kiện "phiên còn hiệu lực" với màn Thiết bị đăng nhập của chính người dùng (GetActiveSessions).
         var policy = await SessionPolicy.ForUserAsync(db, user.Id, ct);
@@ -89,27 +90,19 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             var ownedIds = ownedStudios.Select(s => s.Id).ToList();
             var aiConfigs = await db.WorkspaceAiConfigs.AsNoTracking()
                 .Where(c => ownedIds.Contains(c.WorkspaceId))
-                .Select(c => new { c.WorkspaceId, c.MonthlyTokenQuota, c.UsedTokensCurrentMonth, c.MonthlyTranslationCharacterQuota })
+                .Select(c => new { c.WorkspaceId, c.MonthlyTokenQuota, c.UsedTokensCurrentMonth })
                 .ToDictionaryAsync(c => c.WorkspaceId, ct);
-            var transUsedByWs = await db.TranslationUsageEntries.AsNoTracking()
-                .Where(e => ownedIds.Contains(e.WorkspaceId) && e.Meter == QuotaResourceType.TranslationCharacters && e.CompletedAtUtc >= monthStart)
-                .GroupBy(e => e.WorkspaceId)
-                .Select(g => new { WorkspaceId = g.Key, Units = g.Sum(x => x.ChargedUnits) })
-                .ToDictionaryAsync(x => x.WorkspaceId, x => x.Units, ct);
 
             var studioRows = ownedStudios.Select(s =>
             {
                 aiConfigs.TryGetValue(s.Id, out var aiCfg);
-                var tUsed = transUsedByWs.GetValueOrDefault(s.Id);
                 return new AdminUserStudioPoolRowDto(
                     s.Id,
                     s.Name,
                     s.StorageQuotaBytes,
                     s.UsedStorageBytes,
                     aiCfg?.MonthlyTokenQuota ?? 0,
-                    aiCfg?.UsedTokensCurrentMonth ?? 0,
-                    aiCfg?.MonthlyTranslationCharacterQuota ?? 0,
-                    tUsed);
+                    aiCfg?.UsedTokensCurrentMonth ?? 0);
             }).ToList();
 
             poolDto = new AdminUserResourcePoolDto(
@@ -119,9 +112,6 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
                 TotalTokens: pool.Tokens,
                 AllocatedTokens: studioRows.Sum(r => r.AllocatedTokens),
                 UsedTokens: pool.UsedTokens,
-                TotalTranslationCharacters: 0,
-                AllocatedTranslationCharacters: studioRows.Sum(r => r.AllocatedTranslationCharacters),
-                UsedTranslationCharacters: studioRows.Sum(r => r.UsedTranslationCharacters),
                 Studios: studioRows);
         }
 

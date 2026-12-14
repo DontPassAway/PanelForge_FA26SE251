@@ -42,8 +42,9 @@ public sealed class ChapterEditionsController : ControllerBase
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             TranslationErrors.SourceUnavailable => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
-            TranslationErrors.QuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
-            TranslationErrors.Unavailable or TranslationErrors.InvalidOutput
+            ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            TranslationErrors.Unavailable or TranslationErrors.InvalidOutput or ResultErrorCodes.AiUnavailable
                 or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
                 StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })

@@ -11,6 +11,7 @@ using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
 using PanelForge.Application.Features.Quotas.Queries.GetQuotaPolicy;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
 using PanelForge.Application.Features.Workspaces.Models;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -291,7 +292,7 @@ public class QuotaGovernanceTests
         row.Health.Should().Be(ResourceHealth.Ok);
         overview.PendingRequests.Should().Be(1);
         overview.WarningThresholdPercent.Should().Be(80);
-        row.AiNextResetAt.Day.Should().Be(1);
+        row.AiNextResetAt.Should().Be(AiMonth.Next(DateTime.UtcNow));
     }
 
     [Theory]
@@ -472,11 +473,12 @@ public class QuotaGovernanceTests
     }
 
     [Fact]
-    public void IsCountedThisMonth_ComparesUtcYearAndMonth_OPS22()
+    public void IsCountedThisMonth_ComparesVietnamYearAndMonth_OPS22()
     {
-        var now = new DateTime(2026, 12, 1, 0, 5, 0, DateTimeKind.Utc);
-        WorkspaceAiConfig.IsCountedThisMonth(new DateTime(2026, 11, 30, 23, 59, 0, DateTimeKind.Utc), now, now).Should().BeFalse();
-        WorkspaceAiConfig.IsCountedThisMonth(null, new DateTime(2026, 12, 1, 0, 1, 0, DateTimeKind.Utc), now).Should().BeTrue();
+        // 2026-11-30 17:05 UTC = 2026-12-01 00:05 giờ VN: đã sang kỳ tháng 12
+        var now = new DateTime(2026, 11, 30, 17, 5, 0, DateTimeKind.Utc);
+        WorkspaceAiConfig.IsCountedThisMonth(new DateTime(2026, 11, 30, 16, 59, 0, DateTimeKind.Utc), now, now).Should().BeFalse();
+        WorkspaceAiConfig.IsCountedThisMonth(null, new DateTime(2026, 11, 30, 17, 0, 0, DateTimeKind.Utc), now).Should().BeTrue();
         WorkspaceAiConfig.IsCountedThisMonth(new DateTime(2025, 12, 15, 0, 0, 0, DateTimeKind.Utc), now, now).Should().BeFalse();
     }
 }

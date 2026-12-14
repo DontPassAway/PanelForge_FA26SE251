@@ -14,7 +14,7 @@ VM tự build từ mã nguồn, không dùng image GHCR (image do `ci.yml` build
 ## Luồng CI/CD
 
 1. Push lên `deploy`/`dev`/`main` → GitHub Actions (`.github/workflows/ci.yml`) chạy build + test như cũ.
-2. Trên VM, `panelforge-deploy.timer` chạy `deploy.sh` mỗi 2 phút. Với từng môi trường: nhánh có commit mới (`main` cho bản chính thức, `DEV_BRANCH` trong `.env` cho bản test, mặc định `deploy`) thì `git reset` về commit đó, gắn tag `:<env>-previous` cho image đang chạy, build lại API + AI, **pg_dump DB** của môi trường đó, `up -d`, rồi đợi `/swagger/v1/swagger.json` trả 200 (tối đa 120 giây).
+2. Trên VM, `panelforge-deploy.timer` chạy `deploy.sh` mỗi 2 phút. Với từng môi trường: nhánh có commit mới (`main` cho bản chính thức, `DEV_BRANCH` trong `.env` cho bản test, mặc định `deploy`) thì `git reset` về commit đó, gắn tag `:<env>-previous` cho image đang chạy, build lại API + AI, **pg_dump DB** của môi trường đó, `up -d`, rồi đợi `/api/catalog/studio-plans` trả 200 (swagger đã tắt ngoài Development) (tối đa 120 giây).
 3. Build lỗi thì giữ bản cũ đang chạy, ghi log, không build lại cho tới commit sau. pg_dump lỗi thì không chạy bản mới. API bản mới không lên thì tự chạy lại image trước (xem [Backup và rollback](#backup-và-rollback)). Hai môi trường build lần lượt (chung một khoá), không chạy song song.
 
 VM không giữ secret nào của GitHub và GitHub không cần SSH key vào VM.

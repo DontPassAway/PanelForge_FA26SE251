@@ -121,7 +121,7 @@ public class AdminDetailPagesTests
 
         dto.Status.Should().Be(HealthStatus.Degraded);
         dto.Signals.Single(s => s.Key == "paymentExceptions").Count.Should().Be(0);
-        dto.Signals.Single(s => s.Key == "aiRoutesMissing").Count.Should().Be(3);
+        dto.Signals.Single(s => s.Key == "aiRoutesMissing").Count.Should().Be(2);
         dto.Signals.Single(s => s.Key == "aiRunsStuck").Count.Should().Be(0);
     }
 

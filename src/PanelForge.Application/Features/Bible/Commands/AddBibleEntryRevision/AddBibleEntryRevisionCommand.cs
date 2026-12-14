@@ -206,7 +206,12 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
 
         var displaySnapshot = BibleEntrySnapshot.From(entry, entry.GetDisplayRevision());
         var name = entry.Name;
-        var description = string.IsNullOrWhiteSpace(command.Description) ? displaySnapshot.Description : command.Description.Trim();
+        // Giai đoạn mới có ghi chú riêng: mô tả lấy theo ghi chú đó, không chép mô tả của giai đoạn đang hiển thị
+        // (vd. "Trưởng thành 23 tuổi" mà vẫn mang mô tả "15 tuổi" của Mặc định).
+        var isNewStage = command.IsNewVariant || latestStageVersion == 0;
+        var description = !string.IsNullOrWhiteSpace(command.Description) ? command.Description.Trim()
+            : isNewStage && !string.IsNullOrWhiteSpace(command.ArtistNotes) ? command.ArtistNotes.Trim()
+            : displaySnapshot.Description;
         if (!string.IsNullOrWhiteSpace(command.Subtitle))
         {
             description = $"({command.Subtitle.Trim()}) {description}";

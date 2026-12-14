@@ -186,7 +186,7 @@ public sealed class AiUsageService : IAiUsageService
                 await db.Entry(entity).ReloadAsync();
     }
 
-    /// <summary>Hạn mức là theo tháng (UC-02): sang tháng mới (UTC) thì đưa UsedTokensCurrentMonth về 0.</summary>
+    /// <summary>Hạn mức là theo tháng (UC-02): sang tháng mới (giờ VN, AiMonth) thì đưa UsedTokensCurrentMonth về 0.</summary>
     private static bool ResetIfNewMonth(WorkspaceAiConfig config)
     {
         if (WorkspaceAiConfig.IsCountedThisMonth(config.LastResetAt, config.CreatedAt, DateTime.UtcNow)) return false;

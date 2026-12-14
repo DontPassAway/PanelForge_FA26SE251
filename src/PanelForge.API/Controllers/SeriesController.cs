@@ -156,7 +156,8 @@ public sealed class SeriesController : ControllerBase
             ResetAiImageModelPin: false,
             ColorMode: body.ColorMode,
             ColorFirstPageCount: body.ColorFirstPageCount,
-            ReaderLayout: body.ReaderLayout
+            ReaderLayout: body.ReaderLayout,
+            AiEnabled: body.AiEnabled
         );
 
         var result = await _mediator.Send(command, cancellationToken);

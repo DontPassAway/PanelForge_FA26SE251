@@ -13,7 +13,6 @@ using PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest
 using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
 using PanelForge.Application.Features.StudioResources.Commands.PurchaseStudioResources;
-using PanelForge.Application.Features.StudioResources.Commands.SetStudioResourcePrice;
 using PanelForge.Application.Features.StudioResources.Common;
 using PanelForge.Application.Features.StudioResources.Models;
 using PanelForge.Application.Features.StudioResources.Queries.GetMyStudioResources;
@@ -247,9 +246,8 @@ public class StudioResourcePoolTests
     public async Task BuyMore_FromWallet_AddsToPool_AtServerPrice()
     {
         await BuyPackage();
-        var priceResult = await new SetStudioResourcePriceCommandHandler(_db)
-            .Handle(new SetStudioResourcePriceCommand(_admin.Id, 20_000, 50_000), default);
-        priceResult.IsSuccess.Should().BeTrue();
+        _db.StudioResourcePrices.Add(StudioResourcePrice.Create(20_000, 50_000, _admin.Id));
+        await _db.SaveChangesAsync();
 
         var handler = new PurchaseStudioResourcesCommandHandler(_db, new DefaultBankSettings(), _defaults);
         (await handler.Handle(new PurchaseStudioResourcesCommand(_producer.Id, 2, 1, 80_000), default))
@@ -267,7 +265,8 @@ public class StudioResourcePoolTests
     [Fact]
     public async Task BuyMore_WithoutStudioPackage_IsForbidden()
     {
-        await new SetStudioResourcePriceCommandHandler(_db).Handle(new SetStudioResourcePriceCommand(_admin.Id, 20_000, 50_000), default);
+        _db.StudioResourcePrices.Add(StudioResourcePrice.Create(20_000, 50_000, _admin.Id));
+        await _db.SaveChangesAsync();
 
         var result = await new PurchaseStudioResourcesCommandHandler(_db, new DefaultBankSettings(), _defaults)
             .Handle(new PurchaseStudioResourcesCommand(_producer.Id, 1, 0, 20_000), default);
@@ -282,7 +281,8 @@ public class StudioResourcePoolTests
         _db.ReaderWallets.Add(ReaderWallet.Create(_producer.Id, 1_000_000m));
         await _db.SaveChangesAsync();
         (await Create("Legacy")).IsSuccess.Should().BeTrue();
-        await new SetStudioResourcePriceCommandHandler(_db).Handle(new SetStudioResourcePriceCommand(_admin.Id, 20_000, 50_000), default);
+        _db.StudioResourcePrices.Add(StudioResourcePrice.Create(20_000, 50_000, _admin.Id));
+        await _db.SaveChangesAsync();
 
         var bought = await new PurchaseStudioResourcesCommandHandler(_db, new DefaultBankSettings(), _defaults)
             .Handle(new PurchaseStudioResourcesCommand(_producer.Id, 10, 2, 300_000), default);
@@ -365,7 +365,8 @@ public class StudioResourcePoolTests
     public async Task OnlyPlatformLedger_IncludesStudioPackageAndResourceSales()
     {
         await BuyPackage();
-        await new SetStudioResourcePriceCommandHandler(_db).Handle(new SetStudioResourcePriceCommand(_admin.Id, 20_000, 50_000), default);
+        _db.StudioResourcePrices.Add(StudioResourcePrice.Create(20_000, 50_000, _admin.Id));
+        await _db.SaveChangesAsync();
         (await new PurchaseStudioResourcesCommandHandler(_db, new DefaultBankSettings(), _defaults)
             .Handle(new PurchaseStudioResourcesCommand(_producer.Id, 1, 1, 70_000), default)).IsSuccess.Should().BeTrue();
 

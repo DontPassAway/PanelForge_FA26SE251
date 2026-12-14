@@ -36,6 +36,8 @@ public class Series : BaseEntity
 
     /// <summary>Cho phép một người vừa vẽ Concept vừa khoá Canon (nới lỏng BR-06 cho solo-creator, mặc định false).</summary>
     public bool AllowSoloCreatorReview { get; private set; }
+    /// <summary>Plan 28 Q8: Producer bật/tắt AI (viết, dịch, gợi ý) cho riêng Series này. Mặc định bật.</summary>
+    public bool AiEnabled { get; private set; } = true;
     /// <summary>Mức AI sinh ảnh của Series (Tắt / Chỉ gợi ý / Nháp theo bước); Producer đặt, mặc định Tắt.</summary>
     public AiImageLevel AiImageLevel { get; private set; } = AiImageLevel.Off;
     /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt: giữ chờ duyệt (mặc định) hay cho qua kèm dấu (TASK-425.22).</summary>
@@ -153,6 +155,13 @@ public class Series : BaseEntity
         if (!Enum.IsDefined(mode)) throw new ArgumentException($"Chế độ duyệt ảnh AI '{mode}' không hợp lệ.", nameof(mode));
         if (AiReviewMode == mode) return;
         AiReviewMode = mode;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    public void SetAiEnabled(bool enabled)
+    {
+        if (AiEnabled == enabled) return;
+        AiEnabled = enabled;
         UpdatedAt = DateTime.UtcNow;
     }
 
