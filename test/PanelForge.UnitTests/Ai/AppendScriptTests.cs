@@ -37,7 +37,7 @@ public class AppendScriptTests
     {
         var h = await AiHarness.CreateAsync();
         await h.AcceptScriptAndLayoutAsync();
-        var before = await h.Db.ScriptLines.AsNoTracking().Where(l => l.SceneId == AiDemoSeeder.SceneId).OrderBy(l => l.LineOrder).ToListAsync();
+        var before = await h.Db.ScriptLines.AsNoTracking().Where(l => l.ChapterId == AiDemoSeeder.ChapterId).OrderBy(l => l.LineOrder).ToListAsync();
         var lastOrder = before.Max(l => l.LineOrder);
 
         var cmd = (await h.CommandAsync(AiWorkflowType.Script)) with { AppendScript = true };
@@ -50,7 +50,7 @@ public class AppendScriptTests
         var result = await h.ReviewAsync(suggestion.Id, AiSuggestionStatus.Accepted, chapterVersion: cmd.ChapterVersion);
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
 
-        var after = await h.Db.ScriptLines.Where(l => l.SceneId == AiDemoSeeder.SceneId).OrderBy(l => l.LineOrder).ToListAsync();
+        var after = await h.Db.ScriptLines.Where(l => l.ChapterId == AiDemoSeeder.ChapterId).OrderBy(l => l.LineOrder).ToListAsync();
         after.Should().HaveCount(before.Count + draft.Lines.Count);
         foreach (var old in before)
             after.Single(l => l.Id == old.Id).PanelId.Should().Be(old.PanelId, "dòng cũ và liên kết Panel giữ nguyên");

@@ -67,7 +67,7 @@ public sealed class CreatePageCommandHandler
             var isDuplicate = await _dbContext.Pages
                 .AnyAsync(p => p.ChapterId == command.ChapterId && p.PageNumber == pageNumber, cancellationToken);
 
-            // Chèn giữa: dời các trang từ vị trí này trở đi lùi một số (trang mới trống nên không đảo thứ tự Scene)
+            // Chèn giữa: dời các trang từ vị trí này trở đi lùi một số
             if (isDuplicate)
             {
                 var shifted = await _dbContext.Pages.AsNoTracking()

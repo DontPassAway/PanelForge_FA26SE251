@@ -125,6 +125,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         var assigneeIds = cmd.Lots.Select(l => l.AssigneeUserId).Distinct().ToList();
         // D10: vai trò người nhận lấy theo Series (Producer của Studio vẫn nhận được)
         var members = await SeriesRoles.AssignableRoleMapAsync(_db, workspaceId, chapter.SeriesId, ct);
+        var studioProducers = (await SeriesRoles.StudioProducerIdsAsync(_db, workspaceId, ct)).ToHashSet();
 
         var lots = new List<(StageTaskLot Lot, List<StageTask> Tasks)>();
         foreach (var request in cmd.Lots)
@@ -133,6 +134,9 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                 return Fail($"Công đoạn {request.PipelineStageId} không tồn tại hoặc đang tắt.", ResultErrorCodes.NotFound);
             if (!members.TryGetValue(request.AssigneeUserId, out var role))
                 return Fail("Người nhận không phải thành viên đang hoạt động của Workspace.", ResultErrorCodes.Conflict);
+            // Producer của Studio có vai khác trong Series vẫn tự nhận được ô duyệt cả chương (quyết định 2026-12-10)
+            if (!stage.CanBeHeldBy(role) && studioProducers.Contains(request.AssigneeUserId) && stage.CanBeHeldBy(WorkspaceRole.Producer))
+                role = WorkspaceRole.Producer;
             if (!stage.CanBeHeldBy(role))
                 return Fail($"Công đoạn '{stage.Name}' cần vai trò {stage.AllowedRole}, người nhận đang là {role}.", ResultErrorCodes.Conflict);
 

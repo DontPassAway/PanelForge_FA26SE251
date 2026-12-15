@@ -35,7 +35,6 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
     public async Task<Result<ChapterDetailDto>> Handle(FreezeChapterScriptCommand cmd, CancellationToken ct)
     {
         var chapter = await _dbContext.Chapters
-            .Include(c => c.Scenes)
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
 
@@ -179,7 +178,6 @@ public sealed class ScriptLifecycleCommandHandler :
     private async Task<Result<(Chapter Chapter, Guid WorkspaceId)>> LoadForWriterAsync(Guid chapterId, Guid userId, CancellationToken ct)
     {
         var chapter = await _db.Chapters
-            .Include(c => c.Scenes)
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)

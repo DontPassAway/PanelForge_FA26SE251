@@ -78,10 +78,8 @@ public static class SeriesPipelineFactory
                 pipeline.MoveGateOffDisabledStage(stage);
             }
 
-        // Cổng theo trang (Editor duyệt Pencil và Letter) cộng Gate 3 (Producer chốt chương).
-        // Stage "Review" cấp chương bắt Producer duyệt thêm một lần nên tắt mặc định; Producer bật lại được nếu cần.
-        foreach (var stage in pipeline.Stages.Where(s => s.Slug == "review" && !s.IsInitial && !s.IsTerminal).ToList())
-            stage.SetEnabled(false);
+        // Quyết định 2026-12-10: duyệt hết trang thì mở ô "Review" cấp chương; Producer giao cho Editor hoặc tự duyệt.
+        // Stage này giữ bật như template, trước Gate 3.
 
         // Sinh transition mặc định
         pipeline.RebuildDefaultTransitions();

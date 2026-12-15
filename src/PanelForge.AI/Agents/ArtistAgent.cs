@@ -32,7 +32,7 @@ public sealed class ArtistAgent
             sb.AppendLine("## Story arc của Series (dữ liệu)").AppendLine(ctx.SeriesStoryArc).AppendLine();
         if (!string.IsNullOrWhiteSpace(ctx.ChapterOutline))
             sb.AppendLine($"## Outline chương {ctx.ChapterNumber} (dữ liệu)").AppendLine(ctx.ChapterOutline).AppendLine();
-        sb.AppendLine("## Scene (dữ liệu)").AppendLine($"{ctx.SceneHeading} — {ctx.SceneSummary}").AppendLine();
+        sb.AppendLine("## Chương (dữ liệu)").AppendLine($"{ctx.ChapterTitle}").AppendLine();
         sb.AppendLine($"## Style rules của Series (dữ liệu)");
         if (artist.StyleRules.Count == 0) sb.AppendLine("(Series chưa có style rule nào)");
         foreach (var r in artist.StyleRules)
@@ -98,9 +98,9 @@ public sealed class ArtistAgent
         }
         if (errors.Count > 0) return (null, errors);
 
-        var set = new ArtistPromptSet(AiProtocol.SchemaVersion, ctx.RunId, ctx.SceneId, artist.LayoutRevisionId,
+        var set = new ArtistPromptSet(AiProtocol.SchemaVersion, ctx.RunId, ctx.ChapterId, artist.LayoutRevisionId,
             result.OrderBy(r => panelsByKey.Values.First(v => v.PanelId == r.PanelId).ReadingOrder).ToList(), model.StyleSummary?.Trim());
-        var validation = ContentRules.ValidateArtist(set, ctx.RunId, ctx.SceneId, artist, ctx.Bible.Select(b => b.EntryId).ToHashSet());
+        var validation = ContentRules.ValidateArtist(set, ctx.RunId, ctx.ChapterId, artist, ctx.Bible.Select(b => b.EntryId).ToHashSet());
         return validation.Count == 0 ? (set, []) : (null, validation);
     }
 

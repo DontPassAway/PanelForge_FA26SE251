@@ -56,8 +56,8 @@ public class SeriesReviewStatsTests
         page.MarkContentReady(_editor);
         _db.AddRange(page, ChapterEdition.Create(_chapter.Id, "en"));
 
-        var open = ChangeRequest.Create(waiting.Id, _chapter.Id, null, _artist, _editor, "Sửa mắt", dueDate: DateTime.UtcNow.AddDays(-1));
-        var resolved = ChangeRequest.Create(waiting.Id, _chapter.Id, null, _artist, _editor, "Sửa tóc");
+        var open = ChangeRequest.CreateForStageTask(waiting.Id, _chapter.Id, _artist, _editor, "Sửa mắt", dueDate: DateTime.UtcNow.AddDays(-1));
+        var resolved = ChangeRequest.CreateForStageTask(waiting.Id, _chapter.Id, _artist, _editor, "Sửa tóc");
         resolved.Resolve("đã sửa");
         _db.ChangeRequests.AddRange(open, resolved);
 

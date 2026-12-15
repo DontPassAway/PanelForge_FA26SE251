@@ -24,7 +24,6 @@ using PanelForge.Infrastructure.Persistence.EventStore.Projections;
 using PanelForge.Infrastructure.Persistence.EventStore;
 using PanelForge.Infrastructure.Services;
 using PanelForge.Infrastructure.ExternalServices.GooglePlay;
-using PanelForge.Infrastructure.ExternalServices.Translation;
 using Weasel.Core;
 
 namespace PanelForge.Infrastructure;
@@ -94,18 +93,6 @@ public static class DependencyInjection
         // ── Repositories ───────────────────────────────────────────────────────
         services.AddScoped<IPageRepository, MartenPageRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
-        services.AddScoped<ITranslationUsageLedger>(sp => new TranslationUsageLedger(
-            sp.GetRequiredService<IPanelForgeDbContext>(), sp.GetRequiredService<IUnitOfWork>(), TimeProvider.System));
-        services.AddHttpClient(StructuredTranslationProvider.HttpClientName, client =>
-            {
-                client.Timeout = Timeout.InfiniteTimeSpan;
-                client.MaxResponseContentBufferSize = 512 * 1024;
-            })
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers();
-        services.AddScoped<ITranslationProvider, GeminiTranslationProvider>();
-        services.AddScoped<ITranslationProvider, OpenAiTranslationProvider>();
-        services.AddScoped<TranslationOrchestrator>();
         services.AddSingleton<ITranslationSuggestionTokens, TranslationSuggestionTokens>();
 
         // ── Auth infrastructure ────────────────────────────────────────────────

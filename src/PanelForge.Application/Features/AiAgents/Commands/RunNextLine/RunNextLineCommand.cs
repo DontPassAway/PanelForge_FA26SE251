@@ -13,14 +13,14 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Commands.RunNextLine;
 
 /// <summary>
-/// TASK-358: Copilot viết MỘT dòng kịch bản mới (Dialogue | Sfx | Action) chèn sau <see cref="AfterLineId"/> (null = cuối Scene).
-/// Guard giống Copilot theo dòng: vai trò Writer/Producer (BR-07), Scene thuộc Series (BR-03), Chapter InProduction và chưa khoá
+/// TASK-358: Copilot viết MỘT dòng kịch bản mới (Dialogue | Sfx | Action) chèn sau <see cref="AfterLineId"/> (null = cuối kịch bản).
+/// Guard giống Copilot theo dòng: vai trò Writer/Producer (BR-07), chương thuộc Series (BR-03), Chapter InProduction và chưa khoá
 /// kịch bản (BR-12), assignment, AI bật + quota + giới hạn lượt/phút. Kết quả chỉ là AiSuggestion ScriptLineInsert chờ Accept (BR-02).
 /// </summary>
 public sealed record RunNextLineCommand(
     Guid SeriesId,
     Guid UserId,
-    Guid SceneId,
+    Guid ChapterId,
     Guid? AfterLineId,
     string Kind,
     string? Speaker,
@@ -55,15 +55,13 @@ public sealed class RunNextLineCommandHandler(
         if (role is null || !allowed.Contains(role.Value))
             return Fail($"Chỉ {string.Join("/", allowed)} của Workspace mới được dùng {Task}.", ResultErrorCodes.Forbidden);
 
-        // BR-03: Scene → Chapter thuộc Series trên route
-        var scene = await db.Scenes.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SceneId, ct);
-        var chapter = scene is null ? null
-            : await db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == scene.ChapterId && c.SeriesId == cmd.SeriesId, ct);
-        if (scene is null || chapter is null) return Fail("Scene không thuộc Series này.", ResultErrorCodes.NotFound);
+        // BR-03: Chapter thuộc Series trên route
+        var chapter = await db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId && c.SeriesId == cmd.SeriesId, ct);
+        if (chapter is null) return Fail("Chương không thuộc Series này.", ResultErrorCodes.NotFound);
 
-        var lines = await db.ScriptLines.AsNoTracking().Where(l => l.SceneId == scene.Id).OrderBy(l => l.LineOrder).ToListAsync(ct);
+        var lines = await db.ScriptLines.AsNoTracking().Where(l => l.ChapterId == chapter.Id).OrderBy(l => l.LineOrder).ToListAsync(ct);
         var index = cmd.AfterLineId is { } afterId ? lines.FindIndex(l => l.Id == afterId) : lines.Count - 1;
-        if (cmd.AfterLineId is not null && index < 0) return Fail("Dòng làm mốc không thuộc Scene này.", ResultErrorCodes.NotFound);
+        if (cmd.AfterLineId is not null && index < 0) return Fail("Dòng làm mốc không thuộc chương này.", ResultErrorCodes.NotFound);
 
         // BR-12: không tốn token cho đề xuất chắc chắn bị từ chối khi Accept
         if (!chapter.IsContentEditable)
@@ -93,8 +91,8 @@ public sealed class RunNextLineCommandHandler(
         var instruction = cmd.Instruction;
         if (cmd.RevisionOfSuggestionId is { } revisionOf)
         {
-            var feedback = await AiRunHelpers.RevisionFeedbackAsync(db, cmd.SeriesId, revisionOf, scene.Id, ct);
-            if (feedback is null) return Fail("Đề xuất cần làm lại không ở trạng thái Yêu cầu sửa trong Scene này.", ResultErrorCodes.Conflict);
+            var feedback = await AiRunHelpers.RevisionFeedbackAsync(db, cmd.SeriesId, revisionOf, chapter.Id, ct);
+            if (feedback is null) return Fail("Đề xuất cần làm lại không ở trạng thái Yêu cầu sửa trong chương này.", ResultErrorCodes.Conflict);
             instruction = AiRunHelpers.AppendFeedback(instruction, feedback, CopilotRules.MaxInstructionLength);
         }
 
@@ -103,20 +101,20 @@ public sealed class RunNextLineCommandHandler(
         if (!gate.IsSuccess) return Fail(gate.ErrorMessage!, gate.ErrorCode!);
         var p = gate.Value!;
 
-        // Context: nhân vật đứng trước, rồi các dòng quanh vị trí chèn (không gửi dữ liệu ngoài Scene/Bible của Series)
+        // Context: nhân vật đứng trước, rồi các dòng quanh vị trí chèn (không gửi dữ liệu ngoài kịch bản chương/Bible của Series)
         bible = bible.OrderBy(b => !speakers.Contains(b.Name)).ThenBy(b => b.Category != "Character").Take(MaxBibleEntries).ToList();
         var before = lines.Take(index + 1).TakeLast(LinesBefore).Select(Format).ToList();
         var after = lines.Skip(index + 1).Take(LinesAfter).Select(Format).ToList();
-        var heading = scene.Heading ?? $"Scene {scene.SceneNumber}";
-        var context = new NextLineContext(kind, speakers, heading, scene.Summary, before, after);
+        var heading = AiRunHelpers.ChapterTitle(chapter);
+        var context = new NextLineContext(kind, speakers, heading, before, after);
 
         var latestScriptRevisionId = await db.ContentRevisions.AsNoTracking()
-            .Where(r => r.SceneId == scene.Id && r.Kind == ContentRevisionKind.Script)
+            .Where(r => r.ChapterId == chapter.Id && r.Kind == ContentRevisionKind.Script)
             .OrderByDescending(r => r.VersionNumber).Select(r => (Guid?)r.Id).FirstOrDefaultAsync(ct);
-        var sceneLines = lines.Select(l => new BaselineScriptLine(l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)).ToList();
-        var snapshot = new RunSnapshot(chapter.ChapterNumber, heading, scene.Summary, bible, sceneLines);
+        var chapterLines = lines.Select(l => new BaselineScriptLine(l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)).ToList();
+        var snapshot = new RunSnapshot(chapter.ChapterNumber, heading, bible, chapterLines);
         var run = AiWorkflowRun.Create(
-            workspaceId.Value, cmd.SeriesId, chapter.Id, scene.Id, cmd.UserId, p.Provider, p.Model,
+            workspaceId.Value, cmd.SeriesId, chapter.Id, cmd.UserId, p.Provider, p.Model,
             string.IsNullOrWhiteSpace(instruction) ? $"{Task}: {kind}" : $"{Task}: {kind}: {instruction}",
             ReadingDirection.LeftToRight, 0, chapter.VersionVector, latestScriptRevisionId,
             AiJson.Serialize(snapshot), AiJson.Serialize(bible.Select(b => b.RevisionId)), AiWorkflowType.Copilot);
@@ -157,11 +155,11 @@ public sealed class RunNextLineCommandHandler(
             response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = string.Join(" ", errors) };
 
         var payload = !response.Succeeded ? null
-            : new NextLineSuggestion(AiProtocol.SchemaVersion, run.Id, scene.Id, cmd.AfterLineId, kind, speaker,
+            : new NextLineSuggestion(AiProtocol.SchemaVersion, run.Id, chapter.Id, cmd.AfterLineId, kind, speaker,
                 response.Text!.Trim(), response.Reason ?? "", speakers);
         var step = await CopilotGate.RecordStepAsync(db, usage, settings, run, AiAgentType.Writer, p, Task, response,
             new { task = Task, kind, timeoutSeconds = settings.CopilotTimeoutSeconds },
-            new { sceneId = scene.Id, afterLineId = cmd.AfterLineId, kind, speakers, instruction, before = before.Count, after = after.Count },
+            new { chapterId = chapter.Id, afterLineId = cmd.AfterLineId, kind, speakers, instruction, before = before.Count, after = after.Count },
             payload is null ? null : AiJson.Serialize(payload), cmd.UserId, ct);
 
         if (payload is null)
@@ -180,7 +178,7 @@ public sealed class RunNextLineCommandHandler(
             NextLineRules.Sfx => "SFX tiếp theo",
             _ => "Hành động tiếp theo"
         };
-        var suggestion = AiSuggestion.Create(run.Id, step.Id, workspaceId.Value, cmd.SeriesId, chapter.Id, scene.Id,
+        var suggestion = AiSuggestion.Create(run.Id, step.Id, workspaceId.Value, cmd.SeriesId, chapter.Id,
             AiSuggestionKind.ScriptLineInsert, json, AiContentValidator.Sha256(json), title,
             chapter.VersionVector, latestScriptRevisionId, run.BibleRevisionIdsJson, null, false);
         db.AiSuggestions.Add(suggestion);

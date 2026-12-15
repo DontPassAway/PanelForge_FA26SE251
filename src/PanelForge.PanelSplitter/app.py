@@ -2,15 +2,16 @@
 
 Chạy: py -m uvicorn app:app --port 5066   (trong thư mục này)
 Chỉ trả gợi ý toạ độ, không lưu gì - người dùng xác nhận ở phía PanelForge.
+Không xét hướng đọc: thứ tự đọc do PanelReadingOrder (.NET) tính theo hướng của Series.
 """
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 
 app = FastAPI(title="PanelForge Panel Splitter")
 
 
-def split_page(img, rtl=False):
+def split_page(img):
     H, W = img.shape[:2]
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
@@ -21,17 +22,8 @@ def split_page(img, rtl=False):
     panels = [list(cv2.boundingRect(c)) for c in contours
               if cv2.boundingRect(c)[2] * cv2.boundingRect(c)[3] >= 0.04 * W * H]
 
-    # Thứ tự đọc: theo hàng (y), trong hàng theo x (đảo nếu RTL)
-    panels.sort(key=lambda p: p[1])
-    rows, row = [], []
-    for p in panels:
-        if row and p[1] > row[0][1] + row[0][3] * 0.5:
-            rows.append(row)
-            row = []
-        row.append(p)
-    if row:
-        rows.append(row)
-    panels = [p for r in rows for p in sorted(r, key=lambda p: -p[0] if rtl else p[0])]
+    # Chỉ sắp trên -> dưới, trái -> phải; "order" là số hiệu khung, không phải thứ tự đọc
+    panels.sort(key=lambda p: (p[1], p[0]))
 
     # Bong bóng: vùng sáng kín, gần elip, nằm trong panel
     _, light = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY)
@@ -70,9 +62,9 @@ def health():
 
 
 @app.post("/split")
-async def split(file: UploadFile = File(...), rtl: bool = Query(False)):
+async def split(file: UploadFile = File(...)):
     data = np.frombuffer(await file.read(), np.uint8)
     img = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
     if img is None:
         raise HTTPException(400, "File không phải ảnh hợp lệ.")
-    return split_page(img, rtl)
+    return split_page(img)

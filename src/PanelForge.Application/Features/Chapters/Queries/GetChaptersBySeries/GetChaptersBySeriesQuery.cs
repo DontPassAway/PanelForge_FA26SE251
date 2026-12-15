@@ -52,7 +52,6 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
                 c.CreatedAt,
                 c.UpdatedAt,
                 c.CreatedBy,
-                c.Scenes.Count,
                 c.Pages.Count,
                 c.Status,
                 c.PublishedAt,

@@ -28,9 +28,7 @@ public class LetteringBindingTests
 
     private async Task<ScriptLine> SeedLineAsync(Guid? chapterId = null, string text = "Đợi tôi với!")
     {
-        var scene = Scene.Create(chapterId ?? _chapterId, 1);
-        var line = ScriptLine.Create(scene.Id, 1, text);
-        _db.Scenes.Add(scene);
+        var line = ScriptLine.Create(chapterId ?? _chapterId, 1, text);
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
         return line;

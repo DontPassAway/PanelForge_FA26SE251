@@ -1,7 +1,10 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Features.Translation;
@@ -25,7 +28,8 @@ public sealed record SfxSuggestionDto(
     IReadOnlyList<SfxSuggestionOptionDto> Options, string? Gloss);
 
 public sealed class SuggestSfxCommandHandler(
-    IPanelForgeDbContext db, IPageRepository pages, TranslationOrchestrator translator, ITranslationSuggestionTokens tokens)
+    IPanelForgeDbContext db, IPageRepository pages, ITranslationSuggestionTokens tokens, IAiUsageService usage,
+    AiAgentSettings settings, IAiKeyProtector protector, IAiClient aiClient)
     : IRequestHandler<SuggestSfxCommand, Result<SfxSuggestionDto>>
 {
     public const int MaxActionContextLength = 500;
@@ -56,11 +60,11 @@ public sealed class SuggestSfxCommandHandler(
         var originalLanguage = ctx.Chapter.Series.OriginalLanguage;
         var action = await ActionContextAsync(source, ct);
 
-        var result = await translator.SuggestSfxAsync(ctx.WorkspaceId, ctx.Chapter.SeriesId, ctx.Chapter.Id, cmd.RequestId,
-            new SfxHintRequest(originalLanguage, ctx.Language, sourceText, action), ct);
+        var result = await TranslationCopilot.SuggestSfxAsync(db, usage, settings, protector, aiClient, ctx.WorkspaceId,
+            ctx.Chapter, cmd.UserId, new SfxContext(originalLanguage, ctx.Language, sourceText, action), ct);
         if (!result.IsSuccess) return Fail(result.ErrorCode!, result.ErrorMessage!);
 
-        var hint = result.Value!.Hint;
+        var hint = result.Value!.Value;
         var target = page.ActiveTranslationLayer(ctx.Language).FirstOrDefault(e => e.SourceElementId == source.ElementId);
         var options = hint.Options.Select(text => new SfxSuggestionOptionDto(text, tokens.Protect(
             new TranslationSuggestionTicket(cmd.UserId, ctx.Edition.Id, page.Id, source.ElementId, source.Version,

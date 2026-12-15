@@ -20,7 +20,6 @@ public class ConsistencyCheckTests
         public readonly PanelForgeDbContext Db = InMemoryDb.Create();
         public readonly Guid UserId = Guid.NewGuid();
         public readonly Chapter Chapter;
-        public readonly Scene Scene;
         public readonly BibleEntry Mira;
         public readonly BibleEntry Lighthouse;
         public readonly BibleEntry FutureVillain;
@@ -29,7 +28,6 @@ public class ConsistencyCheckTests
         {
             var seriesId = Guid.NewGuid();
             Chapter = Chapter.Create(seriesId, 1);
-            Scene = Scene.Create(Chapter.Id, 1);
             var bible = SeriesBible.Create(seriesId, Guid.NewGuid(), "Bible");
             Mira = bible.AddEntry(BibleEntryCategory.Character, "MIRA", "Mira", "Nhân vật chính");
             Mira.AddRevision("v1", "{}", "h1", isInitialVersion: true).Lock(UserId);
@@ -39,14 +37,13 @@ public class ConsistencyCheckTests
             FutureVillain.AddRevision("v1", "{}", "h2", isInitialVersion: true).Lock(UserId);
 
             Db.Chapters.Add(Chapter);
-            Db.Scenes.Add(Scene);
             Db.SeriesBibles.Add(bible);
             Db.SaveChanges();
         }
 
         public ScriptLine Line(int order, string? dialogue, string? speaker = null, string? direction = null)
         {
-            var line = ScriptLine.Create(Scene.Id, order, dialogue, direction, speakerLabel: speaker);
+            var line = ScriptLine.Create(Chapter.Id, order, dialogue, direction, speakerLabel: speaker);
             Db.ScriptLines.Add(line);
             Db.SaveChanges();
             return line;
@@ -102,8 +99,8 @@ public class ConsistencyCheckTests
         f.Line(1, "Chào Mira!", "Mira");
         f.Line(2, "Đi đâu đấy?", "Mira");
 
-        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(f.Scene.ScriptLines.First().Id, draft.Id));
-        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(f.Scene.ScriptLines.Last().Id, draft.Id));
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(f.Db.ScriptLines.OrderBy(l => l.LineOrder).First().Id, draft.Id));
+        f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(f.Db.ScriptLines.OrderBy(l => l.LineOrder).Last().Id, draft.Id));
         await f.Db.SaveChangesAsync();
 
         var result = await f.Run();
@@ -113,26 +110,6 @@ public class ConsistencyCheckTests
         finding.Severity.Should().Be(ConsistencyFindingSeverity.Warning);
         finding.BibleEntryId.Should().Be(draft.Id);
         result.Value.BlockingOpenCount.Should().Be(0, "chưa khoá không chặn duyệt chương");
-    }
-
-    [Fact]
-    public async Task Check_ConfiguredPatternAndLengthRules()
-    {
-        var f = new Fixture();
-        f.Db.ConsistencyRules.Add(ConsistencyRule.Create(f.Chapter.SeriesId, "Không dùng 'OK'", "StrictSpelling",
-            pattern: @"\bok\b", severity: "Error"));
-        f.Db.ConsistencyRules.Add(ConsistencyRule.Create(f.Chapter.SeriesId, "Thoại ngắn", "DialogueOverflow",
-            severity: "Warning", configurationJson: """{"maxChars": 10}"""));
-        f.Db.ConsistencyRules.Add(ConsistencyRule.Create(f.Chapter.SeriesId, "Regex hỏng", "Custom", pattern: "(("));
-        await f.Db.SaveChangesAsync();
-        f.Line(1, "Ok, đi thôi nào mọi người!", "Mira");
-
-        var result = await f.Run();
-
-        result.Value!.Findings.Should().HaveCount(2);
-        result.Value.Findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.RulePattern
-                                                    && x.Severity == ConsistencyFindingSeverity.Blocking);
-        result.Value.Findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.DialogueTooLong);
     }
 
     [Fact]
@@ -286,7 +263,7 @@ public class ConsistencyCheckTests
         var f = new Fixture();
         var line = f.Line(1, "Ta là ngọn hải đăng.", "Hải đăng");
         var legacy = ConsistencyFinding.Create(f.Chapter.Id, ConsistencyChecker.SpeakerNotCharacter, ConsistencyFindingSeverity.Blocking,
-            "msg cũ", "legacy-fingerprint-with-quote", "Ta là ngọn hải đăng.", f.Scene.Id, line.Id, f.Lighthouse.Id);
+            "msg cũ", "legacy-fingerprint-with-quote", "Ta là ngọn hải đăng.", line.Id, f.Lighthouse.Id);
         legacy.Triage(ConsistencyFindingStatus.Ignored, "Trong giấc mơ", f.UserId);
         f.Db.ConsistencyFindings.Add(legacy);
         await f.Db.SaveChangesAsync();
@@ -336,10 +313,8 @@ public class ConsistencyCheckTests
         f.Db.BibleEntries.Add(ghost);
 
         var ch2 = Chapter.Create(f.Chapter.SeriesId, 2);
-        var sc2 = Scene.Create(ch2.Id, 1);
         f.Db.Chapters.Add(ch2);
-        f.Db.Scenes.Add(sc2);
-        var line = ScriptLine.Create(sc2.Id, 1, "Tôi vẫn ở đây...", speakerLabel: "Hồn Ma");
+        var line = ScriptLine.Create(ch2.Id, 1, "Tôi vẫn ở đây...", speakerLabel: "Hồn Ma");
         f.Db.ScriptLines.Add(line);
         f.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, ghost.Id));
         await f.Db.SaveChangesAsync();
@@ -433,7 +408,6 @@ public class ConsistencyCheckTests
         var lineId2 = Guid.NewGuid();
         var speakerId = Guid.NewGuid();
         var propId = Guid.NewGuid();
-        var sceneId = Guid.NewGuid();
 
         var entries = new Dictionary<Guid, CheckEntry>
         {
@@ -443,14 +417,14 @@ public class ConsistencyCheckTests
 
         var lines = new List<CheckLine>
         {
-            new(lineId1, sceneId, 1, 1, "Where is the grail?", null, speakerId, [propId],
+            new(lineId1, 1, "Where is the grail?", null, speakerId, [propId],
                 PanelId: Guid.NewGuid(), PanelReadingOrder: 2, PageNumber: 1),
-            new(lineId2, sceneId, 1, 2, "I found it!", null, speakerId, [propId],
+            new(lineId2, 2, "I found it!", null, speakerId, [propId],
                 PanelId: Guid.NewGuid(), PanelReadingOrder: 1, PageNumber: 1)
         };
 
         // Ở chương 3: Arthur đã chết (chương 2), Grail chỉ từ chương 5, và thứ tự panel ngược
-        var findings = ConsistencyChecker.Check(3, lines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lines, entries);
 
         findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         findings.Should().Contain(x => x.RuleCode == ConsistencyChecker.PropNotBefore);
@@ -468,11 +442,11 @@ public class ConsistencyCheckTests
 
         var lines = new List<CheckLine>
         {
-            new(Guid.NewGuid(), Guid.NewGuid(), 1, 1, "Remembering old times", null, speakerId, [],
+            new(Guid.NewGuid(), 1, "Remembering old times", null, speakerId, [],
                 NarrationMode: NarrationMode.Flashback)
         };
 
-        var findings = ConsistencyChecker.Check(3, lines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lines, entries);
 
         findings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
     }
@@ -493,22 +467,22 @@ public class ConsistencyCheckTests
 
         var dreamLines = new List<CheckLine>
         {
-            new(Guid.NewGuid(), Guid.NewGuid(), 1, 1, "In my dream...", null, speakerId, [propId, secretId],
+            new(Guid.NewGuid(), 1, "In my dream...", null, speakerId, [propId, secretId],
                 NarrationMode: NarrationMode.Dream)
         };
 
-        var dreamFindings = ConsistencyChecker.Check(3, dreamLines, entries, []);
+        var dreamFindings = ConsistencyChecker.Check(3, dreamLines, entries);
         dreamFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         dreamFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.PropNotBefore);
         dreamFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal);
 
         var imagineLines = new List<CheckLine>
         {
-            new(Guid.NewGuid(), Guid.NewGuid(), 1, 1, "What if...", null, speakerId, [propId, secretId],
+            new(Guid.NewGuid(), 1, "What if...", null, speakerId, [propId, secretId],
                 NarrationMode: NarrationMode.Imagination)
         };
 
-        var imagineFindings = ConsistencyChecker.Check(3, imagineLines, entries, []);
+        var imagineFindings = ConsistencyChecker.Check(3, imagineLines, entries);
         imagineFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         imagineFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.PropNotBefore);
         imagineFindings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal);
@@ -528,11 +502,11 @@ public class ConsistencyCheckTests
 
         var lieLines = new List<CheckLine>
         {
-            new(Guid.NewGuid(), Guid.NewGuid(), 1, 1, "I'm lying about the secret", null, speakerId, [secretId],
+            new(Guid.NewGuid(), 1, "I'm lying about the secret", null, speakerId, [secretId],
                 NarrationMode: NarrationMode.Lie)
         };
 
-        var findings = ConsistencyChecker.Check(3, lieLines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lieLines, entries);
 
         // Lie suppresses KNOWLEDGE_BEFORE_REVEAL
         findings.Should().NotContain(x => x.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal);
@@ -551,11 +525,11 @@ public class ConsistencyCheckTests
 
         var lines = new List<CheckLine>
         {
-            new(Guid.NewGuid(), Guid.NewGuid(), 1, 1, "Or did he?", null, speakerId, [],
+            new(Guid.NewGuid(), 1, "Or did he?", null, speakerId, [],
                 NarrationMode: NarrationMode.UnreliableNarrator)
         };
 
-        var findings = ConsistencyChecker.Check(3, lines, entries, []);
+        var findings = ConsistencyChecker.Check(3, lines, entries);
 
         var deathFinding = findings.FirstOrDefault(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         deathFinding.Should().NotBeNull();

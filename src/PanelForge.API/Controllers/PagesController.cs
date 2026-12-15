@@ -259,24 +259,9 @@ public sealed class PagesController : ControllerBase
         if (form.File.ContentType is not ("image/png" or "image/jpeg" or "image/webp"))
             return BadRequest(new { error = "Chỉ hỗ trợ PNG, JPEG, WEBP." });
 
-        ReadingDirection? readingDirection = null;
-        if (!string.IsNullOrWhiteSpace(form.ReadingDirection))
-        {
-            if (!Enum.TryParse<ReadingDirection>(form.ReadingDirection.Trim(), ignoreCase: true, out var parsed)
-                || !Enum.IsDefined(parsed))
-            {
-                return BadRequest(new
-                {
-                    error = "ReadingDirection không hợp lệ. Chỉ hỗ trợ LeftToRight, RightToLeft, Vertical.",
-                    code = ResultErrorCodes.Validation
-                });
-            }
-            readingDirection = parsed;
-        }
-
         await using var stream = form.File.OpenReadStream();
         var result = await _mediator.Send(
-            new SplitArtworkQuery(pageId, stream, form.File.FileName, form.RightToLeft, form.File.Length, readingDirection),
+            new SplitArtworkQuery(pageId, stream, form.File.FileName, form.File.Length),
             cancellationToken);
 
         if (result.IsSuccess) return Ok(result.Value);
@@ -443,12 +428,10 @@ public sealed class PagesController : ControllerBase
 /// <summary>Body khôi phục Page: version stream client đang thấy (BR-11).</summary>
 public sealed record RestorePageVersionRequest(long? ExpectedPageVersion);
 
-/// <summary>Form tách panel. RightToLeft = true cho manga đọc phải→trái; ReadingDirection (nếu truyền) được ưu tiên.</summary>
+/// <summary>Form tách panel. Thứ tự đọc của gợi ý theo hướng của Series, không nhận hướng từ client.</summary>
 public sealed class SplitArtworkForm
 {
     public IFormFile? File { get; set; }
-    public bool RightToLeft { get; set; }
-    public string? ReadingDirection { get; set; }
 }
 
 // ── Request bodies ───────────────────────────────────────────────────────────

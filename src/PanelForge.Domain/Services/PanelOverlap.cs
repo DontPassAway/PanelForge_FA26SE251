@@ -19,6 +19,8 @@ public static class PanelOverlap
             .ToList();
     }
 
+    public static bool HasArea(string boundingBox) => ParsePanelBox(boundingBox) is not null;
+
     private static double OverlapRatio(Box error, Box panel)
     {
         var width = Math.Max(0, Math.Min(error.X + error.Width, panel.X + panel.Width) - Math.Max(error.X, panel.X));
@@ -44,7 +46,7 @@ public static class PanelOverlap
         }
     }
 
-    private static Box? ParsePanelBox(string json)
+    internal static Box? ParsePanelBox(string json)
     {
         try
         {
@@ -99,5 +101,5 @@ public static class PanelOverlap
             ? value.GetString()
             : null;
 
-    private readonly record struct Box(double X, double Y, double Width, double Height);
+    internal readonly record struct Box(double X, double Y, double Width, double Height);
 }

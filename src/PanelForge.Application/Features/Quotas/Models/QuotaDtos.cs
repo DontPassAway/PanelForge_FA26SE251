@@ -8,7 +8,6 @@ public sealed record QuotaPolicyDto(
     long StorageQuotaBytes,
     long MonthlyTokenQuota,
     long MonthlyImageQuota,
-    bool AiEnabledByDefault,
     int WarningThresholdPercent,
     bool IsFromSettings,
     DateTime? UpdatedAt,
@@ -20,7 +19,6 @@ public sealed record UpdateQuotaPolicyRequest(
     long StorageQuotaBytes,
     long MonthlyTokenQuota,
     long MonthlyImageQuota,
-    bool AiEnabledByDefault = true,
     int WarningThresholdPercent = 80,
     long MonthlyRequestQuota = QuotaPolicyDefaults.MonthlyRequestQuota,
     int RequestsPerMinute = QuotaPolicyDefaults.RequestsPerMinute);
@@ -62,7 +60,7 @@ public enum ResourceHealth { Ok = 0, NearLimit = 1, Exhausted = 2 }
 
 /// <summary>
 /// Một dòng ở màn Tài nguyên của Admin (OPS-23). Quota 0 = không giới hạn. AiTokens/AiImages null = Studio chưa có cấu hình AI.
-/// AiNextResetAt: đầu tháng UTC kế tiếp (AiUsageService đặt lại bộ đếm theo tháng UTC).
+/// AiNextResetAt: 0 giờ ngày 1 tháng sau theo giờ VN, trả dạng UTC (AiUsageService đặt lại bộ đếm theo <see cref="PanelForge.Domain.Common.AiMonth"/>).
 /// </summary>
 public sealed record AdminWorkspaceResourceDto(
     Guid WorkspaceId,
@@ -73,7 +71,6 @@ public sealed record AdminWorkspaceResourceDto(
     int SeriesCount,
     DateTime CreatedAt,
     UsageMeterDto Storage,
-    bool AiEnabled,
     UsageMeterDto? AiTokens,
     UsageMeterDto? AiImages,
     DateTime AiNextResetAt,
@@ -81,18 +78,7 @@ public sealed record AdminWorkspaceResourceDto(
     ResourceHealth Health,
     UsageMeterDto? AiRequests = null,
     int? RequestsPerMinuteLimit = null,
-    TranslationMeterDto? TranslationCharacters = null,
-    TranslationMeterDto? TranslationTokens = null,
-    DateTime? TranslationNextResetAt = null,
-    IReadOnlyList<TranslationProviderUsageDto>? TranslationProviderUsage = null);
-
-public sealed record TranslationMeterDto(long Used, long Reserved, long? Quota, long? Remaining, bool Exhausted);
-
-public sealed record TranslationProviderUsageDto(
-    PanelForge.Domain.Entities.Content.TranslationProvider Provider,
-    QuotaResourceType Meter,
-    long Used,
-    long Reserved);
+    bool SharedTokenPool = false);
 
 /// <summary>GET /api/admin/resources: số liệu tổng cho Overview + từng Studio. Đọc thẳng bộ đếm, không ước tính.</summary>
 public sealed record AdminResourceOverviewDto(
@@ -100,7 +86,6 @@ public sealed record AdminResourceOverviewDto(
     long TotalStorageUsedBytes,
     long TotalTokensUsedThisMonth,
     long TotalImagesThisMonth,
-    int AiEnabledStudios,
     int NearLimitStudios,
     int ExhaustedStudios,
     int PendingRequests,
@@ -116,12 +101,9 @@ public sealed record UpdateWorkspaceResourcesRequest(
     long? StorageQuotaBytes,
     long? MonthlyTokenQuota,
     long? MonthlyImageQuota,
-    bool? AiEnabled,
     string? Reason,
     long? MonthlyRequestQuota = null,
-    int? RequestsPerMinute = null,
-    long? MonthlyTranslationCharacterQuota = null,
-    long? MonthlyTranslationTokenQuota = null);
+    int? RequestsPerMinute = null);
 
 /// <summary>
 /// Kết quả đối soát kho file (OPS-22). Không xoá file nào: chỉ so dung lượng đang ghi với dung lượng file còn được dùng,

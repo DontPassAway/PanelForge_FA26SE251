@@ -64,11 +64,17 @@ internal sealed class ProductionHistory
 
         var artworks = await db.AssetReferences.AsNoTracking().Where(r => r.ChapterId == chapterId)
             .OrderBy(r => r.VersionNumber).ThenBy(r => r.CreatedAt).ToListAsync(ct); // nối phiên bản theo số v
-        var assignments = await db.Assignments.AsNoTracking().Where(a => a.ChapterId == chapterId).ToListAsync(ct);
+        // Ô lưới (công đoạn × trang) kèm vai của lô đã giao, để ghi lần nộp thuộc việc nào
+        var cells = await (from t in db.StageTasks.AsNoTracking()
+                           join l in db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id into lots
+                           from l in lots.DefaultIfEmpty()
+                           where t.ChapterId == chapterId
+                           select new { t.Id, t.PipelineStageId, t.PageId, Role = l == null ? (WorkspaceRole?)null : l.AssignedRole })
+                          .ToListAsync(ct);
         // Nháp ảnh AI đã ra ảnh (chờ duyệt, đã dùng, đã bỏ); nháp lỗi hoặc huỷ khi còn trong hàng đợi không có gì để truy
         var drafts = await db.AiImageDrafts.AsNoTracking()
             .Where(d => d.ChapterId == chapterId && d.AssetId != null).OrderBy(d => d.CreatedAt).ToListAsync(ct);
-        var stageIds = artworks.Select(a => a.PipelineStageId).Concat(assignments.Select(a => a.PipelineStageId))
+        var stageIds = artworks.Select(a => a.PipelineStageId).Concat(cells.Select(c => c.PipelineStageId))
             .Concat(drafts.Where(d => d.PipelineStageId != null).Select(d => d.PipelineStageId!.Value))
             .Distinct().ToList();
         var stageNames = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id))
@@ -170,14 +176,15 @@ internal sealed class ProductionHistory
         }
 
         // ── Editor: mỗi lần nộp và quyết định duyệt / trả về ──
-        var byAssignment = assignments.ToDictionary(a => a.Id);
-        var submissions = await db.Submissions.AsNoTracking().Where(s => s.ChapterId == chapterId)
+        var byCell = cells.ToDictionary(c => c.Id);
+        var submissions = await db.StageTaskSubmissions.AsNoTracking().Where(s => s.ChapterId == chapterId)
             .OrderBy(s => s.SubmittedAt).ToListAsync(ct);
         var lastSubmission = new Dictionary<Guid, Guid>();
         foreach (var s in submissions)
         {
-            var a = byAssignment.GetValueOrDefault(s.AssignmentId);
-            var work = a is null ? "việc" : $"{a.AssignedRole} · {Stage(a.PipelineStageId)} ({a.EntityType})";
+            var a = byCell.GetValueOrDefault(s.StageTaskId);
+            var work = a is null ? "việc"
+                : $"{a.Role?.ToString() ?? "?"} · {Stage(a.PipelineStageId)} ({(a.PageId is { } pg ? PageLabel(pg) : "cả chương")})";
             var decision = s.Status switch
             {
                 SubmissionStatus.Approved => "đã duyệt",
@@ -190,13 +197,13 @@ internal sealed class ProductionHistory
                 $"Nộp lần {s.AttemptNumber} — {work}: {decision}{comment}", s.DecidedByUserId ?? s.SubmittedByUserId,
                 new
                 {
-                    s.AssignmentId, role = a?.AssignedRole.ToString(), stage = a is null ? null : Stage(a.PipelineStageId),
+                    s.StageTaskId, a?.PageId, role = a?.Role?.ToString(), stage = a is null ? null : Stage(a.PipelineStageId),
                     s.AttemptNumber, status = s.Status.ToString(), s.SubmittedAt, s.SubmittedByUserId,
-                    s.DecidedAt, s.DecidedByUserId, s.DecisionComment, s.ChapterVersion, s.ArtworkReferenceIds
+                    s.DecidedAt, s.DecidedByUserId, s.DecisionComment, s.ArtworkReferenceIds
                 },
-                lastSubmission.TryGetValue(s.AssignmentId, out var prev) ? prev : null,
+                lastSubmission.TryGetValue(s.StageTaskId, out var prev) ? prev : null,
                 s.DecidedAt is null ? "WorkSubmitted" : "ReviewDecided"));
-            lastSubmission[s.AssignmentId] = s.Id;
+            lastSubmission[s.StageTaskId] = s.Id;
         }
 
         return history;

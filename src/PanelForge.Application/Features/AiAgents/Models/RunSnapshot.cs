@@ -9,8 +9,7 @@ namespace PanelForge.Application.Features.AiAgents.Models;
 /// </summary>
 public sealed record RunSnapshot(
     decimal ChapterNumber,
-    string SceneHeading,
-    string? SceneSummary,
+    string ChapterTitle,
     IReadOnlyList<BibleEntryContext> Bible,
     IReadOnlyList<BaselineScriptLine> BaselineScript,
     StoryboardLayout? ExistingLayout = null,

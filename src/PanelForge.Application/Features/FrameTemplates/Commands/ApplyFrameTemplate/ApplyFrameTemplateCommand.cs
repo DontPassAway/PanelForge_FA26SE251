@@ -8,6 +8,7 @@ using PanelForge.Application.Features.Panels.Models;
 using PanelForge.Application.Features.Panels.Services;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Services;
 using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.FrameTemplates.Commands.ApplyFrameTemplate;
@@ -89,31 +90,16 @@ public sealed class ApplyFrameTemplateCommandHandler
         var replacement = await _replacer.ReplaceAsync(pageAggregate, panels, cmd.UserId, ct);
         var panelDtos = replacement.Panels.Select(p => new PanelDto(
             p.Id, p.PageId, p.PanelNumber, p.BoundingBox, p.ReadingOrder, p.CurrentStageId,
-            p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.SceneId, p.Version, p.Direction)).ToList();
+            p.CreatedAt, p.UpdatedAt, p.CreatedBy, p.Version, p.Direction)).ToList();
         return Result<PageLayoutDto>.Success(new PageLayoutDto(panelDtos, replacement.UnassignedArtworkCount));
     }
 
     /// <summary>
-    /// Thứ tự đọc là hàm của ReadingDirection: chia khung thành hàng từ trên xuống (khung bắt đầu trước khi nửa trên của
-    /// hàng hiện tại kết thúc thì cùng hàng), trong hàng xếp theo hướng đọc (RightToLeft: phải → trái; còn lại: trái → phải).
+    /// Khung đánh số theo thứ tự đọc (PanelReadingOrder) để Panel N của template khớp Panel N của kịch bản sau Gate 1.
     /// </summary>
     public static IEnumerable<(FrameSlot Slot, int Order)> OrderForReading(IReadOnlyList<FrameSlot> slots, ReadingDirection dir)
     {
-        var rows = new List<List<FrameSlot>>();
-        foreach (var s in slots.OrderBy(s => s.Y).ThenBy(s => s.X))
-        {
-            var row = rows.LastOrDefault();
-            if (row is not null && s.Y < row.Min(r => r.Y + r.H / 2)) row.Add(s);
-            else rows.Add([s]);
-        }
-
-        var order = 0;
-        foreach (var row in rows)
-        {
-            var sorted = dir == ReadingDirection.RightToLeft
-                ? row.OrderByDescending(s => s.X + s.W)
-                : row.OrderBy(s => s.X);
-            foreach (var s in sorted) yield return (s, ++order);
-        }
+        var orders = PanelReadingOrder.Compute(slots.Select(s => new PanelReadingOrder.Box(s.X, s.Y, s.W, s.H)).ToList(), dir);
+        return slots.Select((s, i) => (s, orders[i])).OrderBy(x => x.Item2);
     }
 }

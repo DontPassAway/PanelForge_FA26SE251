@@ -14,7 +14,7 @@ namespace PanelForge.Application.Features.Consistency.Commands;
 
 /// <summary>
 /// CF3 bước 4: chạy kiểm tra nhất quán bằng code trên script của Chapter, so với Series Bible có hiệu lực ở chương này
-/// (BR-15) và ConsistencyRule đang bật. Ghép kết quả với finding cũ theo fingerprint: lỗi mới → Open; vẫn còn → giữ
+/// (BR-15). Ghép kết quả với finding cũ theo fingerprint: lỗi mới → Open; vẫn còn → giữ
 /// trạng thái (Ignored/Rejected không báo lại, BR-21); không còn → Resolved (nếu Confirmed) hoặc Stale.
 /// </summary>
 public sealed record RunConsistencyCheckCommand(Guid ChapterId, Guid UserId)
@@ -47,13 +47,8 @@ public sealed class RunConsistencyCheckCommandHandler
         await _db.LockChapterAsync(chapter.Id, ct);
 
         // ── Dữ liệu nguồn ──
-        var scenes = await _db.Scenes.AsNoTracking().Where(s => s.ChapterId == chapter.Id)
-            .Select(s => new { s.Id, s.SceneNumber }).ToListAsync(ct);
-        var sceneIds = scenes.Select(s => s.Id).ToList();
-        var sceneNumber = scenes.ToDictionary(s => s.Id, s => s.SceneNumber);
-
-        var rawLines = await _db.ScriptLines.AsNoTracking().Where(l => sceneIds.Contains(l.SceneId))
-            .Select(l => new { l.Id, l.SceneId, l.LineOrder, l.DialogueText, l.StageDirection, l.PanelId, l.NarrationMode, l.SpeakerLabel })
+        var rawLines = await _db.ScriptLines.AsNoTracking().Where(l => l.ChapterId == chapter.Id)
+            .Select(l => new { l.Id, l.LineOrder, l.DialogueText, l.StageDirection, l.PanelId, l.NarrationMode, l.SpeakerLabel })
             .ToListAsync(ct);
         var lineIds = rawLines.Select(l => l.Id).ToList();
         var links = (await _db.ScriptLineBibleLinks.AsNoTracking().Where(k => lineIds.Contains(k.ScriptLineId))
@@ -64,6 +59,13 @@ public sealed class RunConsistencyCheckCommandHandler
         var panels = await _db.Panels.AsNoTracking().Where(p => panelIds.Contains(p.Id))
             .Select(p => new { p.Id, p.ReadingOrder, PageNumber = p.Page.PageNumber })
             .ToDictionaryAsync(p => p.Id, ct);
+        var panelVariantRevsByEntry = panelIds.Count > 0
+            ? (await _db.PanelBibleVariants.AsNoTracking()
+                .Include(v => v.Revision)
+                .Where(v => v.PanelId.HasValue && panelIds.Contains(v.PanelId.Value))
+                .ToListAsync(ct))
+                .ToLookup(v => v.BibleEntryId, v => v.Revision)
+            : Enumerable.Empty<BibleEntryRevision>().ToLookup(_ => Guid.Empty);
 
         var bibleNames = await _db.BibleEntries.AsNoTracking()
             .Where(e => e.SeriesBible.SeriesId == chapter.SeriesId)
@@ -93,7 +95,7 @@ public sealed class RunConsistencyCheckCommandHandler
             }
 
             return new CheckLine(
-                l.Id, l.SceneId, sceneNumber[l.SceneId], l.LineOrder, l.DialogueText, l.StageDirection,
+                l.Id, l.LineOrder, l.DialogueText, l.StageDirection,
                 speakerId, links[l.Id].ToList(), l.PanelId, readingOrder, pageNumber, l.NarrationMode, l.SpeakerLabel);
         }).ToList();
 
@@ -122,24 +124,25 @@ public sealed class RunConsistencyCheckCommandHandler
 
             if (bindings.Count > 0)
             {
+                var hasUnlockedPanelVariant = panelVariantRevsByEntry[e.Id].Any(r => r == null || !r.IsLocked);
                 if (bindingByEntryId.TryGetValue(e.Id, out var cb))
                 {
                     firstEffective = chapterInt;
                     var boundRev = cb.BoundRevisionId.HasValue
                         ? e.Revisions.FirstOrDefault(r => r.Id == cb.BoundRevisionId.Value)
-                        : null;
+                        : (e.GetDefaultVariantRevision(canonOnly: true) ?? e.GetDefaultVariantRevision());
                     effectiveRev = boundRev;
-                    firstLocked = (boundRev?.IsLocked == true) ? chapterInt : null;
+                    firstLocked = (boundRev?.IsLocked == true && !hasUnlockedPanelVariant) ? chapterInt : null;
                 }
                 else if (!isFrozen)
                 {
-                    // Trước Gate 1: dùng bản tự gắn (auto binding)
-                    var autoRev = e.GetDefaultVariantRevision(canonOnly: false);
+                    // Trước Gate 1: dùng bản tự gắn (auto binding), ưu tiên bản đã khoá canon giống ChapterCastGate
+                    var autoRev = e.GetDefaultVariantRevision(canonOnly: true) ?? e.GetDefaultVariantRevision();
                     effectiveRev = autoRev;
                     if (autoRev != null)
                     {
                         firstEffective = chapterInt;
-                        firstLocked = autoRev.IsLocked ? chapterInt : null;
+                        firstLocked = (autoRev.IsLocked && !hasUnlockedPanelVariant) ? chapterInt : null;
                     }
                     else
                     {
@@ -168,12 +171,8 @@ public sealed class RunConsistencyCheckCommandHandler
                 detailsJson: BibleDetailsParser.DetailsJsonOf(e.DetailsJson, effectiveRev), code: e.Id.ToString("N")[..8].ToUpperInvariant(), isCrowd: e.IsCrowd);
         }
 
-        var rules = await _db.ConsistencyRules.AsNoTracking().Where(r => r.SeriesId == chapter.SeriesId && r.IsEnabled)
-            .Select(r => new CheckRule(r.Id, r.Name, r.RuleType, r.Pattern, r.Severity, r.ConfigurationJson))
-            .ToListAsync(ct);
-
         // ── Kiểm tra + ghép với finding cũ theo fingerprint ──
-        var detected = ConsistencyChecker.Check(chapter.ChapterNumber, lines, entries, rules)
+        var detected = ConsistencyChecker.Check(chapter.ChapterNumber, lines, entries)
             .GroupBy(d => d.Fingerprint).Select(g => g.First()).ToList();
         var existing = await _db.ConsistencyFindings.Where(f => f.ChapterId == chapter.Id).ToListAsync(ct);
         // Ghép theo khoá tính từ chính cột của finding (luật + dòng + mục Bible), nên finding tạo trước khi fingerprint
@@ -200,7 +199,7 @@ public sealed class RunConsistencyCheckCommandHandler
                 continue;
             }
             var finding = ConsistencyFinding.Create(chapter.Id, d.RuleCode, d.Severity, d.Message, d.Fingerprint,
-                d.Evidence, d.SceneId, d.ScriptLineId, d.BibleEntryId, d.ConsistencyRuleId);
+                d.Evidence, d.ScriptLineId, d.BibleEntryId);
             finding.CreatedBy = cmd.UserId.ToString();
             _db.ConsistencyFindings.Add(finding);
             existing.Add(finding);
@@ -235,7 +234,7 @@ public sealed class RunConsistencyCheckCommandHandler
     }
 
     private static string KeyOf(ConsistencyFinding f) =>
-        DetectedFinding.FingerprintOf(f.RuleCode, f.ConsistencyRuleId, f.ScriptLineId, f.BibleEntryId);
+        DetectedFinding.FingerprintOf(f.RuleCode, f.ScriptLineId, f.BibleEntryId);
 }
 
 internal static class ConsistencyFindingOrdering

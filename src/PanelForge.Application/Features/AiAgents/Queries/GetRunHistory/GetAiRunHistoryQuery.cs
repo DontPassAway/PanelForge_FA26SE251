@@ -9,14 +9,13 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiAgents.Queries.GetRunHistory;
 
 /// <summary>
-/// Lịch sử tất cả AI runs của một Series, phân trang, lọc theo chapter/scene/status/workflowType.
+/// Lịch sử tất cả AI runs của một Series, phân trang, lọc theo chapter/status/workflowType.
 /// Trả DTO tóm tắt (không kèm steps/suggestions chi tiết — dùng GET /runs/{runId} để xem chi tiết).
 /// </summary>
 public sealed record GetAiRunHistoryQuery(
     Guid SeriesId,
     Guid UserId,
     Guid? ChapterId = null,
-    Guid? SceneId = null,
     AiRunStatus? Status = null,
     AiWorkflowType? WorkflowType = null,
     int Page = 1,
@@ -29,7 +28,6 @@ public sealed record GetAiRunHistoryQuery(
 public sealed record AiRunSummaryDto(
     Guid Id,
     Guid ChapterId,
-    Guid? SceneId,
     Guid RequestedByUserId,
     AiRunStatus Status,
     AiWorkflowType WorkflowType,
@@ -87,8 +85,6 @@ public sealed class GetAiRunHistoryQueryHandler
 
         if (q.ChapterId.HasValue)
             query = query.Where(r => r.ChapterId == q.ChapterId.Value);
-        if (q.SceneId.HasValue)
-            query = query.Where(r => r.SceneId == q.SceneId.Value);
         if (q.Status.HasValue)
             query = query.Where(r => r.Status == q.Status.Value);
         if (q.WorkflowType.HasValue)
@@ -129,7 +125,7 @@ public sealed class GetAiRunHistoryQueryHandler
         {
             suggestionStats.TryGetValue(r.Id, out var stats);
             return new AiRunSummaryDto(
-                r.Id, r.ChapterId, r.SceneId, r.RequestedByUserId,
+                r.Id, r.ChapterId, r.RequestedByUserId,
                 r.Status, r.WorkflowType, r.Provider, r.Model, r.Brief,
                 r.RevisionRounds, r.MaxRevisionRounds, r.BaseChapterVersion,
                 r.ErrorCode, r.CreatedAt, r.LastActivityAtUtc, r.CompletedAtUtc,

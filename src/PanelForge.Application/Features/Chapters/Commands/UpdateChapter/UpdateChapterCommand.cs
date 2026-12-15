@@ -32,7 +32,6 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
     public async Task<Result<ChapterDto>> Handle(UpdateChapterCommand command, CancellationToken cancellationToken)
     {
         var chapter = await _dbContext.Chapters
-            .Include(c => c.Scenes)
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == command.ChapterId, cancellationToken);
 
@@ -82,7 +81,6 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             CreatedAt: chapter.CreatedAt,
             UpdatedAt: chapter.UpdatedAt,
             CreatedBy: chapter.CreatedBy,
-            ScenesCount: chapter.Scenes.Count,
             PagesCount: chapter.Pages.Count,
             Status: chapter.Status,
             PublishedAt: chapter.PublishedAt,

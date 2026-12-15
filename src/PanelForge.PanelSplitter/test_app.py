@@ -13,5 +13,4 @@ cv2.ellipse(img, (200, 700), (120, 60), 0, 0, 360, (0, 0, 0), 4)
 r = split_page(img)
 assert [p["bbox"][:2] for p in r["panels"]] == [[17, 17], [17, 537], [407, 537]], r["panels"]
 assert len(r["bubbles"]) == 1 and r["bubbles"][0]["panelOrder"] == 2, r["bubbles"]
-assert [p["bbox"][0] for p in split_page(img, rtl=True)["panels"]][1:] == [407, 17]
 print("ok")

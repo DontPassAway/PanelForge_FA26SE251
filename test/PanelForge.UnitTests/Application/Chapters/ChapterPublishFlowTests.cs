@@ -223,8 +223,8 @@ public class ChapterPublishFlowTests
     [Fact]
     public async Task Approve_WhenChangeRequestStillOpen_ShouldConflict()
     {
-        _db.ChangeRequests.Add(ChangeRequest.Create(
-            Guid.NewGuid(), _chapter.Id, null, Guid.NewGuid(), _producerId, "Sửa lại nét vẽ"));
+        _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(
+            Guid.NewGuid(), _chapter.Id, Guid.NewGuid(), _producerId, "Sửa lại nét vẽ"));
         await _db.SaveChangesAsync();
 
         (await Approve()).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
@@ -255,11 +255,9 @@ public class ChapterPublishFlowTests
     [Fact]
     public async Task Approve_RunsScriptCheck_BlocksNeverCheckedChapter_ThenPassesOnceFixed()
     {
-        var scene = Scene.Create(_chapter.Id, 1);
         var bible = PanelForge.Domain.Entities.Bible.SeriesBible.Create(_series.Id, _series.WorkspaceId, "Bible");
         bible.AddEntry(BibleEntryCategory.Location, "CASTLE", "Castle", "Lâu đài");
-        var line = ScriptLine.Create(scene.Id, 1, "I am the castle.", speakerLabel: "Castle");
-        _db.Scenes.Add(scene);
+        var line = ScriptLine.Create(_chapter.Id, 1, "I am the castle.", speakerLabel: "Castle");
         _db.SeriesBibles.Add(bible);
         _db.ScriptLines.Add(line);
         await _db.SaveChangesAsync();
@@ -550,7 +548,7 @@ public class ChapterPublishFlowTests
         var scheduleAttr = scheduleMethod!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
         scheduleAttr.Should().NotBeNull();
 
-        // 4. WorkspacePaymentsController: quyền theo Studio kiểm trong handler (Q52), xem PlatformBankAccountTests / StudioBankAccountTests
+        // 4. WorkspacePaymentsController: chỉ xem, quyền theo Studio kiểm trong handler, xem PlatformBankAccountTests
         typeof(WorkspacePaymentsController).GetCustomAttribute<AuthorizeAttribute>().Should().NotBeNull();
     }
 

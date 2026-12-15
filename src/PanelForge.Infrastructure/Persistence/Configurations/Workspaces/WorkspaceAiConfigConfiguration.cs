@@ -9,8 +9,6 @@ internal sealed class WorkspaceAiConfigConfiguration : IEntityTypeConfiguration<
     public void Configure(EntityTypeBuilder<WorkspaceAiConfig> builder)
     {
         builder.ToTable("workspace_ai_configs");
-        builder.Property(c => c.MonthlyTranslationCharacterQuota).HasColumnName("monthly_translation_character_quota");
-        builder.Property(c => c.MonthlyTranslationTokenQuota).HasColumnName("monthly_translation_token_quota");
         builder.Property(c => c.RowVersion)
                .HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
 
@@ -28,11 +26,6 @@ internal sealed class WorkspaceAiConfigConfiguration : IEntityTypeConfiguration<
                .IsUnique()
                .HasDatabaseName("ix_workspace_ai_configs_workspace_id");
 
-        builder.Property(c => c.IsEnabled)
-               .HasColumnName("is_enabled")
-               .HasColumnType("boolean")
-               .HasDefaultValue(true)
-               .IsRequired();
 
         builder.Property(c => c.MonthlyTokenQuota)
                .HasColumnName("monthly_token_quota")

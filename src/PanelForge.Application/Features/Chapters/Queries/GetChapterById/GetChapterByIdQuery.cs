@@ -22,7 +22,6 @@ public sealed class GetChapterByIdQueryHandler : IRequestHandler<GetChapterByIdQ
     {
         var chapter = await _dbContext.Chapters
             .AsNoTracking()
-            .Include(c => c.Scenes)
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == query.ChapterId, cancellationToken);
 

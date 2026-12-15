@@ -247,10 +247,8 @@ public class BibleWorkflowSafeguardsTests
         db.BibleEntryRevisions.Add(v1);
 
         var chapter = Chapter.Create(seriesId, 1m, "Ch1");
-        var scene = Scene.CreateDefault(chapter.Id);
-        var line = ScriptLine.Create(scene.Id, 1, dialogueText: "Follow me!", speakerLabel: "Rin Tachibana");
+        var line = ScriptLine.Create(chapter.Id, 1, dialogueText: "Follow me!", speakerLabel: "Rin Tachibana");
         db.Chapters.Add(chapter);
-        db.Scenes.Add(scene);
         db.ScriptLines.Add(line);
         await db.SaveChangesAsync();
 

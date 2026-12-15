@@ -64,14 +64,6 @@ public class ChangeRequestDisputeTests
             ChangeRequests.Add(cr);
             return cr;
         }
-
-        public ChangeRequest CreateV2ChangeRequest(Guid? responsibleUserId = null, Guid? createdByUserId = null)
-        {
-            var cr = ChangeRequest.Create(
-                Guid.NewGuid(), Chapter.Id, null, responsibleUserId ?? ArtistId, createdByUserId ?? EditorId, "Sửa nét vẽ trang 1");
-            ChangeRequests.Add(cr);
-            return cr;
-        }
     }
 
     [Fact]
@@ -254,37 +246,5 @@ public class ChangeRequestDisputeTests
         cr.ClosedByUserId.Should().Be(f.EditorId);
         cr.ReviewerComment.Should().Be("Đồng ý với Artist, đóng yêu cầu");
         cr.IsClosed.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task DisputeFlow_V2ChangeRequest_MaintainsIdenticalBehavior()
-    {
-        var f = new Fixture();
-        var cr = f.CreateV2ChangeRequest(); // CR gắn AssignmentId
-
-        cr.AssignmentId.Should().NotBeNull();
-        cr.StageTaskId.Should().BeNull();
-
-        // 1. Phản đối
-        var objResult = await new ObjectChangeRequestCommandHandler(f.Db.Object).Handle(
-            new ObjectChangeRequestCommand(f.Chapter.Id, cr.Id, f.ArtistId, "Nét này chuẩn"), CancellationToken.None);
-        objResult.IsSuccess.Should().BeTrue();
-        cr.DisputeRound.Should().Be(1);
-
-        // 2. Giữ yêu cầu
-        var keepResult = await new KeepChangeRequestCommandHandler(f.Db.Object).Handle(
-            new KeepChangeRequestCommand(f.Chapter.Id, cr.Id, f.EditorId, "Cần sửa lại"), CancellationToken.None);
-        keepResult.IsSuccess.Should().BeTrue();
-        cr.Status.Should().Be(ChangeRequestStatus.Open);
-        cr.ObjectedAt.Should().BeNull();
-        cr.KeepReason.Should().Be("Cần sửa lại");
-
-        // 3. Phản đối lại rồi đóng Rejected
-        await new ObjectChangeRequestCommandHandler(f.Db.Object).Handle(
-            new ObjectChangeRequestCommand(f.Chapter.Id, cr.Id, f.ArtistId, "Xem lại nhé"), CancellationToken.None);
-        var rejResult = await new RejectChangeRequestCommandHandler(f.Db.Object).Handle(
-            new RejectChangeRequestCommand(f.Chapter.Id, cr.Id, f.ProducerId, "Producer đồng ý bỏ qua"), CancellationToken.None);
-        rejResult.IsSuccess.Should().BeTrue();
-        cr.Status.Should().Be(ChangeRequestStatus.Rejected);
     }
 }

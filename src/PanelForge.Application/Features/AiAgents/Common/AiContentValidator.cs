@@ -35,11 +35,11 @@ public static class AiContentValidator
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     public static IReadOnlyList<string> ValidateScript(AiWorkflowRun run, RunSnapshot snap, ScriptDraft draft) =>
-        ContentRules.ValidateScript(draft, run.Id, run.SceneId ?? Guid.Empty, CharacterIds(snap), RevisionIds(snap));
+        ContentRules.ValidateScript(draft, run.Id, run.ChapterId, CharacterIds(snap), RevisionIds(snap));
 
-    /// <summary>Script nền khi workflow không có Writer (Storyboard/Editor): script có sẵn của Scene lúc chụp snapshot, coi như lượt 0.</summary>
+    /// <summary>Script nền khi workflow không có Writer (Storyboard/Editor): script có sẵn của chương lúc chụp snapshot, coi như lượt 0.</summary>
     public static ScriptDraft BaselineDraft(AiWorkflowRun run, RunSnapshot snap) =>
-        new(AiProtocol.SchemaVersion, run.Id, run.SceneId ?? Guid.Empty, 0,
+        new(AiProtocol.SchemaVersion, run.Id, run.ChapterId, 0,
             snap.BaselineScript.OrderBy(l => l.Order)
                 .Select(l => new ScriptDraftLine(l.LineId, l.Order, l.SpeakerId, l.Dialogue, l.StageDirection)).ToList(),
             snap.Bible.Select(b => b.RevisionId).ToList(), null);
@@ -47,7 +47,7 @@ public static class AiContentValidator
     public static IReadOnlyList<string> ValidateArtist(AiWorkflowRun run, RunSnapshot snap, ArtistPromptSet set) =>
         snap.Artist is null
             ? ["Run không có context Artist (layout/panel)."]
-            : ContentRules.ValidateArtist(set, run.Id, run.SceneId ?? Guid.Empty, snap.Artist, snap.Bible.Select(b => b.EntryId).ToHashSet());
+            : ContentRules.ValidateArtist(set, run.Id, run.ChapterId, snap.Artist, snap.Bible.Select(b => b.EntryId).ToHashSet());
 
     public static IReadOnlyList<string> ValidateContinuity(
         AiWorkflowRun run, RunSnapshot snap, ContinuityReport report, ScriptDraft script) =>
@@ -56,7 +56,7 @@ public static class AiContentValidator
 
     public static IReadOnlyList<string> ValidateLayout(
         AiWorkflowRun run, RunSnapshot snap, StoryboardLayout layout, ScriptDraft script) =>
-        ContentRules.ValidateLayout(layout, run.Id, run.SceneId ?? Guid.Empty, script, run.ReadingDirection.ToString(), CharacterIds(snap));
+        ContentRules.ValidateLayout(layout, run.Id, run.ChapterId, script, run.ReadingDirection.ToString(), CharacterIds(snap));
 
     public static IReadOnlyList<string> ValidateSupervisor(
         AiWorkflowRun run, SupervisorDecision decision, IReadOnlyList<string> allowed) =>

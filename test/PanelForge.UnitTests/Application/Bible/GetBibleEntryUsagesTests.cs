@@ -33,15 +33,12 @@ public class GetBibleEntryUsagesTests
         _ch1 = Chapter.Create(_seriesId, 1, "Mở đầu");
         _ch3 = Chapter.Create(_seriesId, 3, "Biến cố");
         var otherSeriesChapter = Chapter.Create(Guid.NewGuid(), 1, "Series khác");
-        var s1 = Scene.Create(_ch1.Id, 1);
-        var s3 = Scene.Create(_ch3.Id, 1);
-        var sOther = Scene.Create(otherSeriesChapter.Id, 1);
 
-        var speakerLine = ScriptLine.Create(s1.Id, 1, "Xin chào", speakerLabel: "Hero");
-        var taggedLine = ScriptLine.Create(s1.Id, 2, stageDirection: "@Hero bước vào");
-        var ch3Line = ScriptLine.Create(s3.Id, 1, stageDirection: "@Hero nhìn xa");
-        var otherLine = ScriptLine.Create(sOther.Id, 1, "Series khác", speakerLabel: "Hero");
-        var unrelatedLine = ScriptLine.Create(s1.Id, 3, "Không liên quan");
+        var speakerLine = ScriptLine.Create(_ch1.Id, 1, "Xin chào", speakerLabel: "Hero");
+        var taggedLine = ScriptLine.Create(_ch1.Id, 2, stageDirection: "@Hero bước vào");
+        var ch3Line = ScriptLine.Create(_ch3.Id, 1, stageDirection: "@Hero nhìn xa");
+        var otherLine = ScriptLine.Create(otherSeriesChapter.Id, 1, "Series khác", speakerLabel: "Hero");
+        var unrelatedLine = ScriptLine.Create(_ch1.Id, 3, "Không liên quan");
 
         _db.Setup(d => d.SeriesBibles).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesBible> { bible }));
         _db.Setup(d => d.BibleEntries).Returns(DbSetMockHelper.CreateDbSetMock(new List<BibleEntry> { _hero, _term }));
@@ -56,7 +53,6 @@ public class GetBibleEntryUsagesTests
         }));
         _db.Setup(d => d.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(
             new List<ScriptLine> { speakerLine, taggedLine, ch3Line, otherLine, unrelatedLine }));
-        _db.Setup(d => d.Scenes).Returns(DbSetMockHelper.CreateDbSetMock(new List<Scene> { s1, s3, sOther }));
         _db.Setup(d => d.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { _ch1, _ch3, otherSeriesChapter }));
     }
 

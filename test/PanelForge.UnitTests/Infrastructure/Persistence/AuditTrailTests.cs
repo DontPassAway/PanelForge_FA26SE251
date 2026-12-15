@@ -103,10 +103,10 @@ public class AuditTrailTests
         db.Series.Add(series);
         await db.SaveChangesAsync();
 
-        db.TypographyPresets.Add(TypographyPreset.Create(series.Id, "Dialogue", "Anime Ace", 12));
+        db.SeriesMembers.Add(PanelForge.Domain.Entities.Content.SeriesMember.Create(series.Id, Guid.NewGuid(), PanelForge.Domain.Enums.WorkspaceRole.Artist));
         await db.SaveChangesAsync();
 
-        var log = await db.AuditLogs.SingleAsync(a => a.EntityName == nameof(TypographyPreset));
+        var log = await db.AuditLogs.SingleAsync(a => a.EntityName == nameof(PanelForge.Domain.Entities.Content.SeriesMember));
         log.WorkspaceId.Should().Be(workspaceId);
     }
 
@@ -132,7 +132,7 @@ public class AuditTrailTests
         await db.SaveChangesAsync();
         (await db.AuditLogs.CountAsync(a => a.Action == "UPDATE_WORKSPACEAICONFIG")).Should().Be(0);
 
-        config.UpdateSettings(isEnabled: false, 2_000_000);
+        config.SetMonthlyTokenQuota(2_000_000);
         await db.SaveChangesAsync();
         (await db.AuditLogs.CountAsync(a => a.Action == "UPDATE_WORKSPACEAICONFIG")).Should().Be(1);
     }

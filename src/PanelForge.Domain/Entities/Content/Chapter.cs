@@ -9,10 +9,6 @@ public class Chapter : BaseEntity
     public decimal ChapterNumber { get; private set; }
     public string? Title { get; private set; }
     public DateOnly? TargetReleaseDate { get; private set; }
-    /// <summary>ASG-10: mode chia việc Producer chọn ở Gate 1.</summary>
-    public ProductionSplitMode? SplitMode { get; private set; }
-    /// <summary>ASG-10: kế hoạch chia việc ở Gate 1 (JSON danh sách công đoạn, người, dải trang, hạn); R1 giao công đoạn sau theo đây.</summary>
-    public string? SplitPlanJson { get; private set; }
     /// <summary>V1.2: outline của chương (Producer/Writer ghi), đưa vào input Writer Agent.</summary>
     public string? Outline { get; private set; }
 
@@ -54,8 +50,7 @@ public class Chapter : BaseEntity
     public string? ScriptContentHash { get; private set; }
 
     public Series Series { get; private set; } = default!;
-    public ChapterScript? Script { get; private set; }
-    public ICollection<Scene> Scenes { get; private set; } = [];
+    public ICollection<ScriptLine> ScriptLines { get; private set; } = [];
     public ICollection<Page> Pages { get; private set; } = [];
     public ICollection<ChapterEdition> Editions { get; private set; } = [];
 
@@ -123,12 +118,6 @@ public class Chapter : BaseEntity
 
     public void SetCover(string? sha256) => CoverImageSha256 = sha256;
 
-    public void AttachScript(ChapterScript script)
-    {
-        ArgumentNullException.ThrowIfNull(script);
-        Script = script;
-    }
-
     /// <summary>Chương còn sửa được nội dung (chưa Approved/Locked/Published).</summary>
     public bool IsContentEditable => Status is ChapterStatus.PreProduction or ChapterStatus.InProduction;
 
@@ -186,14 +175,6 @@ public class Chapter : BaseEntity
         ScriptContentHash = scriptContentHash;
         Status = ChapterStatus.InProduction;
         IncrementVersion();
-    }
-
-    /// <summary>ASG-10: lưu kế hoạch chia việc khi qua Gate 1. Kịch bản đã khoá nên trang không đổi, kế hoạch không cần cập nhật lại.</summary>
-    public void SetSplitPlan(ProductionSplitMode mode, string planJson)
-    {
-        RequireStatus(ChapterStatus.InProduction, "lưu kế hoạch chia việc");
-        SplitMode = mode;
-        SplitPlanJson = planJson;
     }
 
     /// <summary>Producer duyệt bản hoàn chỉnh (InProduction → ChapterApproved), sẵn sàng bàn giao cho Publisher.</summary>

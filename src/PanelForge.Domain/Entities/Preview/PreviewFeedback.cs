@@ -89,7 +89,7 @@ public class PreviewFeedback : BaseEntity
 
     public void ReassignPanel(Guid? panelId) => PanelId = panelId;
 
-    /// <summary>Lưới V3: gắn phản hồi với ô lưới được trả về làm lại (ô không có ChangeRequest vì ChangeRequest gắn Assignment cũ).</summary>
+    /// <summary>Gắn phản hồi với ô lưới được trả về làm lại.</summary>
     public void LinkStageTask(Guid stageTaskId)
     {
         EnsureConvertible();

@@ -53,14 +53,8 @@ public sealed class GetSystemStatsQueryHandler : IRequestHandler<GetSystemStatsQ
         var ai = await _dbContext.AiUsageRecords.AsNoTracking()
             .Where(x => x.OccurredAtUtc >= start && x.OccurredAtUtc < end)
             .GroupBy(x => x.OccurredAtUtc.Date)
-            .Select(g => new { Day = g.Key, Calls = g.Count(), Unsuccessful = g.Count(x => x.Status != AiUsageStatus.Succeeded) })
-            .ToListAsync(cancellationToken);
-        var translations = await _dbContext.TranslationUsageEntries.AsNoTracking()
-            .Where(x => x.CompletedAtUtc >= start && x.CompletedAtUtc < end)
-            .GroupBy(x => x.CompletedAtUtc!.Value.Date)
-            .Select(g => new { Day = g.Key, Failed = g.Count(x => x.Status == TranslationUsageStatus.Failed),
-                Characters = g.Sum(x => x.Meter == QuotaResourceType.TranslationCharacters ? x.ChargedUnits : 0L),
-                Tokens = g.Sum(x => x.Meter == QuotaResourceType.TranslationTokens ? x.ChargedUnits : 0L) })
+            .Select(g => new { Day = g.Key, Calls = g.Count(), Unsuccessful = g.Count(x => x.Status != AiUsageStatus.Succeeded),
+                Tokens = g.Sum(x => x.TotalTokens) })
             .ToListAsync(cancellationToken);
         var mail = await _dbContext.EmailDeliveryLogs.AsNoTracking()
             .Where(x => x.CreatedAt >= start && x.CreatedAt < end)
@@ -80,13 +74,11 @@ public sealed class GetSystemStatsQueryHandler : IRequestHandler<GetSystemStatsQ
             var next = monday.AddDays(step) < end ? monday.AddDays(step) : end;
             bool InWeek(DateTime date) => date >= monday && date < next;
             var calls = ai.Where(x => InWeek(x.Day)).ToList();
-            var usage = translations.Where(x => InWeek(x.Day)).ToList();
             var email = mail.Where(x => InWeek(x.Day)).ToList();
             return new OperationsWeekDto(DateOnly.FromDateTime(monday),
                 users.Where(x => InWeek(x.Day)).Sum(x => x.Count), studios.Count(x => InWeek(x.CreatedAt)),
                 assets.Where(x => InWeek(x.Day)).Sum(x => x.Bytes),
-                calls.Sum(x => x.Calls), calls.Sum(x => x.Unsuccessful), usage.Sum(x => x.Failed),
-                usage.Sum(x => x.Characters), usage.Sum(x => x.Tokens), email.Sum(x => x.Sent), email.Sum(x => x.Failed));
+                calls.Sum(x => x.Calls), calls.Sum(x => x.Unsuccessful), calls.Sum(x => x.Tokens), email.Sum(x => x.Sent), email.Sum(x => x.Failed));
         }).ToList();
 
         // Retained uploads are a proxy for growth. Require two distinct upload days and a full observation window.

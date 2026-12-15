@@ -89,9 +89,9 @@ public sealed class StoryboardAgent
         }
         if (errors.Count > 0) return (null, errors);
 
-        var layout = new StoryboardLayout(AiProtocol.SchemaVersion, ctx.RunId, ctx.SceneId, ctx.ReadingDirection, pages, model.Notes);
+        var layout = new StoryboardLayout(AiProtocol.SchemaVersion, ctx.RunId, ctx.ChapterId, ctx.ReadingDirection, pages, model.Notes);
         var validation = ContentRules.ValidateLayout(
-            layout, ctx.RunId, ctx.SceneId, script, ctx.ReadingDirection,
+            layout, ctx.RunId, ctx.ChapterId, script, ctx.ReadingDirection,
             keys.CharactersByCode.Values.Select(c => c.EntryId).ToHashSet());
         return validation.Count == 0 ? (layout, []) : (null, validation);
     }

@@ -61,7 +61,7 @@ public class ControllerAuthorizationCoverageTests
     }
 
     [Fact]
-    public async Task AdminCannotReadOrApproveWorkspacePayments()
+    public async Task AdminCannotReadWorkspacePayments()
     {
         var controller = new PanelForge.API.Controllers.WorkspacePaymentsController(null!)
         {
@@ -76,7 +76,6 @@ public class ControllerAuthorizationCoverageTests
         };
         var studio = Guid.NewGuid();
         (await controller.GetWorkspacePayments(studio, null, null, null)).Should().BeOfType<ForbidResult>();
-        (await controller.ApprovePayment(studio, Guid.NewGuid(), default)).Should().BeOfType<ForbidResult>();
         typeof(PanelForge.API.Controllers.WalletController).GetMethod("AdminRefund").Should().BeNull();
     }
 }

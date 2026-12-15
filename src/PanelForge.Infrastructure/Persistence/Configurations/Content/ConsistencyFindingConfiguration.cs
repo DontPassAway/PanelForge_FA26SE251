@@ -19,12 +19,10 @@ internal sealed class ConsistencyFindingConfiguration : IEntityTypeConfiguration
 
         builder.Property(f => f.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
         builder.Property(f => f.RuleCode).HasColumnName("rule_code").HasColumnType("varchar(60)").IsRequired();
-        builder.Property(f => f.ConsistencyRuleId).HasColumnName("consistency_rule_id").HasColumnType("uuid");
         builder.Property(f => f.Severity).HasColumnName("severity").HasColumnType("varchar(20)")
                .HasConversion(v => v.ToString(), v => Enum.Parse<ConsistencyFindingSeverity>(v)).IsRequired();
         builder.Property(f => f.Message).HasColumnName("message").HasColumnType("text").IsRequired();
         builder.Property(f => f.Evidence).HasColumnName("evidence").HasColumnType("text");
-        builder.Property(f => f.SceneId).HasColumnName("scene_id").HasColumnType("uuid");
         builder.Property(f => f.ScriptLineId).HasColumnName("script_line_id").HasColumnType("uuid");
         builder.Property(f => f.BibleEntryId).HasColumnName("bible_entry_id").HasColumnType("uuid");
         builder.Property(f => f.Fingerprint).HasColumnName("fingerprint").HasColumnType("varchar(64)").IsRequired();

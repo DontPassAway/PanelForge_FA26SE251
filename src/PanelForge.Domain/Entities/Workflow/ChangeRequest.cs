@@ -5,18 +5,15 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Domain.Entities.Workflow;
 
 /// <summary>
-/// Yêu cầu sửa do Editor tạo khi trả việc về (CF3 bước 7–9). Gắn Assignment, lần nộp bị từ chối, người chịu trách nhiệm,
+/// Yêu cầu sửa do Editor tạo khi trả việc về (CF3 bước 7–9). Gắn ô lưới (công đoạn × trang), người chịu trách nhiệm,
 /// hạn, và vùng tuỳ chọn (tọa độ chuẩn hóa 0–1 của ảnh gốc). Vòng đời: Open → Resolved → Verified;
 /// Resolved → Open nếu chưa đạt; Open → Rejected khi chấp nhận phản đối.
 /// </summary>
 public class ChangeRequest : BaseEntity
 {
-    /// <summary>Việc V2 nhận yêu cầu; null khi yêu cầu thuộc ô lưới V3 (<see cref="StageTaskId"/>). Đúng một trong hai có giá trị.</summary>
-    public Guid? AssignmentId { get; private set; }
-    /// <summary>Ô lưới V3 (công đoạn × trang) nhận yêu cầu sửa; null với việc V2.</summary>
+    /// <summary>Ô lưới (công đoạn × trang) nhận yêu cầu sửa.</summary>
     public Guid? StageTaskId { get; private set; }
     public Guid ChapterId { get; private set; }
-    public Guid? SubmissionId { get; private set; }
     public Guid ResponsibleUserId { get; private set; }
     public Guid CreatedByUserId { get; private set; }
     public string Description { get; private set; } = default!;
@@ -30,9 +27,7 @@ public class ChangeRequest : BaseEntity
     public ChangeRequestLayer Layer { get; private set; }
     /// <summary>Lý do có sẵn Editor chọn (TASK-425.36), để đếm chỉ số "lệch so với bước trước"; mặc định None.</summary>
     public ChangeRequestReason Reason { get; private set; }
-    /// <summary>Phân cảnh kịch bản bị nhận xét (cổng Script); null với yêu cầu sửa trên tranh.</summary>
-    public Guid? SceneId { get; private set; }
-    /// <summary>Dòng kịch bản bị nhận xét; null = nhận xét cả phân cảnh hoặc cả bài nộp.</summary>
+    /// <summary>Dòng kịch bản bị nhận xét; null = nhận xét cả bài nộp.</summary>
     public Guid? ScriptLineId { get; private set; }
     /// <summary>
     /// Nguyên văn đoạn kịch bản tại lần nộp bị nhận xét. Dòng có thể bị Writer sửa sau đó; trích dẫn giữ yêu cầu sửa
@@ -61,41 +56,6 @@ public class ChangeRequest : BaseEntity
 
     private ChangeRequest() { }
 
-    public static ChangeRequest Create(
-        Guid assignmentId, Guid chapterId, Guid? submissionId, Guid responsibleUserId, Guid createdByUserId,
-        string description, string? regionJson = null, DateTime? dueDate = null, Guid? assetReferenceId = null, Guid? panelId = null,
-        Guid? sceneId = null, Guid? scriptLineId = null, string? quotedText = null,
-        Guid? groupId = null, ChangeRequestLayer layer = ChangeRequestLayer.Artwork, string? languageCode = null)
-    {
-        if (scriptLineId is not null && sceneId is null)
-            throw new ArgumentException("Nhận xét dòng kịch bản phải kèm phân cảnh chứa dòng đó.", nameof(sceneId));
-
-        ArgumentException.ThrowIfNullOrWhiteSpace(description);
-        if (ValidateRegion(regionJson) is { } regionError) throw new ArgumentException(regionError, nameof(regionJson));
-
-        return new ChangeRequest
-        {
-            AssignmentId = assignmentId,
-            ChapterId = chapterId,
-            SubmissionId = submissionId,
-            ResponsibleUserId = responsibleUserId,
-            CreatedByUserId = createdByUserId,
-            Description = description.Trim(),
-            RegionJson = string.IsNullOrWhiteSpace(regionJson) ? null : regionJson.Trim(),
-            AssetReferenceId = assetReferenceId,
-            PanelId = panelId,
-            GroupId = groupId,
-            Layer = layer,
-            SceneId = sceneId,
-            ScriptLineId = scriptLineId,
-            QuotedText = string.IsNullOrWhiteSpace(quotedText) ? null : quotedText.Trim(),
-            LanguageCode = string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim(),
-            DueDate = dueDate,
-            Status = ChangeRequestStatus.Open,
-            CreatedAt = DateTime.UtcNow
-        };
-    }
-
     /// <summary>
     /// Lưới V3 (Module 3 mục 1, REV-01/02): yêu cầu sửa khoanh trên một khung của ô (công đoạn × trang). Người chịu trách nhiệm là
     /// người giữ ô; các yêu cầu sinh từ cùng một vùng khoanh dùng chung <paramref name="groupId"/>.
@@ -105,15 +65,29 @@ public class ChangeRequest : BaseEntity
         string? regionJson = null, Guid? panelId = null, Guid? groupId = null,
         ChangeRequestLayer layer = ChangeRequestLayer.Artwork, Guid? assetReferenceId = null, DateTime? dueDate = null)
     {
-        var cr = Create(Guid.Empty, chapterId, null, responsibleUserId, createdByUserId, description, regionJson, dueDate,
-            assetReferenceId, panelId, groupId: groupId, layer: layer);
-        cr.AssignmentId = null;
-        cr.StageTaskId = stageTaskId;
-        return cr;
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        if (ValidateRegion(regionJson) is { } regionError) throw new ArgumentException(regionError, nameof(regionJson));
+
+        return new ChangeRequest
+        {
+            StageTaskId = stageTaskId,
+            ChapterId = chapterId,
+            ResponsibleUserId = responsibleUserId,
+            CreatedByUserId = createdByUserId,
+            Description = description.Trim(),
+            RegionJson = string.IsNullOrWhiteSpace(regionJson) ? null : regionJson.Trim(),
+            AssetReferenceId = assetReferenceId,
+            PanelId = panelId,
+            GroupId = groupId,
+            Layer = layer,
+            DueDate = dueDate,
+            Status = ChangeRequestStatus.Open,
+            CreatedAt = DateTime.UtcNow
+        };
     }
 
-    /// <summary>Id việc nhận yêu cầu (V2) hoặc ô lưới (V3), dùng làm đích thông báo.</summary>
-    public Guid WorkItemId => AssignmentId ?? StageTaskId ?? Guid.Empty;
+    /// <summary>Id ô lưới nhận yêu cầu, dùng làm đích thông báo.</summary>
+    public Guid WorkItemId => StageTaskId ?? Guid.Empty;
 
     public void SetReason(ChangeRequestReason reason)
     {

@@ -4,7 +4,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Domain.Entities.Ai;
 
 /// <summary>
-/// Một lần chạy workflow AI cho một Scene (BR-02, BR-10). Backend sở hữu bản ghi này; AI service chỉ báo từng step.
+/// Một lần chạy workflow AI cho một chương (BR-02, BR-10). Backend sở hữu bản ghi này; AI service chỉ báo từng step.
 /// Snapshot context (Bible hiệu lực tại Chapter, revision IDs, script nền) được chụp một lần ở đầu run và bất biến.
 /// </summary>
 public class AiWorkflowRun : BaseEntity
@@ -12,8 +12,6 @@ public class AiWorkflowRun : BaseEntity
     public Guid WorkspaceId { get; private set; }
     public Guid SeriesId { get; private set; }
     public Guid ChapterId { get; private set; }
-    /// <summary>Null với workflow cấp Chapter (Producer). Các workflow nội dung luôn có Scene.</summary>
-    public Guid? SceneId { get; private set; }
     public Guid RequestedByUserId { get; private set; }
     /// <summary>Nhiệm vụ của run (cột workflow_type, mặc định FullScene cho run tạo trước khi có loại workflow).</summary>
     public AiWorkflowType WorkflowType { get; private set; } = AiWorkflowType.FullScene;
@@ -28,7 +26,7 @@ public class AiWorkflowRun : BaseEntity
 
     /// <summary>Chapter.VersionVector lúc bắt đầu run — dùng làm base version khi Accept (BR-11).</summary>
     public long BaseChapterVersion { get; private set; }
-    /// <summary>Id ContentRevision script mới nhất của Scene lúc bắt đầu run (null nếu chưa có).</summary>
+    /// <summary>Id ContentRevision script mới nhất của chương lúc bắt đầu run (null nếu chưa có).</summary>
     public Guid? BaseScriptRevisionId { get; private set; }
 
     public string ContextSnapshotJson { get; private set; } = "{}";
@@ -58,15 +56,11 @@ public class AiWorkflowRun : BaseEntity
     }
 
     public static AiWorkflowRun Create(
-        Guid workspaceId, Guid seriesId, Guid chapterId, Guid? sceneId, Guid requestedByUserId,
+        Guid workspaceId, Guid seriesId, Guid chapterId, Guid requestedByUserId,
         string provider, string model, string brief, ReadingDirection readingDirection, int maxRevisionRounds,
         long baseChapterVersion, Guid? baseScriptRevisionId, string contextSnapshotJson, string bibleRevisionIdsJson,
         AiWorkflowType workflowType = AiWorkflowType.FullScene)
     {
-        // Báo cáo Producer và Copilot cấp Series (publisher.metadata) không gắn Scene; nháp ảnh AI theo panel cũng vậy (panel chưa gán Scene, Plan 19 AIIMG-01)
-        if (sceneId is null && workflowType is not (AiWorkflowType.Producer or AiWorkflowType.Copilot or AiWorkflowType.Thumbnail
-                or AiWorkflowType.ImageDraft))
-            throw new ArgumentException("Workflow nội dung bắt buộc có Scene.", nameof(sceneId));
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         ArgumentException.ThrowIfNullOrWhiteSpace(brief);
@@ -77,7 +71,6 @@ public class AiWorkflowRun : BaseEntity
             WorkspaceId = workspaceId,
             SeriesId = seriesId,
             ChapterId = chapterId,
-            SceneId = sceneId,
             WorkflowType = workflowType,
             RequestedByUserId = requestedByUserId,
             Status = AiRunStatus.Queued,

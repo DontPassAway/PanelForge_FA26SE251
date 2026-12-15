@@ -8,7 +8,7 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiConfig.Queries.GetAiRoutes;
 
-/// <summary>Ba tuyến Chữ, Ảnh, Dịch kèm số lần dùng API dự phòng trong 24 giờ (plan 24).</summary>
+/// <summary>Tuyến AI và Ảnh (plan 28) kèm số lần dùng API dự phòng trong 24 giờ (plan 24).</summary>
 public sealed record GetAiRoutesQuery : IRequest<Result<IReadOnlyList<AiRouteDto>>>;
 
 public sealed class GetAiRoutesQueryHandler(IPanelForgeDbContext db)
@@ -30,19 +30,10 @@ public sealed class GetAiRoutesQueryHandler(IPanelForgeDbContext db)
                 .Select(g => new { Capability = g.Key, Last = g.Max(u => u.OccurredAtUtc), Recent = g.Count(u => u.OccurredAtUtc >= since) })
                 .ToListAsync(ct)
             : [];
-        var translation = withStats
-            ? await db.TranslationUsageEntries.AsNoTracking().Where(e => e.IsFallback)
-                .GroupBy(_ => 1)
-                .Select(g => new { Last = (DateTime?)g.Max(e => e.ReservedAtUtc), Recent = g.Count(e => e.ReservedAtUtc >= since) })
-                .FirstOrDefaultAsync(ct)
-            : null;
-
-        return Enum.GetValues<AiCapability>().Select(capability =>
+        return AiCapabilities.Active.Select(capability =>
         {
             var route = routes.FirstOrDefault(r => r.Capability == capability);
-            var (last, recent) = capability == AiCapability.Translation
-                ? (translation?.Last, translation?.Recent ?? 0)
-                : usage.FirstOrDefault(u => u.Capability == capability) is { } s ? (s.Last, s.Recent) : ((DateTime?)null, 0);
+            var (last, recent) = usage.FirstOrDefault(u => u.Capability == capability) is { } s ? (s.Last, s.Recent) : ((DateTime?)null, 0);
             return new AiRouteDto(capability,
                 route is null ? null : Api(creds.GetValueOrDefault(route.PrimaryCredentialId), capability),
                 route?.FallbackCredentialId is { } f ? Api(creds.GetValueOrDefault(f), capability) : null,

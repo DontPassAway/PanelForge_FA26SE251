@@ -12,13 +12,12 @@ public class WorkspaceAiConfig : BaseEntity
     public Guid WorkspaceId { get; private set; }
     /// <summary>xmin: hai lần giữ chỗ/ghi token cùng lúc không ghi đè nhau (OPS-03).</summary>
     public uint RowVersion { get; private set; }
-    public bool IsEnabled { get; private set; } = true;
     public long MonthlyTokenQuota { get; private set; } = 1_000_000;
     public long UsedTokensCurrentMonth { get; private set; } = 0;
 
     /// <summary>
-    /// D12: Studio dùng token chia từ kho Producer đã mua một lần. Khi true, <see cref="MonthlyTokenQuota"/> là tổng
-    /// token được chia (không theo tháng) và <see cref="UsedTokensCurrentMonth"/> là tổng đã dùng, không reset đầu tháng.
+    /// D12: Studio dùng chung kho token của chủ Studio (<see cref="StudioResourcePool"/>). Khi true, kho chặn token,
+    /// <see cref="UsedTokensCurrentMonth"/> là tổng Studio này đã dùng, không reset đầu tháng.
     /// </summary>
     public bool IsPrepaidTokenBudget { get; private set; }
 
@@ -33,19 +32,6 @@ public class WorkspaceAiConfig : BaseEntity
 
     /// <summary>Số lượt gọi AI tối đa mỗi tháng (cùng chu kỳ reset với token). 0 = không giới hạn.</summary>
     public long MonthlyRequestQuota { get; private set; } = 0;
-    public long? MonthlyTranslationCharacterQuota { get; private set; }
-    public long? MonthlyTranslationTokenQuota { get; private set; }
-
-    public void SetTranslationQuota(QuotaResourceType meter, long quota)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(quota);
-        switch (meter)
-        {
-            case QuotaResourceType.TranslationCharacters: MonthlyTranslationCharacterQuota = quota; break;
-            case QuotaResourceType.TranslationTokens: MonthlyTranslationTokenQuota = quota; break;
-            default: throw new ArgumentOutOfRangeException(nameof(meter));
-        }
-    }
     public long UsedRequestsCurrentMonth { get; private set; } = 0;
     /// <summary>Số lượt gọi AI tối đa trong một phút (cửa sổ cố định 60 giây). 0 = không giới hạn.</summary>
     public int RequestsPerMinuteLimit { get; private set; } = 0;
@@ -68,19 +54,12 @@ public class WorkspaceAiConfig : BaseEntity
     public static WorkspaceAiConfig Create(Guid workspaceId, long monthlyTokenQuota = 1_000_000) => new()
     {
         WorkspaceId = workspaceId,
-        IsEnabled = true,
         MonthlyTokenQuota = Math.Max(0, monthlyTokenQuota),
         LastResetAt = DateTime.UtcNow,
         CreatedAt = DateTime.UtcNow,
         UpdatedAt = DateTime.UtcNow
     };
 
-    public void UpdateSettings(bool isEnabled, long monthlyTokenQuota)
-    {
-        IsEnabled = isEnabled;
-        MonthlyTokenQuota = Math.Max(0, monthlyTokenQuota);
-        UpdatedAt = DateTime.UtcNow;
-    }
 
     public void SetImageBlockedTerms(IEnumerable<string> terms)
     {
@@ -112,7 +91,7 @@ public class WorkspaceAiConfig : BaseEntity
     }
 
     private bool HasTokensFor(long tokens)
-        => HasQuotaRemaining() && (tokens <= 0 || MonthlyTokenQuota <= 0 || UsedTokensCurrentMonth + tokens <= MonthlyTokenQuota);
+        => HasQuotaRemaining() && (IsPrepaidTokenBudget || tokens <= 0 || MonthlyTokenQuota <= 0 || UsedTokensCurrentMonth + tokens <= MonthlyTokenQuota);
 
     /// <summary>
     /// Mở một lượt gọi AI: kiểm token, lượt/tháng và lượt/phút rồi mới ghi cả ba cùng lúc, nên lượt bị từ chối
@@ -201,7 +180,6 @@ public class WorkspaceAiConfig : BaseEntity
     /// <summary>Còn đủ quota để sinh thêm <paramref name="count"/> ảnh không (gọi TRƯỚC khi sinh, như HasQuotaRemaining với token).</summary>
     public bool HasImageQuotaFor(long count)
     {
-        if (!IsEnabled) return false;
         if (DailyImageQuota > 0 && ImagesUsedOn(DateTime.UtcNow) + count > DailyImageQuota) return false;
         if (MonthlyImageQuota <= 0) return true; // unlimited
         return UsedImagesCurrentMonth + count <= MonthlyImageQuota;
@@ -222,20 +200,20 @@ public class WorkspaceAiConfig : BaseEntity
 
     /// <summary>
     /// Bộ đếm tháng chỉ được đưa về 0 khi có lượt gọi AI (OPS-22). Màn đọc mức dùng gọi hàm này để
-    /// không hiện số của tháng trước khi Studio chưa gọi AI lần nào trong tháng mới (UTC).
+    /// không hiện số của tháng trước khi Studio chưa gọi AI lần nào trong tháng mới. Tháng tính theo giờ VN (<see cref="AiMonth"/>).
     /// </summary>
     public static bool IsCountedThisMonth(DateTime? lastResetAt, DateTime createdAt, DateTime utcNow)
-    {
-        var last = lastResetAt ?? createdAt;
-        return last.Year == utcNow.Year && last.Month == utcNow.Month;
-    }
+        => AiMonth.IsSameMonth(lastResetAt ?? createdAt, utcNow);
 
-    /// <summary>D12: chuyển Studio sang token mua một lần (đặt khi chia tài nguyên từ kho Producer).</summary>
-    public void UsePrepaidTokenBudget(long totalTokens)
+    /// <summary>
+    /// Studio dùng chung kho token của chủ Studio (D12, sửa 2026-12-09): hạn mức token nằm ở <see cref="StudioResourcePool"/>,
+    /// ở đây chỉ đếm phần Studio đã dùng (không reset đầu tháng). <see cref="MonthlyTokenQuota"/> không còn chặn.
+    /// </summary>
+    public void UseSharedTokenPool()
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(totalTokens);
+        if (IsPrepaidTokenBudget && MonthlyTokenQuota == 0) return;
         IsPrepaidTokenBudget = true;
-        MonthlyTokenQuota = totalTokens;
+        MonthlyTokenQuota = 0;
         UpdatedAt = DateTime.UtcNow;
     }
 
@@ -253,10 +231,10 @@ public class WorkspaceAiConfig : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>Hạn mức token của riêng Studio. Studio dùng kho chung thì kho quyết định (<see cref="StudioResourcePool.HasTokensFor"/>).</summary>
     public bool HasQuotaRemaining()
     {
-        if (!IsEnabled) return false;
-        if (MonthlyTokenQuota <= 0) return true; // unlimited
+        if (IsPrepaidTokenBudget || MonthlyTokenQuota <= 0) return true;
         return UsedTokensCurrentMonth < MonthlyTokenQuota;
     }
 }

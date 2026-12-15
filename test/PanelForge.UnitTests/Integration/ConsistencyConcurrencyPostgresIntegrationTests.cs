@@ -110,14 +110,12 @@ public class ConsistencyConcurrencyPostgresIntegrationTests
                 var workspace = StudioWorkspace.Create("IT Studio", editor.Id);
                 var series = Series.Create(workspace.Id, "IT Manga", ReadingDirection.RightToLeft);
                 var chapter = Chapter.Create(series.Id, 1m, "Chương 1");
-                var scene = Scene.CreateDefault(chapter.Id);
                 db.Users.Add(editor);
                 db.StudioWorkspaces.Add(workspace);
                 db.Series.Add(series);
                 db.Chapters.Add(chapter);
-                db.Scenes.Add(scene);
-                db.ScriptLines.Add(ScriptLine.Create(scene.Id, 1, dialogueText: "Ai ở đó?"));
-                db.ScriptLines.Add(ScriptLine.Create(scene.Id, 2, dialogueText: "Là tôi đây."));
+                db.ScriptLines.Add(ScriptLine.Create(chapter.Id, 1, dialogueText: "Ai ở đó?"));
+                db.ScriptLines.Add(ScriptLine.Create(chapter.Id, 2, dialogueText: "Là tôi đây."));
                 await db.SaveChangesAsync();
                 seed = new Seed(chapter.Id, editor.Id);
             }

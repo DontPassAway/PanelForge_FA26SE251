@@ -149,9 +149,6 @@ builder.Services.AddHostedService<AssignmentReminderWorker>();
 builder.Services.AddHostedService<ExportWorker>();
 builder.Services.AddHostedService<PanelForge.API.Common.ReadHeartbeatFlushWorker>();
 
-// ── TASK-425.11: chạy nền job nháp ảnh AI (hàng đợi công bằng) ───────────────────────
-builder.Services.AddHostedService<AiImageDraftWorker>();
-
 // ── Swagger ───────────────────────────────────────────────────────────────────
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>

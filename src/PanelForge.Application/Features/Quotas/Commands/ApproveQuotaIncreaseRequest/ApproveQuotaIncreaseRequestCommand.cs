@@ -41,14 +41,13 @@ public sealed class ApproveQuotaIncreaseRequestCommandHandler(IPanelForgeDbConte
             return Result<QuotaIncreaseRequestDto>.Failure(ex.Message, ResultErrorCodes.Validation);
         }
 
-        if (request.ResourceType is QuotaResourceType.TranslationCharacters or QuotaResourceType.TranslationTokens)
-            await db.LockWorkspaceAsync(request.WorkspaceId, ct);
         var ai = await WorkspaceQuotas.LoadAiConfigAsync(db, request.WorkspaceId, ct);
         ai = WorkspaceQuotas.Apply(db, request.ResourceType, request.GrantedQuota!.Value, request.Workspace, ai);
         if (request.ResourceType is QuotaResourceType.Storage or QuotaResourceType.AiTokens)
         {
             var poolError = await StudioResourceLedger.CheckAdminQuotaWithinPoolAsync(
-                db, request.Workspace, request.Workspace.StorageQuotaBytes, ai?.MonthlyTokenQuota ?? 0, ct);
+                db, request.Workspace, request.Workspace.StorageQuotaBytes,
+                changesTokens: request.ResourceType == QuotaResourceType.AiTokens, ct);
             if (poolError is not null)
                 return Result<QuotaIncreaseRequestDto>.Failure(poolError, ResultErrorCodes.InsufficientStudioResources);
         }

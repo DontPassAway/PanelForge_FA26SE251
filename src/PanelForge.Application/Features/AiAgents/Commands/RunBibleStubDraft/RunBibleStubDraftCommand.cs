@@ -65,12 +65,11 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
 
         var mentions = await (from k in _db.ScriptLineBibleLinks.AsNoTracking()
                               join l in _db.ScriptLines.AsNoTracking() on k.ScriptLineId equals l.Id
-                              join s in _db.Scenes.AsNoTracking() on l.SceneId equals s.Id
-                              join c in _db.Chapters.AsNoTracking() on s.ChapterId equals c.Id
+                              join c in _db.Chapters.AsNoTracking() on l.ChapterId equals c.Id
                               where k.BibleEntryId == entry.Id && c.SeriesId == cmd.SeriesId
-                              orderby c.ChapterNumber, s.SceneNumber, l.LineOrder
-                              select new MentionRow(l.Id, l.DialogueText, l.StageDirection, l.SpeakerLabel, s.Id, c.Id,
-                                  c.ChapterNumber, s.SceneNumber, l.LineOrder))
+                              orderby c.ChapterNumber, l.LineOrder
+                              select new MentionRow(l.Id, l.DialogueText, l.StageDirection, l.SpeakerLabel, c.Id,
+                                  c.ChapterNumber, l.LineOrder))
             .Take(MaxEvidenceLines).ToListAsync(ct);
 
         // Stub Nhân vật thường được tạo tự động từ tên người nói (ChapterCastService, không có thẻ ScriptLineBibleLink):
@@ -78,17 +77,16 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         if (entry.Category == BibleEntryCategory.Character)
         {
             var spoken = await (from l in _db.ScriptLines.AsNoTracking()
-                                join s in _db.Scenes.AsNoTracking() on l.SceneId equals s.Id
-                                join c in _db.Chapters.AsNoTracking() on s.ChapterId equals c.Id
+                                join c in _db.Chapters.AsNoTracking() on l.ChapterId equals c.Id
                                 where c.SeriesId == cmd.SeriesId && l.SpeakerLabel != null
-                                select new MentionRow(l.Id, l.DialogueText, l.StageDirection, l.SpeakerLabel, s.Id, c.Id,
-                                    c.ChapterNumber, s.SceneNumber, l.LineOrder))
+                                select new MentionRow(l.Id, l.DialogueText, l.StageDirection, l.SpeakerLabel, c.Id,
+                                    c.ChapterNumber, l.LineOrder))
                 .ToListAsync(ct);
             var known = mentions.Select(m => m.Id).ToHashSet();
             mentions = mentions
                 .Concat(spoken.Where(m => !known.Contains(m.Id)
                     && SpeakerResolver.NormalizeSpeaker(m.SpeakerLabel) == entry.NormalizedName))
-                .OrderBy(m => m.ChapterNumber).ThenBy(m => m.SceneNumber).ThenBy(m => m.LineOrder)
+                .OrderBy(m => m.ChapterNumber).ThenBy(m => m.LineOrder)
                 .Take(MaxEvidenceLines)
                 .ToList();
         }
@@ -106,7 +104,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         var p = gate.Value!;
 
         var context = new BibleStubContext(entry.Name, entry.Category.ToString(), evidence);
-        var run = AiWorkflowRun.Create(series.WorkspaceId, series.Id, chapter.Id, mentions[0].SceneId, cmd.UserId, p.Provider, p.Model,
+        var run = AiWorkflowRun.Create(series.WorkspaceId, series.Id, chapter.Id, cmd.UserId, p.Provider, p.Model,
             string.IsNullOrWhiteSpace(cmd.Instruction) ? Task : $"{Task}: {cmd.Instruction}", series.ReadingDirection, 0,
             chapter.VersionVector, null, AiJson.Serialize(context), "[]", AiWorkflowType.Copilot);
         run.HoldReservation(p.ReservedTokens);
@@ -158,7 +156,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         }
 
         var json = AiJson.Serialize(payload);
-        var suggestion = AiSuggestion.Create(run.Id, step.Id, series.WorkspaceId, series.Id, chapter.Id, mentions[0].SceneId,
+        var suggestion = AiSuggestion.Create(run.Id, step.Id, series.WorkspaceId, series.Id, chapter.Id,
             AiSuggestionKind.BibleStub, json, AiContentValidator.Sha256(json), $"Hồ sơ nháp cho {entry.Name}",
             chapter.VersionVector, null, "[]", null, false);
         _db.AiSuggestions.Add(suggestion);
@@ -170,5 +168,5 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
 }
 
 internal sealed record MentionRow(
-    Guid Id, string? DialogueText, string? StageDirection, string? SpeakerLabel, Guid SceneId, Guid ChapterId,
-    decimal ChapterNumber, int SceneNumber, int LineOrder);
+    Guid Id, string? DialogueText, string? StageDirection, string? SpeakerLabel, Guid ChapterId,
+    decimal ChapterNumber, int LineOrder);

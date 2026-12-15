@@ -95,10 +95,10 @@ public static class PaymentDemoSeeder
             orderCode: "PF882910",
             type: PaymentTransactionType.ChapterUnlock,
             amountVnd: 10000m,
-            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=10000&addInfo=PF882910&accountName=KOMAFORGE%20STUDIO",
+            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=10000&addInfo=PF882910&accountName=PANELFORGE",
             bankBin: "970422",
             bankAccountNo: "0123456789",
-            bankAccountName: "KOMAFORGE STUDIO",
+            bankAccountName: "PANELFORGE",
             workspaceId: KomaWorkspaceId,
             seriesId: MacKiemLucSeriesId,
             chapterId: Chapter2Id
@@ -113,10 +113,10 @@ public static class PaymentDemoSeeder
             orderCode: "PF993812",
             type: PaymentTransactionType.Topup,
             amountVnd: 50000m,
-            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=50000&addInfo=PF993812&accountName=KOMAFORGE%20STUDIO",
+            qrImageUrl: "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=50000&addInfo=PF993812&accountName=PANELFORGE",
             bankBin: "970422",
             bankAccountNo: "0123456789",
-            bankAccountName: "KOMAFORGE STUDIO",
+            bankAccountName: "PANELFORGE",
             workspaceId: KomaWorkspaceId
         );
         SetId(txPending, TxPendingId);

@@ -42,12 +42,19 @@ public sealed class MarkStaleRunsCommandHandler : IRequestHandler<MarkStaleRunsC
         {
             var workspaceIds = held.Select(r => r.WorkspaceId).Distinct().ToList();
             var configs = await _db.WorkspaceAiConfigs.Where(c => workspaceIds.Contains(c.WorkspaceId)).ToListAsync(ct);
+            // Studio dùng kho token chung: phần giữ chỗ cũng nằm ở kho của chủ Studio (2026-12-09)
+            var owners = await _db.StudioWorkspaces.AsNoTracking().Where(w => workspaceIds.Contains(w.Id))
+                .Select(w => new { w.Id, w.OwnerId }).ToDictionaryAsync(w => w.Id, w => w.OwnerId, ct);
+            var ownerIds = owners.Values.Distinct().ToList();
+            var pools = await _db.StudioResourcePools.Where(p => ownerIds.Contains(p.OwnerId) && !p.IsDeleted).ToListAsync(ct);
             foreach (var run in held)
             {
                 var tokens = run.TakeReservation();
                 var config = configs.FirstOrDefault(c => c.WorkspaceId == run.WorkspaceId);
                 if (config is not null && WorkspaceAiConfig.AreTokensCounted(config.IsPrepaidTokenBudget, config.LastResetAt, config.CreatedAt, DateTime.UtcNow))
                     config.SettleReservedTokens(tokens, 0);
+                if (config is { IsPrepaidTokenBudget: true } && owners.TryGetValue(run.WorkspaceId, out var ownerId))
+                    pools.FirstOrDefault(p => p.OwnerId == ownerId)?.SettleTokens(tokens, 0);
             }
         }
         if (stale.Count > 0)

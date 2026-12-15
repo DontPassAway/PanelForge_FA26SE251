@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Payments.Common;
+using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Payments.Commands.ProcessSePayWebhook;
@@ -95,15 +96,28 @@ public sealed partial class ProcessSePayWebhookCommandHandler
             _logger.LogWarning(
                 "SePay webhook {SePayId} ({Reference}) trả cho đơn {OrderCode} đã ở trạng thái {Status} (giao dịch {Existing}): cần đối soát, {Amount} VND",
                 p.Id, p.ReferenceCode, orderCode, tx.Status, tx.ProviderReference, p.TransferAmount);
+            await SaveExceptionAsync(orderCode, tx.UserId, p.TransferAmount, PaymentExceptionReason.PaidTwice,
+                reference, p.ReferenceCode, p.AccountNumber ?? p.SubAccount,
+                $"Đơn {orderCode} đã ở trạng thái {tx.Status} ({tx.ProviderReference}).", ct);
             return Result<SePayWebhookOutcome>.Success(SePayWebhookOutcome.IgnoredPaidTwice);
         }
 
         // Tiền phải vào đúng tài khoản ghi trên QR của đơn (chính hoặc tài khoản ảo/VA).
         if (!SameAccount(p.AccountNumber, tx.BankAccountNo) && !SameAccount(p.SubAccount, tx.BankAccountNo))
+        {
+            await SaveExceptionAsync(orderCode, tx.UserId, p.TransferAmount, PaymentExceptionReason.AccountMismatch,
+                reference, p.ReferenceCode, p.AccountNumber ?? p.SubAccount,
+                $"Chuyển vào {p.AccountNumber ?? p.SubAccount ?? "N/A"}, đơn yêu cầu {tx.BankAccountNo}.", ct);
             return Done(SePayWebhookOutcome.IgnoredAccountMismatch, p, orderCode);
+        }
 
         if (p.TransferAmount < tx.AmountVnd)
+        {
+            await SaveExceptionAsync(orderCode, tx.UserId, p.TransferAmount, PaymentExceptionReason.AmountTooLow,
+                reference, p.ReferenceCode, p.AccountNumber ?? p.SubAccount,
+                $"Chuyển {p.TransferAmount:N0} VNĐ, đơn yêu cầu {tx.AmountVnd:N0} VNĐ.", ct);
             return Done(SePayWebhookOutcome.IgnoredAmountTooLow, p, orderCode);
+        }
 
         if (tx.Status == PaymentTransactionStatus.Expired) tx.Reopen();
         tx.Approve(confirmedByUserId: null, DateTime.UtcNow, reference);
@@ -125,6 +139,25 @@ public sealed partial class ProcessSePayWebhookCommandHandler
 
     private static bool SameAccount(string? a, string b) =>
         !string.IsNullOrWhiteSpace(a) && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private async Task SaveExceptionAsync(
+        string orderCode,
+        Guid? userId,
+        decimal amountVnd,
+        PaymentExceptionReason reason,
+        string providerReference,
+        string? bankReferenceCode,
+        string? bankAccountNo,
+        string details,
+        CancellationToken ct)
+    {
+        var exists = await _db.PaymentExceptions.AnyAsync(e => e.ProviderReference == providerReference, ct);
+        if (exists) return;
+
+        _db.PaymentExceptions.Add(PaymentException.Create(
+            orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details));
+        await _db.SaveChangesAsync(ct);
+    }
 
     private Result<SePayWebhookOutcome> Done(SePayWebhookOutcome outcome, SePayWebhookPayload p, string? orderCode = null)
     {

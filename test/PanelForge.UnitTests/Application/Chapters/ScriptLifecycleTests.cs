@@ -29,7 +29,6 @@ public class ScriptLifecycleTests
     private readonly Guid _producer = Guid.NewGuid();
     private readonly StudioWorkspace _studio;
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
     private readonly ChapterCastGate _castGate;
     private readonly ChapterCastService _castService;
 
@@ -41,8 +40,6 @@ public class ScriptLifecycleTests
         _db.Series.Add(series);
         _chapter = Chapter.Create(series.Id, 1, "Lá thư");
         _db.Chapters.Add(_chapter);
-        _scene = Scene.Create(_chapter.Id, 1, "Bến cảng");
-        _db.Scenes.Add(_scene);
 
         var resolver = new ChapterCastInheritanceResolver(_db);
         _castService = new ChapterCastService(_db, resolver);
@@ -63,7 +60,7 @@ public class ScriptLifecycleTests
 
     private void AddLine()
     {
-        _db.ScriptLines.Add(ScriptLine.Create(_scene.Id, 1, stageDirection: "Minh chạy ra bến cảng."));
+        _db.ScriptLines.Add(ScriptLine.Create(_chapter.Id, 1, stageDirection: "Minh chạy ra bến cảng."));
         _db.SaveChanges();
     }
 
@@ -99,7 +96,7 @@ public class ScriptLifecycleTests
         AddLine();
         var first = await Lifecycle.Handle(new SubmitScriptCommand(_chapter.Id, _writer), default);
 
-        _db.ScriptLines.Add(ScriptLine.Create(_scene.Id, 2, stageDirection: "Tàu cập bến."));
+        _db.ScriptLines.Add(ScriptLine.Create(_chapter.Id, 2, stageDirection: "Tàu cập bến."));
         _db.SaveChanges();
         var second = await Lifecycle.Handle(new SubmitScriptCommand(_chapter.Id, _writer), default);
 
@@ -115,7 +112,7 @@ public class ScriptLifecycleTests
     {
         AddLine();
         await Lifecycle.Handle(new SubmitScriptCommand(_chapter.Id, _writer), default);
-        _db.ScriptLines.Add(ScriptLine.Create(_scene.Id, 2, stageDirection: "Tàu cập bến."));
+        _db.ScriptLines.Add(ScriptLine.Create(_chapter.Id, 2, stageDirection: "Tàu cập bến."));
         _db.SaveChanges();
 
         var blocked = await FreezeHandler

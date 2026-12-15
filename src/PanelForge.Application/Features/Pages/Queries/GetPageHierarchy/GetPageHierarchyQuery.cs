@@ -37,8 +37,7 @@ public sealed class GetPageHierarchyQueryHandler : IRequestHandler<GetPageHierar
                 BoundingBox: p.BoundingBox,
                 ReadingOrder: p.ReadingOrder,
                 CurrentStageId: p.CurrentStageId,
-                CreatedAt: p.CreatedAt,
-                SceneId: p.SceneId
+                CreatedAt: p.CreatedAt
             ))
             .ToList();
 

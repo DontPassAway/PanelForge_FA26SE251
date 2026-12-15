@@ -72,7 +72,7 @@ public sealed class MultiAgentWorkflow
         var inputs = ctx.Inputs;
         var facts = new List<StepFact>();
         var history = new List<string>();
-        // Workflow không có Writer (Storyboard/Editor) dùng script có sẵn của Scene làm bản nháp lượt 0
+        // Workflow không có Writer (Storyboard/Editor) dùng script có sẵn của chương làm bản nháp lượt 0
         var hasWriter = ctx.WorkflowType is AiProtocol.WorkflowFullScene or AiProtocol.WorkflowScript;
         ScriptDraft? draft = hasWriter || !inputs.HasScript ? null : PromptText.BaselineDraft(ctx);
         ContinuityReport? report = null;

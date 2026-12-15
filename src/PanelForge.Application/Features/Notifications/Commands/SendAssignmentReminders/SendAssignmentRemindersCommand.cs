@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Notifications.Commands.SendAssignmentReminders;
@@ -57,18 +58,14 @@ public sealed class SendAssignmentRemindersCommandHandler : IRequestHandler<Send
             created++;
         }
 
-        // Lưới V3 (R3): giờ nhắc theo Studio (chưa lưu cấu hình thì dùng cmd.Lead như trước). Workspace của từng chương đang sản xuất:
+        // Lưới V3 (R3): giờ nhắc và leo thang theo SystemFlowPolicy, chung cho mọi Studio. Workspace của từng chương đang sản xuất:
         var chapterWorkspace = await (from c in _db.Chapters.AsNoTracking()
                                       join s in _db.Series.AsNoTracking() on c.SeriesId equals s.Id
                                       where chapterIds.Contains(c.Id)
                                       select new { c.Id, c.ChapterNumber, s.WorkspaceId }).ToListAsync(ct);
-        var workspaceIds = chapterWorkspace.Select(c => c.WorkspaceId).Distinct().ToList();
-        var settings = await _db.WorkspaceAutomationSettings.AsNoTracking().Where(s => workspaceIds.Contains(s.WorkspaceId))
-            .ToDictionaryAsync(s => s.WorkspaceId, ct);
         var workspaceOf = chapterWorkspace.ToDictionary(c => c.Id, c => c.WorkspaceId);
-        TimeSpan LeadOf(Guid chapterId) =>
-            settings.TryGetValue(workspaceOf.GetValueOrDefault(chapterId), out var s) ? TimeSpan.FromHours(s.LeadHours) : cmd.Lead;
-        int? EscalationOf(Guid workspaceId) => settings.TryGetValue(workspaceId, out var s) ? s.EscalationHours : null;
+        var lead = TimeSpan.FromHours(SystemFlowPolicy.ReminderLeadHours);
+        var hours = SystemFlowPolicy.EscalationHours;
 
         var producersCache = new Dictionary<Guid, List<Guid>>();
         async Task<List<Guid>> ProducersOf(Guid workspaceId)
@@ -92,12 +89,12 @@ public sealed class SendAssignmentRemindersCommandHandler : IRequestHandler<Send
 
         // Vòng lô: lô còn ô chưa xong (chưa nộp) sắp/đã quá hạn. Quá hạn thì báo cả người giao để gia hạn hoặc chia lại;
         // trễ quá escalation_hours thì báo thêm Producer/Owner (leo thang).
-        var maxUpper = now + TimeSpan.FromHours(Math.Max(cmd.Lead.TotalHours, Domain.Entities.Workspaces.WorkspaceAutomationSettings.MaxHours));
+        var maxUpper = now + TimeSpan.FromHours(Math.Max(cmd.Lead.TotalHours, SystemFlowPolicy.ReminderLeadHours));
         var lots = await _db.StageTaskLots.AsNoTracking()
             .Where(l => l.Status == StageTaskLotStatus.Active && l.DueDate != null && l.DueDate <= maxUpper && l.DueDate >= lower &&
                         chapterIds.Contains(l.ChapterId))
             .ToListAsync(ct);
-        foreach (var lot in lots.Where(l => l.DueDate <= now + LeadOf(l.ChapterId)))
+        foreach (var lot in lots.Where(l => l.DueDate <= now + lead))
         {
             var open = await _db.StageTasks.CountAsync(t => t.LotId == lot.Id && (t.Status == StageTaskStatus.Assigned ||
                 t.Status == StageTaskStatus.InProgress || t.Status == StageTaskStatus.ReworkRequired), ct);
@@ -108,16 +105,15 @@ public sealed class SendAssignmentRemindersCommandHandler : IRequestHandler<Send
                 await Send(TaskGrid.Common.TaskGridNotifications.LotDue(userId, lot, open, overdue));
 
             var workspaceId = workspaceOf.GetValueOrDefault(lot.ChapterId);
-            if (overdue && EscalationOf(workspaceId) is { } hours && now - lot.DueDate!.Value >= TimeSpan.FromHours(hours))
+            if (overdue && now - lot.DueDate!.Value >= TimeSpan.FromHours(hours))
                 foreach (var producer in (await ProducersOf(workspaceId)).Except(recipients))
                     await Send(TaskGrid.Common.TaskGridNotifications.LotEscalated(producer, lot, hours));
         }
 
-        // Vòng ô (bật khi Studio đặt escalation_hours): ô đã có người, đủ tiền đề nhưng quá lâu chưa bắt đầu (ready_at, N4).
+        // Vòng ô: ô đã có người, đủ tiền đề nhưng quá lâu chưa bắt đầu (ready_at, N4).
         // Dữ liệu cũ có ready_at = null được bỏ qua.
-        foreach (var group in chapterWorkspace.Where(c => EscalationOf(c.WorkspaceId) is not null).GroupBy(c => c.WorkspaceId))
+        foreach (var group in chapterWorkspace.GroupBy(c => c.WorkspaceId))
         {
-            var hours = EscalationOf(group.Key)!.Value;
             var cutoff = now - TimeSpan.FromHours(hours);
             var ids = group.Select(c => c.Id).ToList();
             var stale = await _db.StageTasks.AsNoTracking()

@@ -6,7 +6,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.Chapters.Common;
 
 /// <summary>
-/// BR-12 / CF5 bước 2: nội dung chương (Scene, Page, Panel, Element, ScriptLine) chỉ sửa được khi chương PreProduction / InProduction.
+/// BR-12 / CF5 bước 2: nội dung chương (Page, Panel, Element, ScriptLine) chỉ sửa được khi chương PreProduction / InProduction.
 /// Approved/Locked/Published là chỉ đọc; muốn sửa phải mở lại chương kèm lý do. Handler trả lỗi với
 /// <c>ResultErrorCodes.ChapterReadOnly</c> (409, khác mã xung đột phiên bản để FE không mở hộp thoại tải lại).
 /// </summary>

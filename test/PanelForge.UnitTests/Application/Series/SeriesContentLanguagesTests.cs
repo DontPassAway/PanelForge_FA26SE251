@@ -1,7 +1,6 @@
 using FluentAssertions;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Languages;
-using PanelForge.Application.Features.Series.Commands.UpdateSeriesLanguages;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -36,11 +35,6 @@ public class SeriesContentLanguagesTests
         _db.SaveChanges();
     }
 
-    private Task<Result<PanelForge.Application.Features.Series.Models.SeriesDto>> Update(
-        IReadOnlyList<string> releases, string? original = "vi", Guid? userId = null) =>
-        new UpdateSeriesLanguagesCommandHandler(_db).Handle(
-            new UpdateSeriesLanguagesCommand(_series.Id, userId ?? _producerId, original, releases), default);
-
     [Fact]
     public void Catalog_IsVietnameseEnglishJapanese_WithVietnameseAsOriginal()
     {
@@ -62,91 +56,17 @@ public class SeriesContentLanguagesTests
     }
 
     [Theory]
-    [InlineData(new[] { "en" }, new[] { "vi", "en" })]
-    [InlineData(new[] { "ja" }, new[] { "vi", "ja" })]
-    [InlineData(new[] { "en", "ja" }, new[] { "vi", "en", "ja" })]
-    public async Task Producer_SavesEnglishJapaneseOrBoth(string[] releases, string[] expected)
-    {
-        var result = await Update(releases);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.OriginalLanguage.Should().Be("vi");
-        result.Value.ReleaseLanguages.Should().Equal(expected);
-        _db.ChapterEditions.Where(e => e.ChapterId == _chapter.Id).Select(e => e.LanguageCode)
-            .Should().Contain(expected);
-    }
-
-    [Fact]
-    public async Task MissingOriginal_DefaultsToVietnamese()
-    {
-        var result = await Update(["ja"], original: null);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.OriginalLanguage.Should().Be("vi");
-    }
-
-    [Theory]
     [InlineData("en")]
     [InlineData("ja")]
-    public async Task TranslationLanguage_CannotBecomeOriginal(string original)
+    public void TranslationLanguage_CannotBecomeOriginal(string original)
     {
-        var result = await Update(["vi", "en", "ja"], original);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        _series.OriginalLanguage.Should().Be("vi");
         FluentActions.Invoking(() => _series.SetLanguages(original, ["vi"])).Should().Throw<ArgumentException>();
     }
 
-    [Theory]
-    [InlineData("ko")]
-    [InlineData("")]
-    public async Task UnknownCode_IsRejectedAsValidation(string code)
-    {
-        var result = await Update(["en", code]);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        _series.ReleaseLanguages.Should().Equal("vi", "en");
-    }
-
     [Fact]
-    public async Task NonProducer_IsForbidden()
+    public void NewSeries_ReleasesInVietnameseEnglishJapanese()
     {
-        (await Update(["en", "ja"], userId: _writerId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-    }
-
-    [Fact]
-    public async Task RemovingLanguage_WithUnopenedDraftEdition_IsAllowed()
-    {
-        _db.ChapterEditions.Add(ChapterEdition.Create(_chapter.Id, "en"));
-        await _db.SaveChangesAsync();
-
-        var result = await Update(["ja"]);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.ReleaseLanguages.Should().Equal("vi", "ja");
-    }
-
-    [Fact]
-    public async Task RemovingLanguage_WithOpenedEdition_IsConflict()
-    {
-        var en = ChapterEdition.Create(_chapter.Id, "en");
-        en.Open(Guid.NewGuid(), null, _producerId);
-        _db.ChapterEditions.Add(en);
-        await _db.SaveChangesAsync();
-
-        var result = await Update(["ja"]);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("en");
-        _series.ReleaseLanguages.Should().Equal("vi", "en");
-    }
-
-    [Fact]
-    public async Task RemovingLanguage_WithPublishedEdition_IsConflict()
-    {
-        _db.ChapterEditions.Add(ChapterEdition.Create(_chapter.Id, "en", EditionStatus.Published));
-        await _db.SaveChangesAsync();
-
-        (await Update(["vi"])).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        DomainSeries.Create(Guid.NewGuid(), "Sun Blade", ReadingDirection.RightToLeft)
+            .ReleaseLanguages.Should().Equal("vi", "en", "ja");
     }
 }

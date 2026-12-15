@@ -63,7 +63,6 @@ public sealed class SubmitChapterScriptCommandHandler : IRequestHandler<SubmitCh
                 }
 
                 var chapter = await _db.Chapters
-                    .Include(c => c.Scenes)
                     .Include(c => c.Pages)
                     .FirstAsync(c => c.Id == cmd.ChapterId, token);
                 if (await ScriptSubmitRules.ApplySubmitAsync(_db, chapter, outcome.Version, cmd.UserId, outcome.WorkspaceId, token) is { } submitError)

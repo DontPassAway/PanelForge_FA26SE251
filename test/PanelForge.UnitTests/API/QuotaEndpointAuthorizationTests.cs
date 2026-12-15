@@ -20,17 +20,6 @@ public class QuotaEndpointAuthorizationTests
             .SelectMany(m => m.GetCustomAttributes<AllowAnonymousAttribute>()).Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData(nameof(WorkspacesController.GetQuotaRequests))]
-    [InlineData(nameof(WorkspacesController.SubmitQuotaRequest))]
-    public void WorkspaceQuotaRequestEndpoints_RequireProducer(string action)
-    {
-        var filter = typeof(WorkspacesController).GetMethod(action)!.GetCustomAttribute<RequireWorkspaceRoleAttribute>();
-        filter.Should().NotBeNull();
-        filter!.Arguments.Should().ContainSingle()
-            .Which.Should().BeEquivalentTo(new[] { WorkspaceRole.Producer });
-    }
-
     [Fact]
     public void WorkspaceReports_DoNotAllowAdminOversight()
     {

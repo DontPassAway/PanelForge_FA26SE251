@@ -167,15 +167,6 @@ public sealed record AutoAssignSkippedDto(Guid PipelineStageId, string StageName
 
 public sealed record GenerateStageTasksResultDto(int Created, int Cancelled, int Total);
 
-// ─── Clean Cutover ────────────────────────────────────────────────────────────
-
-/// <param name="Migrated">Số việc V2 đã chuyển (mỗi việc thành một lô).</param>
-/// <param name="CellsAssigned">Số ô được gắn vào các lô đó.</param>
-/// <param name="Skipped">Việc giữ nguyên ở V2 kèm lý do.</param>
-public sealed record MigrateAssignmentsResultDto(int Migrated, int CellsAssigned, IReadOnlyList<MigrateSkippedDto> Skipped);
-
-public sealed record MigrateSkippedDto(Guid AssignmentId, Guid ChapterId, string Reason);
-
 /// <summary>Một lô của người gọi, xuyên chương (thay cho my-assignments V2).</summary>
 public sealed record MyTaskLotDto(
     Guid Id, Guid SeriesId, string SeriesTitle, Guid ChapterId, decimal ChapterNumber, string? ChapterTitle,

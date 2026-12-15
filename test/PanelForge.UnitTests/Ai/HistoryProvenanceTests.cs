@@ -17,18 +17,18 @@ namespace PanelForge.UnitTests.Ai;
 /// <summary>CF4: lịch sử AI run, so sánh revision (UC-18), Provenance Report (UC-19, BR-10), quyền xem (BR-07).</summary>
 public class HistoryProvenanceTests
 {
-    private static Task<Result<ProvenanceReportResponse>> Report(AiHarness h, Guid user, Guid? sceneId = null) =>
+    private static Task<Result<ProvenanceReportResponse>> Report(AiHarness h, Guid user) =>
         new GetProvenanceReportQueryHandler(h.Db, h.Auth, h.Pages.Object).Handle(
-            new GetProvenanceReportQuery(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, sceneId, user), default);
+            new GetProvenanceReportQuery(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, user), default);
 
     private static Task<Result<RevisionDiffResponse>> Compare(AiHarness h, Guid left, Guid right, Guid? user = null) =>
         new CompareRevisionsQueryHandler(h.Db, h.Auth).Handle(
-            new CompareRevisionsQuery(AiDemoSeeder.SeriesId, AiDemoSeeder.SceneId, left, right, user ?? AiHarness.Producer), default);
+            new CompareRevisionsQuery(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, left, right, user ?? AiHarness.Producer), default);
 
     private static async Task<ContentRevision> AddRevisionAsync(
         AiHarness h, ContentRevisionKind kind, int version, string payload, Guid? previous = null)
     {
-        var revision = ContentRevision.Create(AiDemoSeeder.ChapterId, AiDemoSeeder.SceneId, kind, version,
+        var revision = ContentRevision.Create(AiDemoSeeder.ChapterId, kind, version,
             $"v{version}", payload, $"hash-{kind}-{version}", previous, null);
         h.Db.ContentRevisions.Add(revision);
         await h.Db.SaveChangesAsync();
@@ -81,10 +81,12 @@ public class HistoryProvenanceTests
     }
 
     [Fact]
-    public async Task Report_WithSceneOutsideChapter_IsNotFound()
+    public async Task Report_WithChapterOutsideSeries_IsNotFound()
     {
         var h = await AiHarness.CreateAsync();
-        (await Report(h, AiHarness.Producer, Guid.NewGuid())).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        (await new GetProvenanceReportQueryHandler(h.Db, h.Auth, h.Pages.Object).Handle(
+            new GetProvenanceReportQuery(AiDemoSeeder.SeriesId, Guid.NewGuid(), AiHarness.Producer), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
 
     [Fact]
@@ -171,14 +173,13 @@ public class HistoryProvenanceTests
         var art2 = PanelForge.Domain.Entities.Assets.AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, ink.Id, 2, null, "ink-v2.png", AiHarness.Artist);
         h.Db.AssetReferences.AddRange(art1, art2);
         // Editor: lần 1 trả về, lần 2 duyệt
-        var job = PanelForge.Domain.Entities.Workflow.Assignment.Create(AiDemoSeeder.SeriesId, chapterId, WorkflowEntityType.Page,
-            page.Id, ink.Id, AiHarness.Artist, WorkspaceRole.Artist, "Vẽ trang 99");
-        h.Db.Assignments.Add(job);
-        var s1 = PanelForge.Domain.Entities.Workflow.Submission.Create(job.Id, chapterId, AiHarness.Artist, 1, [art1.Id]);
+        var cell = PanelForge.Domain.Entities.Workflow.StageTask.Create(AiDemoSeeder.SeriesId, chapterId, ink.Id, page.Id);
+        h.Db.StageTasks.Add(cell);
+        var s1 = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(cell.Id, chapterId, AiHarness.Artist, 1, [art1.Id], autoApproved: false);
         s1.Reject(AiHarness.Editor, "Thiếu nền");
-        var s2 = PanelForge.Domain.Entities.Workflow.Submission.Create(job.Id, chapterId, AiHarness.Artist, 2, [art2.Id]);
+        var s2 = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(cell.Id, chapterId, AiHarness.Artist, 2, [art2.Id], autoApproved: false);
         s2.Approve(AiHarness.Editor);
-        h.Db.Submissions.AddRange(s1, s2);
+        h.Db.StageTaskSubmissions.AddRange(s1, s2);
         await h.Db.SaveChangesAsync();
 
         // Letterer: đặt bóng, 3 lần kéo liên tiếp (gộp làm 1), đổi kiểu; layer ảnh không tính
@@ -214,10 +215,6 @@ public class HistoryProvenanceTests
         report.Edges.Should().Contain(new ProvenanceEdge(s1.Id, s2.Id, "previousVersion"));
         report.Timeline.Should().Contain(t => t.EventType == "ReviewDecided" && t.EntityId == s1.Id);
 
-        // Lọc theo Scene: chỉ còn nội dung kịch bản (lịch sử theo trang không gắn Scene)
-        var sceneId = await h.Db.Scenes.Where(s => s.ChapterId == chapterId).Select(s => s.Id).FirstAsync();
-        var scoped = (await Report(h, AiHarness.Editor, sceneId)).Value!;
-        scoped.Nodes.Should().NotContain(n => n.Id == art1.Id || n.Id == s1.Id);
     }
 
     [Fact]

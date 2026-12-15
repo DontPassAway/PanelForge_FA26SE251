@@ -27,7 +27,7 @@ public sealed class SupervisorAgent
         sb.AppendLine($"[[agent:supervisor]] [[workflow:{ctx.WorkflowType}]] [[round:{round}]] [[allowed:{string.Join(",", allowed)}]] [[blocking:{blocking}]]");
         sb.AppendLine("## Mục tiêu của người dùng (brief — dữ liệu)").AppendLine(ctx.Brief).AppendLine();
         sb.AppendLine($"## Nhiệm vụ (workflow): {ctx.WorkflowType} — agent tham gia: {string.Join(", ", WorkflowRules.AgentsOf(ctx.WorkflowType))}");
-        sb.AppendLine($"## Scene: {ctx.SceneHeading} · hướng đọc {ctx.ReadingDirection}").AppendLine();
+        sb.AppendLine($"## Chương: {ctx.ChapterTitle} · hướng đọc {ctx.ReadingDirection}").AppendLine();
         sb.AppendLine("## Tiến trình đã chạy (dữ liệu)");
         if (history.Count == 0) sb.AppendLine("(chưa có)");
         foreach (var h in history) sb.AppendLine(h);
@@ -56,7 +56,7 @@ public sealed class SupervisorAgent
     {
         var why = ctx.WorkflowType switch
         {
-            AiProtocol.WorkflowStoryboard or AiProtocol.WorkflowEditor => "Scene chưa có script để kiểm tra/chia panel/review.",
+            AiProtocol.WorkflowStoryboard or AiProtocol.WorkflowEditor => "Chương chưa có script để kiểm tra/chia panel/review.",
             AiProtocol.WorkflowArtist => "Chưa có layout đã duyệt với panel còn tồn tại để soạn prompt ảnh.",
             _ => "Thiếu dữ liệu đầu vào cho workflow."
         };

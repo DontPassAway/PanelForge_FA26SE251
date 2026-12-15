@@ -11,6 +11,7 @@ using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
 using PanelForge.Application.Features.Quotas.Queries.GetQuotaPolicy;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
 using PanelForge.Application.Features.Workspaces.Models;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -38,6 +39,36 @@ public class QuotaGovernanceTests
         db.WorkspaceAiConfigs.Add(ai);
         await db.SaveChangesAsync();
         return (db, admin, producer, ws, ai);
+    }
+
+    [Fact]
+    public async Task AdminResourceSummary_CountsEachPoolOnce_AndOnlyLiveStudioStorage()
+    {
+        var (db, _, owner, firstStudio, _) = await SeedAsync();
+        await using var _db = db;
+        var otherOwner = User.Create("pool@test.com", "Pool owner");
+        var secondStudio = StudioWorkspace.Create("Studio B", owner.Id, 5 * Gb);
+        var deletedStudio = StudioWorkspace.Create("Deleted", owner.Id, 5 * Gb);
+        firstStudio.UpdateUsedStorage(2 * Gb);
+        secondStudio.UpdateUsedStorage(3 * Gb);
+        deletedStudio.UpdateUsedStorage(Gb);
+        deletedStudio.IsDeleted = true;
+
+        var shared = StudioResourcePool.Create(owner.Id, 10 * Gb, 100);
+        shared.SettleTokens(0, 120);
+        var withoutStudio = StudioResourcePool.Create(otherOwner.Id, 5 * Gb, 200);
+        withoutStudio.TryReserveTokens(40).Should().BeTrue();
+        var deletedPool = StudioResourcePool.Create(Guid.NewGuid(), Gb, 99);
+        deletedPool.IsDeleted = true;
+        db.Users.Add(otherOwner);
+        db.StudioWorkspaces.AddRange(secondStudio, deletedStudio);
+        db.StudioResourcePools.AddRange(shared, withoutStudio, deletedPool);
+        await db.SaveChangesAsync();
+
+        var result = await new GetAdminResourceSummaryQueryHandler(db)
+            .Handle(new GetAdminResourceSummaryQuery(), CancellationToken.None);
+
+        result.Value.Should().Be(new AdminResourceSummaryDto(5 * Gb, 15 * Gb, 300, 160, 160));
     }
 
     [Fact]
@@ -261,7 +292,7 @@ public class QuotaGovernanceTests
         row.Health.Should().Be(ResourceHealth.Ok);
         overview.PendingRequests.Should().Be(1);
         overview.WarningThresholdPercent.Should().Be(80);
-        row.AiNextResetAt.Day.Should().Be(1);
+        row.AiNextResetAt.Should().Be(AiMonth.Next(DateTime.UtcNow));
     }
 
     [Theory]
@@ -289,7 +320,7 @@ public class QuotaGovernanceTests
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 0, null, 250, null, "Studio đối tác"), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 0, null, 250, "Studio đối tác"), CancellationToken.None);
 
         result.Value!.Storage.IsUnlimited.Should().BeTrue();
         result.Value.AiTokens!.Quota.Should().Be(1_000_000);
@@ -303,7 +334,7 @@ public class QuotaGovernanceTests
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, null, null, null, null, "Giới hạn lượt gọi",
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, null, null, null, "Giới hạn lượt gọi",
                 MonthlyRequestQuota: 300, RequestsPerMinute: 5), CancellationToken.None);
 
         result.Value!.AiRequests!.Quota.Should().Be(300);
@@ -331,22 +362,22 @@ public class QuotaGovernanceTests
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 10 * Gb, null, null, null, "  "), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 10 * Gb, null, null, "  "), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         (await db.StudioWorkspaces.SingleAsync()).StorageQuotaBytes.Should().Be(5 * Gb);
     }
 
     [Fact]
-    public async Task UpdateWorkspaceResources_AuditsOldNewAndReason_AndTogglesAi_OPS23()
+    public async Task UpdateWorkspaceResources_AuditsOldNewAndReason_OPS23()
     {
         var (db, admin, _, ws, _) = await SeedAsync();
         await using var _db = db;
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 2 * Gb, null, null, false, "Hạ quota vì hết hợp đồng"), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 2 * Gb, null, null, "Hạ quota vì hết hợp đồng"), CancellationToken.None);
 
-        result.Value!.AiEnabled.Should().BeFalse();
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         var log = await db.AuditLogs.SingleAsync(a => a.Action == "RESOURCE_ALLOCATION_UPDATED");
         log.Details.Should().Be("Hạ quota vì hết hợp đồng");
         log.ChangesJson.Should().Contain((5 * Gb).ToString()).And.Contain((2 * Gb).ToString());
@@ -364,20 +395,20 @@ public class QuotaGovernanceTests
         await db.SaveChangesAsync();
 
         var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, Guid.NewGuid(), null, 2_000, null, null, "Cấp AI"), CancellationToken.None);
+            new UpdateWorkspaceResourcesCommand(ws.Id, Guid.NewGuid(), null, 2_000, null, "Cấp AI"), CancellationToken.None);
 
         result.Value!.AiTokens.Should().NotBeNull();
         result.Value.AiTokens!.Quota.Should().Be(2_000);
     }
 
     [Fact]
-    public async Task UpdateQuotaPolicy_AiDisabledByDefault_NewStudioStartsWithAiOff_OPS20()
+    public async Task UpdateQuotaPolicy_AppliesToNewStudio_OPS20()
     {
         var (db, admin, producer, _, _) = await SeedAsync();
         await using var _db = db;
         var settings = new WorkspaceDefaultsSettings();
         await new UpdateQuotaPolicyCommandHandler(db, settings).Handle(
-            new UpdateQuotaPolicyCommand(admin.Id, 8 * Gb, 2_000_000, 50, AiEnabledByDefault: false, WarningThresholdPercent: 90),
+            new UpdateQuotaPolicyCommand(admin.Id, 8 * Gb, 2_000_000, 50, WarningThresholdPercent: 90),
             CancellationToken.None);
         producer.GrantStudioCreation();
         await db.SaveChangesAsync();
@@ -386,9 +417,8 @@ public class QuotaGovernanceTests
             new CreateWorkspaceCommand(producer.Id, "Studio B"), CancellationToken.None);
 
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
-        (await db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == created.Value!.Id)).IsEnabled.Should().BeFalse();
+        (await db.WorkspaceAiConfigs.SingleAsync(c => c.WorkspaceId == created.Value!.Id)).MonthlyTokenQuota.Should().Be(2_000_000);
         var policy = (await new GetQuotaPolicyQueryHandler(db, settings).Handle(new GetQuotaPolicyQuery(), CancellationToken.None)).Value!;
-        policy.AiEnabledByDefault.Should().BeFalse();
         policy.WarningThresholdPercent.Should().Be(90);
     }
 
@@ -443,11 +473,12 @@ public class QuotaGovernanceTests
     }
 
     [Fact]
-    public void IsCountedThisMonth_ComparesUtcYearAndMonth_OPS22()
+    public void IsCountedThisMonth_ComparesVietnamYearAndMonth_OPS22()
     {
-        var now = new DateTime(2026, 12, 1, 0, 5, 0, DateTimeKind.Utc);
-        WorkspaceAiConfig.IsCountedThisMonth(new DateTime(2026, 11, 30, 23, 59, 0, DateTimeKind.Utc), now, now).Should().BeFalse();
-        WorkspaceAiConfig.IsCountedThisMonth(null, new DateTime(2026, 12, 1, 0, 1, 0, DateTimeKind.Utc), now).Should().BeTrue();
+        // 2026-11-30 17:05 UTC = 2026-12-01 00:05 giờ VN: đã sang kỳ tháng 12
+        var now = new DateTime(2026, 11, 30, 17, 5, 0, DateTimeKind.Utc);
+        WorkspaceAiConfig.IsCountedThisMonth(new DateTime(2026, 11, 30, 16, 59, 0, DateTimeKind.Utc), now, now).Should().BeFalse();
+        WorkspaceAiConfig.IsCountedThisMonth(null, new DateTime(2026, 11, 30, 17, 0, 0, DateTimeKind.Utc), now).Should().BeTrue();
         WorkspaceAiConfig.IsCountedThisMonth(new DateTime(2025, 12, 15, 0, 0, 0, DateTimeKind.Utc), now, now).Should().BeFalse();
     }
 }

@@ -23,17 +23,13 @@ public sealed record WorkspaceUsageDto(
     Guid WorkspaceId,
     UsageMeterDto Storage,
     UsageMeterDto? AiTokens,
-    bool? AiEnabled,
     UsageMeterDto? Images = null,
     UsageMeterDto? ActiveSessions = null,
     int? ActiveMemberCount = null,
     int? MaxConcurrentSessionsPerUser = null,
     UsageMeterDto? AiRequests = null,
     int? RequestsPerMinuteLimit = null,
-    TranslationMeterDto? TranslationCharacters = null,
-    TranslationMeterDto? TranslationTokens = null,
-    DateTime? TranslationNextResetAt = null,
-    IReadOnlyList<TranslationProviderUsageDto>? TranslationProviderUsage = null);
+    bool SharedTokenPool = false);
 
 public sealed record GetWorkspaceUsageQuery(Guid WorkspaceId) : IRequest<Result<WorkspaceUsageDto>>;
 
@@ -54,9 +50,13 @@ public sealed class GetWorkspaceUsageQueryHandler : IRequestHandler<GetWorkspace
 
         var ai = await _db.WorkspaceAiConfigs.AsNoTracking()
             .Where(c => c.WorkspaceId == q.WorkspaceId)
-            .Select(c => new { c.MonthlyTokenQuota, c.UsedTokensCurrentMonth, c.IsEnabled, c.MonthlyImageQuota, c.UsedImagesCurrentMonth,
-                c.MonthlyRequestQuota, c.UsedRequestsCurrentMonth, c.RequestsPerMinuteLimit, c.LastResetAt, c.CreatedAt, c.IsPrepaidTokenBudget,
-                c.MonthlyTranslationCharacterQuota, c.MonthlyTranslationTokenQuota })
+            .Select(c => new { c.MonthlyTokenQuota, c.UsedTokensCurrentMonth, c.MonthlyImageQuota, c.UsedImagesCurrentMonth,
+                c.MonthlyRequestQuota, c.UsedRequestsCurrentMonth, c.RequestsPerMinuteLimit, c.LastResetAt, c.CreatedAt, c.IsPrepaidTokenBudget })
+            .FirstOrDefaultAsync(ct);
+        // Kho token chung của chủ Studio (2026-12-09): đồng hồ token là của kho
+        var pool = await _db.StudioResourcePools.AsNoTracking()
+            .Where(p => !p.IsDeleted && _db.StudioWorkspaces.Any(w => w.Id == q.WorkspaceId && w.OwnerId == p.OwnerId))
+            .Select(p => new { p.Tokens, p.UsedTokens })
             .FirstOrDefaultAsync(ct);
         // OPS-22: tháng mới mà chưa gọi AI lần nào thì bộ đếm còn số tháng trước; hiện 0
         var aiCounted = ai is not null && WorkspaceAiConfig.IsCountedThisMonth(ai.LastResetAt, ai.CreatedAt, DateTime.UtcNow);
@@ -84,25 +84,18 @@ public sealed class GetWorkspaceUsageQueryHandler : IRequestHandler<GetWorkspace
             ? workspace.MaxConcurrentSessions.Value * Math.Max(1, memberUserIds.Count)
             : 0;
 
-        var usage = await TranslationUsageLedger.ReadUsageAsync(_db, [q.WorkspaceId], now, ct);
-        var providerUsage = usage[q.WorkspaceId].OrderBy(r => r.Provider).ThenBy(r => r.Meter).ToArray();
-
         return Result<WorkspaceUsageDto>.Success(new WorkspaceUsageDto(
             q.WorkspaceId,
             Meter(workspace.UsedStorageBytes, workspace.StorageQuotaBytes),
-            ai is null ? null : Meter(aiCounted || ai.IsPrepaidTokenBudget ? ai.UsedTokensCurrentMonth : 0, ai.MonthlyTokenQuota),
-            ai?.IsEnabled,
+            pool is not null ? Meter(pool.UsedTokens, pool.Tokens)
+                : ai is null ? null : Meter(aiCounted || ai.IsPrepaidTokenBudget ? ai.UsedTokensCurrentMonth : 0, ai.MonthlyTokenQuota),
             ai is null ? null : Meter(aiCounted ? ai.UsedImagesCurrentMonth : 0, ai.MonthlyImageQuota),
             Meter(activeSessionsCount, sessionQuota),
             activeMembersCount,
             workspace.MaxConcurrentSessions,
             ai is null ? null : Meter(aiCounted ? ai.UsedRequestsCurrentMonth : 0, ai.MonthlyRequestQuota),
             ai?.RequestsPerMinuteLimit,
-            TranslationUsageLedger.Meter(ai?.MonthlyTranslationCharacterQuota,
-                TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationCharacters)),
-            TranslationUsageLedger.Meter(ai?.MonthlyTranslationTokenQuota,
-                TranslationUsageLedger.SumMeter(providerUsage, QuotaResourceType.TranslationTokens)),
-            TranslationPeriod.Next(now), providerUsage));
+            pool is not null));
     }
 
     private static UsageMeterDto Meter(long used, long quota) =>

@@ -21,6 +21,7 @@ public class Series : BaseEntity
     /// <summary>V1.2: story arc của Series (Producer/Writer ghi), đưa vào input Writer Agent.</summary>
     public string? StoryArc { get; private set; }
     public ReadingDirection ReadingDirection { get; private set; }
+    public ReaderLayout ReaderLayout { get; private set; }
     public string Genre { get; private set; } = "Action";
     public string Format { get; private set; } = "Manga";
     public string? ReleaseScheduleJson { get; private set; }
@@ -35,6 +36,8 @@ public class Series : BaseEntity
 
     /// <summary>Cho phép một người vừa vẽ Concept vừa khoá Canon (nới lỏng BR-06 cho solo-creator, mặc định false).</summary>
     public bool AllowSoloCreatorReview { get; private set; }
+    /// <summary>Plan 28 Q8: Producer bật/tắt AI (viết, dịch, gợi ý) cho riêng Series này. Mặc định bật.</summary>
+    public bool AiEnabled { get; private set; } = true;
     /// <summary>Mức AI sinh ảnh của Series (Tắt / Chỉ gợi ý / Nháp theo bước); Producer đặt, mặc định Tắt.</summary>
     public AiImageLevel AiImageLevel { get; private set; } = AiImageLevel.Off;
     /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt: giữ chờ duyệt (mặc định) hay cho qua kèm dấu (TASK-425.22).</summary>
@@ -54,24 +57,15 @@ public class Series : BaseEntity
 
     public const int MaxColorFirstPageCount = 100;
 
-    /// <summary>ASG-10: mode chia việc mặc định ở Gate 1; null = chưa chọn (FE dùng Theo trang). Từng chương được đổi.</summary>
-    public ProductionSplitMode? DefaultSplitMode { get; private set; }
-
     /// <summary>Ngôn ngữ kịch bản gốc (BR-34), luôn là 'vi' (Q49c).</summary>
     public string OriginalLanguage { get; private set; } = ContentLanguages.Original;
 
-    /// <summary>Các ngôn ngữ phát hành (BR-34, luôn chứa OriginalLanguage, mặc định ['vi', 'en']).</summary>
-    public List<string> ReleaseLanguages { get; private set; } = [ContentLanguages.Vietnamese, ContentLanguages.English];
+    /// <summary>Các ngôn ngữ phát hành (BR-34): cố định Việt, Anh, Nhật cho mọi Series (quyết định 2026-12-10).</summary>
+    public List<string> ReleaseLanguages { get; private set; } = [.. ContentLanguages.All];
 
     public StudioWorkspace Workspace { get; private set; } = default!;
     public SeriesBible? Bible { get; private set; }
     public PipelineDefinition? PipelineDefinition { get; private set; }
-
-    /// <summary>Task 8: Series-level typography presets (replaces SeriesPreset.TypographyPresetsJson).</summary>
-    public ICollection<TypographyPreset> TypographyPresets { get; private set; } = [];
-
-    /// <summary>Task 9: Series-level consistency rules (replaces SeriesPreset.ConsistencyRulesJson).</summary>
-    public ICollection<ConsistencyRule> ConsistencyRules { get; private set; } = [];
 
     public ICollection<Chapter> Chapters { get; private set; } = [];
     public ICollection<SeriesMember> Members { get; private set; } = [];
@@ -85,7 +79,8 @@ public class Series : BaseEntity
         string? synopsis = null,
         string genre = "Action",
         string format = "Manga",
-        string? releaseScheduleJson = null)
+        string? releaseScheduleJson = null,
+        ReaderLayout readerLayout = ReaderLayout.Paged)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
 
@@ -95,6 +90,7 @@ public class Series : BaseEntity
             Title = title.Trim(),
             Synopsis = synopsis?.Trim(),
             ReadingDirection = readingDirection,
+            ReaderLayout = readerLayout,
             Genre = string.IsNullOrWhiteSpace(genre) ? "Action" : genre.Trim(),
             Format = string.IsNullOrWhiteSpace(format) ? "Manga" : format.Trim(),
             ReleaseScheduleJson = releaseScheduleJson?.Trim()
@@ -105,13 +101,6 @@ public class Series : BaseEntity
     {
         if (IsCompleted == isCompleted) return;
         IsCompleted = isCompleted;
-        UpdatedAt = DateTime.UtcNow;
-    }
-
-    public void SetDefaultSplitMode(ProductionSplitMode mode)
-    {
-        if (DefaultSplitMode == mode) return;
-        DefaultSplitMode = mode;
         UpdatedAt = DateTime.UtcNow;
     }
 
@@ -169,6 +158,13 @@ public class Series : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    public void SetAiEnabled(bool enabled)
+    {
+        if (AiEnabled == enabled) return;
+        AiEnabled = enabled;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void SetAllowSoloCreatorReview(bool allowSoloCreatorReview)
     {
         if (AllowSoloCreatorReview == allowSoloCreatorReview) return;
@@ -176,7 +172,7 @@ public class Series : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Producer thiết lập danh sách ngôn ngữ phát hành (BR-34). Ngôn ngữ gốc cố định là tiếng Việt (Q49c).</summary>
+    /// <summary>Đặt danh sách ngôn ngữ phát hành (BR-34). Ngôn ngữ gốc cố định là tiếng Việt (Q49c). Không còn API cho Producer đổi.</summary>
     public void SetLanguages(string originalLanguage, IEnumerable<string> releaseLanguages)
     {
         var original = ContentLanguages.Normalize(originalLanguage)
@@ -210,13 +206,15 @@ public class Series : BaseEntity
         string? genre = null,
         string? format = null,
         string? releaseScheduleJson = null,
-        string? storyArc = null)
+        string? storyArc = null,
+        ReaderLayout? readerLayout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         Title = title.Trim();
         if (storyArc != null) StoryArc = string.IsNullOrWhiteSpace(storyArc) ? null : storyArc.Trim();
         Synopsis = synopsis?.Trim();
         ReadingDirection = readingDirection;
+        if (readerLayout is { } layout) ReaderLayout = layout;
         if (!string.IsNullOrWhiteSpace(genre)) Genre = genre.Trim();
         if (!string.IsNullOrWhiteSpace(format)) Format = format.Trim();
         if (releaseScheduleJson != null) ReleaseScheduleJson = releaseScheduleJson.Trim();

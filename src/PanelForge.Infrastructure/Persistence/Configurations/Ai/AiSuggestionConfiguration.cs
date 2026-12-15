@@ -18,7 +18,6 @@ internal sealed class AiSuggestionConfiguration : IEntityTypeConfiguration<AiSug
         builder.Property(s => s.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
         builder.Property(s => s.SeriesId).HasColumnName("series_id").HasColumnType("uuid").IsRequired();
         builder.Property(s => s.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
-        builder.Property(s => s.SceneId).HasColumnName("scene_id").HasColumnType("uuid").IsRequired();
         builder.Property(s => s.Kind).HasColumnName("kind").HasColumnType("varchar(20)")
                .HasConversion(v => v.ToString(), v => Enum.Parse<AiSuggestionKind>(v)).IsRequired();
         builder.Property(s => s.Status).HasColumnName("status").HasColumnType("varchar(30)")

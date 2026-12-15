@@ -33,7 +33,6 @@ public sealed class GetPanelsByPageQueryHandler : IRequestHandler<GetPanelsByPag
                 p.CreatedAt,
                 p.UpdatedAt,
                 p.CreatedBy,
-                p.SceneId,
                 p.Version,
                 p.Direction,
                 p.BalloonCheckRequestedAt != null

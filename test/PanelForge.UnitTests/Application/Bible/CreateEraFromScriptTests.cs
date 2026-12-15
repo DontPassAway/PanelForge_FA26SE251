@@ -199,14 +199,12 @@ public class CreateEraFromScriptTests
     private Panel AddPanel(Chapter chapter, bool addDialogue)
     {
         var page = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
-        var scene = Scene.Create(chapter.Id, 1);
-        var panel = Panel.Create(page.Id, _db.Panels.Local.Count + 1, _db.Panels.Local.Count + 1, sceneId: scene.Id);
+        var panel = Panel.Create(page.Id, _db.Panels.Local.Count + 1, _db.Panels.Local.Count + 1);
         _db.Pages.Add(page);
-        _db.Scenes.Add(scene);
         _db.Panels.Add(panel);
         if (addDialogue)
         {
-            var line = ScriptLine.Create(scene.Id, 1, "Hello", null, speakerLabel: _entry.Name);
+            var line = ScriptLine.Create(chapter.Id, 1, "Hello", null, speakerLabel: _entry.Name);
             line.AssignToPanel(panel.Id);
             _db.ScriptLines.Add(line);
         }

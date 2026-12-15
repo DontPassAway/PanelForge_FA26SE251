@@ -12,7 +12,10 @@ using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.UnitTests.Application.Notifications;
 
-/// <summary>Assign Automation – Bước 5: R3 (giờ nhắc theo Studio, leo thang, ô bị ngâm) và G3 (nhắc chốt chương).</summary>
+/// <summary>
+/// Assign Automation chung cho mọi Studio (SystemFlowPolicy): R3 nhắc trước hạn 24 giờ, leo thang khi quá hạn 24 giờ,
+/// ô bị ngâm; G3 nhắc chốt chương.
+/// </summary>
 public class AutomationReminderTests
 {
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
@@ -31,14 +34,6 @@ public class AutomationReminderTests
         _db.SaveChanges();
     }
 
-    private void Settings(int lead = 24, int? escalation = null, bool autoNext = false)
-    {
-        var s = WorkspaceAutomationSettings.Create(_studio.Id);
-        s.Update(autoNext, AutoAssignMode.KeepPageOwner, false, lead, escalation);
-        _db.WorkspaceAutomationSettings.Add(s);
-        _db.SaveChanges();
-    }
-
     private (StageTaskLot Lot, StageTask Cell) OpenLot(DateTime? due)
     {
         var lot = StageTaskLot.Create(_chapter.SeriesId, _chapter.Id, _stageId, _artist, WorkspaceRole.Artist, _assigner, null, due);
@@ -53,33 +48,30 @@ public class AutomationReminderTests
         new SendAssignmentRemindersCommandHandler(_db).Handle(new SendAssignmentRemindersCommand(TimeSpan.FromHours(24), now), default);
 
     [Fact]
-    public async Task StudioLeadHours_ReplaceDefaultLead()
+    public async Task Reminds24HoursBeforeDue()
     {
         var now = DateTime.UtcNow;
         OpenLot(now.AddHours(30));
-        (await Run(now)).Should().Be(0, "mặc định 24 giờ");
+        (await Run(now)).Should().Be(0, "còn hơn 24 giờ");
 
-        Settings(lead: 48);
-        (await Run(now)).Should().Be(1);
+        (await Run(now.AddHours(7))).Should().Be(1);
         _db.Notifications.Should().ContainSingle(n => n.UserId == _artist && n.Type == NotificationType.AssignmentDueSoon);
     }
 
     [Fact]
-    public async Task OverdueBeyondEscalation_AlsoTellsOwner_Once()
+    public async Task OverdueBeyond24Hours_AlsoTellsOwner_Once()
     {
-        Settings(escalation: 12);
         var now = DateTime.UtcNow;
-        OpenLot(now.AddHours(-13));
+        OpenLot(now.AddHours(-25));
 
         (await Run(now)).Should().Be(3, "người làm + người giao + Owner");
         (await Run(now)).Should().Be(0);
-        _db.Notifications.Should().ContainSingle(n => n.UserId == _studio.OwnerId && n.Title.Contains("12 giờ"));
+        _db.Notifications.Should().ContainSingle(n => n.UserId == _studio.OwnerId && n.Title.Contains("24 giờ"));
     }
 
     [Fact]
-    public async Task OverdueWithinEscalation_DoesNotEscalate()
+    public async Task OverdueWithin24Hours_DoesNotEscalate()
     {
-        Settings(escalation: 12);
         var now = DateTime.UtcNow;
         OpenLot(now.AddHours(-3));
 
@@ -88,28 +80,26 @@ public class AutomationReminderTests
     }
 
     [Fact]
-    public async Task StaleReadyCell_TellsOwner_OnlyWhenEscalationSet()
+    public async Task StaleReadyCell_TellsOwner_After24Hours()
     {
         OpenLot(null);
-        var later = DateTime.UtcNow.AddHours(13);
 
-        (await Run(later)).Should().Be(0, "chưa đặt escalation_hours");
+        (await Run(DateTime.UtcNow.AddHours(13))).Should().Be(0, "chưa quá 24 giờ");
 
-        Settings(escalation: 12);
+        var later = DateTime.UtcNow.AddHours(25);
         (await Run(later)).Should().Be(1);
         (await Run(later)).Should().Be(0, "nội dung cố định nên không báo lặp");
         _db.Notifications.Should().ContainSingle(n => n.UserId == _studio.OwnerId && n.Title.Contains("bị ngâm"));
     }
 
     [Fact]
-    public async Task G3_NudgesOwnerOnce_WhenEveryCellApproved_AndAutomationOn()
+    public async Task G3_NudgesOwnerOnce_WhenEveryCellApproved()
     {
         _db.Pages.Add(Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300));
         var cell = StageTask.Create(_chapter.SeriesId, _chapter.Id, _stageId, null);
         _db.StageTasks.Add(cell);
         _db.SaveChanges();
 
-        Settings(autoNext: true);
         await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
         _db.Notifications.Should().BeEmpty("còn ô chưa duyệt");
 
@@ -124,13 +114,31 @@ public class AutomationReminderTests
         _db.Notifications.Should().ContainSingle(n => n.UserId == _studio.OwnerId && n.Title.Contains("sẵn sàng chốt"));
     }
 
+    /// <summary>Quyết định 2026-12-10: duyệt hết trang mà ô duyệt cả chương chưa có người thì báo Producer giao hoặc tự duyệt.</summary>
     [Fact]
-    public async Task G3_DoesNothing_WhenAutomationOff()
+    public async Task ChapterReviewOpen_NudgesOwnerToAssignOrReview_Once()
     {
+        var pipeline = PipelineDefinition.Create(_studio.Id, "Moon", null, _chapter.SeriesId, false);
+        var letter = pipeline.AddStage("Letter", "letter", 1, null, WorkspaceRole.Letterer, isApprovalGate: true, isInitial: true, isTerminal: false);
+        var review = pipeline.AddStage("Review", "review", 2, null, WorkspaceRole.Editor, isApprovalGate: true, isInitial: false, isTerminal: false);
+        _db.PipelineDefinitions.Add(pipeline);
         _db.Pages.Add(Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300));
+        var page = StageTask.Create(_chapter.SeriesId, _chapter.Id, letter.Id, Guid.NewGuid());
+        var chapterReview = StageTask.Create(_chapter.SeriesId, _chapter.Id, review.Id, null);
+        _db.StageTasks.AddRange(page, chapterReview);
         _db.SaveChanges();
 
         await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
-        _db.Notifications.Should().BeEmpty();
+        _db.Notifications.Should().BeEmpty("trang chưa qua Final");
+
+        page.AssignTo(Guid.NewGuid(), true);
+        page.Start(true);
+        page.Submit(null, isApprovalGate: false);
+        _db.SaveChanges();
+
+        await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
+        await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
+        _db.Notifications.Should().ContainSingle(n => n.UserId == _studio.OwnerId && n.Title.Contains("chờ duyệt cả chương"));
+        _db.Notifications.Should().NotContain(n => n.Title.Contains("sẵn sàng chốt"), "ô duyệt cả chương chưa xong");
     }
 }

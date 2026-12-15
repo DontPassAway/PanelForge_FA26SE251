@@ -15,7 +15,6 @@ public sealed record AiUsageReportItemDto(
     long MonthlyTokenQuota,
     long UsedTokensCurrentMonth,
     double UsagePercent,
-    bool IsEnabled,
     DateTime PeriodFrom,
     DateTime PeriodTo,
     int CallCount,

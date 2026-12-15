@@ -46,26 +46,19 @@ public sealed class GetBibleEntryUsagesQueryHandler : IRequestHandler<GetBibleEn
 
         var candidateLines = await _dbContext.ScriptLines
             .Where(l => linkedLineIds.Contains(l.Id) || (l.SpeakerLabel != null && l.SpeakerLabel != ""))
-            .Select(l => new { l.Id, l.SceneId, l.SpeakerLabel })
+            .Select(l => new { l.Id, l.ChapterId, l.SpeakerLabel })
             .ToListAsync(ct);
 
         var lines = candidateLines
             .Where(l => linkedLineIds.Contains(l.Id) || (l.SpeakerLabel != null && entry.NormalizedName == SpeakerResolver.NormalizeSpeaker(l.SpeakerLabel)))
-            .Select(l => new { l.Id, l.SceneId })
+            .Select(l => new { l.Id, l.ChapterId })
             .ToList();
 
         if (lines.Count == 0)
             return Result<IReadOnlyList<BibleEntryUsageDto>>.Success([]);
 
-        var sceneIds = lines.Select(l => l.SceneId).Distinct().ToList();
-        var sceneChapter = await _dbContext.Scenes
-            .Where(s => sceneIds.Contains(s.Id))
-            .Select(s => new { s.Id, s.ChapterId })
-            .ToDictionaryAsync(s => s.Id, s => s.ChapterId, ct);
-
         var linesPerChapter = lines
-            .Where(l => sceneChapter.ContainsKey(l.SceneId))
-            .GroupBy(l => sceneChapter[l.SceneId])
+            .GroupBy(l => l.ChapterId)
             .ToDictionary(g => g.Key, g => g.Count());
 
         var chapterIds = linesPerChapter.Keys.ToList();

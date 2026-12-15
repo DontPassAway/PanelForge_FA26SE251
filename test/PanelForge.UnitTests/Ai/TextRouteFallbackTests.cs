@@ -162,7 +162,7 @@ public class TextRouteFallbackTests
     {
         var workspaceId = Guid.NewGuid();
         var provider = new CopilotProvider(route, WorkspaceAiConfig.Create(workspaceId), ReservedTokens: 4_000);
-        var run = AiWorkflowRun.Create(workspaceId, Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(),
+        var run = AiWorkflowRun.Create(workspaceId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             route.Primary.Provider, route.Primary.TextModel, "brief", ReadingDirection.RightToLeft, 0, 1, null, "{}", "[]",
             AiWorkflowType.Copilot);
 

@@ -29,7 +29,7 @@ public class ReviewNewKindsTests
         var runId = await h.RunMockAsync(AiWorkflowType.Storyboard);
         var layout = await h.SuggestionAsync(runId, AiSuggestionKind.Layout);
         var current = await h.Db.ContentRevisions.SingleAsync();
-        h.Db.ContentRevisions.Add(ContentRevision.Create(current.ChapterId, current.SceneId, ContentRevisionKind.Script, 2, "Sửa tay",
+        h.Db.ContentRevisions.Add(ContentRevision.Create(current.ChapterId, ContentRevisionKind.Script, 2, "Sửa tay",
             current.PayloadJson, "hash-manual", current.Id, null));
         await h.Db.SaveChangesAsync();
 

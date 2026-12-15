@@ -39,7 +39,7 @@ public sealed class AssignPanelScriptLinesCommandHandler
         var wanted = command.ScriptLineIds.Distinct().ToList();
         var lines = await _db.ScriptLines
             .Where(l => wanted.Contains(l.Id) || l.PanelId == panel.Id)
-            .Select(l => new { Line = l, ChapterId = l.Scene.ChapterId })
+            .Select(l => new { Line = l, ChapterId = l.ChapterId })
             .ToListAsync(ct);
 
         var missing = wanted.Except(lines.Select(x => x.Line.Id)).ToList();

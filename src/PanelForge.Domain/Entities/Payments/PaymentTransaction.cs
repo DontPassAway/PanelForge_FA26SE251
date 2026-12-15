@@ -45,12 +45,6 @@ public class PaymentTransaction : BaseEntity
     /// </summary>
     public string? ProviderReference { get; private set; }
 
-    /// <summary>
-    /// Q52: tiền chuyển thẳng vào tài khoản ngân hàng của Studio (mở khoá chương bằng VietQR khi Studio đã khai tài khoản).
-    /// Chỉ Producer/Owner của Studio đối soát được; SePay của nền tảng không thấy giao dịch này.
-    /// </summary>
-    public bool PaidToStudio { get; private set; }
-
     public User User { get; private set; } = default!;
     public StudioWorkspace? Workspace { get; private set; }
     public Series? Series { get; private set; }
@@ -72,11 +66,8 @@ public class PaymentTransaction : BaseEntity
         Guid? seriesId = null,
         Guid? chapterId = null,
         string? language = null,
-        Guid? studioPlanId = null,
-        bool paidToStudio = false)
+        Guid? studioPlanId = null)
     {
-        if (paidToStudio && workspaceId is null)
-            throw new ArgumentException("Giao dịch trả cho Studio phải gắn Studio.", nameof(workspaceId));
         ArgumentException.ThrowIfNullOrWhiteSpace(orderCode);
         // qrImageUrl được phép rỗng: giao dịch trừ thẳng từ số dư Ví (mở chương / VIP) không có mã VietQR.
         ArgumentException.ThrowIfNullOrWhiteSpace(bankBin);
@@ -99,8 +90,7 @@ public class PaymentTransaction : BaseEntity
             SeriesId = seriesId,
             ChapterId = chapterId,
             Language = language,
-            StudioPlanId = studioPlanId,
-            PaidToStudio = paidToStudio
+            StudioPlanId = studioPlanId
         };
     }
 

@@ -121,12 +121,6 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
             .Select(p => (Guid?)p.Page.Chapter.Series.WorkspaceId)
             .FirstOrDefaultAsync(cancellationToken);
 
-    public Task<Guid?> GetWorkspaceIdOfSceneAsync(Guid sceneId, CancellationToken cancellationToken = default)
-        => _dbContext.Scenes
-            .Where(s => s.Id == sceneId)
-            .Select(s => (Guid?)s.Chapter.Series.WorkspaceId)
-            .FirstOrDefaultAsync(cancellationToken);
-
     public Task<Guid?> GetSeriesIdOfChapterAsync(Guid chapterId, CancellationToken cancellationToken = default)
         => _dbContext.Chapters
             .Where(c => c.Id == chapterId)
@@ -143,12 +137,6 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         => _dbContext.Panels
             .Where(p => p.Id == panelId)
             .Select(p => (Guid?)p.Page.Chapter.SeriesId)
-            .FirstOrDefaultAsync(cancellationToken);
-
-    public Task<Guid?> GetSeriesIdOfSceneAsync(Guid sceneId, CancellationToken cancellationToken = default)
-        => _dbContext.Scenes
-            .Where(s => s.Id == sceneId)
-            .Select(s => (Guid?)s.Chapter.SeriesId)
             .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<bool> IsSeriesMemberAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default)

@@ -55,31 +55,11 @@ public class VietQrPaymentFlowTests
         new CreateTopupCommandHandler(_db, new DefaultBankSettings()).Handle(new CreateTopupCommand(_readerId, request), default);
 
     [Fact]
-    public async Task ChapterUnlockOrder_UsesServerPrice_AndStudioContext_IgnoringClientAmount()
+    public async Task ChapterUnlockOrder_ViaVietQr_IsRejected_Q58()
     {
-        var result = await CreateOrder(new TopupRequest(AmountVnd: 1000, ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.AmountVnd.Should().Be(15000);
-        result.Value.Purpose.Should().Be("ChapterUnlock");
-        result.Value.TransferContent.Should().Be(result.Value.OrderId, "nội dung CK phải trùng addInfo trong ảnh QR");
-        result.Value.QrCodeUrl.Should().Contain($"addInfo={result.Value.OrderId}").And.Contain("amount=15000");
-
-        var tx = await _db.PaymentTransactions.SingleAsync();
-        tx.Status.Should().Be(PaymentTransactionStatus.Pending);
-        tx.Type.Should().Be(PaymentTransactionType.ChapterUnlock);
-        tx.WorkspaceId.Should().Be(_studio.Id);
-        tx.SeriesId.Should().Be(_series.Id);
-        tx.ChapterId.Should().Be(_paidChapter.Id);
-    }
-
-    [Fact]
-    public async Task ChapterUnlockOrder_ForFreeChapter_IsRejected()
-    {
-        var result = await CreateOrder(new TopupRequest(ChapterId: _freeChapter.Id, Purpose: "ChapterUnlock"));
-
+        var result = await CreateOrder(new TopupRequest(AmountVnd: 15000, ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
         result.IsSuccess.Should().BeFalse();
-        (await _db.PaymentTransactions.CountAsync()).Should().Be(0);
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
 
     [Fact]
@@ -94,28 +74,10 @@ public class VietQrPaymentFlowTests
     }
 
     [Fact]
-    public async Task ChapterUnlockOrder_IsAttributedToChapterStudio()
+    public async Task RepeatedTopupOrder_WithinWindow_ReusesSamePendingOrder()
     {
-        var result = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
-
-        result.IsSuccess.Should().BeTrue();
-        (await _db.PaymentTransactions.SingleAsync()).WorkspaceId.Should().Be(_studio.Id);
-    }
-
-    [Fact]
-    public async Task VipOrder_IsRejected_OPS11()
-    {
-        var result = await CreateOrder(new TopupRequest(Purpose: "VipSubscription", VipPlan: "monthly"));
-
-        result.IsSuccess.Should().BeFalse("Q4: bỏ gói VIP");
-        (await _db.PaymentTransactions.AnyAsync()).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task RepeatedOrder_WithinWindow_ReusesSamePendingOrder()
-    {
-        var first = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
-        var second = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
+        var first = await CreateOrder(new TopupRequest(AmountVnd: 50000));
+        var second = await CreateOrder(new TopupRequest(AmountVnd: 50000));
 
         second.Value!.OrderId.Should().Be(first.Value!.OrderId);
         (await _db.PaymentTransactions.CountAsync()).Should().Be(1);
@@ -146,36 +108,6 @@ public class VietQrPaymentFlowTests
     }
 
     [Fact]
-    public async Task AdminCannotGrantChapterEntitlement()
-    {
-        var order = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock"));
-        var tx = await _db.PaymentTransactions.SingleAsync(t => t.OrderCode == order.Value!.OrderId);
-
-        var approved = await new ApprovePaymentCommandHandler(_db)
-            .Handle(new ApprovePaymentCommand(_studio.Id, tx.Id, _producerId), default);
-
-        approved.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await _db.ChapterEntitlements.AnyAsync(e => e.UserId == _readerId && e.ChapterId == _paidChapter.Id))
-            .Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task WalletUnlock_ChargesChapterPrice_AndRecordsTransaction()
-    {
-        _db.ReaderWallets.Add(ReaderWallet.Create(_readerId, 20000m));
-        await _db.SaveChangesAsync();
-
-        var result = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new UnlockChapterCommand(_readerId, new UnlockChapterRequest(_paidChapter.Id, PriceVnd: 1)), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RemainingBalanceVnd.Should().Be(5000, "giá lấy từ chương, không phải từ client");
-        var tx = await _db.PaymentTransactions.SingleAsync();
-        tx.Status.Should().Be(PaymentTransactionStatus.Approved);
-        tx.QrImageUrl.Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task WorkspacePaymentsSummary_SeparatesTopupsFromUnlockRevenue_NoDoubleCounting()
     {
         var reader = PanelForge.Domain.Entities.Identity.User.Create("reader@test.local", "Reader");
@@ -197,7 +129,7 @@ public class VietQrPaymentFlowTests
         var platform = (await queryHandler.Handle(new((Guid?)null), default)).Value!;
 
         afterTopup.Summary.TotalTopupsVnd.Should().Be(0m, "Q13: tiền nạp Ví thuộc nền tảng, không thuộc Studio");
-        platform.Summary.TotalTopupsVnd.Should().Be(0m);
+        platform.Summary.TotalTopupsVnd.Should().Be(100000m);
         afterTopup.Summary.TotalUnlockRevenueVnd.Should().Be(0m);
         afterTopup.Summary.TotalRevenueVnd.Should().Be(0m, "nạp ví không phải doanh thu mở khóa (AUD-BE-07)");
 
@@ -211,9 +143,9 @@ public class VietQrPaymentFlowTests
         afterUnlock.Summary.TotalUnlockRevenueVnd.Should().Be(15000m);
         afterUnlock.Summary.TotalRevenueVnd.Should().Be(15000m);
         var admin = (await queryHandler.Handle(new(null), default)).Value!;
-        admin.Summary.TotalRevenueVnd.Should().Be(0m);
-        admin.Summary.TotalUnlockedChapters.Should().Be(0);
-        admin.Summary.ByLanguage.Should().BeEmpty();
+        admin.Summary.TotalTopupsVnd.Should().Be(100000m);
+        admin.Summary.TotalUnlockRevenueVnd.Should().Be(15000m);
+        admin.Summary.TotalRevenueVnd.Should().Be(100000m, "chỉ tiền thật vào nền tảng, không đếm hai lần mở khoá bằng Ví");
     }
 
     // ─── AUD-BE-10: mã đơn, ngôn ngữ, giá kỳ vọng, phạm vi duyệt ────────────
@@ -228,24 +160,6 @@ public class VietQrPaymentFlowTests
             code.Should().MatchRegex(@"^PF\d{10}$");
             codes.Add(code).Should().BeTrue();
         }
-    }
-
-    [Fact]
-    public async Task SwitchingEditionLanguage_CreatesSeparatePendingOrder_DoesNotReuseOtherLanguage()
-    {
-        TestEditions.Monetize(_db, _paidChapter.Id, isPaid: true, priceVnd: 15000m, language: "en");
-        await _db.SaveChangesAsync();
-
-        var viOrder = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock", Language: "vi"));
-        var enOrder = await CreateOrder(new TopupRequest(ChapterId: _paidChapter.Id, Purpose: "ChapterUnlock", Language: "en"));
-
-        viOrder.IsSuccess.Should().BeTrue();
-        enOrder.IsSuccess.Should().BeTrue();
-        enOrder.Value!.OrderId.Should().NotBe(viOrder.Value!.OrderId);
-
-        var txs = await _db.PaymentTransactions.ToListAsync();
-        txs.Should().HaveCount(2);
-        txs.Select(t => t.Language).Should().BeEquivalentTo(["vi", "en"]);
     }
 
     [Fact]

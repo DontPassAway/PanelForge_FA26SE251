@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Admin.Models;
 using PanelForge.Application.Features.Audit.Common;
 using PanelForge.Application.Features.Auth.Common;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Admin.Queries.GetAdminUserDetail;
@@ -22,7 +23,7 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             return Result<AdminUserDetailDto>.Failure("Không tìm thấy tài khoản.", ResultErrorCodes.NotFound);
 
         var now = DateTime.UtcNow;
-        var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var monthStart = AiMonth.Start(now);
 
         // Cùng điều kiện "phiên còn hiệu lực" với màn Thiết bị đăng nhập của chính người dùng (GetActiveSessions).
         var policy = await SessionPolicy.ForUserAsync(db, user.Id, ct);
@@ -52,6 +53,68 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             .ToListAsync(ct);
 
 
+        var walletEntity = await db.ReaderWallets.AsNoTracking()
+            .FirstOrDefaultAsync(w => w.UserId == user.Id && !w.IsDeleted, ct);
+        var topUpTotal = await db.PaymentTransactions.AsNoTracking()
+            .Where(t => t.UserId == user.Id && !t.IsDeleted && t.Type == PaymentTransactionType.Topup && t.Status == PaymentTransactionStatus.Approved)
+            .SumAsync(t => (decimal?)t.AmountVnd, ct) ?? 0m;
+        var pendingTopUps = await db.PaymentTransactions.AsNoTracking()
+            .CountAsync(t => t.UserId == user.Id && !t.IsDeleted && t.Type == PaymentTransactionType.Topup && t.Status == PaymentTransactionStatus.Pending, ct);
+        var unlockedEditions = await db.ChapterEntitlements.AsNoTracking()
+            .CountAsync(e => e.UserId == user.Id && !e.IsDeleted, ct);
+        var recentTx = await db.PaymentTransactions.AsNoTracking()
+            .Where(t => t.UserId == user.Id && !t.IsDeleted)
+            .OrderByDescending(t => t.CreatedAt)
+            .Take(10)
+            .Select(t => new AdminUserWalletTransactionDto(
+                t.Id, t.OrderCode, t.Type.ToString(), t.AmountVnd, t.Status.ToString(), t.CreatedAt, t.ConfirmedAt))
+            .ToListAsync(ct);
+
+        var walletDto = new AdminUserWalletDto(
+            BalanceVnd: walletEntity?.BalanceVnd ?? 0m,
+            TopUpTotalVnd: topUpTotal,
+            UnlockedEditions: unlockedEditions,
+            PendingTopUps: pendingTopUps,
+            RecentTransactions: recentTx);
+
+        AdminUserResourcePoolDto? poolDto = null;
+        var pool = await db.StudioResourcePools.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.OwnerId == user.Id && !p.IsDeleted, ct);
+        if (pool is not null)
+        {
+            var ownedStudios = await db.StudioWorkspaces.AsNoTracking()
+                .Where(w => w.OwnerId == user.Id && !w.IsDeleted)
+                .OrderBy(w => w.Name)
+                .Select(w => new { w.Id, w.Name, w.StorageQuotaBytes, w.UsedStorageBytes })
+                .ToListAsync(ct);
+            var ownedIds = ownedStudios.Select(s => s.Id).ToList();
+            var aiConfigs = await db.WorkspaceAiConfigs.AsNoTracking()
+                .Where(c => ownedIds.Contains(c.WorkspaceId))
+                .Select(c => new { c.WorkspaceId, c.MonthlyTokenQuota, c.UsedTokensCurrentMonth })
+                .ToDictionaryAsync(c => c.WorkspaceId, ct);
+
+            var studioRows = ownedStudios.Select(s =>
+            {
+                aiConfigs.TryGetValue(s.Id, out var aiCfg);
+                return new AdminUserStudioPoolRowDto(
+                    s.Id,
+                    s.Name,
+                    s.StorageQuotaBytes,
+                    s.UsedStorageBytes,
+                    aiCfg?.MonthlyTokenQuota ?? 0,
+                    aiCfg?.UsedTokensCurrentMonth ?? 0);
+            }).ToList();
+
+            poolDto = new AdminUserResourcePoolDto(
+                TotalStorageBytes: pool.StorageBytes,
+                AllocatedStorageBytes: studioRows.Sum(r => r.AllocatedStorageBytes),
+                UsedStorageBytes: studioRows.Sum(r => r.UsedStorageBytes),
+                TotalTokens: pool.Tokens,
+                AllocatedTokens: studioRows.Sum(r => r.AllocatedTokens),
+                UsedTokens: pool.UsedTokens,
+                Studios: studioRows);
+        }
+
         var usage = db.AiUsageRecords.AsNoTracking().Where(r => r.UserId == user.Id && r.OccurredAtUtc >= monthStart);
         var aiUsage = new AdminUserAiUsageDto(
             Tokens: await usage.SumAsync(r => (long?)r.TotalTokens, ct) ?? 0,
@@ -69,8 +132,9 @@ public sealed class GetAdminUserDetailQueryHandler(IPanelForgeDbContext db)
             user.Id, user.Email, user.FullName, user.PhoneNumber, user.AvatarUrl, user.Role.ToString(),
             user.CanCreateStudio, user.IsActive, user.IsEmailConfirmed, user.IsPendingInvitation, user.TwoFactorEnabled,
             user.CreatedAt, user.UpdatedAt, lastActiveAt,
-            sessions, memberships, null,
+            sessions, memberships, walletDto,
             aiUsage,
-            activity));
+            activity,
+            poolDto));
     }
 }

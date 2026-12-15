@@ -34,7 +34,6 @@ public class DynamicEntityLinkingAndScriptFlowTests
     private readonly StudioWorkspace _studio = StudioWorkspace.Create("Studio", Guid.NewGuid());
     private readonly DomainSeries _series;
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
     private readonly Page _page;
     private readonly Panel _panel1;
     private readonly Panel _panel2;
@@ -49,14 +48,13 @@ public class DynamicEntityLinkingAndScriptFlowTests
     {
         _series = DomainSeries.Create(_studio.Id, "Manga V2.5", ReadingDirection.RightToLeft);
         _chapter = Chapter.Create(_series.Id, 1);
-        _scene = Scene.Create(_chapter.Id, 1);
         _page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         _panel1 = Panel.Create(_page.Id, 1, 1, "0,0,600,900");
         _panel2 = Panel.Create(_page.Id, 2, 2, "600,0,600,900");
 
-        _line1 = ScriptLine.Create(_scene.Id, 1, "Lời thoại panel 1", "Chỉ dẫn 1");
+        _line1 = ScriptLine.Create(_chapter.Id, 1, "Lời thoại panel 1", "Chỉ dẫn 1");
         _line1.AssignToPanel(_panel1.Id);
-        _line2 = ScriptLine.Create(_scene.Id, 2, "Lời thoại panel 2", "Chỉ dẫn 2");
+        _line2 = ScriptLine.Create(_chapter.Id, 2, "Lời thoại panel 2", "Chỉ dẫn 2");
         _line2.AssignToPanel(_panel2.Id);
 
         _bible = SeriesBible.Create(_series.Id, _studio.Id, "Series Bible", "Mô tả");
@@ -64,7 +62,6 @@ public class DynamicEntityLinkingAndScriptFlowTests
         _db.StudioWorkspaces.Add(_studio);
         _db.Series.Add(_series);
         _db.Chapters.Add(_chapter);
-        _db.Scenes.Add(_scene);
         _db.Pages.Add(_page);
         _db.Panels.AddRange(_panel1, _panel2);
         _db.ScriptLines.AddRange(_line1, _line2);

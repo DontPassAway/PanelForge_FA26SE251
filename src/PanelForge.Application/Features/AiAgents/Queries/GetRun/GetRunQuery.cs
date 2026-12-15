@@ -36,7 +36,7 @@ public sealed class GetRunQueryHandler : IRequestHandler<GetRunQuery, Result<AiR
         var decisions = await _db.AiSuggestionDecisions.AsNoTracking().Where(d => ids.Contains(d.SuggestionId)).ToListAsync(ct);
 
         return Result<AiRunDto>.Success(new AiRunDto(
-            run.Id, run.SeriesId, run.ChapterId, run.SceneId, run.RequestedByUserId, run.Status, run.Provider, run.Model,
+            run.Id, run.SeriesId, run.ChapterId, run.RequestedByUserId, run.Status, run.Provider, run.Model,
             run.Brief, run.ReadingDirection, run.RevisionRounds, run.MaxRevisionRounds, run.BaseChapterVersion,
             run.BaseScriptRevisionId, AiRunHelpers.ReadGuidList(run.BibleRevisionIdsJson), run.ErrorCode, run.ErrorMessage,
             run.CreatedAt, run.LastActivityAtUtc, run.CompletedAtUtc,

@@ -12,7 +12,6 @@ namespace PanelForge.Application.Features.ScriptComments;
 public sealed record ScriptCommentDto(
     Guid Id,
     Guid ChapterId,
-    Guid? SceneId,
     Guid? ScriptLineId,
     string? QuotedText,
     string Body,
@@ -31,7 +30,7 @@ public sealed record GetScriptCommentsQuery(Guid ChapterId, Guid UserId) : IRequ
 
 /// <summary>D12: Editor (chính) hoặc Producer góp ý theo dòng; không đổi trạng thái kịch bản.</summary>
 public sealed record AddScriptCommentCommand(
-    Guid ChapterId, Guid UserId, Guid? SceneId, Guid? ScriptLineId, string? QuotedText, string Body)
+    Guid ChapterId, Guid UserId, Guid? ScriptLineId, string? QuotedText, string Body)
     : IRequest<Result<ScriptCommentDto>>;
 
 /// <summary>BR-37.4: Writer đóng góp ý kịch bản (Fixed hoặc Kept) kèm phản hồi tùy chọn.</summary>
@@ -77,7 +76,7 @@ public sealed class ScriptCommentHandlers :
 
         var liveLineIds = (await _db.ScriptLines.AsNoTracking()
             .Where(l => !l.IsDeleted &&
-                ((l.PanelId != null && l.Panel!.Page.ChapterId == q.ChapterId) || l.Scene.ChapterId == q.ChapterId))
+                l.ChapterId == q.ChapterId)
             .Select(l => l.Id)
             .ToListAsync(ct)).ToHashSet();
 
@@ -100,10 +99,10 @@ public sealed class ScriptCommentHandlers :
 
         if (cmd.ScriptLineId is { } lineId &&
             !await _db.ScriptLines.AnyAsync(l => l.Id == lineId && !l.IsDeleted &&
-                ((l.PanelId != null && l.Panel!.Page.ChapterId == cmd.ChapterId) || l.Scene.ChapterId == cmd.ChapterId), ct))
+                l.ChapterId == cmd.ChapterId, ct))
             return Result<ScriptCommentDto>.Failure("Dòng kịch bản không thuộc chương này.", ResultErrorCodes.Validation);
 
-        var comment = ScriptComment.Create(cmd.ChapterId, cmd.SceneId, cmd.ScriptLineId, cmd.QuotedText, cmd.Body, cmd.UserId);
+        var comment = ScriptComment.Create(cmd.ChapterId, cmd.ScriptLineId, cmd.QuotedText, cmd.Body, cmd.UserId);
         _db.ScriptComments.Add(comment);
 
         var chapter = await _db.Chapters.FirstAsync(c => c.Id == cmd.ChapterId, ct);
@@ -204,13 +203,12 @@ public sealed class ScriptCommentHandlers :
         if (!scriptLineId.HasValue) return false;
         return !await _db.ScriptLines.AsNoTracking()
             .AnyAsync(l => l.Id == scriptLineId.Value && !l.IsDeleted &&
-                ((l.PanelId != null && l.Panel!.Page.ChapterId == chapterId) || l.Scene.ChapterId == chapterId), ct);
+                l.ChapterId == chapterId, ct);
     }
 
     private static ScriptCommentDto ToDto(ScriptComment c, IReadOnlyDictionary<Guid, string> names, bool isLineDeleted) => new(
         c.Id,
         c.ChapterId,
-        c.SceneId,
         c.ScriptLineId,
         c.QuotedText,
         c.Body,

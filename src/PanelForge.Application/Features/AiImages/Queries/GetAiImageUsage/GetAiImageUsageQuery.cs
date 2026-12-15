@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Queries.GetAiImageUsage;
@@ -60,7 +61,7 @@ public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsag
         if (!await _auth.HasWorkspaceRoleAsync(q.UserId, workspaceId, [WorkspaceRole.Producer, WorkspaceRole.Editor], ct))
             return AiRunHelpers.Fail<AiImageUsageDto>("Chỉ Producer hoặc Editor của Studio xem được chi phí AI sinh ảnh.", ResultErrorCodes.Forbidden);
         var now = DateTime.UtcNow;
-        var from = q.From ?? new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var from = q.From ?? AiMonth.Start(now);
         var to = q.To ?? now.AddSeconds(1);
         if (from >= to) return AiRunHelpers.Fail<AiImageUsageDto>("from phải trước to.", ResultErrorCodes.Validation);
 
@@ -93,7 +94,7 @@ public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsag
         var generatedCount = drafts.Count(d => d.AssetId != null);
         var usedCount = drafts.Count(d => d.Status == AiImageDraftStatus.Used);
 
-        // Lần nộp (giao việc lẫn lưới) có version AI bị Editor trả về trong kỳ
+        // Lần nộp trên lưới có version AI bị Editor trả về trong kỳ
         var chapterIds = await _db.Chapters.AsNoTracking()
             .Where(c => q.SeriesId == null ? seriesNames.Keys.Contains(c.SeriesId) : c.SeriesId == q.SeriesId)
             .Select(c => c.Id).ToListAsync(ct);
@@ -103,11 +104,9 @@ public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsag
         var returned = 0;
         if (aiRefs.Count > 0)
         {
-            var rejectedA = await _db.Submissions.AsNoTracking().Where(s => chapterIds.Contains(s.ChapterId)
+            var rejected = await _db.StageTaskSubmissions.AsNoTracking().Where(s => chapterIds.Contains(s.ChapterId)
                 && s.Status == SubmissionStatus.Rejected && s.DecidedAt >= from && s.DecidedAt < to).Select(s => s.ArtworkReferenceIds).ToListAsync(ct);
-            var rejectedG = await _db.StageTaskSubmissions.AsNoTracking().Where(s => chapterIds.Contains(s.ChapterId)
-                && s.Status == SubmissionStatus.Rejected && s.DecidedAt >= from && s.DecidedAt < to).Select(s => s.ArtworkReferenceIds).ToListAsync(ct);
-            returned = rejectedA.Concat(rejectedG).Count(ids => ids.Any(aiRefs.Contains));
+            returned = rejected.Count(ids => ids.Any(aiRefs.Contains));
         }
 
         // TASK-425.36: chỉ số "lệch so với bước trước"

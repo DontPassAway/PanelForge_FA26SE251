@@ -40,7 +40,8 @@ public sealed record PreviewChapterDto(
     string WatermarkText,
     DateTime ExpiresAt,
     long ChapterVersion,
-    IReadOnlyList<PreviewPageDto> Pages);
+    IReadOnlyList<PreviewPageDto> Pages,
+    ReaderLayout ReaderLayout = ReaderLayout.Paged);
 
 public sealed record PreviewFeedbackDto(
     Guid Id,

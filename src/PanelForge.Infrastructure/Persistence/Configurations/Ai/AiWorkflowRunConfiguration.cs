@@ -18,7 +18,6 @@ internal sealed class AiWorkflowRunConfiguration : IEntityTypeConfiguration<AiWo
         builder.Property(r => r.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
         builder.Property(r => r.SeriesId).HasColumnName("series_id").HasColumnType("uuid").IsRequired();
         builder.Property(r => r.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
-        builder.Property(r => r.SceneId).HasColumnName("scene_id").HasColumnType("uuid");
         builder.Property(r => r.ReservedTokens).HasColumnName("reserved_tokens").HasColumnType("bigint").HasDefaultValue(0L).IsRequired();
         // Run tạo trước khi có loại workflow đọc như FullScene (giá trị mặc định ở DB cũng là FullScene)
         builder.Property(r => r.WorkflowType).HasColumnName("workflow_type").HasColumnType("varchar(30)")
@@ -63,6 +62,5 @@ internal sealed class AiWorkflowRunConfiguration : IEntityTypeConfiguration<AiWo
         builder.HasOne<StudioWorkspace>().WithMany().HasForeignKey(r => r.WorkspaceId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Series>().WithMany().HasForeignKey(r => r.SeriesId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Chapter>().WithMany().HasForeignKey(r => r.ChapterId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<Scene>().WithMany().HasForeignKey(r => r.SceneId).OnDelete(DeleteBehavior.Restrict);
     }
 }

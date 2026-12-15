@@ -176,7 +176,7 @@ public sealed class GetChapterCastQueryHandler
 
         // Load script lines and bible links
         var lines = await _db.ScriptLines.AsNoTracking()
-            .Where(l => (l.PanelId != null && l.Panel!.Page.ChapterId == q.ChapterId) || l.Scene.ChapterId == q.ChapterId)
+            .Where(l => l.ChapterId == q.ChapterId)
             .OrderBy(l => l.LineOrder)
             .Select(l => new
             {

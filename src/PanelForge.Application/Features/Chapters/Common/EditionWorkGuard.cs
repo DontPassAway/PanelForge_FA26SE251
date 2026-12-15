@@ -111,7 +111,7 @@ internal static class EditionWorkGuard
                 .Where(e => e.EffectiveDisposition != TranslationDisposition.NotApplicable)
                 .Concat(page.Elements.Values.Where(e => !e.IsRemoved && e.ElementType == LetteringWarningRules.KeyRegionType))
                 .ToList(),
-            direction, new Dictionary<Guid, (int, int)>());
+            direction, new Dictionary<Guid, int>());
 
     /// <summary>Kiểm tra bóng trên lớp dịch có bị lệch với bóng gốc (đã đổi chữ hoặc bóng gốc đã bị xoá) hay không.</summary>
     public static bool IsSourceChanged(Page page, ElementState e) =>
@@ -406,31 +406,21 @@ internal static class EditionWorkGuard
         return pageTasks.Count > 0 && pageTasks.All(t => t.Status == StageTaskStatus.Approved);
     }
 
-    /// <summary>Ánh xạ thoại qua Panel. Dòng chưa neo chỉ dùng Scene khi xác định được đúng một trang.</summary>
+    /// <summary>Ánh xạ thoại qua Panel. Dòng chưa neo chỉ tính khi chương có đúng một trang.</summary>
     public static async Task<HashSet<Guid>> PagesWithScriptDialogueAsync(
         IPanelForgeDbContext db, Guid chapterId, CancellationToken ct)
     {
         var lines = await db.ScriptLines.AsNoTracking()
-            .Where(l => l.Scene.ChapterId == chapterId
+            .Where(l => l.ChapterId == chapterId
                 && (l.Kind == ScriptLineKind.Dialogue || l.Kind == ScriptLineKind.Thought))
-            .Select(l => new { l.SceneId, l.PanelId, PageId = l.Panel == null ? (Guid?)null : l.Panel.PageId })
+            .Select(l => new { l.PanelId, PageId = l.Panel == null ? (Guid?)null : l.Panel.PageId })
             .ToListAsync(ct);
         var pageIds = lines.Where(l => l.PageId.HasValue).Select(l => l.PageId!.Value).ToHashSet();
-        var unplacedSceneIds = lines.Where(l => l.PanelId == null).Select(l => l.SceneId).ToHashSet();
-        if (unplacedSceneIds.Count == 0) return pageIds;
+        if (lines.All(l => l.PanelId != null)) return pageIds;
 
         var chapterPages = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId)
             .Select(p => p.Id).ToListAsync(ct);
-        var scenePages = (await db.Panels.AsNoTracking()
-                .Where(p => p.SceneId.HasValue && unplacedSceneIds.Contains(p.SceneId.Value) && chapterPages.Contains(p.PageId))
-                .Select(p => new { SceneId = p.SceneId!.Value, p.PageId }).Distinct().ToListAsync(ct))
-            .ToLookup(p => p.SceneId, p => p.PageId);
-        foreach (var sceneId in unplacedSceneIds)
-        {
-            var candidates = scenePages[sceneId].ToList();
-            if (candidates.Count == 1) pageIds.Add(candidates[0]);
-            else if (chapterPages.Count == 1) pageIds.Add(chapterPages[0]);
-        }
+        if (chapterPages.Count == 1) pageIds.Add(chapterPages[0]);
         return pageIds;
     }
 

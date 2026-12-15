@@ -27,10 +27,9 @@ public class AiUsageServiceTests
         _service = new AiUsageService(_db, currentUser);
     }
 
-    private async Task<WorkspaceAiConfig> AddConfigAsync(long quota, bool enabled = true)
+    private async Task<WorkspaceAiConfig> AddConfigAsync(long quota)
     {
         var config = WorkspaceAiConfig.Create(_workspaceId, quota);
-        config.UpdateSettings(enabled, quota);
         _db.WorkspaceAiConfigs.Add(config);
         await _db.SaveChangesAsync();
         return config;
@@ -43,14 +42,6 @@ public class AiUsageServiceTests
 
         result.IsAvailable.Should().BeFalse();
         result.BlockedReason.Should().Be(AiUsageStatus.Disabled);
-    }
-
-    [Fact]
-    public async Task Check_WhenDisabled_ShouldBeDisabled()
-    {
-        await AddConfigAsync(1000, enabled: false);
-
-        (await _service.CheckAvailabilityAsync(_workspaceId)).BlockedReason.Should().Be(AiUsageStatus.Disabled);
     }
 
     [Fact]
@@ -171,6 +162,35 @@ public class AiUsageServiceTests
 
         (await _service.TryStartRequestAsync(_workspaceId, 4_000)).IsAvailable.Should().BeFalse();
         config.UsedTokensCurrentMonth.Should().Be(2_000);
+    }
+
+    // Kho token chung (D12 sửa 2026-12-09): các Studio của một chủ giữ và trả token trên cùng một kho
+    [Fact]
+    public async Task SharedPool_StudiosOfOneOwner_ReserveFromSamePool_AndSettleActualTokens()
+    {
+        var ownerId = Guid.NewGuid();
+        var a = StudioWorkspace.Create("A", ownerId);
+        var b = StudioWorkspace.Create("B", ownerId);
+        var pool = StudioResourcePool.Create(ownerId, 0, tokens: 5_000);
+        var configA = WorkspaceAiConfig.Create(a.Id);
+        var configB = WorkspaceAiConfig.Create(b.Id);
+        configA.UseSharedTokenPool();
+        configB.UseSharedTokenPool();
+        _db.AddRange(a, b, pool, configA, configB);
+        await _db.SaveChangesAsync();
+
+        (await _service.TryStartRequestAsync(a.Id, 4_000)).IsAvailable.Should().BeTrue();
+        var refused = await _service.TryStartRequestAsync(b.Id, 2_000);
+        refused.IsAvailable.Should().BeFalse("kho chỉ còn 1.000 token cho mọi Studio");
+        refused.BlockedReason.Should().Be(AiUsageStatus.QuotaExceeded);
+
+        await _service.RecordAsync(new AiUsageEntry(a.Id, "AiAgents.Copilot.test", AiUsageStatus.Succeeded,
+            PromptTokens: 700, CompletionTokens: 300, ReservedTokens: 4_000));
+        pool.UsedTokens.Should().Be(1_000);
+
+        (await _service.TryStartRequestAsync(b.Id, 2_000)).IsAvailable.Should().BeTrue();
+        await _service.RecordAsync(new AiUsageEntry(b.Id, "AiAgents.Copilot.test", AiUsageStatus.Failed, ReservedTokens: 2_000));
+        pool.UsedTokens.Should().Be(1_000, "lượt lỗi trả lại phần đã giữ");
     }
 
     [Fact]

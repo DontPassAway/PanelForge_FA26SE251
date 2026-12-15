@@ -5,7 +5,7 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.CanvasElements.Common;
 
-public sealed record LineFacts(string? Text, Guid? Speaker, int SceneNumber, int LineOrder, Guid ChapterId);
+public sealed record LineFacts(string? Text, Guid? Speaker, int LineOrder, Guid ChapterId);
 
 public sealed record PageLetteringAnalysis(
     IReadOnlyDictionary<Guid, LineFacts> Lines,
@@ -37,9 +37,9 @@ public static class LetteringPageAnalysis
             ? new Dictionary<Guid, LineFacts>()
             : (await db.ScriptLines.AsNoTracking()
                 .Where(l => lineIds.Contains(l.Id))
-                .Select(l => new { l.Id, l.DialogueText, l.StageDirection, l.LineOrder, l.Scene.SceneNumber, l.Scene.ChapterId })
+                .Select(l => new { l.Id, l.DialogueText, l.StageDirection, l.LineOrder, l.ChapterId })
                 .ToListAsync(ct))
-              .ToDictionary(l => l.Id, l => new LineFacts(l.DialogueText ?? l.StageDirection, null, l.SceneNumber, l.LineOrder, l.ChapterId));
+              .ToDictionary(l => l.Id, l => new LineFacts(l.DialogueText ?? l.StageDirection, null, l.LineOrder, l.ChapterId));
 
         // Lỗi thời: Writer đã sửa thoại/speaker, hoặc xóa dòng sau lúc gắn
         var stale = active
@@ -64,7 +64,7 @@ public static class LetteringPageAnalysis
             });
 
         var warnings = LetteringWarningRules.Evaluate(
-            active, direction, lines.ToDictionary(kv => kv.Key, kv => (kv.Value.SceneNumber, kv.Value.LineOrder)), lang,
+            active, direction, lines.ToDictionary(kv => kv.Key, kv => kv.Value.LineOrder), lang,
             panelRects);
 
         return new PageLetteringAnalysis(lines, warnings, stale);
@@ -79,7 +79,7 @@ public static class LetteringPageAnalysis
 
         var line = await db.ScriptLines.AsNoTracking()
             .Where(l => l.Id == lineId)
-            .Select(l => new LineFacts(l.DialogueText ?? l.StageDirection, null, l.Scene.SceneNumber, l.LineOrder, l.Scene.ChapterId))
+            .Select(l => new LineFacts(l.DialogueText ?? l.StageDirection, null, l.LineOrder, l.ChapterId))
             .FirstOrDefaultAsync(ct);
 
         if (line is null) return (null, $"ScriptLine {lineId} không tồn tại.");

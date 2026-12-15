@@ -39,12 +39,8 @@ public sealed class UpdateWorkspaceQuotaCommandHandler
             return Result<AdminWorkspaceDto>.Failure("Không tìm thấy Studio Workspace.", ResultErrorCodes.NotFound);
         }
 
-        var tokenQuota = await _dbContext.WorkspaceAiConfigs.AsNoTracking()
-            .Where(c => c.WorkspaceId == workspace.Id)
-            .Select(c => (long?)c.MonthlyTokenQuota)
-            .FirstOrDefaultAsync(cancellationToken) ?? 0;
         var poolError = await StudioResourceLedger.CheckAdminQuotaWithinPoolAsync(
-            _dbContext, workspace, command.StorageQuotaBytes, tokenQuota, cancellationToken);
+            _dbContext, workspace, command.StorageQuotaBytes, changesTokens: false, cancellationToken);
         if (poolError is not null)
             return Result<AdminWorkspaceDto>.Failure(poolError, ResultErrorCodes.InsufficientStudioResources);
 

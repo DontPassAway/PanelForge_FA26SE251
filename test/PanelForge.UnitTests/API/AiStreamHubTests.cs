@@ -91,7 +91,7 @@ public class AiStreamHubTests
     {
         await using var db = InMemoryDb.Create();
         var seriesId = Guid.NewGuid();
-        var run = AiWorkflowRun.Create(Guid.NewGuid(), seriesId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Gemini", "m",
+        var run = AiWorkflowRun.Create(Guid.NewGuid(), seriesId, Guid.NewGuid(), Guid.NewGuid(), "Gemini", "m",
             "brief", ReadingDirection.RightToLeft, 2, 0, null, "{}", "[]");
         db.AiWorkflowRuns.Add(run);
         await db.SaveChangesAsync();

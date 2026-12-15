@@ -16,16 +16,10 @@ using PanelForge.Application.Features.Pages.Commands.CreatePage;
 using PanelForge.Application.Features.Pages.Commands.DeletePage;
 using PanelForge.Application.Features.Pages.Commands.ReorderPage;
 using PanelForge.Application.Features.Pages.Commands.UpdateCanvasSettings;
-using PanelForge.Application.Features.Panels.Commands.AssignPanelScene;
 using PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
 using PanelForge.Application.Features.Panels.Commands.CreatePanel;
 using PanelForge.Application.Features.Panels.Commands.DeletePanel;
 using PanelForge.Application.Features.Panels.Commands.UpdatePanelCoordinates;
-using PanelForge.Application.Features.Scenes.Commands.CreateScene;
-using PanelForge.Application.Features.Scenes.Commands.DeleteScene;
-using PanelForge.Application.Features.Scenes.Commands.ReorderScenes;
-using PanelForge.Application.Features.Scenes.Commands.UpdateScene;
-using PanelForge.Application.Features.Scenes.Models;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -43,7 +37,6 @@ public class ChapterReadOnlyTests
     private readonly Mock<IPageRepository> _pages = new();
     private readonly Guid _userId = Guid.NewGuid();
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
     private readonly Page _page;
     private readonly Panel _panel;
 
@@ -57,8 +50,6 @@ public class ChapterReadOnlyTests
         _chapter = Chapter.Create(series.Id, 1, "Lá thư").InProduction();
         _chapter.Approve();
         _db.Chapters.Add(_chapter);
-        _scene = Scene.Create(_chapter.Id, 1, "Bến cảng");
-        _db.Scenes.Add(_scene);
         _page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         _db.Pages.Add(_page);
         _panel = Panel.Create(_page.Id, 1, 1);
@@ -71,20 +62,14 @@ public class ChapterReadOnlyTests
         result.Should().Match<Result<T>>(r => !r.IsSuccess && r.ErrorCode == ResultErrorCodes.ChapterReadOnly && r.ErrorMessage!.Contains("chỉ đọc"));
 
     [Fact]
-    public async Task ChapterAndSceneCommands_OnApprovedChapter_AreConflict()
+    public async Task ChapterCommands_OnApprovedChapter_AreConflict()
     {
         ShouldBeReadOnly(await new UpdateChapterCommandHandler(_db).Handle(
             new UpdateChapterCommand(_chapter.Id, _userId, "Tên mới", null, false), default));
         ShouldBeReadOnly(await new DeleteChapterCommandHandler(_db).Handle(new DeleteChapterCommand(_chapter.Id, _userId), default));
-        ShouldBeReadOnly(await new CreateSceneCommandHandler(_db, Mock.Of<IWorkspaceAuthorizationService>()).Handle(new CreateSceneCommand(_chapter.Id, _userId), default));
-        ShouldBeReadOnly(await new UpdateSceneCommandHandler(_db, Mock.Of<IWorkspaceAuthorizationService>()).Handle(new UpdateSceneCommand(_scene.Id, _userId, "x", null), default));
-        ShouldBeReadOnly(await new ReorderScenesCommandHandler(_db, Mock.Of<IWorkspaceAuthorizationService>()).Handle(
-            new ReorderScenesCommand(_chapter.Id, _userId, [new ReorderSceneItem(_scene.Id, 2)]), default));
-        ShouldBeReadOnly(await new DeleteSceneCommandHandler(_db, Mock.Of<IWorkspaceAuthorizationService>()).Handle(new DeleteSceneCommand(_scene.Id, _userId), default));
 
         _db.ChangeTracker.Clear();
         _db.Chapters.Single().Title.Should().Be("Lá thư");
-        _db.Scenes.Single().Heading.Should().Be("Bến cảng");
     }
 
     [Fact]
@@ -93,7 +78,6 @@ public class ChapterReadOnlyTests
         ShouldBeReadOnly(await new CreatePanelCommandHandler(_db, Mock.Of<IWorkspaceAuthorizationService>()).Handle(new CreatePanelCommand(_page.Id, _userId), default));
         ShouldBeReadOnly(await new UpdatePanelCoordinatesCommandHandler(_db).Handle(
             new UpdatePanelCoordinatesCommand(_panel.Id, _userId, "[]"), default));
-        ShouldBeReadOnly(await new AssignPanelSceneCommandHandler(_db).Handle(new AssignPanelSceneCommand(_panel.Id, _scene.Id, _userId), default));
         ShouldBeReadOnly(await new AssignPanelScriptLinesCommandHandler(_db).Handle(
             new AssignPanelScriptLinesCommand(_panel.Id, [], _userId), default));
         ShouldBeReadOnly(await new DeletePanelCommandHandler(_db).Handle(new DeletePanelCommand(_panel.Id, _userId), default));
@@ -137,9 +121,10 @@ public class ChapterReadOnlyTests
         (await new ReopenChapterCommandHandler(_db).Handle(
             new ReopenChapterCommand(_chapter.Id, _userId, "Sửa theo phản hồi"), default)).IsSuccess.Should().BeTrue();
 
-        var updated = await new UpdateSceneCommandHandler(_db, Mock.Of<IWorkspaceAuthorizationService>()).Handle(new UpdateSceneCommand(_scene.Id, _userId, "Bến cảng đêm", null), default);
+        var updated = await new UpdateChapterCommandHandler(_db).Handle(
+            new UpdateChapterCommand(_chapter.Id, _userId, "Lá thư đêm", null, false), default);
 
         updated.IsSuccess.Should().BeTrue(updated.ErrorMessage);
-        updated.Value!.Heading.Should().Be("Bến cảng đêm");
+        updated.Value!.Title.Should().Be("Lá thư đêm");
     }
 }

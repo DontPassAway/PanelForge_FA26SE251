@@ -6,7 +6,7 @@ namespace PanelForge.Domain.Entities.Content;
 
 public class ScriptLine : BaseEntity
 {
-    public Guid SceneId { get; private set; }
+    public Guid ChapterId { get; private set; }
     public int LineOrder { get; private set; }
     public ScriptLineKind Kind { get; private set; } = ScriptLineKind.Action;
     public string? Text { get; private set; }
@@ -24,14 +24,14 @@ public class ScriptLine : BaseEntity
     public string? SfxFontFamily { get; private set; }
     public SfxSizeLevel? SfxSizeLevel { get; private set; }
 
-    public Scene Scene { get; private set; } = default!;
+    public Chapter Chapter { get; private set; } = default!;
     public Panel? Panel { get; private set; }
     public ICollection<ScriptLineBibleLink> BibleLinks { get; private set; } = [];
 
     private ScriptLine() { }
 
     public static ScriptLine Create(
-        Guid sceneId,
+        Guid chapterId,
         int lineOrder,
         string? dialogueText = null,
         string? stageDirection = null,
@@ -64,7 +64,7 @@ public class ScriptLine : BaseEntity
         return new ScriptLine
         {
             Id = id ?? Guid.NewGuid(),
-            SceneId = sceneId,
+            ChapterId = chapterId,
             LineOrder = lineOrder,
             Kind = resolvedKind,
             Text = resolvedText,
@@ -131,12 +131,6 @@ public class ScriptLine : BaseEntity
 
     public void AssignToPanel(Guid? panelId) => PanelId = panelId;
 
-    /// <summary>D2: gom dòng của Scene cũ vào Scene mặc định của chương khi lưu cả kịch bản chương.</summary>
-    public void MoveToScene(Guid sceneId)
-    {
-        if (sceneId == Guid.Empty) throw new ArgumentException("SceneId không hợp lệ.", nameof(sceneId));
-        SceneId = sceneId;
-    }
 
     public void Reorder(int newOrder)
     {

@@ -79,7 +79,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
             .Where(b => b.Category == "Character").Take(MaxCharacters).ToList();
         var context = new CopilotSeriesContext(series.Title, series.Synopsis, series.Genre, series.Format, series.StoryArc, outlineTexts);
 
-        var run = AiWorkflowRun.Create(series.WorkspaceId, series.Id, chapter.Id, null, cmd.UserId, p.Provider, p.Model,
+        var run = AiWorkflowRun.Create(series.WorkspaceId, series.Id, chapter.Id, cmd.UserId, p.Provider, p.Model,
             string.IsNullOrWhiteSpace(cmd.Instruction) ? Task : $"{Task}: {cmd.Instruction}",
             series.ReadingDirection, 0, chapter.VersionVector, null,
             AiJson.Serialize(context), AiJson.Serialize(bible.Select(b => b.RevisionId)), AiWorkflowType.Copilot);
@@ -133,8 +133,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
         }
 
         var json = AiJson.Serialize(payload);
-        // SceneId = Empty: đề xuất cấp Series (cột không có khoá ngoại tới Scene)
-        var suggestion = AiSuggestion.Create(run.Id, step.Id, series.WorkspaceId, series.Id, chapter.Id, Guid.Empty,
+        var suggestion = AiSuggestion.Create(run.Id, step.Id, series.WorkspaceId, series.Id, chapter.Id,
             AiSuggestionKind.SeriesMetadata, json, AiContentValidator.Sha256(json),
             Truncate($"Gợi ý phát hành: {payload.Metadata.Logline}", 1000), chapter.VersionVector, null, run.BibleRevisionIdsJson, null, false);
         _db.AiSuggestions.Add(suggestion);

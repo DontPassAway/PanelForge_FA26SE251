@@ -30,7 +30,7 @@ public sealed class BibleStubDraftTests
         entry.MarkAsStub();
         if (mention)
         {
-            var line = ScriptLine.Create(AiDemoSeeder.SceneId, 99, "Chiếc chìa khóa bạc nằm dưới quầy.");
+            var line = ScriptLine.Create(AiDemoSeeder.ChapterId, 99, "Chiếc chìa khóa bạc nằm dưới quầy.");
             h.Db.ScriptLines.Add(line);
             h.Db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(line.Id, entry.Id));
         }
@@ -74,7 +74,7 @@ public sealed class BibleStubDraftTests
         var (h, _) = await SetupAsync(mention: false);
         var character = await h.Db.BibleEntries.FirstAsync(e => e.Category == BibleEntryCategory.Character);
         character.MarkAsStub();
-        h.Db.ScriptLines.Add(ScriptLine.Create(AiDemoSeeder.SceneId, 98, "Hai ngươi dừng tay lại!",
+        h.Db.ScriptLines.Add(ScriptLine.Create(AiDemoSeeder.ChapterId, 98, "Hai ngươi dừng tay lại!",
             kind: ScriptLineKind.Dialogue, speakerLabel: character.Name.ToUpperInvariant()));
         await h.Db.SaveChangesAsync();
 

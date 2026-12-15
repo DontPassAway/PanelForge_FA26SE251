@@ -128,19 +128,8 @@ public class AiInfrastructureTests
 
     // ── Domain: bất biến của run/suggestion/decision ─────────────────────────
     private static AiWorkflowRun NewRun() => AiWorkflowRun.Create(
-        Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Gemini", "m", "brief",
+        Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Gemini", "m", "brief",
         ReadingDirection.RightToLeft, 2, 0, null, "{}", "[]");
-
-    [Fact]
-    public void Run_ImageDraftWithoutScene_IsAllowed_ContentWorkflowStillNeedsScene()
-    {
-        AiWorkflowRun Create(AiWorkflowType type) => AiWorkflowRun.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, Guid.NewGuid(),
-            "Gemini", "m", "image-draft:TextToImage", ReadingDirection.RightToLeft, 0, 0, null, "{}", "[]", type);
-
-        // Plan 19 AIIMG-01: panel chưa gán Scene không được làm worker sinh ảnh ném lỗi lặp lại
-        Create(AiWorkflowType.ImageDraft).SceneId.Should().BeNull();
-        ((Action)(() => Create(AiWorkflowType.FullScene))).Should().Throw<ArgumentException>();
-    }
 
     [Fact]
     public void Run_Lifecycle_QueuedToRunning_Terminal_CannotChangeAgain()
@@ -164,7 +153,7 @@ public class AiInfrastructureTests
     [Fact]
     public void Suggestion_CanBeDecidedOnlyOnce_AndAcceptNeedsRevision()
     {
-        var s = AiSuggestion.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+        var s = AiSuggestion.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             AiSuggestionKind.Script, "{}", "hash", "s", 0, null, "[]", null, false);
         s.Decide(AiSuggestionStatus.Rejected);
         var again = () => s.Decide(AiSuggestionStatus.Accepted);

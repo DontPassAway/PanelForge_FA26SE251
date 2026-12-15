@@ -46,7 +46,7 @@ internal static class OpenJsonExport
         IPanelForgeDbContext db, ISender sender, ExportJob job, CancellationToken ct)
     {
         var info = await db.Chapters.AsNoTracking().Where(c => c.Id == job.ChapterId)
-            .Select(c => new { c.SeriesId, c.ChapterNumber, c.Title, SeriesTitle = c.Series.Title, c.Series.ReadingDirection })
+            .Select(c => new { c.SeriesId, c.ChapterNumber, c.Title, SeriesTitle = c.Series.Title, c.Series.ReadingDirection, c.Series.ReaderLayout })
             .FirstAsync(ct);
 
         var snapshot = await SnapshotOfAsync(db, job.ChapterId, job.ChapterVersion, ct)
@@ -55,7 +55,7 @@ internal static class OpenJsonExport
             throw new InvalidOperationException("Manifest của bản duyệt không khớp hash đã lưu, không xuất được.");
 
         // Quyền xem report (Producer/Editor) kiểm lại theo người yêu cầu tại lúc chạy job (BR-07)
-        var report = await sender.Send(new GetProvenanceReportQuery(info.SeriesId, job.ChapterId, null, job.RequestedByUserId), ct);
+        var report = await sender.Send(new GetProvenanceReportQuery(info.SeriesId, job.ChapterId, job.RequestedByUserId), ct);
         if (!report.IsSuccess)
             throw new InvalidOperationException($"Không dựng được Provenance Report: {report.ErrorMessage}");
 
@@ -66,7 +66,7 @@ internal static class OpenJsonExport
             schemaVersion = SchemaVersion,
             exportJobId = job.Id,
             exportedAtUtc = DateTime.UtcNow,
-            series = new { id = info.SeriesId, title = info.SeriesTitle, readingDirection = info.ReadingDirection },
+            series = new { id = info.SeriesId, title = info.SeriesTitle, readingDirection = info.ReadingDirection, readerLayout = info.ReaderLayout },
             chapter = new { id = job.ChapterId, chapterNumber = info.ChapterNumber, title = info.Title, chapterVersion = job.ChapterVersion },
             snapshot = new
             {

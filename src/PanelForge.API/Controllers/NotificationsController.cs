@@ -74,7 +74,7 @@ public sealed class NotificationsController : ControllerBase
         return Ok(new { marked = result.Value });
     }
 
-    /// <summary>POST /api/notifications/send-reminders — Producer quét và gửi nhắc hạn cho Assignment & ChangeRequest trong các Workspace mình làm Producer (UC-14). Job nền AssignmentReminderWorker quét toàn hệ thống.</summary>
+    /// <summary>POST /api/notifications/send-reminders — Producer quét và gửi nhắc hạn cho lô giao việc & ChangeRequest trong các Workspace mình làm Producer (UC-14). Job nền AssignmentReminderWorker quét toàn hệ thống.</summary>
     [HttpPost("send-reminders")]
     [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
     public async Task<IActionResult> SendReminders([FromQuery] int leadHours = 24, CancellationToken ct = default)

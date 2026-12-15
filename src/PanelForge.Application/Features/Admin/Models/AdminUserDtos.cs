@@ -12,7 +12,8 @@ public sealed record AdminUserListItemDto(
     bool IsActive,
     bool IsEmailConfirmed,
     bool TwoFactorEnabled,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? CurrentPlanName = null);
 
 public sealed record AdminUserListResponse(
     int Total,
@@ -42,7 +43,7 @@ public sealed record AdminUserStatusDto(
     bool IsActive);
 
 public sealed record OperationsWeekDto(DateOnly Start, int Users, int Studios, long RetainedBytes,
-    int AiCalls, int AiUnsuccessful, int TranslationFailures, long Characters, long Tokens, int EmailsSent, int EmailsFailed);
+    int AiCalls, int AiUnsuccessful, long Tokens, int EmailsSent, int EmailsFailed);
 public sealed record StudioForecastDto(Guid WorkspaceId, string Name, int DaysLeft);
 public sealed record PlanSalesDto(string Name, int Purchases);
 

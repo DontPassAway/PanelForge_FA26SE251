@@ -34,7 +34,6 @@ public sealed partial class PanelForgeDbContext
         var chapterIds = new HashSet<Guid>();
         var pageIds = new HashSet<Guid>();
         var panelIds = new HashSet<Guid>();
-        var sceneIds = new HashSet<Guid>();
         var lineIds = new HashSet<Guid>();
 
         foreach (var entry in tracked)
@@ -46,8 +45,7 @@ public sealed partial class PanelForgeDbContext
                 Chapter chapter => chapter.Id,
                 Page page => page.ChapterId,
                 AssetReference artwork => artwork.ChapterId,
-                Scene scene => scene.ChapterId,
-                ChapterScript script => script.ChapterId,
+                ScriptLine line => line.ChapterId,
                 ChapterScriptWorkingCopy draft => draft.ChapterId,
                 ScriptVersion version => version.ChapterId,
                 SubmittedScriptManifest manifest => manifest.ChapterId,
@@ -57,11 +55,9 @@ public sealed partial class PanelForgeDbContext
                 ChapterEdition edition => edition.ChapterId,
                 PageTranslationReview translation => translation.ChapterId,
                 EditionBalloonChangeRequest correction => correction.ChapterId,
-                Assignment assignment => assignment.ChapterId,
                 StageTask task => task.ChapterId,
                 StageTaskLot lot => lot.ChapterId,
                 StageTaskSubmission submission => submission.ChapterId,
-                Submission submission => submission.ChapterId,
                 ChangeRequest change => change.ChapterId,
                 ChapterReview review => review.ChapterId,
                 PreviewLink link => link.ChapterId,
@@ -90,14 +86,11 @@ public sealed partial class PanelForgeDbContext
                 case AiImageDraftDownload download:
                     pageIds.Add(download.PageId);
                     break;
-                case StageProgress or PanelBibleVariant:
+                case PanelBibleVariant:
                     if (entry.Property("PanelId").CurrentValue is Guid currentPanelId)
                         panelIds.Add(currentPanelId);
                     if (entry.Property("PanelId").OriginalValue is Guid originalPanelId)
                         panelIds.Add(originalPanelId);
-                    break;
-                case ScriptLine line:
-                    sceneIds.Add(line.SceneId);
                     break;
                 case ScriptLineBibleLink link:
                     lineIds.Add(link.ScriptLineId);
@@ -108,19 +101,10 @@ public sealed partial class PanelForgeDbContext
         if (lineIds.Count > 0)
         {
             foreach (var line in tracked.Select(e => e.Entity).OfType<ScriptLine>())
-                if (lineIds.Remove(line.Id)) sceneIds.Add(line.SceneId);
+                if (lineIds.Remove(line.Id)) chapterIds.Add(line.ChapterId);
             if (lineIds.Count > 0)
-                sceneIds.UnionWith(await ScriptLines.IgnoreQueryFilters().Where(l => lineIds.Contains(l.Id))
-                    .Select(l => l.SceneId).ToListAsync(ct));
-        }
-
-        if (sceneIds.Count > 0)
-        {
-            foreach (var scene in tracked.Select(e => e.Entity).OfType<Scene>())
-                if (sceneIds.Remove(scene.Id)) chapterIds.Add(scene.ChapterId);
-            if (sceneIds.Count > 0)
-                chapterIds.UnionWith(await Scenes.IgnoreQueryFilters().Where(s => sceneIds.Contains(s.Id))
-                    .Select(s => s.ChapterId).ToListAsync(ct));
+                chapterIds.UnionWith(await ScriptLines.IgnoreQueryFilters().Where(l => lineIds.Contains(l.Id))
+                    .Select(l => l.ChapterId).ToListAsync(ct));
         }
 
         if (panelIds.Count > 0)

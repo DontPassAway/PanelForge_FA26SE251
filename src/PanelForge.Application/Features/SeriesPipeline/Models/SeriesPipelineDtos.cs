@@ -40,38 +40,6 @@ public sealed record StageTransitionDto(
     bool RequiresComment,
     bool IsBackwardTransition);
 
-// ─── Requests ─────────────────────────────────────────────────────────────────
-
-/// <param name="Slug">Tùy chọn; bỏ trống thì sinh từ Name ("Tô màu" → "to-mau").</param>
-/// <param name="Position">Vị trí 1-based để chèn; null = cuối pipeline.</param>
-public sealed record AddPipelineStageRequest(
-    string Name,
-    string? Slug = null,
-    int? Position = null,
-    string? ColorCode = null,
-    WorkspaceRole? AllowedRole = null,
-    bool IsApprovalGate = false,
-    int? EstimatedDurationDays = null,
-    AiImageTool? AiImageTool = null,
-    bool? AiPixelsInFinal = null);
-
-public sealed record UpdatePipelineStageRequest(
-    string Name,
-    string? ColorCode = null,
-    WorkspaceRole? AllowedRole = null,
-    bool IsApprovalGate = false,
-    int? EstimatedDurationDays = null,
-    // null = giữ nguyên; false = tắt stage (vd. Color cho truyện trắng đen)
-    bool? IsEnabled = null,
-    // null = giữ nguyên; "" = bỏ nhánh (thành bước chung); "A"/"B"... = đặt nhánh
-    string? Track = null,
-    // null = giữ nguyên
-    AiImageTool? AiImageTool = null,
-    bool? AiPixelsInFinal = null);
-
-/// <param name="StageIds">Toàn bộ stage id của pipeline theo thứ tự mới.</param>
-public sealed record ReorderPipelineStagesRequest(IReadOnlyList<Guid> StageIds);
-
 internal static class SeriesPipelineMappings
 {
     public static SeriesPipelineDto ToDto(this PipelineDefinition pipeline, Guid seriesId,

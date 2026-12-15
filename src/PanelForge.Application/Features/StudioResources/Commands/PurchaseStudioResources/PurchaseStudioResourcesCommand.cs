@@ -51,7 +51,7 @@ public sealed class PurchaseStudioResourcesCommandHandler
 
         var price = await StudioResourceLedger.CurrentPriceAsync(_db, ct);
         if (price is null)
-            return Failure("Tài nguyên Studio chưa được mở bán. Liên hệ Administrator.", ResultErrorCodes.NotFound);
+            return Failure("Tài nguyên Studio chưa được mở bán. Liên hệ Admin.", ResultErrorCodes.NotFound);
 
         var total = (long)command.StorageGb * price.PricePerGbVnd + (long)command.TokenMillions * price.PricePerMillionTokensVnd;
         if (total > int.MaxValue)

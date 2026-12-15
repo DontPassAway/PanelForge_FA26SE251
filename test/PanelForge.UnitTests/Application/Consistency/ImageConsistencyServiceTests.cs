@@ -303,7 +303,6 @@ public class ImageConsistencyServiceTests
         f.LastRequest!.CharacterName.Should().Be("Địa điểm: Tháp đồng hồ");
         var finding = await f.Db.ConsistencyFindings.SingleAsync(x => x.BibleEntryId == tower.Id);
         finding.PanelId.Should().Be(f.Panel.Id);
-        finding.SceneId.Should().BeNull();
         finding.Message.Should().StartWith("Thiết kế địa điểm");
     }
 

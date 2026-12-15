@@ -10,8 +10,7 @@ namespace PanelForge.Application.Features.Payments.Commands.ApprovePayment;
 public sealed record ApprovePaymentCommand(
     Guid? WorkspaceId,
     Guid TransactionId,
-    Guid ProducerUserId,
-    bool CallerIsAdmin = true
+    Guid ProducerUserId
 ) : IRequest<Result<string>>;
 
 public sealed class ApprovePaymentCommandHandler : IRequestHandler<ApprovePaymentCommand, Result<string>>
@@ -28,10 +27,10 @@ public sealed class ApprovePaymentCommandHandler : IRequestHandler<ApprovePaymen
         if (tx == null)
             return Result<string>.Failure("Không tìm thấy giao dịch thanh toán trong Workspace này.", ResultErrorCodes.NotFound);
 
-        // Check ledger access before revealing transaction status.
-        var denied = await StudioBank.ReviewDeniedReasonAsync(_db, tx, command.ProducerUserId, command.CallerIsAdmin, ct);
-        if (denied is not null)
-            return Result<string>.Failure(denied, ResultErrorCodes.Forbidden);
+        // Q13: mọi tiền vào tài khoản nền tảng; đơn VietQR (nạp Ví, mở khoá chương) tự xác nhận qua SePay,
+        // Admin chỉ đối soát tay gói Studio và gói tài nguyên.
+        if (tx.Type is not (PaymentTransactionType.StudioPackage or PaymentTransactionType.StudioResources))
+            return Result<string>.Failure("Admin chỉ đối soát gói Studio và gói tài nguyên.", ResultErrorCodes.Forbidden);
 
         if (tx.Status != PaymentTransactionStatus.Pending)
             return Result<string>.Failure($"Giao dịch đã ở trạng thái {tx.Status}, không thể duyệt.", ResultErrorCodes.Validation);

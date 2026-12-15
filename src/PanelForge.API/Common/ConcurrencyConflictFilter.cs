@@ -6,7 +6,7 @@ using PanelForge.Application.Common;
 namespace PanelForge.API.Common;
 
 /// <summary>
-/// Hai thao tác cùng lúc trên một bản ghi có concurrency token (vd chuyển giao và duyệt cùng một Assignment): lần lưu sau
+/// Hai thao tác cùng lúc trên một bản ghi có concurrency token (vd nộp và duyệt cùng một ô lưới): lần lưu sau
 /// không được ghi đè lên dữ liệu vừa đổi. Trả 409 cùng dạng lỗi với controller để client tải lại rồi thử lại.
 /// </summary>
 public sealed class ConcurrencyConflictFilter : IExceptionFilter

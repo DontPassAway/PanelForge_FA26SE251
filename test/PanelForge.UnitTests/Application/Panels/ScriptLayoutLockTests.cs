@@ -8,7 +8,6 @@ using PanelForge.Application.Features.Pages.Commands.CreatePage;
 using PanelForge.Application.Features.Pages.Commands.DeletePage;
 using PanelForge.Application.Features.Pages.Commands.ReorderPage;
 using PanelForge.Application.Features.Pages.Models;
-using PanelForge.Application.Features.Panels.Commands.AssignPanelScene;
 using PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
 using PanelForge.Application.Features.Panels.Commands.AutoAssignScriptLines;
 using PanelForge.Application.Features.Panels.Commands.CreatePanel;
@@ -38,7 +37,6 @@ public class ScriptLayoutLockTests
     private readonly Guid _producerId = Guid.NewGuid();
     private readonly Guid _artistId = Guid.NewGuid();
     private readonly Chapter _chapter;
-    private readonly Scene _scene;
     private readonly Page _page;
     private readonly Page _page2;
     private readonly List<Panel> _panels;
@@ -54,14 +52,12 @@ public class ScriptLayoutLockTests
         _db.SeriesMembers.Add(SeriesMember.Create(series.Id, _artistId, WorkspaceRole.Artist));
         _chapter = Chapter.Create(series.Id, 1, "Lá thư");
         _db.Chapters.Add(_chapter);
-        _scene = Scene.Create(_chapter.Id, 1);
-        _db.Scenes.Add(_scene);
         _page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
         _page2 = Page.CreateNew(_chapter.Id, 2, LayoutFormat.StandardPage, 1200, 1800, 300);
         _db.Pages.AddRange(_page, _page2);
         _panels = Enumerable.Range(1, 3).Select(i => Panel.Create(_page.Id, i, i, "{}")).ToList();
         _db.Panels.AddRange(_panels);
-        _line = ScriptLine.Create(_scene.Id, 1, dialogueText: "Chào");
+        _line = ScriptLine.Create(_chapter.Id, 1, dialogueText: "Chào");
         _line.AssignToPanel(_panels[1].Id);
         _db.ScriptLines.Add(_line);
         _db.SaveChanges();
@@ -103,10 +99,7 @@ public class ScriptLayoutLockTests
         new AssignPanelScriptLinesCommandHandler(_db).Handle(new AssignPanelScriptLinesCommand(_panels[0].Id, [_line.Id], user), default);
 
     private Task<Result<AutoAssignScriptLinesResult>> AutoAssign(Guid user) =>
-        new AutoAssignScriptLinesCommandHandler(_db).Handle(new AutoAssignScriptLinesCommand(_page.Id, _scene.Id, DryRun: false, user), default);
-
-    private Task<Result<PanelDto>> AssignScene(Guid user) =>
-        new AssignPanelSceneCommandHandler(_db).Handle(new AssignPanelSceneCommand(_panels[0].Id, _scene.Id, user), default);
+        new AutoAssignScriptLinesCommandHandler(_db).Handle(new AutoAssignScriptLinesCommand(_page.Id, DryRun: false, user), default);
 
     private Task<Result<PanelDto>> MovePanel(Guid user) =>
         new UpdatePanelCoordinatesCommandHandler(_db).Handle(new UpdatePanelCoordinatesCommand(_panels[0].Id, user, "{\"x\":10}"), default);
@@ -114,7 +107,7 @@ public class ScriptLayoutLockTests
     private Task<Result<PageLayoutDto>> ReplaceLayout(Guid user, params int[] panelNumbers) =>
         new ReplacePageLayoutCommandHandler(_db, _pages.Object, new PageLayoutReplacer(_db, _pages.Object, new PassThroughUnitOfWork()))
             .Handle(new ReplacePageLayoutCommand(_page.Id, user,
-                panelNumbers.Select((n, i) => new CreatePanelRequest { PanelNumber = n, ReadingOrder = panelNumbers.Length - i, BoundingBox = "{}" }).ToList()), default);
+                panelNumbers.Select(n => new CreatePanelRequest { PanelNumber = n, BoundingBox = "{}" }).ToList()), default);
 
     private static void ShouldBeFrozen<T>(Result<T> result)
     {
@@ -154,10 +147,8 @@ public class ScriptLayoutLockTests
         {
             ShouldBeFrozen(await AssignLines(user));
             ShouldBeFrozen(await AutoAssign(user));
-            ShouldBeFrozen(await AssignScene(user));
         }
         _line.PanelId.Should().Be(_panels[1].Id);
-        _panels[0].SceneId.Should().BeNull();
     }
 
     [Fact]
@@ -166,7 +157,7 @@ public class ScriptLayoutLockTests
         PassGate1();
 
         (await new AutoAssignScriptLinesCommandHandler(_db)
-            .Handle(new AutoAssignScriptLinesCommand(_page.Id, _scene.Id, DryRun: true, _producerId), default)).IsSuccess.Should().BeTrue();
+            .Handle(new AutoAssignScriptLinesCommand(_page.Id, DryRun: true, _producerId), default)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -216,7 +207,6 @@ public class ScriptLayoutLockTests
         ShouldBeArtistPreProduction(await MovePanel(_artistId));
         ShouldBeArtistPreProduction(await AssignLines(_artistId));
         ShouldBeArtistPreProduction(await AutoAssign(_artistId));
-        ShouldBeArtistPreProduction(await AssignScene(_artistId));
         ShouldBeArtistPreProduction(await ReplaceLayout(_artistId, 1, 2, 3));
     }
 

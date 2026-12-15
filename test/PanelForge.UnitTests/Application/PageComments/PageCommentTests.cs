@@ -7,6 +7,7 @@ using PanelForge.Application.Features.PageComments.Commands.CreatePageComment;
 using PanelForge.Application.Features.PageComments.Commands.ReopenPageComment;
 using PanelForge.Application.Features.PageComments.Commands.ResolvePageComment;
 using PanelForge.Application.Features.PageComments.Queries.GetSeriesPageComments;
+using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Preview;
@@ -123,6 +124,7 @@ public class PageCommentTests
         public readonly List<StageTaskSubmission> Submissions = [];
         public readonly List<Notification> Notifications = [];
         public readonly List<ChangeRequest> ChangeRequests = [];
+        public readonly List<AuditLog> AuditLogs = [];
         public readonly Mock<IPanelForgeDbContext> Db = new();
 
         public Fixture(ChapterStatus chapterStatus = ChapterStatus.InProduction)
@@ -161,6 +163,7 @@ public class PageCommentTests
             Db.Setup(d => d.StageTaskSubmissions).Returns(DbSetMockHelper.CreateDbSetMock(Submissions));
             Db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(Notifications));
             Db.Setup(d => d.ChangeRequests).Returns(DbSetMockHelper.CreateDbSetMock(ChangeRequests));
+            Db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(AuditLogs));
             Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>()));
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
@@ -292,6 +295,7 @@ public class PageCommentTests
         comment.Status.Should().Be(PageCommentStatus.ConvertedToRework);
         comment.StageTaskId.Should().Be(pencilTask.Id);
         result.Value!.StageName.Should().Be("Pencil");
+        fx.AuditLogs.Should().ContainSingle(a => a.Action == "STAGE_TASK_REOPENED" && a.Details == "Fix hand anatomy");
     }
 
     [Fact]

@@ -35,13 +35,13 @@ public sealed class DeletePanelCommandHandler : IRequestHandler<DeletePanelComma
         if (await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, panel.PageId, panel.Id, cancellationToken, layout: true) is { } outOfScope)
             return Result<bool>.Failure(outOfScope.Message, outOfScope.Code);
 
-        // Còn việc đang giao cho Panel thì không xoá: tránh Assignment mồ côi
+        // Còn ô lưới đã bắt đầu trên trang chứa khung thì không xoá
         if (await AssignmentRules.DeleteBlockedReasonAsync(_dbContext, "panel", [command.PanelId], cancellationToken) is { } blocked)
             return Result<bool>.Failure(blocked, ResultErrorCodes.Conflict);
 
         panel.DeletedBy = command.UserId.ToString();
 
-        // Xoá mềm không kích hoạt FK SetNull: tự nhả dòng kịch bản để cổng nộp Pencil (ART-03) còn thấy dòng chưa gắn khung.
+        // Xoá mềm không kích hoạt FK SetNull: tự nhả dòng kịch bản để dòng không trỏ vào khung đã xoá.
         var anchoredLines = await _dbContext.ScriptLines.Where(l => l.PanelId == panel.Id).ToListAsync(cancellationToken);
         foreach (var line in anchoredLines)
             line.AssignToPanel(null);

@@ -15,7 +15,6 @@ internal sealed class ContentRevisionConfiguration : IEntityTypeConfiguration<Co
 
         builder.Property(r => r.ChapterId).HasColumnName("chapter_id").HasColumnType("uuid").IsRequired();
         builder.HasIndex(r => r.ChapterId).HasDatabaseName("ix_content_revisions_chapter_id");
-        builder.Property(r => r.SceneId).HasColumnName("scene_id").HasColumnType("uuid").IsRequired();
         builder.Property(r => r.Kind).HasColumnName("kind").HasColumnType("varchar(20)")
                .HasConversion(v => v.ToString(), v => Enum.Parse<ContentRevisionKind>(v)).IsRequired();
         builder.Property(r => r.VersionNumber).HasColumnName("version_number").HasColumnType("int").IsRequired();
@@ -36,9 +35,8 @@ internal sealed class ContentRevisionConfiguration : IEntityTypeConfiguration<Co
         builder.Ignore(r => r.DeletedAt);
         builder.Ignore(r => r.DeletedBy);
 
-        builder.HasIndex(r => new { r.SceneId, r.Kind, r.VersionNumber }).IsUnique().HasDatabaseName("ux_content_revisions_scene_kind_version");
+        builder.HasIndex(r => new { r.ChapterId, r.Kind, r.VersionNumber }).IsUnique().HasDatabaseName("ux_content_revisions_chapter_kind_version");
 
         builder.HasOne<Chapter>().WithMany().HasForeignKey(r => r.ChapterId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<Scene>().WithMany().HasForeignKey(r => r.SceneId).OnDelete(DeleteBehavior.Restrict);
     }
 }

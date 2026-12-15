@@ -5,7 +5,7 @@ namespace PanelForge.Domain.Entities.Content;
 
 /// <summary>
 /// D12 / BR-37: góp ý theo dòng trên kịch bản của một chương (Editor / Producer), không đổi trạng thái kịch bản và không
-/// đi qua Assignment. Writer đọc rồi tự quyết định sửa (Fixed) hoặc giữ nguyên (Kept); tác giả có thể rút góp ý (Withdraw).
+/// đi qua lưới giao việc. Writer đọc rồi tự quyết định sửa (Fixed) hoặc giữ nguyên (Kept); tác giả có thể rút góp ý (Withdraw).
 /// </summary>
 public class ScriptComment : BaseEntity
 {
@@ -13,8 +13,7 @@ public class ScriptComment : BaseEntity
     public const int MaxReplyLength = 500;
 
     public Guid ChapterId { get; private set; }
-    public Guid? SceneId { get; private set; }
-    /// <summary>Dòng được góp ý; null = góp ý chung cho cả cảnh / chương.</summary>
+    /// <summary>Dòng được góp ý; null = góp ý chung cho cả chương.</summary>
     public Guid? ScriptLineId { get; private set; }
     /// <summary>Nguyên văn đoạn kịch bản lúc góp ý (dòng có thể bị sửa sau đó).</summary>
     public string? QuotedText { get; private set; }
@@ -29,7 +28,7 @@ public class ScriptComment : BaseEntity
     private ScriptComment() { }
 
     public static ScriptComment Create(
-        Guid chapterId, Guid? sceneId, Guid? scriptLineId, string? quotedText, string body, Guid authorUserId)
+        Guid chapterId, Guid? scriptLineId, string? quotedText, string body, Guid authorUserId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(body);
         var trimmed = body.Trim();
@@ -39,7 +38,6 @@ public class ScriptComment : BaseEntity
         return new ScriptComment
         {
             ChapterId = chapterId,
-            SceneId = sceneId,
             ScriptLineId = scriptLineId,
             QuotedText = string.IsNullOrWhiteSpace(quotedText) ? null : quotedText.Trim(),
             Body = trimmed,

@@ -82,16 +82,16 @@ public static class PromptText
         return sb.ToString().TrimEnd();
     }
 
-    /// <summary>Script có sẵn của Scene coi như bản nháp lượt 0 — đầu vào của Continuity/Storyboard/Editor khi workflow không có Writer.</summary>
+    /// <summary>Script có sẵn của chương coi như bản nháp lượt 0 — đầu vào của Continuity/Storyboard/Editor khi workflow không có Writer.</summary>
     public static ScriptDraft BaselineDraft(AgentContext ctx) =>
-        new(AiProtocol.SchemaVersion, ctx.RunId, ctx.SceneId, 0,
+        new(AiProtocol.SchemaVersion, ctx.RunId, ctx.ChapterId, 0,
             ctx.BaselineScript.OrderBy(l => l.Order)
                 .Select(l => new ScriptDraftLine(l.LineId, l.Order, l.SpeakerId, l.Dialogue, l.StageDirection)).ToList(),
             ctx.Bible.Select(b => b.RevisionId).ToList(), null);
 
     public static string BaselineBlock(AgentContext ctx, KeyMaps keys)
     {
-        if (ctx.BaselineScript.Count == 0) return "(Scene chưa có script)";
+        if (ctx.BaselineScript.Count == 0) return "(Chương chưa có script)";
         var sb = new StringBuilder();
         foreach (var l in ctx.BaselineScript.OrderBy(l => l.Order))
             sb.AppendLine($"[L{l.Order}] speaker={keys.CodeOf(l.SpeakerId) ?? "-"} | dialogue=\"{Flat(l.Dialogue)}\" | stage=\"{Flat(l.StageDirection)}\"");
