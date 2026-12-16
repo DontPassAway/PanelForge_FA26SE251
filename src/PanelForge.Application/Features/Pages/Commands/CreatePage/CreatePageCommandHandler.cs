@@ -59,6 +59,10 @@ public sealed class CreatePageCommandHandler
             await ScriptLineRules.WriterStructureBlockedReasonAsync(_dbContext, _auth, userId, command.ChapterId, cancellationToken) is { } writerBlock)
             return Result<PageDto>.Failure(writerBlock.Error, writerBlock.Code);
 
+        var pageCount = await _dbContext.Pages.CountAsync(p => p.ChapterId == command.ChapterId, cancellationToken);
+        if (Chapter.PageLimitError(pageCount + 1) is { } pageLimit)
+            return Result<PageDto>.Failure(pageLimit, ResultErrorCodes.ChapterPageLimit);
+
         // 2. Tính số trang tự động nếu không truyền vào
         int pageNumber;
         if (command.PageNumber.HasValue && command.PageNumber.Value > 0)

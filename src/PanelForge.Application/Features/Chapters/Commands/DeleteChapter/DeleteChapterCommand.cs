@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.DeleteChapter;
@@ -27,6 +28,12 @@ public sealed class DeleteChapterCommandHandler : IRequestHandler<DeleteChapterC
             return Result<bool>.Failure($"Chapter {command.ChapterId} không tồn tại.");
         if (ChapterEditGuard.ReadOnlyReason(chapter) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+
+        // X1: Writer chỉ xoá chương do mình tạo; Producer xoá mọi chương trống
+        var isProducer = (await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_dbContext, chapter.SeriesId, cancellationToken))
+            .Contains(command.UserId);
+        if (!chapter.CanBeDeletedBy(command.UserId, isProducer))
+            return Result<bool>.Failure("Chỉ xoá được chương do bạn tạo.", ResultErrorCodes.Forbidden);
 
         // REL-11 (D3): chỉ xoá chương PreProduction rỗng; chương đã có dữ liệu phải Lưu trữ để giữ lịch sử
         if (chapter.Status != ChapterStatus.PreProduction || await ChapterHasDataAsync(chapter.Id, cancellationToken))

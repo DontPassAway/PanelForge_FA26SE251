@@ -9,7 +9,8 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
 {
     public void Configure(EntityTypeBuilder<Chapter> builder)
     {
-        builder.ToTable("chapters");
+        builder.ToTable("chapters", t =>
+            t.HasCheckConstraint("ck_chapters_target_page_count", "target_page_count BETWEEN 1 AND 100"));
 
         builder.HasKey(c => c.Id);
         builder.Property(c => c.Id)
@@ -85,6 +86,13 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
         builder.Property(c => c.CoverImageSha256)
                .HasColumnName("cover_image_sha256")
                .HasColumnType("varchar(64)");
+
+        // PG-3 (spec V3 §14): chương có sẵn lấy mặc định 20
+        builder.Property(c => c.TargetPageCount)
+               .HasColumnName("target_page_count")
+               .HasColumnType("integer")
+               .HasDefaultValue(Chapter.DefaultTargetPageCount)
+               .IsRequired();
 
         builder.Property(c => c.Outline)
                .HasColumnName("outline")

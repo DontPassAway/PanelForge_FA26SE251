@@ -17,7 +17,8 @@ public sealed record UpdateChapterCommand(
     bool IncrementVersion,
     string? Outline = null,
     long? ExpectedChapterVersion = null,
-    decimal? ChapterNumber = null
+    decimal? ChapterNumber = null,
+    int? TargetPageCount = null
 ) : IRequest<Result<ChapterDto>>;
 
 public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterCommand, Result<ChapterDto>>
@@ -61,6 +62,22 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             chapter.Renumber(number);
         }
 
+        if (command.TargetPageCount is { } target)
+        {
+            try
+            {
+                chapter.SetTargetPageCount(target);
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                return Result<ChapterDto>.Failure(ex.Message, ResultErrorCodes.Validation);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Result<ChapterDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
+            }
+        }
+
         chapter.UpdateDetails(command.Title, command.TargetReleaseDate, command.Outline);
         chapter.UpdatedBy = command.UserId.ToString();
 
@@ -93,7 +110,8 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             ScriptStatus: chapter.ScriptStatus,
             ScriptSubmittedAt: chapter.ScriptSubmittedAt,
             LastSubmittedVersionId: chapter.LastSubmittedVersionId,
-            PreviousSubmittedVersionId: chapter.PreviousSubmittedVersionId
+            PreviousSubmittedVersionId: chapter.PreviousSubmittedVersionId,
+            TargetPageCount: chapter.TargetPageCount
         ));
     }
 }

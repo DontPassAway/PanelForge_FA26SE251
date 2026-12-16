@@ -144,6 +144,8 @@ public class ChapterCommandTests
         var chapterId = Guid.NewGuid();
         var chapter = Chapter.Create(Guid.NewGuid(), 1, "To Delete");
         typeof(Chapter).GetProperty("Id")!.SetValue(chapter, chapterId);
+        var creatorId = Guid.NewGuid();
+        chapter.CreatedBy = creatorId.ToString();
 
         var chapterList = new List<Chapter> { chapter };
         var chaptersDbSet = DbSetMockHelper.CreateDbSetMock(chapterList);
@@ -152,7 +154,7 @@ public class ChapterCommandTests
         SetupEmptyChapterData();
 
         var handler = new DeleteChapterCommandHandler(_dbContextMock.Object);
-        var command = new DeleteChapterCommand(chapterId, Guid.NewGuid());
+        var command = new DeleteChapterCommand(chapterId, creatorId);
 
         // Act
         var result = await handler.Handle(command, CancellationToken.None);
@@ -175,6 +177,8 @@ public class ChapterCommandTests
     public async Task DeleteChapter_WhenChapterHasPages_IsConflict()
     {
         var chapter = Chapter.Create(Guid.NewGuid(), 1, "Has data");
+        var creatorId = Guid.NewGuid();
+        chapter.CreatedBy = creatorId.ToString();
         _dbContextMock.Setup(db => db.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { chapter }));
         SetupEmptyChapterData();
         var page = (Page)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Page));
@@ -182,9 +186,50 @@ public class ChapterCommandTests
         _dbContextMock.Setup(db => db.Pages).Returns(DbSetMockHelper.CreateDbSetMock(new List<Page> { page }));
 
         var result = await new DeleteChapterCommandHandler(_dbContextMock.Object)
-            .Handle(new DeleteChapterCommand(chapter.Id, Guid.NewGuid()), CancellationToken.None);
+            .Handle(new DeleteChapterCommand(chapter.Id, creatorId), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    [Fact]
+    public async Task DeleteChapter_ByWriterWhoDidNotCreateIt_IsForbidden()
+    {
+        var chapter = Chapter.Create(Guid.NewGuid(), 1, "Của Writer khác");
+        chapter.CreatedBy = Guid.NewGuid().ToString();
+        var chapterList = new List<Chapter> { chapter };
+        _dbContextMock.Setup(db => db.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(chapterList));
+        SetupEmptyChapterData();
+
+        var result = await new DeleteChapterCommandHandler(_dbContextMock.Object)
+            .Handle(new DeleteChapterCommand(chapter.Id, Guid.NewGuid()), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        chapterList.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task DeleteChapter_ByStudioOwner_DeletesChapterCreatedByWriter()
+    {
+        var ownerId = Guid.NewGuid();
+        var studio = PanelForge.Domain.Entities.Workspaces.StudioWorkspace.Create("Studio", ownerId);
+        var series = Series.Create(studio.Id, "Manga", ReadingDirection.RightToLeft);
+        var chapter = Chapter.Create(series.Id, 1, "Writer tạo");
+        chapter.CreatedBy = Guid.NewGuid().ToString();
+        var chapterList = new List<Chapter> { chapter };
+        _dbContextMock.Setup(db => db.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(chapterList));
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
+        _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<PanelForge.Domain.Entities.Workspaces.StudioWorkspace> { studio }));
+        _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(
+            new List<PanelForge.Domain.Entities.Workspaces.WorkspaceMember>()));
+        _dbContextMock.Setup(db => db.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>()));
+        SetupEmptyChapterData();
+
+        var result = await new DeleteChapterCommandHandler(_dbContextMock.Object)
+            .Handle(new DeleteChapterCommand(chapter.Id, ownerId), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        chapterList.Should().BeEmpty();
     }
 }

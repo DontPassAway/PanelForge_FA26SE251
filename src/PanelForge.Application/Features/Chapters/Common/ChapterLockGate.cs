@@ -24,8 +24,12 @@ public static class ChapterLockGate
         void Block(string code, int count, string message) { if (count > 0) items.Add(new(code, true, count, message)); }
         void Warn(string code, int count, string message) { if (count > 0) items.Add(new(code, false, count, message)); }
 
-        if (!await db.Pages.AnyAsync(p => p.ChapterId == chapter.Id, ct))
+        var pageCount = await db.Pages.CountAsync(p => p.ChapterId == chapter.Id, ct);
+        if (pageCount == 0)
             items.Add(new("NO_PAGES", true, 0, "Chapter chưa có Page nào, chưa thể duyệt."));
+        // PG-4: cảnh báo mềm khi số trang lệch quá ±20% mục tiêu, không chặn duyệt
+        else if (chapter.PageCountWarning(pageCount) is { } pageCountWarning)
+            items.Add(new("PAGE_COUNT_OFF_TARGET", false, pageCount, pageCountWarning));
 
         // Lưới V3: chương đã sinh ô (kể cả chưa giao lô) là chương dùng lưới; ô Unassigned cũng chặn duyệt chương.
         var usesGrid = await WorkScopeGuard.UsesGridAsync(db, chapter.Id, ct);
