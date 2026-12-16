@@ -42,11 +42,17 @@ public sealed record PublisherLanguageRevenueDto(
 
 /// <param name="Language">Ngôn ngữ đang lọc (null = mọi ngôn ngữ).</param>
 /// <param name="ByLanguage">GAP-06: tách theo ngôn ngữ trên cùng tập bộ truyện đã lọc.</param>
+/// <param name="TotalCount">Tổng số bộ truyện sau lọc; <c>Series</c> chỉ chứa trang hiện tại, <c>Summary</c>/<c>ByLanguage</c> tính trên toàn bộ.</param>
+/// <param name="Page">Trang hiện tại; null khi không phân trang.</param>
+/// <param name="PageSize">Cỡ trang; null khi không phân trang.</param>
 public sealed record PublisherRevenueDto(
     PublisherRevenueSummaryDto Summary,
     IReadOnlyList<PublisherSeriesRevenueDto> Series,
     string? Language = null,
-    IReadOnlyList<PublisherLanguageRevenueDto>? ByLanguage = null);
+    IReadOnlyList<PublisherLanguageRevenueDto>? ByLanguage = null,
+    int TotalCount = 0,
+    int? Page = null,
+    int? PageSize = null);
 
 /// <summary>
 /// Doanh thu mở khóa ấn bản theo bộ truyện trong các Studio của Publisher, có thể lọc theo ngôn ngữ.
@@ -55,7 +61,9 @@ public sealed record GetPublisherRevenueQuery(
     Guid? WorkspaceId = null,
     string? Search = null,
     string? Language = null,
-    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null)
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null,
+    int? Page = null,
+    int? PageSize = null)
     : IRequest<Result<PublisherRevenueDto>>;
 
 public sealed class GetPublisherRevenueQueryHandler : IRequestHandler<GetPublisherRevenueQuery, Result<PublisherRevenueDto>>
@@ -158,7 +166,18 @@ public sealed class GetPublisherRevenueQueryHandler : IRequestHandler<GetPublish
                 viewsByLanguage.GetValueOrDefault(l)))
             .ToList();
 
-        return Result<PublisherRevenueDto>.Success(new PublisherRevenueDto(summary, rows, language, byLanguage));
+        // ponytail: phân trang sau khi tính doanh thu trong bộ nhớ vì thứ tự theo doanh thu; đẩy xuống SQL nếu số bộ truyện lớn.
+        int? page = null, pageSize = null;
+        var pageRows = rows;
+        if (q.Page.HasValue || q.PageSize.HasValue)
+        {
+            page = Math.Max(1, q.Page ?? 1);
+            pageSize = Math.Clamp(q.PageSize ?? 20, 1, 100);
+            pageRows = rows.Skip(PaginationGuard.SafeSkip(page.Value, pageSize.Value)).Take(pageSize.Value).ToList();
+        }
+
+        return Result<PublisherRevenueDto>.Success(
+            new PublisherRevenueDto(summary, pageRows, language, byLanguage, rows.Count, page, pageSize));
     }
 }
 

@@ -158,11 +158,11 @@ public class PublisherHandoffVisibilityTests
         // 2. Series list: ApprovedChaptersCount should be 0; filter=needs_review should not include series
         var sList = await seriesHandler.Handle(new GetPublisherSeriesQuery(), default);
         sList.IsSuccess.Should().BeTrue();
-        sList.Value!.Single(s => s.Id == _series.Id).ApprovedChaptersCount.Should().Be(0);
+        sList.Value!.Items.Single(s => s.Id == _series.Id).ApprovedChaptersCount.Should().Be(0);
 
         var sReview = await seriesHandler.Handle(new GetPublisherSeriesQuery(Filter: "needs_review"), default);
         sReview.IsSuccess.Should().BeTrue();
-        sReview.Value!.Should().NotContain(s => s.Id == _series.Id);
+        sReview.Value!.Items.Should().NotContain(s => s.Id == _series.Id);
 
         // 3. Series detail: chapters list should not contain approvedNotHandedOff
         var sDetail = await detailHandler.Handle(new GetPublisherSeriesDetailQuery(_series.Id), default);
@@ -179,10 +179,10 @@ public class PublisherHandoffVisibilityTests
         wsRes.Value!.Single(w => w.Id == _studio.Id).ApprovedChaptersCount.Should().Be(1);
 
         sList = await seriesHandler.Handle(new GetPublisherSeriesQuery(), default);
-        sList.Value!.Single(s => s.Id == _series.Id).ApprovedChaptersCount.Should().Be(1);
+        sList.Value!.Items.Single(s => s.Id == _series.Id).ApprovedChaptersCount.Should().Be(1);
 
         sReview = await seriesHandler.Handle(new GetPublisherSeriesQuery(Filter: "needs_review"), default);
-        sReview.Value!.Should().Contain(s => s.Id == _series.Id);
+        sReview.Value!.Items.Should().Contain(s => s.Id == _series.Id);
 
         sDetail = await detailHandler.Handle(new GetPublisherSeriesDetailQuery(_series.Id), default);
         sDetail.Value!.Chapters.Should().Contain(c => c.Id == approvedNotHandedOff.Id);

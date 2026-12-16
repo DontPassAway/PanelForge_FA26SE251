@@ -56,10 +56,12 @@ public sealed class PublisherController : ControllerBase
     /// <summary>
     /// GET /api/publisher/chapters
     /// Danh sách chương đã bàn giao cho Publisher Portal (chỉ Publisher).
+    /// <c>language</c> (vi/en/ja) chỉ lấy chương có ấn bản ngôn ngữ đó đã bàn giao.
     /// </summary>
     [HttpGet("chapters")]
     [Authorize(Roles = "Publisher")]
     [ProducesResponseType(typeof(PagedResult<PublisherChapterDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GetChapters(
         [FromQuery] string? status,
         [FromQuery] Guid? workspaceId,
@@ -67,6 +69,7 @@ public sealed class PublisherController : ControllerBase
         [FromQuery] string? search,
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 50,
+        [FromQuery] string? language = null,
         CancellationToken ct = default)
     {
         var (scope, denied) = await ResolvePublisherScopeAsync(workspaceId, ct);
@@ -79,15 +82,19 @@ public sealed class PublisherController : ControllerBase
             Search: search,
             PageIndex: pageIndex,
             PageSize: pageSize,
-            ScopeWorkspaceIds: scope
+            ScopeWorkspaceIds: scope,
+            Language: language
         ), ct);
 
-        return Ok(result.Value);
+        return result.IsSuccess
+            ? Ok(result.Value)
+            : BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });
     }
 
     /// <summary>
     /// GET /api/publisher/series
     /// Danh sách Series toàn hệ thống cho Publisher Portal (chỉ Publisher).
+    /// Không truyền <c>page</c>/<c>pageSize</c>: trả mảng như cũ. Có truyền: trả <c>PagedResult</c> kèm <c>totalCount</c>.
     /// </summary>
     [HttpGet("series")]
     [Authorize(Roles = "Publisher")]
@@ -97,6 +104,8 @@ public sealed class PublisherController : ControllerBase
         [FromQuery] Guid? workspaceId,
         [FromQuery] string? search,
         [FromQuery] string? sortBy,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
         CancellationToken ct = default)
     {
         var (scope, denied) = await ResolvePublisherScopeAsync(workspaceId, ct);
@@ -107,10 +116,12 @@ public sealed class PublisherController : ControllerBase
             WorkspaceId: workspaceId,
             Search: search,
             SortBy: sortBy,
-            ScopeWorkspaceIds: scope
+            ScopeWorkspaceIds: scope,
+            Page: page,
+            PageSize: pageSize
         ), ct);
 
-        return Ok(result.Value);
+        return page.HasValue || pageSize.HasValue ? Ok(result.Value) : Ok(result.Value!.Items);
     }
 
     /// <summary>
@@ -138,9 +149,10 @@ public sealed class PublisherController : ControllerBase
     }
 
     /// <summary>
-    /// GET /api/publisher/revenue?workspaceId&amp;search&amp;language
+    /// GET /api/publisher/revenue?workspaceId&amp;search&amp;language&amp;page&amp;pageSize
     /// Dashboard BR-32: Doanh thu &amp; lượt đọc theo bộ truyện (Publisher của Studio).
     /// GAP-06: <c>language</c> lọc theo ấn bản ngôn ngữ; luôn trả <c>byLanguage</c>.
+    /// <c>page</c>/<c>pageSize</c> chỉ cắt <c>series</c>; <c>totalCount</c> là tổng số bộ truyện.
     /// </summary>
     [HttpGet("revenue")]
     [Authorize(Roles = "Publisher")]
@@ -149,12 +161,14 @@ public sealed class PublisherController : ControllerBase
         [FromQuery] Guid? workspaceId,
         [FromQuery] string? search,
         [FromQuery] string? language = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
         CancellationToken ct = default)
     {
         var (scope, denied) = await ResolvePublisherScopeAsync(workspaceId, ct);
         if (denied is not null) return denied;
 
-        var result = await _mediator.Send(new GetPublisherRevenueQuery(workspaceId, search, language, scope), ct);
+        var result = await _mediator.Send(new GetPublisherRevenueQuery(workspaceId, search, language, scope, page, pageSize), ct);
         return result.IsSuccess
             ? Ok(result.Value)
             : BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });

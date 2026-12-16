@@ -1,25 +1,33 @@
 using PanelForge.Application.Common.Models;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Payments.Models;
 
 // ─── DTOs cho Mobile Wallet ──────────────────────────────────────────────────
 
+/// <param name="Type">Loại giao dịch gốc (Topup, Refund, ChapterUnlock, VipSubscription...); JSON là chuỗi tên enum.</param>
 public sealed record WalletTransactionDto(
     string Id,
     string Title,
     int AmountVnd,
     DateTime CreatedAt,
     int BalanceAfter,
-    string OrderCode = ""
+    string OrderCode = "",
+    PaymentTransactionType? Type = null
 );
 
+/// <param name="Transactions">Trang lịch sử hiện tại (mặc định trang 1, 50 dòng như trước).</param>
+/// <param name="TransactionsTotalCount">Tổng số giao dịch trong lịch sử Ví.</param>
 public sealed record UserWalletDto(
     int BalanceVnd,
     int BalanceCoins,
     bool IsVip,
     DateTime? VipExpiresAt,
     IReadOnlyList<string> UnlockedChapterIds,
-    IReadOnlyList<WalletTransactionDto> Transactions
+    IReadOnlyList<WalletTransactionDto> Transactions,
+    int TransactionsTotalCount = 0,
+    int TransactionsPage = 1,
+    int TransactionsPageSize = 50
 );
 
 /// <param name="Purpose">

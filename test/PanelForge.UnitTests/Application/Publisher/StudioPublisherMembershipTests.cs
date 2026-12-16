@@ -122,7 +122,7 @@ public class StudioPublisherMembershipTests
         chapters.Value!.Items.Should().OnlyContain(c => c.WorkspaceId == _studioA.Id).And.NotBeEmpty();
 
         var series = await new GetPublisherSeriesQueryHandler(_db).Handle(new GetPublisherSeriesQuery(ScopeWorkspaceIds: scope), default);
-        series.Value!.Select(s => s.Id).Should().Equal(_seriesA.Id);
+        series.Value!.Items.Select(s => s.Id).Should().Equal(_seriesA.Id);
 
         var workspaces = await new GetPublisherWorkspacesQueryHandler(_db).Handle(new GetPublisherWorkspacesQuery(scope), default);
         workspaces.Value!.Select(w => w.Id).Should().Equal(_studioA.Id);
