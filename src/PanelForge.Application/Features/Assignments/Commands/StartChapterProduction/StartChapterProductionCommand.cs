@@ -9,6 +9,7 @@ using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.Consistency.Commands;
+using PanelForge.Application.Features.ScriptPool;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
@@ -19,7 +20,8 @@ namespace PanelForge.Application.Features.Assignments.Commands.StartChapterProdu
 public sealed record StartChapterProductionCommand(
     Guid ChapterId,
     Guid UserId,
-    Guid? ExpectedSubmittedVersionId = null)
+    Guid? ExpectedSubmittedVersionId = null,
+    string? Reason = null)
     : IRequest<Result<StartChapterProductionResultDto>>;
 
 /// <summary>
@@ -86,7 +88,7 @@ public sealed class StartChapterProductionCommandHandler
                 {
                     return Fail(
                         submittedVersion?.VersionNumber is { } n
-                            ? $"Writer đã nộp kịch bản mới v{n}. Vui lòng xem lại thay đổi và xác nhận bắt đầu sản xuất lại."
+                            ? $"Có phiên bản mới v{n}. Writer đã gửi lại kịch bản; xem lại thay đổi rồi xác nhận bắt đầu sản xuất."
                             : "Kịch bản đã thay đổi so với bản bạn đang xem. Vui lòng tải lại và xác nhận lại.",
                         ResultErrorCodes.ScriptVersionOutdated,
                         new ScriptVersionOutdatedDto(expectedVersionId, submittedVersion?.Id, submittedVersion?.VersionNumber));
@@ -115,6 +117,24 @@ public sealed class StartChapterProductionCommandHandler
 
                 if (chapter.Pages.Count == 0)
                     return Fail("Chương chưa có trang để sản xuất.");
+
+                // WQ3 / MK-8: backend tự tính lệch thứ tự, không tin cờ từ frontend. Lệch mà thiếu lý do thì 400 (spec §5.4).
+                var reason = string.IsNullOrWhiteSpace(cmd.Reason) ? null : cmd.Reason.Trim();
+                if (reason?.Length > ScriptPoolRules.OutOfOrderReasonMaxLength)
+                    return Fail($"Lý do tối đa {ScriptPoolRules.OutOfOrderReasonMaxLength} ký tự.");
+                var outOfOrder = ScriptPoolRules.OutOfOrder(
+                    chapter.ChapterNumber, await ScriptPoolRules.LoadOrderRowsAsync(_db, chapter.SeriesId, tct));
+                if (outOfOrder.Count > 0 && reason is null)
+                    return Fail(
+                        $"Còn chương nhỏ hơn chưa khoá kịch bản ({string.Join(", ", outOfOrder)}). Cần nhập lý do để bắt đầu sản xuất lệch thứ tự.",
+                        ResultErrorCodes.Validation,
+                        new { OutOfOrderChapterNumbers = outOfOrder });
+
+                // MK-9, WQ4, PG-4: không chặn, trả về cùng kết quả. Đếm góp ý trước khi GY-6 đổi trạng thái.
+                var openCommentCount = await _db.ScriptComments.CountAsync(
+                    c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null && c.UnresolvedAtFreezeAt == null, tct);
+                var warnings = ScriptPoolRules.Gate1Warnings(
+                    await ScriptPoolRules.CrewGapsAsync(_db, chapter.SeriesId, tct), openCommentCount, chapter, chapter.Pages.Count);
 
                 var series = await _db.Series.AsNoTracking()
                     .Where(s => s.Id == chapter.SeriesId)
@@ -145,6 +165,11 @@ public sealed class StartChapterProductionCommandHandler
                     taskCount = generated.Value!.Total;
                 }
 
+                // WQ2: arc chứa chương đang Planned chuyển Active cùng transaction.
+                var arcIds = await _db.StoryArcChapters.Where(l => l.ChapterId == chapter.Id).Select(l => l.StoryArcId).ToListAsync(tct);
+                var activatedArcIds = (await _db.StoryArcs.Where(a => arcIds.Contains(a.Id)).ToListAsync(tct))
+                    .Where(a => a.Activate()).Select(a => a.Id).ToList();
+
                 _db.AuditLogs.Add(AuditLog.Create(
                     "START_CHAPTER_PRODUCTION",
                     nameof(Chapter),
@@ -154,7 +179,10 @@ public sealed class StartChapterProductionCommandHandler
                     changesJson: JsonSerializer.Serialize(new
                     {
                         ChapterStatus = ChapterStatus.InProduction.ToString(),
-                        TaskCount = taskCount
+                        TaskCount = taskCount,
+                        OutOfOrderChapterNumbers = outOfOrder,
+                        OutOfOrderReason = outOfOrder.Count > 0 ? reason : null,
+                        ActivatedArcIds = activatedArcIds
                     }),
                     details: "Gate 1: froze script and generated the task grid; work is assigned on the grid."));
 
@@ -165,7 +193,7 @@ public sealed class StartChapterProductionCommandHandler
                 await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), tct);
 
                 return Result<StartChapterProductionResultDto>.Success(new(
-                    ChapterDetailDtoFactory.Create(chapter)));
+                    ChapterDetailDtoFactory.Create(chapter), warnings));
             }, ct);
         }
         catch (Gate1AbortException ex)

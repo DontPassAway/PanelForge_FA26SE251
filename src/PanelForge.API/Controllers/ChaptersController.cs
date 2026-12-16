@@ -319,7 +319,7 @@ public sealed class ChaptersController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(new StartChapterProductionCommand(
-            chapterId, GetCurrentUserId(), body.ExpectedSubmittedVersionId),
+            chapterId, GetCurrentUserId(), body.ExpectedSubmittedVersionId, body.Reason),
             cancellationToken);
         if (!result.IsSuccess && result.ErrorCode == ResultErrorCodes.Conflict &&
             result.ErrorDetails is IReadOnlyList<ChapterCastBlockerDto> blockers)

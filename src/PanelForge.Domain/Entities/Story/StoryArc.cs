@@ -71,6 +71,14 @@ public class StoryArc : BaseEntity
         Status = StoryArcStatus.Closed;
     }
 
+    /// <summary>WQ2: Gate 1 của một chương trong arc chuyển arc Planned → Active. Trạng thái khác giữ nguyên.</summary>
+    public bool Activate()
+    {
+        if (Status != StoryArcStatus.Planned) return false;
+        Status = StoryArcStatus.Active;
+        return true;
+    }
+
     /// <summary>A3: Closed → Active, lý do bắt buộc.</summary>
     public void Reopen(string reason)
     {
