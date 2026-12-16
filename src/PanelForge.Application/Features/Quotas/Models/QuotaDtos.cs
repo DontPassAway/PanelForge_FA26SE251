@@ -29,14 +29,6 @@ internal static class QuotaPolicyDefaults
     public const int RequestsPerMinute = PanelForge.Domain.Entities.Workspaces.QuotaPolicy.DefaultRequestsPerMinute;
 }
 
-/// <param name="RequestedQuota">Mức mới muốn có (giá trị tuyệt đối).</param>
-public sealed record SubmitQuotaIncreaseRequestBody(QuotaResourceType ResourceType, long RequestedQuota, string Reason);
-
-/// <param name="GrantedQuota">null = cấp đúng mức xin.</param>
-public sealed record ApproveQuotaIncreaseRequestBody(long? GrantedQuota, string? Note);
-
-public sealed record RejectQuotaIncreaseRequestBody(string Note);
-
 public sealed record QuotaIncreaseRequestDto(
     Guid Id,
     Guid WorkspaceId,

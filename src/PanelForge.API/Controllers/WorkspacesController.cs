@@ -35,8 +35,6 @@ using PanelForge.Application.Features.Workspaces.Commands.SetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceReaderStats;
 using PanelForge.Application.Features.Quotas.Models;
-using PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest;
-using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
 using PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
 using PanelForge.Application.Features.StudioResources.Models;
 using PanelForge.Application.Features.StudioResources.Queries.GetMyStudioResources;
