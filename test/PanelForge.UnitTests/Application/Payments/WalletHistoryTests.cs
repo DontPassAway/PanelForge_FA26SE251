@@ -139,15 +139,19 @@ public class WalletHistoryTests
         _db.Users.Add(PanelForge.Domain.Entities.Identity.User.Create("reader@test.com", "Reader"));
         await _db.SaveChangesAsync();
         var reader = _db.Users.Single();
+        var unlock = PaymentTransaction.Create(reader.Id, "PF123", PaymentTransactionType.ChapterUnlock, 15_000m, "", "WALLET", "WALLET", "Ví độc giả");
+        unlock.Approve(null, DateTime.UtcNow);
+        _db.PaymentTransactions.Add(unlock);
+        await _db.SaveChangesAsync();
         var refund = await new PanelForge.Application.Features.Payments.Commands.AdminRefundWallet.AdminRefundWalletCommandHandler(_db)
             .Handle(new PanelForge.Application.Features.Payments.Commands.AdminRefundWallet.AdminRefundWalletCommand(
                 Guid.NewGuid(), reader.Id, 15_000, "Lỗi mở khoá chương", "PF123"), default);
         refund.IsSuccess.Should().BeTrue(refund.ErrorMessage);
 
-        var tx = _db.PaymentTransactions.Single(t => t.UserId == reader.Id);
+        var tx = _db.PaymentTransactions.Single(t => t.UserId == reader.Id && t.OrderCode != "PF123");
         tx.Type.Should().Be(PaymentTransactionType.Refund, "hoàn tiền không được tính là tiền nạp");
 
         var wallet = (await new GetMyWalletQueryHandler(_db).Handle(new GetMyWalletQuery(reader.Id), default)).Value!;
-        wallet.Transactions.Should().ContainSingle(t => t.AmountVnd == 15_000 && t.Title.StartsWith("Hoàn tiền"));
+        wallet.Transactions.Should().ContainSingle(t => t.AmountVnd == 15_000 && t.Title.StartsWith("Hoàn tiền"), "giao dịch hoàn hiện là tiền vào");
     }
 }
