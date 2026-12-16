@@ -70,7 +70,7 @@ public sealed class ChaptersController : ControllerBase
     /// Tạo một tập/chương mới cho Series (UC-03, Release Calendar).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/chapters")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)]
     [ProducesResponseType(typeof(ChapterDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -85,7 +85,8 @@ public sealed class ChaptersController : ControllerBase
             ChapterNumber: body.ChapterNumber,
             Title: body.Title,
             TargetReleaseDate: body.TargetReleaseDate,
-            Outline: body.Outline
+            Outline: body.Outline,
+            TargetPageCount: body.TargetPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -205,7 +206,7 @@ public sealed class ChaptersController : ControllerBase
     /// Cập nhật tên, ngày phát hành mục tiêu hoặc duyệt tăng Version của chương (Release Calendar).
     /// </summary>
     [HttpPut("api/chapters/{chapterId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Publisher)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Publisher)]
     [ProducesResponseType(typeof(ChapterDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -222,7 +223,8 @@ public sealed class ChaptersController : ControllerBase
             IncrementVersion: body.IncrementVersion,
             Outline: body.Outline,
             ExpectedChapterVersion: body.ExpectedChapterVersion,
-            ChapterNumber: body.ChapterNumber
+            ChapterNumber: body.ChapterNumber,
+            TargetPageCount: body.TargetPageCount
         );
 
         var result = await _mediator.Send(command, cancellationToken);
@@ -242,7 +244,7 @@ public sealed class ChaptersController : ControllerBase
     /// Xóa mềm một chương (Soft-delete).
     /// </summary>
     [HttpDelete("api/chapters/{chapterId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteChapter(
@@ -683,6 +685,7 @@ public sealed class ChaptersController : ControllerBase
             or ResultErrorCodes.ScriptVersionOutdated
             or ResultErrorCodes.ScriptManifestOutdated
             or ResultErrorCodes.UnsavedScriptDraft
+            or ResultErrorCodes.ChapterPageLimit
             => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails }),
         _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails })
     };

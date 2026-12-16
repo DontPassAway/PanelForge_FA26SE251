@@ -474,6 +474,19 @@ public sealed class GetChapterReadinessQueryHandler
         }
 
         // Non-blocking warnings
+        // PG-4: lệch quá ±20% số trang mục tiêu, chỉ nhắc ở Gate 1 khi chương đã có trang
+        if (!isStarted && hasPages && chapter.PageCountWarning(chapter.Pages.Count) is { } pageCountWarning)
+        {
+            warnings.Add(new ReadinessIssueDto(
+                "PAGE_COUNT_OFF_TARGET",
+                "WARNING",
+                pageCountWarning,
+                "chapter",
+                chapter.Id.ToString(),
+                null,
+                new ReadinessResolutionTargetDto("pre-production", "script", chapter.Id.ToString())));
+        }
+
         if (unresolvedCommentsCount > 0)
         {
             warnings.Add(new ReadinessIssueDto(

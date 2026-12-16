@@ -66,6 +66,8 @@ internal static class ChapterScriptSaver
 
         var payloadPages = (body.Pages ?? []).OrderBy(p => p.Number).ToList();
         await ValidatePayloadAsync(db, chapterId, payloadPages, ct);
+        if (Chapter.PageLimitError(payloadPages.Count) is { } pageLimit)
+            throw new ScriptSaveAbortException(pageLimit, ResultErrorCodes.ChapterPageLimit);
 
         var pages = await db.Pages.Where(p => p.ChapterId == chapterId).ToListAsync(ct);
         var pageIds = pages.Select(p => p.Id).ToList();

@@ -68,7 +68,8 @@ public sealed class GetChaptersBySeriesQueryHandler : IRequestHandler<GetChapter
                 c.IsHandedOff,
                 c.HandedOffAt,
                 c.HandedOffById,
-                c.FrozenScriptVersionId
+                c.FrozenScriptVersionId,
+                c.TargetPageCount
             ))
             .ToListAsync(cancellationToken);
 

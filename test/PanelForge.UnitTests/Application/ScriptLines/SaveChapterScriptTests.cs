@@ -188,6 +188,19 @@ public class SaveChapterScriptTests
     }
 
     [Fact]
+    public async Task SaveChapterScript_With101Pages_IsPageLimitConflict()
+    {
+        var body = new ChapterScriptBody(
+            ExpectedRevisionId: null,
+            Pages: Enumerable.Range(1, 101).Select(n => new ScriptTreePage(null, n)).ToList());
+
+        var result = await CreateSaveHandler().Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, body), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.ChapterPageLimit);
+        _db.Pages.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task SaveChapterScript_StaleExpectedRevisionId_Returns409Conflict()
     {
         var body = new ChapterScriptBody(

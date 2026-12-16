@@ -671,6 +671,9 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
             return Applied.Fail("Chương đã có Panel; xoá hoặc gỡ gán thủ công trước khi áp dụng layout AI.", ResultErrorCodes.Conflict);
 
         var maxPage = await _db.Pages.Where(p => p.ChapterId == chapter.Id).MaxAsync(p => (int?)p.PageNumber, ct) ?? 0;
+        var existingPages = await _db.Pages.CountAsync(p => p.ChapterId == chapter.Id, ct);
+        if (Chapter.PageLimitError(existingPages + layout.Pages.Count) is { } pageLimit)
+            return Applied.Fail(pageLimit, ResultErrorCodes.ChapterPageLimit);
         var mapping = new List<object>();
         // Khổ trang sản xuất không phụ thuộc cách hiển thị (cuộn dọc chỉ là cách đọc, quyết định 2026-12-09)
         var (format, widthPx, heightPx) = (LayoutFormat.StandardPage, PageWidthPx, PageHeightPx);

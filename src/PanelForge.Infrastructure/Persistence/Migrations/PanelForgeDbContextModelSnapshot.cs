@@ -2109,6 +2109,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(30)")
                         .HasColumnName("status_before_archive");
 
+                    b.Property<int>("TargetPageCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(20)
+                        .HasColumnName("target_page_count");
+
                     b.Property<DateOnly?>("TargetReleaseDate")
                         .HasColumnType("date")
                         .HasColumnName("target_release_date");
@@ -2145,7 +2151,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasIndex("Status", "SeriesId")
                         .HasDatabaseName("ix_chapters_status_series");
 
-                    b.ToTable("chapters", (string)null);
+                    b.ToTable("chapters", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_chapters_target_page_count", "target_page_count BETWEEN 1 AND 100");
+                        });
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.ChapterBibleBinding", b =>

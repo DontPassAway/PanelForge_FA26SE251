@@ -37,7 +37,8 @@ internal static class ChapterDetailDtoFactory
             IsHandedOff: chapter.IsHandedOff,
             HandedOffAt: chapter.HandedOffAt,
             HandedOffById: chapter.HandedOffById,
-            FrozenScriptVersionId: chapter.FrozenScriptVersionId
+            FrozenScriptVersionId: chapter.FrozenScriptVersionId,
+            TargetPageCount: chapter.TargetPageCount
         );
     }
 }

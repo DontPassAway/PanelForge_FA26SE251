@@ -58,6 +58,8 @@ public static class ResultErrorCodes
     public const string CannotDeleteActiveProductionPage = "CANNOT_DELETE_ACTIVE_PRODUCTION_PAGE";
     /// <summary>BR-12: chương Approved/Published, nội dung chỉ đọc → HTTP 409. Mã riêng để FE không nhầm với xung đột phiên bản.</summary>
     public const string ChapterReadOnly = "CHAPTER_READ_ONLY";
+    /// <summary>PG-2 (spec V3 §14): thêm trang thứ 101 → HTTP 409.</summary>
+    public const string ChapterPageLimit = "CHAPTER_PAGE_LIMIT";
     /// <summary>Sai thông tin đăng nhập / OTP / token → HTTP 401.</summary>
     public const string Unauthorized = "UNAUTHORIZED";
     /// <summary>Đã xác thực nhưng không đủ quyền → HTTP 403.</summary>
