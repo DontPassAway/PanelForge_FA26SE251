@@ -32,6 +32,7 @@ public class ScriptCommentNotificationTests
     {
         _series = Series.Create(_workspaceId, "Series", ReadingDirection.RightToLeft);
         _chapter = Chapter.Create(_series.Id, 1m);
+        _chapter.SubmitScript(_writerId, Guid.NewGuid());
 
         var seriesMembers = new List<SeriesMember>
         {

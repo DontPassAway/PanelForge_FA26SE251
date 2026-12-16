@@ -2,6 +2,7 @@ using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
@@ -246,25 +247,31 @@ public sealed class ScriptVersionQueryHandlers :
 
     public async Task<Result<IReadOnlyList<ScriptVersionSummaryDto>>> Handle(GetScriptVersionsQuery q, CancellationToken ct)
     {
-        if (await DenyAsync(q.ChapterId, q.UserId, ct) is { } deny)
-            return Result<IReadOnlyList<ScriptVersionSummaryDto>>.Failure(deny.Error, deny.Code);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadSubmitted, ct);
+        if (!access.IsSuccess)
+            return Result<IReadOnlyList<ScriptVersionSummaryDto>>.Failure(access.ErrorMessage!, access.ErrorCode);
 
-        var versions = await _db.ScriptVersions.AsNoTracking()
+        var versions = (await _db.ScriptVersions.AsNoTracking()
             .Where(v => v.ChapterId == q.ChapterId)
             .OrderByDescending(v => v.VersionNumber)
-            .ToListAsync(ct);
+            .ToListAsync(ct))
+            .Where(access.Value!.CanRead)
+            .ToList();
         var names = await NamesAsync(versions.Select(v => v.AuthorUserId), ct);
         return Result<IReadOnlyList<ScriptVersionSummaryDto>>.Success(versions.Select(v => Summary(v, names)).ToList());
     }
 
     public async Task<Result<ScriptVersionDetailDto>> Handle(GetScriptVersionQuery q, CancellationToken ct)
     {
-        if (await DenyAsync(q.ChapterId, q.UserId, ct) is { } deny)
-            return Result<ScriptVersionDetailDto>.Failure(deny.Error, deny.Code);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadSubmitted, ct);
+        if (!access.IsSuccess) return Result<ScriptVersionDetailDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var v = await _db.ScriptVersions.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == q.VersionId && x.ChapterId == q.ChapterId, ct);
         if (v is null) return Result<ScriptVersionDetailDto>.Failure("Phiên bản không tồn tại.", ResultErrorCodes.NotFound);
+        if (!access.Value!.CanRead(v))
+            return Result<ScriptVersionDetailDto>.Failure(
+                "Phiên bản này Writer chưa gửi duyệt, chỉ Writer xem được.", ResultErrorCodes.Forbidden);
 
         var names = await NamesAsync([v.AuthorUserId], ct);
         return Result<ScriptVersionDetailDto>.Success(
@@ -273,23 +280,11 @@ public sealed class ScriptVersionQueryHandlers :
 
     public async Task<Result<ScriptWorkingCopyDto>> Handle(GetScriptWorkingCopyQuery q, CancellationToken ct)
     {
-        if (await DenyAsync(q.ChapterId, q.UserId, ct) is { } deny)
-            return Result<ScriptWorkingCopyDto>.Failure(deny.Error, deny.Code);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadLive, ct);
+        if (!access.IsSuccess) return Result<ScriptWorkingCopyDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var (rows, hash, lineCount) = await ScriptSnapshotBuilder.BuildAsync(_db, q.ChapterId, ct);
         return Result<ScriptWorkingCopyDto>.Success(new ScriptWorkingCopyDto(hash, lineCount, rows));
-    }
-
-    private async Task<(string Error, string Code)?> DenyAsync(Guid chapterId, Guid userId, CancellationToken ct)
-    {
-        var workspaceId = await _db.Chapters.AsNoTracking()
-            .Where(c => c.Id == chapterId)
-            .Join(_db.Series, c => c.SeriesId, s => s.Id, (c, s) => (Guid?)s.WorkspaceId)
-            .FirstOrDefaultAsync(ct);
-        if (workspaceId is null) return ($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
-        return await _auth.GetMemberRoleAsync(userId, workspaceId.Value, ct) is null
-            ? ("Bạn không phải thành viên của Workspace này.", ResultErrorCodes.Forbidden)
-            : null;
     }
 
     private async Task<Dictionary<Guid, string>> NamesAsync(IEnumerable<Guid> ids, CancellationToken ct)

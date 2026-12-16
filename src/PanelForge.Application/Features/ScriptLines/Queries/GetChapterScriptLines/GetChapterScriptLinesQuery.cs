@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.ScriptLines.Models;
@@ -43,14 +44,9 @@ public sealed class GetChapterScriptLinesQueryHandler
 
     public async Task<Result<IReadOnlyList<ChapterScriptLineDto>>> Handle(GetChapterScriptLinesQuery q, CancellationToken ct)
     {
-        var workspaceId = await _db.Chapters.AsNoTracking()
-            .Where(c => c.Id == q.ChapterId)
-            .Join(_db.Series, c => c.SeriesId, s => s.Id, (c, s) => (Guid?)s.WorkspaceId)
-            .FirstOrDefaultAsync(ct);
-        if (workspaceId is null)
-            return Result<IReadOnlyList<ChapterScriptLineDto>>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
-        if (await _auth.GetMemberRoleAsync(q.UserId, workspaceId.Value, ct) is null)
-            return Result<IReadOnlyList<ChapterScriptLineDto>>.Failure("Bạn không phải thành viên của Workspace này.", ResultErrorCodes.Forbidden);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadLive, ct);
+        if (!access.IsSuccess)
+            return Result<IReadOnlyList<ChapterScriptLineDto>>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var lines = await _db.ScriptLines.AsNoTracking()
             .Where(l => l.ChapterId == q.ChapterId)

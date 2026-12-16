@@ -87,10 +87,8 @@ public sealed class ScriptCommentHandlers :
 
     public async Task<Result<ScriptCommentDto>> Handle(AddScriptCommentCommand cmd, CancellationToken ct)
     {
-        var role = await RoleAsync(cmd.ChapterId, cmd.UserId, ct);
-        if (!role.IsSuccess) return Result<ScriptCommentDto>.Failure(role.ErrorMessage!, role.ErrorCode);
-        if (role.Value is not (WorkspaceRole.Editor or WorkspaceRole.Producer))
-            return Result<ScriptCommentDto>.Failure("Chỉ Editor hoặc Producer góp ý kịch bản.", ResultErrorCodes.Forbidden);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, cmd.ChapterId, cmd.UserId, ScriptReviewAction.AddComment, ct);
+        if (!access.IsSuccess) return Result<ScriptCommentDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         if (string.IsNullOrWhiteSpace(cmd.Body))
             return Result<ScriptCommentDto>.Failure("Góp ý không được để trống.", ResultErrorCodes.Validation);
@@ -105,7 +103,7 @@ public sealed class ScriptCommentHandlers :
         var comment = ScriptComment.Create(cmd.ChapterId, cmd.ScriptLineId, cmd.QuotedText, cmd.Body, cmd.UserId);
         _db.ScriptComments.Add(comment);
 
-        var chapter = await _db.Chapters.FirstAsync(c => c.Id == cmd.ChapterId, ct);
+        var chapter = access.Value!.Chapter;
         var preview = comment.Body.Length > 120 ? comment.Body[..120] + "…" : comment.Body;
         await ScriptNotifications.NotifyWritersAsync(_db, chapter, cmd.UserId,
             $"Góp ý mới trên kịch bản Chương {chapter.ChapterNumber}", preview, ct, NotificationType.ScriptCommentAdded);
@@ -118,10 +116,8 @@ public sealed class ScriptCommentHandlers :
 
     public async Task<Result<ScriptCommentDto>> Handle(CloseScriptCommentCommand cmd, CancellationToken ct)
     {
-        var role = await RoleAsync(cmd.ChapterId, cmd.UserId, ct);
-        if (!role.IsSuccess) return Result<ScriptCommentDto>.Failure(role.ErrorMessage!, role.ErrorCode);
-        if (role.Value != WorkspaceRole.Writer)
-            return Result<ScriptCommentDto>.Failure("Chỉ Writer của chương mới có quyền đóng góp ý.", ResultErrorCodes.Forbidden);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, cmd.ChapterId, cmd.UserId, ScriptReviewAction.CloseComment, ct);
+        if (!access.IsSuccess) return Result<ScriptCommentDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var comment = await _db.ScriptComments.FirstOrDefaultAsync(c => c.Id == cmd.CommentId && c.ChapterId == cmd.ChapterId, ct);
         if (comment is null)
@@ -149,8 +145,8 @@ public sealed class ScriptCommentHandlers :
 
     public async Task<Result<ScriptCommentDto>> Handle(WithdrawScriptCommentCommand cmd, CancellationToken ct)
     {
-        var role = await RoleAsync(cmd.ChapterId, cmd.UserId, ct);
-        if (!role.IsSuccess) return Result<ScriptCommentDto>.Failure(role.ErrorMessage!, role.ErrorCode);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, cmd.ChapterId, cmd.UserId, ScriptReviewAction.AuthorComment, ct);
+        if (!access.IsSuccess) return Result<ScriptCommentDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var comment = await _db.ScriptComments.FirstOrDefaultAsync(c => c.Id == cmd.CommentId && c.ChapterId == cmd.ChapterId, ct);
         if (comment is null)
