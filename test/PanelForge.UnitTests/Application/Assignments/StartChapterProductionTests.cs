@@ -161,7 +161,7 @@ public sealed class StartChapterProductionTests
     {
         var f = new Fixture();
         f.Db.ScriptComments.Add(ScriptComment.Create(
-            f.Chapter.Id, null, null, "Please reconsider this line", f.ProducerId));
+            f.Chapter.Id, null, null, "Please reconsider this line", f.ProducerId, Guid.NewGuid()));
         await f.Db.SaveChangesAsync();
 
         var result = await f.Handler.Handle(f.Command(), default);

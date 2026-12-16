@@ -52,6 +52,8 @@ public class ScriptCommentNotificationTests
         _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(workspaceMembers));
         _db.Setup(d => d.ScriptComments).Returns(DbSetMockHelper.CreateDbSetMock(_comments));
         _db.Setup(d => d.Users).Returns(DbSetMockHelper.CreateDbSetMock(new List<User>()));
+        _db.Setup(d => d.ScriptVersions).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptVersion>()));
+        _db.Setup(d => d.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptLine>()));
         _db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(_notifications));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 

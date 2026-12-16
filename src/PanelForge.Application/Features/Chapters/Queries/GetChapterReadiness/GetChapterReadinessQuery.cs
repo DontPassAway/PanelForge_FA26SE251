@@ -204,7 +204,7 @@ public sealed class GetChapterReadinessQueryHandler
             : 0;
 
         var unresolvedCommentsCount = await _db.ScriptComments.AsNoTracking()
-            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null, ct);
+            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null && c.UnresolvedAtFreezeAt == null, ct);
         var openFindingsCount = await _db.ConsistencyFindings.AsNoTracking().Where(PanelForge.Domain.Entities.Content.ConsistencyFinding.OpenFilter)
             .CountAsync(f => f.ChapterId == chapter.Id, ct);
 

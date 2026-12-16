@@ -3841,9 +3841,33 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
 
+                    b.Property<string>("PreviousResolution")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("previous_resolution");
+
+                    b.Property<string>("PreviousResolutionReply")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("previous_resolution_reply");
+
+                    b.Property<Guid?>("PreviousResolvedById")
+                        .HasColumnType("uuid")
+                        .HasColumnName("previous_resolved_by_id");
+
                     b.Property<string>("QuotedText")
                         .HasColumnType("text")
                         .HasColumnName("quoted_text");
+
+                    b.Property<int>("ReopenCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("reopen_count");
+
+                    b.Property<string>("ReopenReason")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("reopen_reason");
+
+                    b.Property<DateTime?>("ReopenedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("reopened_at");
 
                     b.Property<string>("Resolution")
                         .HasColumnType("varchar(20)")
@@ -3861,9 +3885,21 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("resolved_by_id");
 
+                    b.Property<Guid?>("ResolvedInVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resolved_in_version_id");
+
                     b.Property<Guid?>("ScriptLineId")
                         .HasColumnType("uuid")
                         .HasColumnName("script_line_id");
+
+                    b.Property<Guid>("ScriptVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("script_version_id");
+
+                    b.Property<DateTime?>("UnresolvedAtFreezeAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("unresolved_at_freeze_at");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamptz")

@@ -135,6 +135,13 @@ public sealed class StartChapterProductionCommandHandler
                 if (!freeze.IsSuccess)
                     return Fail(freeze.ErrorMessage!, freeze.ErrorCode ?? ResultErrorCodes.Conflict);
 
+                // GY-6: góp ý còn chờ Writer thành "Không xử lý trước khi khoá", lưu cùng transaction với Frozen.
+                var pendingComments = await _db.ScriptComments
+                    .Where(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null && c.UnresolvedAtFreezeAt == null)
+                    .ToListAsync(tct);
+                foreach (var comment in pendingComments)
+                    comment.MarkUnresolvedAtFreeze();
+
                 var taskCount = 0;
                 if (series.AiImageLevel != AiImageLevel.DraftPerStep)
                 {

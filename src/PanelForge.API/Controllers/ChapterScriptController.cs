@@ -185,6 +185,25 @@ public sealed class ChapterScriptController : ControllerBase
         ToActionResult(await _mediator.Send(new CloseScriptCommentCommand(
             chapterId, commentId, GetCurrentUserId(), body.Resolution, body.Reply), cancellationToken));
 
+    /// <summary>
+    /// POST /api/chapters/{chapterId}/script-comments/{commentId}/reopen — GY-4: người góp ý mở lại góp ý Writer đã đóng,
+    /// một lần, bắt buộc lý do (tối đa 500 ký tự). Lần thứ hai hoặc kịch bản đã Frozen → 409.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/reopen")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(ScriptCommentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReopenScriptComment(
+        [FromRoute] Guid chapterId,
+        [FromRoute] Guid commentId,
+        [FromBody] ReopenScriptCommentRequest body,
+        CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new ReopenScriptCommentCommand(
+            chapterId, commentId, GetCurrentUserId(), body.Reason), cancellationToken));
+
     /// <summary>POST /api/chapters/{chapterId}/script-comments/{commentId}/withdraw — BR-37.5: Tác giả rút góp ý.</summary>
     [HttpPost("api/chapters/{chapterId:guid}/script-comments/{commentId:guid}/withdraw")]
     [RequireWorkspaceRole]
@@ -230,3 +249,5 @@ public sealed record CloseScriptCommentRequest(
     [property: JsonConverter(typeof(JsonStringEnumConverter))]
     ScriptCommentResolution Resolution,
     string? Reply);
+
+public sealed record ReopenScriptCommentRequest(string? Reason);
