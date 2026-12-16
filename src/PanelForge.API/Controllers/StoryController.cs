@@ -14,6 +14,7 @@ using PanelForge.Application.Features.Story.Commands.UpdateChapterStoryTime;
 using PanelForge.Application.Features.Story.Commands.UpdateStoryArc;
 using PanelForge.Application.Features.Story.Models;
 using PanelForge.Application.Features.Story.Queries.GetPlotThreads;
+using PanelForge.Application.Features.Story.Queries.GetSeriesLinkGraph;
 using PanelForge.Application.Features.Story.Queries.GetStoryOutline;
 using PanelForge.Domain.Enums;
 
@@ -83,6 +84,13 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
         Guid seriesId, Guid chapterId, [FromBody] UpdateChapterStoryTimeRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new UpdateChapterStoryTimeCommand(
             seriesId, chapterId, CurrentUserId, body.InStoryOrder, body.StoryTimeLabel, body.RowVersion), ct));
+
+    /// <summary>MIG-13: bảng Liên kết. Publisher không xem (khác khung cốt truyện).</summary>
+    [HttpGet("link-graph")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(SeriesLinkGraphDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetLinkGraph(Guid seriesId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new GetSeriesLinkGraphQuery(seriesId, CurrentUserId), ct));
 
     [HttpGet("threads")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer,

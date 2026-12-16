@@ -7,6 +7,7 @@ using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 using PanelForge.Application.Features.Chapters.Models;
+using PanelForge.Application.Features.Chapters.Queries.GetChapterStoryboard;
 using PanelForge.Application.Features.ScriptComments;
 using PanelForge.Application.Features.ScriptLines.Commands.RestoreScriptVersion;
 using PanelForge.Application.Features.ScriptLines.Commands.SaveChapterScript;
@@ -108,6 +109,16 @@ public sealed class ChapterScriptController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<ChapterScriptLineDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetChapterScriptLines([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
         ToActionResult(await _mediator.Send(new GetChapterScriptLinesQuery(chapterId, GetCurrentUserId()), cancellationToken));
+
+    /// <summary>
+    /// GET /api/chapters/{chapterId}/storyboard — MIG-10: kịch bản liên kết (trang, panel, dòng, mục Bible theo panel, dấu mốc tuyến).
+    /// GY-1: Writer đọc bản sống, vai khác đọc bản gửi gần nhất (chưa gửi → 409), sau Gate 1 mọi vai đọc bản khoá.
+    /// </summary>
+    [HttpGet("api/chapters/{chapterId:guid}/storyboard")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(ChapterStoryboardDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetChapterStoryboard([FromRoute] Guid chapterId, CancellationToken cancellationToken) =>
+        ToActionResult(await _mediator.Send(new GetChapterStoryboardQuery(chapterId, GetCurrentUserId()), cancellationToken));
 
     /// <summary>GET /api/chapters/{chapterId}/script-versions — phiên bản kịch bản (lưu = commit, gửi duyệt = push), mới nhất trước.</summary>
     [HttpGet("api/chapters/{chapterId:guid}/script-versions")]
