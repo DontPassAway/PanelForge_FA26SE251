@@ -7,11 +7,13 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Story.Commands.AssignChapterToArcs;
 using PanelForge.Application.Features.Story.Commands.CloseStoryArc;
 using PanelForge.Application.Features.Story.Commands.CreateStoryArc;
+using PanelForge.Application.Features.Story.Commands.PlotThreads;
 using PanelForge.Application.Features.Story.Commands.ReopenStoryArc;
 using PanelForge.Application.Features.Story.Commands.ReorderStoryArcs;
 using PanelForge.Application.Features.Story.Commands.UpdateChapterStoryTime;
 using PanelForge.Application.Features.Story.Commands.UpdateStoryArc;
 using PanelForge.Application.Features.Story.Models;
+using PanelForge.Application.Features.Story.Queries.GetPlotThreads;
 using PanelForge.Application.Features.Story.Queries.GetStoryOutline;
 using PanelForge.Domain.Enums;
 
@@ -55,9 +57,9 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
 
     [HttpPost("arcs/{arcId:guid}/close")]
     [RequireWorkspaceRole(WorkspaceRole.Writer)]
-    [ProducesResponseType(typeof(StoryArcDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ClosedStoryArcDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> CloseArc(Guid seriesId, Guid arcId, [FromBody] CloseStoryArcRequest body, CancellationToken ct) =>
-        ToResult(await mediator.Send(new CloseStoryArcCommand(seriesId, arcId, CurrentUserId, body.RowVersion), ct));
+        ToResult(await mediator.Send(new CloseStoryArcCommand(seriesId, arcId, CurrentUserId, body.RowVersion, body.Resolutions), ct));
 
     [HttpPost("arcs/{arcId:guid}/reopen")]
     [RequireWorkspaceRole(WorkspaceRole.Writer)]
@@ -82,12 +84,78 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
         ToResult(await mediator.Send(new UpdateChapterStoryTimeCommand(
             seriesId, chapterId, CurrentUserId, body.InStoryOrder, body.StoryTimeLabel, body.RowVersion), ct));
 
+    [HttpGet("threads")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer,
+        WorkspaceRole.Editor, WorkspaceRole.Publisher)]
+    [ProducesResponseType(typeof(IReadOnlyList<PlotThreadDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetThreads(Guid seriesId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new GetPlotThreadsQuery(seriesId, CurrentUserId), ct));
+
+    [HttpPost("threads")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CreateThread(Guid seriesId, [FromBody] CreatePlotThreadRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new CreatePlotThreadCommand(
+            seriesId, CurrentUserId, body.Title, body.Kind, body.Setup, body.PlannedPayoffChapter), ct));
+
+    [HttpPut("threads/{threadId:guid}")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateThread(Guid seriesId, Guid threadId, [FromBody] UpdatePlotThreadRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new UpdatePlotThreadCommand(
+            seriesId, threadId, CurrentUserId, body.Title, body.Kind, body.RowVersion), ct));
+
+    [HttpPost("threads/{threadId:guid}/beats")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AddBeat(Guid seriesId, Guid threadId, [FromBody] AddThreadBeatRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new AddThreadBeatCommand(seriesId, threadId, CurrentUserId, body.BeatKind,
+            new BeatAnchorInput(body.ChapterId, body.ScriptLineId, body.QuotedText), body.RowVersion), ct));
+
+    [HttpPost("threads/{threadId:guid}/beats/{beatId:guid}/retract")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RetractBeat(Guid seriesId, Guid threadId, Guid beatId, [FromBody] ThreadReasonRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new RetractThreadBeatCommand(
+            seriesId, threadId, beatId, CurrentUserId, body.Reason, body.RowVersion), ct));
+
+    [HttpPost("threads/{threadId:guid}/abandon")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> AbandonThread(Guid seriesId, Guid threadId, [FromBody] ThreadReasonRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new AbandonPlotThreadCommand(seriesId, threadId, CurrentUserId, body.Reason, body.RowVersion), ct));
+
+    [HttpPost("threads/{threadId:guid}/reopen")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReopenThread(Guid seriesId, Guid threadId, [FromBody] ThreadReasonRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new ReopenPlotThreadCommand(seriesId, threadId, CurrentUserId, body.Reason, body.RowVersion), ct));
+
+    [HttpPut("threads/{threadId:guid}/planned-payoff")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> MovePlannedPayoff(Guid seriesId, Guid threadId, [FromBody] MovePlannedPayoffRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new MovePlannedPayoffCommand(
+            seriesId, threadId, CurrentUserId, body.PlannedPayoffChapter, body.RowVersion), ct));
+
+    [HttpPut("threads/{threadId:guid}/entries/{bibleEntryId:guid}")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> LinkEntry(Guid seriesId, Guid threadId, Guid bibleEntryId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new SetPlotThreadEntryCommand(seriesId, threadId, bibleEntryId, CurrentUserId, true), ct));
+
+    [HttpDelete("threads/{threadId:guid}/entries/{bibleEntryId:guid}")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UnlinkEntry(Guid seriesId, Guid threadId, Guid bibleEntryId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new SetPlotThreadEntryCommand(seriesId, threadId, bibleEntryId, CurrentUserId, false), ct));
+
     private IActionResult ToResult<T>(Result<T> result) => result.IsSuccess
         ? Ok(result.Value)
         : result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails }),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
         };
@@ -96,7 +164,13 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
 public sealed record SaveStoryArcRequest(string Title, string? Goal);
 public sealed record UpdateStoryArcRequest(string Title, string? Goal, uint RowVersion);
 public sealed record ReorderStoryArcsRequest(IReadOnlyList<StoryArcOrderItem> Arcs);
-public sealed record CloseStoryArcRequest(uint RowVersion);
+public sealed record CloseStoryArcRequest(uint RowVersion, IReadOnlyList<ArcThreadResolution>? Resolutions = null);
 public sealed record ReopenStoryArcRequest(string Reason, uint RowVersion);
 public sealed record AssignChapterArcsRequest(IReadOnlyList<Guid> ArcIds, uint RowVersion);
 public sealed record UpdateChapterStoryTimeRequest(int? InStoryOrder, string? StoryTimeLabel, uint RowVersion);
+public sealed record CreatePlotThreadRequest(string Title, PlotThreadKind Kind, BeatAnchorInput Setup, decimal? PlannedPayoffChapter = null);
+public sealed record UpdatePlotThreadRequest(string Title, PlotThreadKind Kind, uint RowVersion);
+public sealed record AddThreadBeatRequest(
+    PlotBeatKind BeatKind, Guid ChapterId, Guid? ScriptLineId, string? QuotedText, uint RowVersion);
+public sealed record ThreadReasonRequest(string Reason, uint RowVersion);
+public sealed record MovePlannedPayoffRequest(decimal? PlannedPayoffChapter, uint RowVersion);

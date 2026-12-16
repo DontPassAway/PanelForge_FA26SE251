@@ -176,6 +176,14 @@ public class ApiSecurityRatchetTests
         "PublisherMonetizationController.GetPageImage",       // [RequireStudioPublisher] kiểm studio của chapterId (Q44); page lọc theo chapterId
         "SeriesMembersController.RemoveSeriesMember",         // kiểm Owner/Producer studio của series; lọc sm.SeriesId
         "SeriesMembersController.UpdateSeriesMemberRole",     // kiểm Owner/Producer studio của series; lọc sm.SeriesId
+        "StoryController.AbandonThread",                      // lọc t.Id == threadId && t.SeriesId == seriesId
+        "StoryController.AddBeat",                            // tuyến lọc SeriesId; chương lọc SeriesId; dòng phải cùng chương (L7)
+        "StoryController.LinkEntry",                          // tuyến lọc SeriesId; mục lọc SeriesBible.SeriesId == seriesId
+        "StoryController.MovePlannedPayoff",                  // lọc t.Id == threadId && t.SeriesId == seriesId
+        "StoryController.ReopenThread",                       // lọc t.Id == threadId && t.SeriesId == seriesId
+        "StoryController.RetractBeat",                        // tuyến lọc SeriesId; dấu mốc lấy từ thread.Beats
+        "StoryController.UnlinkEntry",                        // tuyến lọc SeriesId; mục lọc SeriesBible.SeriesId == seriesId
+        "StoryController.UpdateThread",                       // lọc t.Id == threadId && t.SeriesId == seriesId
         "StoryController.AssignChapterArcs",                  // chương lọc SeriesId == seriesId; arc lọc SeriesId == seriesId
         "StoryController.CloseArc",                           // lọc a.Id == arcId && a.SeriesId == seriesId
         "StoryController.ReopenArc",                          // lọc a.Id == arcId && a.SeriesId == seriesId
