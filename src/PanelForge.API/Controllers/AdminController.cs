@@ -1039,7 +1039,7 @@ public class AdminController : ControllerBase
     {
         if (CurrentUserId() is not { } adminId) return Unauthorized();
         var result = await _mediator.Send(
-            new AdminRefundWalletCommand(adminId, id, request.AmountVnd, request.Reason, request.ReferenceOrderCode, request.PaymentExceptionId),
+            new AdminRefundWalletCommand(adminId, id, request.AmountVnd, request.Reason, request.ReferenceOrderCode, request.PaymentExceptionId, request.IdempotencyKey),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
