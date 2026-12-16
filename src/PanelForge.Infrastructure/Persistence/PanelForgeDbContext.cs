@@ -141,6 +141,9 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress => Set<PanelForge.Domain.Entities.Content.ReaderReadingProgress>();
     public DbSet<PanelForge.Domain.Entities.Story.StoryArc> StoryArcs => Set<PanelForge.Domain.Entities.Story.StoryArc>();
     public DbSet<PanelForge.Domain.Entities.Story.StoryArcChapter> StoryArcChapters => Set<PanelForge.Domain.Entities.Story.StoryArcChapter>();
+    public DbSet<PanelForge.Domain.Entities.Story.PlotThread> PlotThreads => Set<PanelForge.Domain.Entities.Story.PlotThread>();
+    public DbSet<PanelForge.Domain.Entities.Story.PlotThreadBeat> PlotThreadBeats => Set<PanelForge.Domain.Entities.Story.PlotThreadBeat>();
+    public DbSet<PanelForge.Domain.Entities.Story.PlotThreadEntryLink> PlotThreadEntryLinks => Set<PanelForge.Domain.Entities.Story.PlotThreadEntryLink>();
 
     public Task LockChapterAsync(Guid chapterId, CancellationToken cancellationToken = default) =>
         Database.IsRelational()

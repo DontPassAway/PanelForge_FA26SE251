@@ -63,12 +63,18 @@ public class StoryArc : BaseEntity
     /// <summary>A2: arc có ít nhất một chương và mọi chương đã Frozen. <paramref name="chapters"/> = chương còn hiệu lực (không Archived).</summary>
     public void Close(IReadOnlyCollection<Chapter> chapters)
     {
+        EnsureCanClose(chapters);
+        Status = StoryArcStatus.Closed;
+    }
+
+    /// <summary>Kiểm A2 mà không đổi trạng thái (handler kiểm L13 xong mới đóng).</summary>
+    public void EnsureCanClose(IReadOnlyCollection<Chapter> chapters)
+    {
         if (Status == StoryArcStatus.Closed) throw new InvalidOperationException("Arc đã đóng.");
         if (chapters.Count == 0) throw new InvalidOperationException("Arc chưa có chương nào, chưa đóng được.");
         var open = chapters.Where(c => c.ScriptStatus != ScriptStatus.Frozen).Select(c => c.ChapterNumber).OrderBy(n => n).ToList();
         if (open.Count > 0)
             throw new InvalidOperationException($"Còn chương chưa Frozen: {string.Join(", ", open)}.");
-        Status = StoryArcStatus.Closed;
     }
 
     /// <summary>WQ2: Gate 1 của một chương trong arc chuyển arc Planned → Active. Trạng thái khác giữ nguyên.</summary>

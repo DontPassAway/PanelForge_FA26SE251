@@ -52,6 +52,7 @@ public sealed class AssignChapterToArcsCommandHandler(IPanelForgeDbContext db, I
 
         // Đổi xmin của chương để token chương bắt được hai lần gắn arc chồng nhau
         chapter.UpdatedBy = cmd.UserId.ToString();
+        chapter.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return Result<StoryChapterDto>.Success(await StoryAccess.ChapterDtoAsync(db, chapter, ct));
     }
