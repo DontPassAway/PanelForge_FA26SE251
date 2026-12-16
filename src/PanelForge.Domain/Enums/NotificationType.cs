@@ -98,5 +98,9 @@ public enum NotificationType
     /// <summary>Gửi Producer khi Editor rút chương ảnh AI đã nộp về để chỉnh sửa.</summary>
     AiChapterReopened = 47,
     /// <summary>Gửi mọi Admin khi API chính của một tuyến AI bị nhà cung cấp từ chối key (401/403), tối đa một lần mỗi giờ mỗi API (plan 24).</summary>
-    AiPrimaryKeyRejected = 48
+    AiPrimaryKeyRejected = 48,
+    /// <summary>GY-3: Writer đóng góp ý kịch bản (Fixed / Kept); gửi người góp ý và người đã trả lời, kèm câu phản hồi.</summary>
+    ScriptCommentClosed = 49,
+    /// <summary>GY-4: người góp ý mở lại góp ý kịch bản kèm lý do; gửi Writer của chương.</summary>
+    ScriptCommentReopened = 50
 }

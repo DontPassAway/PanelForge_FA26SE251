@@ -149,12 +149,13 @@ public class ApiSecurityRatchetTests
         "ChapterEditionsController.SuggestSfx",               // page.ChapterId khác chapterId thì 404; element tra trong page
         "ChapterEditionsController.SuggestTranslation",       // kiểm page.ChapterId == chapterId; element thuộc page
         "ChapterEditionsController.UpdateTranslationElement", // filter theo pageId; element sửa trong lớp dịch của page đó
-        "ChaptersController.CloseScriptComment",              // lọc c.Id == commentId && c.ChapterId == chapterId
+        "ChapterScriptController.CloseScriptComment",         // lọc c.Id == commentId && c.ChapterId == chapterId
+        "ChapterScriptController.GetScriptVersion",           // lọc x.Id == versionId && x.ChapterId == chapterId
+        "ChapterScriptController.ReopenScriptComment",        // lọc c.Id == commentId && c.ChapterId == chapterId
+        "ChapterScriptController.RestoreScriptVersion",       // lọc v.Id == versionId && v.ChapterId == chapterId
+        "ChapterScriptController.WithdrawScriptComment",      // lọc c.Id == commentId && c.ChapterId == chapterId
         "ChaptersController.GetChapterSnapshot",              // lọc s.Id == snapshotId && s.ChapterId == chapterId
-        "ChaptersController.GetScriptVersion",                // lọc x.Id == versionId && x.ChapterId == chapterId
-        "ChaptersController.RestoreScriptVersion",            // lọc v.Id == versionId && v.ChapterId == chapterId
         "ChaptersController.TriageConsistencyFinding",        // lọc f.Id == findingId && f.ChapterId == chapterId
-        "ChaptersController.WithdrawScriptComment",           // lọc c.Id == commentId && c.ChapterId == chapterId
         "ElementsController.AcknowledgeOverflow",             // filter theo pageId; element tra trong page aggregate đó
         "ElementsController.MoveElement",                     // filter theo pageId; element tra trong page aggregate đó
         "ElementsController.RemoveElement",                   // filter theo pageId; element tra trong page aggregate đó

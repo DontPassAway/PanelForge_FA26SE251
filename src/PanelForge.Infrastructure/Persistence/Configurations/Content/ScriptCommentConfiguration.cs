@@ -38,6 +38,27 @@ internal sealed class ScriptCommentConfiguration : IEntityTypeConfiguration<Scri
                .HasColumnType($"varchar({ScriptComment.MaxReplyLength})");
         builder.Property(c => c.WithdrawnAt).HasColumnName("withdrawn_at").HasColumnType("timestamptz");
 
+        builder.Property(c => c.ScriptVersionId).HasColumnName("script_version_id").HasColumnType("uuid").IsRequired();
+        builder.Property(c => c.ResolvedInVersionId).HasColumnName("resolved_in_version_id").HasColumnType("uuid");
+        builder.Property(c => c.ReopenCount).HasColumnName("reopen_count").IsRequired();
+        builder.Property(c => c.ReopenReason)
+               .HasColumnName("reopen_reason")
+               .HasColumnType($"varchar({ScriptComment.MaxReplyLength})");
+        builder.Property(c => c.ReopenedAt).HasColumnName("reopened_at").HasColumnType("timestamptz");
+        builder.Property(c => c.PreviousResolvedById).HasColumnName("previous_resolved_by_id").HasColumnType("uuid");
+        builder.Property(c => c.PreviousResolution)
+               .HasColumnName("previous_resolution")
+               .HasColumnType("varchar(20)")
+               .HasConversion(
+                   v => v.HasValue ? v.Value.ToString() : null,
+                   v => !string.IsNullOrEmpty(v) ? Enum.Parse<ScriptCommentResolution>(v) : null);
+        builder.Property(c => c.PreviousResolutionReply)
+               .HasColumnName("previous_resolution_reply")
+               .HasColumnType($"varchar({ScriptComment.MaxReplyLength})");
+        builder.Property(c => c.UnresolvedAtFreezeAt).HasColumnName("unresolved_at_freeze_at").HasColumnType("timestamptz");
+        builder.Ignore(c => c.Status);
+        builder.Ignore(c => c.IsAwaitingWriter);
+
         builder.Property(c => c.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
         builder.Ignore(c => c.IsResolved);
         builder.Ignore(c => c.IsClosed);

@@ -161,7 +161,7 @@ public sealed class StartChapterProductionTests
     {
         var f = new Fixture();
         f.Db.ScriptComments.Add(ScriptComment.Create(
-            f.Chapter.Id, null, null, "Please reconsider this line", f.ProducerId));
+            f.Chapter.Id, null, null, "Please reconsider this line", f.ProducerId, Guid.NewGuid()));
         await f.Db.SaveChangesAsync();
 
         var result = await f.Handler.Handle(f.Command(), default);
@@ -169,6 +169,31 @@ public sealed class StartChapterProductionTests
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         f.Db.ScriptComments.Single().IsResolved.Should().BeFalse();
         f.Chapter.Status.Should().Be(ChapterStatus.InProduction);
+    }
+
+    [Fact]
+    public async Task Gate1_MovesOpenAndReopenedComments_ToUnresolvedAtFreeze()
+    {
+        var f = new Fixture();
+        var open = ScriptComment.Create(f.Chapter.Id, null, null, "Open", f.ProducerId, Guid.NewGuid());
+        var reopened = ScriptComment.Create(f.Chapter.Id, null, null, "Reopened", f.ProducerId, Guid.NewGuid());
+        reopened.Close(Guid.NewGuid(), ScriptCommentResolution.Kept, "No");
+        reopened.Reopen(f.ProducerId, "Please look again");
+        var closed = ScriptComment.Create(f.Chapter.Id, null, null, "Closed", f.ProducerId, Guid.NewGuid());
+        closed.Close(Guid.NewGuid(), ScriptCommentResolution.Fixed);
+        var withdrawn = ScriptComment.Create(f.Chapter.Id, null, null, "Withdrawn", f.ProducerId, Guid.NewGuid());
+        withdrawn.Withdraw(f.ProducerId);
+        f.Db.ScriptComments.AddRange(open, reopened, closed, withdrawn);
+        await f.Db.SaveChangesAsync();
+
+        var result = await f.Handler.Handle(f.Command(), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        open.Status.Should().Be(ScriptCommentStatus.UnresolvedAtFreeze);
+        reopened.Status.Should().Be(ScriptCommentStatus.UnresolvedAtFreeze);
+        closed.Status.Should().Be(ScriptCommentStatus.Resolved);
+        withdrawn.Status.Should().Be(ScriptCommentStatus.Withdrawn);
+        f.Db.ChangeTracker.HasChanges().Should().BeFalse("the marks are saved with the freeze");
     }
 
     [Fact]

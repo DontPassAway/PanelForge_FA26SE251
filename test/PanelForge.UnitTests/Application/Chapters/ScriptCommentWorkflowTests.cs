@@ -75,7 +75,7 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task Close_Fixed_ByWriter_Succeeds_AndRecordsResolution()
     {
-        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Cần sửa câu này", _editorId);
+        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Cần sửa câu này", _editorId, Guid.NewGuid());
         _db.ScriptComments.Add(comment);
         await _db.SaveChangesAsync();
 
@@ -97,7 +97,7 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task Close_Kept_ByWriter_Succeeds_AndRecordsResolution()
     {
-        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Cần đổi giọng văn", _producerId);
+        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Cần đổi giọng văn", _producerId, Guid.NewGuid());
         _db.ScriptComments.Add(comment);
         await _db.SaveChangesAsync();
 
@@ -112,7 +112,7 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task Close_ByEditor_ReturnsForbidden()
     {
-        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý kịch bản", _editorId);
+        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý kịch bản", _editorId, Guid.NewGuid());
         _db.ScriptComments.Add(comment);
         await _db.SaveChangesAsync();
 
@@ -127,7 +127,7 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task Withdraw_ByAuthor_SetsWithdrawnAt_AndDoesNotHardDelete()
     {
-        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Nhầm ý, rút lại", _editorId);
+        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Nhầm ý, rút lại", _editorId, Guid.NewGuid());
         _db.ScriptComments.Add(comment);
         await _db.SaveChangesAsync();
 
@@ -146,7 +146,7 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task Withdraw_ByNonAuthor_ReturnsForbidden()
     {
-        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý của Editor", _editorId);
+        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý của Editor", _editorId, Guid.NewGuid());
         _db.ScriptComments.Add(comment);
         await _db.SaveChangesAsync();
 
@@ -161,7 +161,7 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task Close_WhenAlreadyWithdrawn_ReturnsConflict()
     {
-        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã rút", _editorId);
+        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã rút", _editorId, Guid.NewGuid());
         comment.Withdraw(_editorId);
         _db.ScriptComments.Add(comment);
         await _db.SaveChangesAsync();
@@ -177,7 +177,7 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task Withdraw_WhenAlreadyClosed_ReturnsConflict()
     {
-        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã đóng", _editorId);
+        var comment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã đóng", _editorId, Guid.NewGuid());
         comment.Close(_writerId, ScriptCommentResolution.Fixed, "Đã sửa");
         _db.ScriptComments.Add(comment);
         await _db.SaveChangesAsync();
@@ -193,9 +193,9 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task GetScriptComments_WhenLineDeleted_ReturnsIsLineDeletedTrue()
     {
-        var commentOnLive = ScriptComment.Create(_chapter.Id, _line1.Id, "live", "Góp ý dòng còn sống", _editorId);
+        var commentOnLive = ScriptComment.Create(_chapter.Id, _line1.Id, "live", "Góp ý dòng còn sống", _editorId, Guid.NewGuid());
         var deletedLineId = Guid.NewGuid();
-        var commentOnDeleted = ScriptComment.Create(_chapter.Id, deletedLineId, "dead", "Góp ý dòng đã bị xóa", _editorId);
+        var commentOnDeleted = ScriptComment.Create(_chapter.Id, deletedLineId, "dead", "Góp ý dòng đã bị xóa", _editorId, Guid.NewGuid());
 
         _db.ScriptComments.AddRange(commentOnLive, commentOnDeleted);
         await _db.SaveChangesAsync();
@@ -215,10 +215,10 @@ public class ScriptCommentWorkflowTests
     [Fact]
     public async Task GetChapterReadiness_ExcludesClosedAndWithdrawnComments_FromOpenCount()
     {
-        var openComment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý mở 1", _editorId);
-        var closedComment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã đóng", _editorId);
+        var openComment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý mở 1", _editorId, Guid.NewGuid());
+        var closedComment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã đóng", _editorId, Guid.NewGuid());
         closedComment.Close(_writerId, ScriptCommentResolution.Fixed, "Fixed");
-        var withdrawnComment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã rút", _editorId);
+        var withdrawnComment = ScriptComment.Create(_chapter.Id, _line1.Id, null, "Góp ý đã rút", _editorId, Guid.NewGuid());
         withdrawnComment.Withdraw(_editorId);
 
         _db.ScriptComments.AddRange(openComment, closedComment, withdrawnComment);

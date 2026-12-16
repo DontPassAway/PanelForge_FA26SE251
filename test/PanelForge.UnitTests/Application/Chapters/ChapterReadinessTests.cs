@@ -137,7 +137,7 @@ public class ChapterReadinessTests
         submitResult.IsSuccess.Should().BeTrue();
 
         // Add an unresolved comment — should be WARNING, not BLOCKING
-        _db.ScriptComments.Add(ScriptComment.Create(chapter.Id, line1.Id, null, "Kiểm tra lại câu thoại", _producerId));
+        _db.ScriptComments.Add(ScriptComment.Create(chapter.Id, line1.Id, null, "Kiểm tra lại câu thoại", _producerId, Guid.NewGuid()));
         await _db.SaveChangesAsync();
 
         var handler = new GetChapterReadinessQueryHandler(_db, _auth.Object, _castGate);
