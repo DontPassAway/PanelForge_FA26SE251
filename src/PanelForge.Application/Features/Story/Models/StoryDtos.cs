@@ -4,7 +4,7 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Story.Models;
 
-public sealed record StoryArcDto(
+public record StoryArcDto(
     Guid Id,
     string Title,
     int Order,

@@ -112,6 +112,9 @@ public interface IPanelForgeDbContext
     DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress { get; }
     DbSet<PanelForge.Domain.Entities.Story.StoryArc> StoryArcs { get; }
     DbSet<PanelForge.Domain.Entities.Story.StoryArcChapter> StoryArcChapters { get; }
+    DbSet<PanelForge.Domain.Entities.Story.PlotThread> PlotThreads { get; }
+    DbSet<PanelForge.Domain.Entities.Story.PlotThreadBeat> PlotThreadBeats { get; }
+    DbSet<PanelForge.Domain.Entities.Story.PlotThreadEntryLink> PlotThreadEntryLinks { get; }
 
     /// <summary>SELECT ... FOR UPDATE dòng Chapter; chỉ có tác dụng bên trong IUnitOfWork.ExecuteInTransactionAsync.</summary>
     Task LockChapterAsync(Guid chapterId, CancellationToken cancellationToken = default);

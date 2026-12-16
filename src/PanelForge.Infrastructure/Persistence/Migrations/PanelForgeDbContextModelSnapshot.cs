@@ -6557,6 +6557,181 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("export_jobs", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.PlotThread", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AbandonReason")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("abandon_reason");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid>("OpenedInChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("opened_in_chapter_id");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<decimal?>("PlannedPayoffChapter")
+                        .HasColumnType("numeric(5,1)")
+                        .HasColumnName("planned_payoff_chapter");
+
+                    b.Property<string>("ReopenReason")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("reopen_reason");
+
+                    b.Property<Guid?>("ResolvedByBeatId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resolved_by_beat_id");
+
+                    b.Property<Guid?>("ResolvedInChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resolved_in_chapter_id");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<Guid>("SeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("series_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("varchar(150)")
+                        .HasColumnName("title");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OpenedInChapterId");
+
+                    b.HasIndex("ResolvedInChapterId");
+
+                    b.HasIndex("SeriesId")
+                        .HasDatabaseName("ix_plot_threads_series_id");
+
+                    b.ToTable("plot_threads", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.PlotThreadBeat", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("BeatKind")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("beat_kind");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("QuotedText")
+                        .HasColumnType("varchar(300)")
+                        .HasColumnName("quoted_text");
+
+                    b.Property<DateTime?>("RetractedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("retracted_at");
+
+                    b.Property<Guid?>("RetractedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("retracted_by");
+
+                    b.Property<string>("RetractedReason")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("retracted_reason");
+
+                    b.Property<Guid?>("ScriptLineId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("script_line_id");
+
+                    b.Property<Guid>("ThreadId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("thread_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChapterId")
+                        .HasDatabaseName("ix_plot_thread_beats_chapter_id");
+
+                    b.HasIndex("ThreadId")
+                        .HasDatabaseName("ix_plot_thread_beats_thread_id");
+
+                    b.ToTable("plot_thread_beats", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.PlotThreadEntryLink", b =>
+                {
+                    b.Property<Guid>("ThreadId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("thread_id");
+
+                    b.Property<Guid>("BibleEntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("bible_entry_id");
+
+                    b.HasKey("ThreadId", "BibleEntryId");
+
+                    b.HasIndex("BibleEntryId")
+                        .HasDatabaseName("ix_plot_thread_entry_links_bible_entry_id");
+
+                    b.ToTable("plot_thread_entry_links", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Story.StoryArc", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9165,6 +9340,56 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.PlotThread", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
+                        .WithMany()
+                        .HasForeignKey("OpenedInChapterId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
+                        .WithMany()
+                        .HasForeignKey("ResolvedInChapterId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
+                        .WithMany()
+                        .HasForeignKey("SeriesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.PlotThreadBeat", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
+                        .WithMany()
+                        .HasForeignKey("ChapterId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Story.PlotThread", null)
+                        .WithMany("Beats")
+                        .HasForeignKey("ThreadId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.PlotThreadEntryLink", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Bible.BibleEntry", null)
+                        .WithMany()
+                        .HasForeignKey("BibleEntryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Story.PlotThread", null)
+                        .WithMany()
+                        .HasForeignKey("ThreadId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Story.StoryArc", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
@@ -9476,6 +9701,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("PanelForge.Domain.Entities.MasterData.PipelineTemplate", b =>
                 {
                     b.Navigation("Stages");
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.PlotThread", b =>
+                {
+                    b.Navigation("Beats");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Workflow.PipelineDefinition", b =>
