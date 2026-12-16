@@ -2,7 +2,6 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Quotas.Commands.UpdateQuotaPolicy;
-using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
 using PanelForge.Application.Features.Quotas.Queries.GetQuotaPolicy;
@@ -129,7 +128,6 @@ public class QuotaGovernanceTests
     }
 
     private static GetAdminResourcesQueryHandler Resources(PanelForgeDbContext db) => new(db, new WorkspaceDefaultsSettings());
-    private static UpdateWorkspaceResourcesCommandHandler UpdateResources(PanelForgeDbContext db) => new(db, new WorkspaceDefaultsSettings());
 
     [Fact]
     public async Task AdminResources_ListsUsageAndPendingCount_OPS23()
@@ -171,36 +169,6 @@ public class QuotaGovernanceTests
     }
 
     [Fact]
-    public async Task UpdateWorkspaceResources_NullKeeps_ZeroIsUnlimited_OPS23()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 0, null, 250, "Studio đối tác"), CancellationToken.None);
-
-        result.Value!.Storage.IsUnlimited.Should().BeTrue();
-        result.Value.AiTokens!.Quota.Should().Be(1_000_000);
-        result.Value.AiImages!.Quota.Should().Be(250);
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_SetsRequestLimits_AndShowsRequestMeter_OPS24()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, null, null, null, "Giới hạn lượt gọi",
-                MonthlyRequestQuota: 300, RequestsPerMinute: 5), CancellationToken.None);
-
-        result.Value!.AiRequests!.Quota.Should().Be(300);
-        result.Value.RequestsPerMinuteLimit.Should().Be(5);
-        result.Value.AiTokens!.Quota.Should().Be(1_000_000, "null giữ nguyên token");
-        (await db.AuditLogs.SingleAsync(a => a.Action == "RESOURCE_ALLOCATION_UPDATED")).ChangesJson.Should().Contain("300");
-    }
-
-    [Fact]
     public async Task UpdateQuotaPolicy_RejectsZeroRequestLimits_OPS24()
     {
         var (db, admin, _, _, _) = await SeedAsync();
@@ -210,52 +178,6 @@ public class QuotaGovernanceTests
             new UpdateQuotaPolicyCommand(admin.Id, Gb, 1, 1, RequestsPerMinute: 0), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_RequiresReason_OPS23()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 10 * Gb, null, null, "  "), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        (await db.StudioWorkspaces.SingleAsync()).StorageQuotaBytes.Should().Be(5 * Gb);
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_AuditsOldNewAndReason_OPS23()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 2 * Gb, null, null, "Hạ quota vì hết hợp đồng"), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        var log = await db.AuditLogs.SingleAsync(a => a.Action == "RESOURCE_ALLOCATION_UPDATED");
-        log.Details.Should().Be("Hạ quota vì hết hợp đồng");
-        log.ChangesJson.Should().Contain((5 * Gb).ToString()).And.Contain((2 * Gb).ToString());
-        log.WorkspaceId.Should().Be(ws.Id);
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_CreatesAiConfigWhenMissing_OPS23()
-    {
-        await using var db = InMemoryDb.Create();
-        var owner = User.Create("o@test.com", "Owner");
-        var ws = StudioWorkspace.Create("No AI", owner.Id, Gb);
-        db.Users.Add(owner);
-        db.StudioWorkspaces.Add(ws);
-        await db.SaveChangesAsync();
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, Guid.NewGuid(), null, 2_000, null, "Cấp AI"), CancellationToken.None);
-
-        result.Value!.AiTokens.Should().NotBeNull();
-        result.Value.AiTokens!.Quota.Should().Be(2_000);
     }
 
     [Fact]

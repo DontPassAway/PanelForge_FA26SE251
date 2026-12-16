@@ -86,18 +86,6 @@ public sealed record AdminResourceOverviewDto(
     long TotalRequestsThisMonth = 0);
 
 /// <summary>
-/// Admin chỉnh cấp phát một Studio. null = giữ nguyên; 0 = không giới hạn. Reason bắt buộc, ghi vào Nhật ký hệ thống.
-/// Hạ hạn mức dưới mức đang dùng không xoá file, chỉ chặn ghi thêm.
-/// </summary>
-public sealed record UpdateWorkspaceResourcesRequest(
-    long? StorageQuotaBytes,
-    long? MonthlyTokenQuota,
-    long? MonthlyImageQuota,
-    string? Reason,
-    long? MonthlyRequestQuota = null,
-    int? RequestsPerMinute = null);
-
-/// <summary>
 /// Kết quả đối soát kho file (OPS-22). Không xoá file nào: chỉ so dung lượng đang ghi với dung lượng file còn được dùng,
 /// và liệt kê file mồ côi. <see cref="Applied"/> = true khi đã ghi dung lượng tính lại vào từng Studio.
 /// </summary>

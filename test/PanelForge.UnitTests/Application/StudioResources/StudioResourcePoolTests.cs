@@ -8,7 +8,6 @@ using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.Admin.Commands.UpdateWorkspaceQuota;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherRevenue;
-using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
 using PanelForge.Application.Features.StudioResources.Commands.PurchaseStudioResources;
 using PanelForge.Application.Features.StudioResources.Common;
@@ -288,31 +287,6 @@ public class StudioResourcePoolTests
         bought.IsSuccess.Should().BeTrue(bought.ErrorMessage);
         bought.Value!.Resources.Storage.Should().Be(new ResourceBudgetDto(15 * Gb, 5 * Gb, 10 * Gb));
         bought.Value.Resources.Tokens.Should().Be(new TokenPoolDto(3_000_000, 0, 3_000_000));
-    }
-
-    // Admin đổi hạn mức Studio của Producer có kho: phải nằm trong kho, không tặng thêm ngoài phần đã mua.
-    [Fact]
-    public async Task AdminUpdateResources_OnPooledStudio_CannotExceedPool_OrSetStudioTokens()
-    {
-        await BuyPackage();
-        var studio = (await Create("A", 2 * Gb)).Value!;
-        var handler = new UpdateWorkspaceResourcesCommandHandler(_db, _defaults);
-
-        var tooMuch = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 6 * Gb, null, null, "Tăng"), default);
-        var unlimited = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 0, null, null, "Bỏ giới hạn"), default);
-        var studioTokens = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, null, 1_000_000, null, "Token riêng"), default);
-        var withinPool = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 5 * Gb, null, null, "Dùng hết kho"), default);
-
-        tooMuch.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
-        unlimited.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
-        studioTokens.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
-        studioTokens.ErrorMessage.Should().Be(StudioResourceLedger.SharedTokenPoolMessage);
-        withinPool.IsSuccess.Should().BeTrue(withinPool.ErrorMessage);
-        (await Resources()).Storage.Should().Be(new ResourceBudgetDto(5 * Gb, 5 * Gb, 0));
     }
 
     [Fact]
