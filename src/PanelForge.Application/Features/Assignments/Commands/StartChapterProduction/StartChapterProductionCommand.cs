@@ -102,23 +102,15 @@ public sealed class StartChapterProductionCommandHandler
 
                 // D2: Bible chương đang dùng (đã tính lại ở trên) phải trùng manifest lúc Writer gửi duyệt bản này,
                 // trừ mục lúc gửi chưa có phiên bản nào (xem OutdatedChanges). Lần gửi trước khi có manifest thì bỏ qua.
-                if (await _db.SubmittedScriptManifests.AsNoTracking()
-                        .Where(m => m.ChapterId == chapter.Id && m.ScriptVersionId == expectedVersionId)
-                        .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(tct) is { } manifest)
+                var changes = await SubmittedScriptManifestBuilder.OutdatedSinceSubmitAsync(_db, chapter.Id, expectedVersionId, tct);
+                if (changes.Count > 0)
                 {
-                    var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, chapter.Id, tct);
-                    var changes = SubmittedScriptManifestBuilder.Hash(current) == manifest.ManifestHash
-                        ? []
-                        : SubmittedScriptManifestBuilder.OutdatedChanges(SubmittedScriptManifestBuilder.Read(manifest), current);
-                    if (changes.Count > 0)
-                    {
-                        var names = string.Join(", ", changes.Select(c => c.EntryName).Where(n => n.Length > 0).Distinct());
-                        return Fail(
-                            $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
-                            "Writer cần gửi duyệt lại để Editor đọc đúng bản thiết kế đang dùng.",
-                            ResultErrorCodes.ScriptManifestOutdated,
-                            new ScriptManifestOutdatedDto(expectedVersionId, changes));
-                    }
+                    var names = string.Join(", ", changes.Select(c => c.EntryName).Where(n => n.Length > 0).Distinct());
+                    return Fail(
+                        $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
+                        "Writer cần gửi duyệt lại để Editor đọc đúng bản thiết kế đang dùng.",
+                        ResultErrorCodes.ScriptManifestOutdated,
+                        new ScriptManifestOutdatedDto(expectedVersionId, changes));
                 }
 
                 if (chapter.Pages.Count == 0)

@@ -97,6 +97,23 @@ internal static class SubmittedScriptManifestBuilder
             .ToList();
     }
 
+    /// <summary>
+    /// D2 / <c>MANIFEST_IN_SYNC</c>: thay đổi chặn giữa manifest lúc gửi bản <paramref name="scriptVersionId"/> và chuỗi kế thừa
+    /// hiện hành. Gọi sau khi cast đã tính lại (ChapterCastGate.EvaluateStartAsync). Lần gửi trước khi có manifest: rỗng.
+    /// Gate 1 và Kho kịch bản dùng chung để hai nơi không lệch nhau.
+    /// </summary>
+    public static async Task<IReadOnlyList<ManifestBibleChange>> OutdatedSinceSubmitAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid scriptVersionId, CancellationToken ct)
+    {
+        var manifest = await db.SubmittedScriptManifests.AsNoTracking()
+            .Where(m => m.ChapterId == chapterId && m.ScriptVersionId == scriptVersionId)
+            .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(ct);
+        if (manifest is null) return [];
+
+        var current = await ResolveAsync(db, chapterId, ct);
+        return Hash(current) == manifest.ManifestHash ? [] : OutdatedChanges(Read(manifest), current);
+    }
+
     // Local null khi DbSet là mock trong test (Add đã ghi thẳng vào nguồn truy vấn)
     private static IEnumerable<T> Live<T>(DbSet<T> set) where T : class => (IEnumerable<T>?)set.Local ?? [];
 }
