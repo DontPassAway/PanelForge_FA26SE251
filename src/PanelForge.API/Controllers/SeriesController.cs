@@ -64,8 +64,9 @@ public sealed class SeriesController : ControllerBase
             Synopsis: body.Synopsis,
             Genre: body.Genre,
             StoryArc: body.StoryArc,
-            // AI sinh ảnh tách sang nhánh feature/ai-image (2026-12-09): Series mới luôn tắt
-            AiImageLevel: AiImageLevel.Off,
+            // AI sinh ảnh tách sang nhánh feature/ai-image (2026-12-09): Series mới luôn tắt.
+            // DraftPerStep vẫn chuyển vào để handler trả 400 (STY-15, spec V3 §6.3 X12).
+            AiImageLevel: body.AiImageLevel == AiImageLevel.DraftPerStep ? AiImageLevel.DraftPerStep : AiImageLevel.Off,
             ColorMode: body.ColorMode,
             ColorFirstPageCount: body.ColorFirstPageCount,
             ReaderLayout: body.ReaderLayout
@@ -151,7 +152,7 @@ public sealed class SeriesController : ControllerBase
             StoryArc: body.StoryArc,
             IsCompleted: body.IsCompleted,
             AllowSoloCreatorReview: body.AllowSoloCreatorReview,
-            AiImageLevel: null,
+            AiImageLevel: body.AiImageLevel == AiImageLevel.DraftPerStep ? AiImageLevel.DraftPerStep : null,
             AiReviewMode: null,
             ResetAiImageModelPin: false,
             ColorMode: body.ColorMode,
