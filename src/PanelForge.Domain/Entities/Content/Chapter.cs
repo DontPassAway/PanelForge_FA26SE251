@@ -22,6 +22,14 @@ public class Chapter : BaseEntity
     /// <summary>PG-3: số trang mục tiêu, 1–100, sửa được tới Gate 1. Dùng cho tiến độ viết "x trên y trang" và cảnh báo PG-4.</summary>
     public int TargetPageCount { get; private set; } = DefaultTargetPageCount;
 
+    /// <summary>T1 (spec V3 §7.7): thứ tự trong dòng thời gian truyện, khác số chương khi có hồi tưởng. Null = chưa đặt.</summary>
+    public int? InStoryOrder { get; private set; }
+    public const int StoryTimeLabelMaxLength = 100;
+    /// <summary>T1: nhãn thời gian tự do, vd "Mùa đông năm thứ 3".</summary>
+    public string? StoryTimeLabel { get; private set; }
+    /// <summary>xmin, chỉ đọc: token cho các lệnh lớp cốt truyện trên chương. Không phải concurrency token của EF.</summary>
+    public uint RowVersion { get; private set; }
+
     /// <summary>E-02: chương mới là PreProduction (đang viết kịch bản); Gate 1 chuyển sang InProduction.</summary>
     public ChapterStatus Status { get; private set; } = ChapterStatus.PreProduction;
     public DateTime? PublishedAt { get; private set; }
@@ -89,6 +97,16 @@ public class Chapter : BaseEntity
         if (targetPageCount == TargetPageCount) return;
         RequireStatus(ChapterStatus.PreProduction, "đổi số trang mục tiêu");
         TargetPageCount = targetPageCount;
+    }
+
+    /// <summary>T1: đặt thứ tự và nhãn thời gian trong truyện; nhãn rỗng = bỏ nhãn.</summary>
+    public void SetStoryTime(int? inStoryOrder, string? storyTimeLabel)
+    {
+        storyTimeLabel = string.IsNullOrWhiteSpace(storyTimeLabel) ? null : storyTimeLabel.Trim();
+        if (storyTimeLabel?.Length > StoryTimeLabelMaxLength)
+            throw new ArgumentException($"Nhãn thời gian tối đa {StoryTimeLabelMaxLength} ký tự.", nameof(storyTimeLabel));
+        InStoryOrder = inStoryOrder;
+        StoryTimeLabel = storyTimeLabel;
     }
 
     private static void ValidateTargetPageCount(int targetPageCount)

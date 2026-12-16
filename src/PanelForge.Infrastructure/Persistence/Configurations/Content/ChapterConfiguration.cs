@@ -94,6 +94,19 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
                .HasDefaultValue(Chapter.DefaultTargetPageCount)
                .IsRequired();
 
+        // T1 (spec V3 §7.7)
+        builder.Property(c => c.InStoryOrder)
+               .HasColumnName("in_story_order")
+               .HasColumnType("integer");
+
+        builder.Property(c => c.StoryTimeLabel)
+               .HasColumnName("story_time_label")
+               .HasColumnType($"varchar({Chapter.StoryTimeLabelMaxLength})");
+
+        // Chỉ đọc (không là concurrency token): lệnh lớp cốt truyện tự so token, các luồng chương khác không bị 409 thêm
+        builder.Property(c => c.RowVersion)
+               .HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate();
+
         builder.Property(c => c.Outline)
                .HasColumnName("outline")
                .HasColumnType("text");
