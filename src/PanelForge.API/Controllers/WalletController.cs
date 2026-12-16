@@ -40,16 +40,20 @@ public class WalletController : ControllerBase
 
     /// <summary>
     /// GET /api/wallet/me
-    /// Lấy thông tin số dư ví, danh sách chương đã mở khóa và lịch sử giao dịch gần nhất.
+    /// Lấy thông tin số dư ví, danh sách chương đã mở khóa và lịch sử giao dịch.
+    /// <c>page</c>/<c>pageSize</c> (mặc định 1/50, tối đa 100) phân trang lịch sử; tổng ở <c>transactionsTotalCount</c>.
     /// </summary>
     [HttpGet("me")]
     [ProducesResponseType(typeof(UserWalletDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetMyWallet(CancellationToken cancellationToken)
+    public async Task<IActionResult> GetMyWallet(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
         if (userId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
 
-        var result = await _mediator.Send(new GetMyWalletQuery(userId), cancellationToken);
+        var result = await _mediator.Send(new GetMyWalletQuery(userId, page, pageSize), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
     }
 

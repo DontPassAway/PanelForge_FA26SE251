@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Common.Models;
 using PanelForge.Application.Features.Publisher.Models;
 using PanelForge.Application.Features.Series.Commands.SetSeriesCover;
 using PanelForge.Domain.Enums;
@@ -13,11 +14,13 @@ public sealed record GetPublisherSeriesQuery(
     Guid? WorkspaceId = null,
     string? Search = null,
     string? SortBy = null,
-    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null
-) : IRequest<Result<IReadOnlyList<PublisherSeriesListItemDto>>>;
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null,
+    int? Page = null,
+    int? PageSize = null
+) : IRequest<Result<PagedResult<PublisherSeriesListItemDto>>>;
 
 public sealed class GetPublisherSeriesQueryHandler
-    : IRequestHandler<GetPublisherSeriesQuery, Result<IReadOnlyList<PublisherSeriesListItemDto>>>
+    : IRequestHandler<GetPublisherSeriesQuery, Result<PagedResult<PublisherSeriesListItemDto>>>
 {
     private readonly IPanelForgeDbContext _db;
 
@@ -26,7 +29,7 @@ public sealed class GetPublisherSeriesQueryHandler
         _db = db;
     }
 
-    public async Task<Result<IReadOnlyList<PublisherSeriesListItemDto>>> Handle(
+    public async Task<Result<PagedResult<PublisherSeriesListItemDto>>> Handle(
         GetPublisherSeriesQuery query,
         CancellationToken ct)
     {
@@ -74,6 +77,15 @@ public sealed class GetPublisherSeriesQueryHandler
                 .OrderByDescending(s => s.Chapters.Count(c => (c.IsHandedOff || c.Editions.Any(e => e.HandedOverAt != null)) && c.Status == ChapterStatus.ChapterApproved))
                 .ThenByDescending(s => s.UpdatedAt ?? s.CreatedAt);
         }
+
+        var totalCount = await baseQuery.CountAsync(ct);
+
+        // Không truyền page/pageSize = trả toàn bộ như trước.
+        var paged = query.Page.HasValue || query.PageSize.HasValue;
+        var pageIndex = Math.Max(1, query.Page ?? 1);
+        var pageSize = paged ? Math.Clamp(query.PageSize ?? 20, 1, 100) : Math.Max(1, totalCount);
+        if (paged)
+            baseQuery = baseQuery.Skip(PaginationGuard.SafeSkip(pageIndex, pageSize)).Take(pageSize);
 
         var rawList = await baseQuery
             .Select(s => new
@@ -149,6 +161,11 @@ public sealed class GetPublisherSeriesQueryHandler
             );
         }).ToList();
 
-        return Result<IReadOnlyList<PublisherSeriesListItemDto>>.Success(result);
+        return Result<PagedResult<PublisherSeriesListItemDto>>.Success(new PagedResult<PublisherSeriesListItemDto>(
+            Items: result,
+            TotalCount: totalCount,
+            PageIndex: pageIndex,
+            PageSize: pageSize,
+            TotalPages: (int)Math.Ceiling(totalCount / (double)pageSize)));
     }
 }
