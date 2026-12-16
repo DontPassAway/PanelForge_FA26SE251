@@ -2035,6 +2035,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("handed_off_by_id");
 
+                    b.Property<int?>("InStoryOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("in_story_order");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -2066,6 +2070,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("published_at");
+
+                    b.Property<uint>("RowVersion")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
 
                     b.Property<string>("ScriptContentHash")
                         .HasColumnType("varchar(64)")
@@ -2108,6 +2117,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<string>("StatusBeforeArchive")
                         .HasColumnType("varchar(30)")
                         .HasColumnName("status_before_archive");
+
+                    b.Property<string>("StoryTimeLabel")
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("story_time_label");
 
                     b.Property<int>("TargetPageCount")
                         .ValueGeneratedOnAdd()
@@ -6544,6 +6557,98 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("export_jobs", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.StoryArc", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<string>("Goal")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("goal");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<string>("ReopenReason")
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("reopen_reason");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<Guid>("SeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("series_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("varchar(150)")
+                        .HasColumnName("title");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SeriesId")
+                        .HasDatabaseName("ix_story_arcs_series_id");
+
+                    b.ToTable("story_arcs", (string)null);
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.StoryArcChapter", b =>
+                {
+                    b.Property<Guid>("StoryArcId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("arc_id");
+
+                    b.Property<Guid>("ChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_id");
+
+                    b.HasKey("StoryArcId", "ChapterId");
+
+                    b.HasIndex("ChapterId")
+                        .HasDatabaseName("ix_story_arc_chapters_chapter_id");
+
+                    b.ToTable("story_arc_chapters", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Workflow.ChangeRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9057,6 +9162,30 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ExportPresetId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.StoryArc", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
+                        .WithMany()
+                        .HasForeignKey("SeriesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Story.StoryArcChapter", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Chapter", null)
+                        .WithMany()
+                        .HasForeignKey("ChapterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Story.StoryArc", null)
+                        .WithMany()
+                        .HasForeignKey("StoryArcId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
