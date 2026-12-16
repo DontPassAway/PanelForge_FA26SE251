@@ -4314,6 +4314,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("release_schedule_json");
 
+                    b.Property<int>("ScriptPoolReminderDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("script_pool_reminder_days");
+
                     b.Property<string>("StoryArc")
                         .HasColumnType("text")
                         .HasColumnName("story_arc");

@@ -97,6 +97,20 @@ public class Series : BaseEntity
         };
     }
 
+    /// <summary>MK-3 / X9: nhắc Producer khi chương ở Kho kịch bản quá N ngày; 0 là tắt.</summary>
+    public int ScriptPoolReminderDays { get; private set; } = DefaultScriptPoolReminderDays;
+    public const int DefaultScriptPoolReminderDays = 7;
+    public const int MaxScriptPoolReminderDays = 365;
+
+    public void SetScriptPoolReminderDays(int days)
+    {
+        if (days is < 0 or > MaxScriptPoolReminderDays)
+            throw new ArgumentException($"Số ngày nhắc phải từ 0 đến {MaxScriptPoolReminderDays}.", nameof(days));
+        if (ScriptPoolReminderDays == days) return;
+        ScriptPoolReminderDays = days;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void SetCompleted(bool isCompleted)
     {
         if (IsCompleted == isCompleted) return;
