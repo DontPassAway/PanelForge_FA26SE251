@@ -52,6 +52,10 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
 
     public async Task<Result<SeriesDto>> Handle(CreateSeriesCommand command, CancellationToken cancellationToken)
     {
+        // STY-15 (spec V3 §6.3 X12): DraftPerStep ẩn tới khi làm chế độ AI; Series cũ đang ở mức này vẫn đọc được.
+        if (command.AiImageLevel == AiImageLevel.DraftPerStep)
+            return Result<SeriesDto>.Failure("Chế độ AI tạo bản nháp từng bước chưa mở.", ResultErrorCodes.Validation);
+
         // 1. Kiểm tra Workspace có tồn tại không
         var workspaceExists = await _dbContext.StudioWorkspaces
             .AnyAsync(w => w.Id == command.WorkspaceId, cancellationToken);

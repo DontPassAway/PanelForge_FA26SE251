@@ -97,10 +97,10 @@ public class SeriesCommandTests
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
-            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.DraftPerStep), CancellationToken.None);
+            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.SuggestOnly), CancellationToken.None);
 
         result.IsSuccess.Should().Be(expectSuccess, result.ErrorMessage);
-        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
+        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.SuggestOnly);
         else result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.AiDisabled);
     }
 
@@ -290,6 +290,35 @@ public class SeriesCommandTests
         // Assert
         result.IsSuccess.Should().BeFalse();
         result.ErrorMessage.Should().Contain("Producer");
+    }
+
+    /// <summary>STY-15 (spec V3 §6.3 X12): DraftPerStep bị ẩn, tạo hay sửa Series với mức này trả Validation (400).</summary>
+    [Fact]
+    public async Task CreateSeries_WithDraftPerStep_IsRejected()
+    {
+        var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new CreateSeriesCommand(Guid.NewGuid(), Guid.NewGuid(), "AI Series", AiImageLevel: AiImageLevel.DraftPerStep),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task UpdateSeries_WithDraftPerStep_IsRejected_ButLegacySeriesStaysReadable()
+    {
+        var series = Series.Create(Guid.NewGuid(), "Legacy", ReadingDirection.LeftToRight);
+        series.SetAiImageLevel(AiImageLevel.DraftPerStep);
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
+
+        var result = await new UpdateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new UpdateSeriesCommand(series.Id, Guid.NewGuid(), "Legacy", null, ReadingDirection.LeftToRight,
+                AiImageLevel: AiImageLevel.DraftPerStep),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
+        series.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
     }
 
     [Fact]

@@ -42,6 +42,10 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
 
     public async Task<Result<SeriesDto>> Handle(UpdateSeriesCommand command, CancellationToken cancellationToken)
     {
+        // STY-15 (spec V3 §6.3 X12): DraftPerStep ẩn tới khi làm chế độ AI; Series cũ đang ở mức này vẫn đọc được.
+        if (command.AiImageLevel == AiImageLevel.DraftPerStep)
+            return Result<SeriesDto>.Failure("Chế độ AI tạo bản nháp từng bước chưa mở.", ResultErrorCodes.Validation);
+
         var series = await _dbContext.Series
             .Include(s => s.Chapters)
             .FirstOrDefaultAsync(s => s.Id == command.SeriesId, cancellationToken);
