@@ -4137,10 +4137,21 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(500)")
                         .HasColumnName("message");
 
+                    b.Property<Guid?>("RestoredFromVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("restored_from_version_id");
+
                     b.Property<string>("RowsJson")
                         .IsRequired()
                         .HasColumnType("jsonb")
                         .HasColumnName("rows_json");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("Save")
+                        .HasColumnName("source");
 
                     b.Property<DateTime?>("SubmittedAt")
                         .HasColumnType("timestamptz")

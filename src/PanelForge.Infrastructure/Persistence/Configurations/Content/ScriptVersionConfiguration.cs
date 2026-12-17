@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.Persistence.Configurations.Content;
 
@@ -30,6 +31,13 @@ internal sealed class ScriptVersionConfiguration : IEntityTypeConfiguration<Scri
         builder.Property(v => v.LineCount).HasColumnName("line_count").HasColumnType("integer").IsRequired();
         builder.Property(v => v.SubmittedAt).HasColumnName("submitted_at").HasColumnType("timestamptz");
         builder.Property(v => v.SubmittedById).HasColumnName("submitted_by_id").HasColumnType("uuid");
+        builder.Property(v => v.Source)
+               .HasColumnName("source")
+               .HasColumnType("varchar(20)")
+               .HasConversion<string>()
+               .HasDefaultValue(ScriptVersionSource.Save)
+               .IsRequired();
+        builder.Property(v => v.RestoredFromVersionId).HasColumnName("restored_from_version_id").HasColumnType("uuid");
         builder.Property(v => v.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
     }
 }
