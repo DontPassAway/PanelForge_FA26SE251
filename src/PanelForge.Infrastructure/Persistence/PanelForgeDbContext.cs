@@ -274,7 +274,8 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
         }
 
         var recipients = ChangeTracker.Entries<Notification>()
-            .Where(e => e.State == EntityState.Added)
+            .Where(e => e.State == EntityState.Added
+                || (e.State == EntityState.Modified && e.Entity.ReadAt == null && e.Property(n => n.Title).IsModified))
             .Select(e => e.Entity.UserId)
             .ToList();
 

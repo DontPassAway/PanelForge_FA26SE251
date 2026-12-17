@@ -51,6 +51,17 @@ public class Notification : BaseEntity
         };
     }
 
+    /// <summary>Gộp sự kiện mới vào thông báo chưa đọc: thay nội dung, đưa lên đầu danh sách (MK-5, MK-7).</summary>
+    public void Refresh(string title, string message, DateTime now)
+    {
+        if (ReadAt is not null) throw new InvalidOperationException("Thông báo đã đọc thì tạo thông báo mới, không gộp.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        Title = title.Trim();
+        Message = message.Trim();
+        CreatedAt = now;
+    }
+
     /// <summary>Idempotent: giữ nguyên thời điểm đọc đầu tiên.</summary>
     public void MarkRead() => ReadAt ??= DateTime.UtcNow;
 
