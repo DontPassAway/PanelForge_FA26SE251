@@ -1,4 +1,5 @@
 using PanelForge.Domain.Common;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Domain.Entities.Content;
 
@@ -23,6 +24,9 @@ public class ScriptVersion : BaseEntity
     /// <summary>Thời điểm phiên bản được gửi duyệt ("push"); null = mới lưu ("commit") chưa gửi.</summary>
     public DateTime? SubmittedAt { get; private set; }
     public Guid? SubmittedById { get; private set; }
+    public ScriptVersionSource Source { get; private set; } = ScriptVersionSource.Save;
+    /// <summary>Bản được khôi phục về, khi <see cref="Source"/> là Restore.</summary>
+    public Guid? RestoredFromVersionId { get; private set; }
 
     private ScriptVersion() { }
 
@@ -35,9 +39,12 @@ public class ScriptVersion : BaseEntity
 
     public static ScriptVersion Create(
         Guid chapterId, int versionNumber, string? message, Guid authorUserId,
-        string contentHash, string rowsJson, int lineCount)
+        string contentHash, string rowsJson, int lineCount,
+        ScriptVersionSource source = ScriptVersionSource.Save, Guid? restoredFromVersionId = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(versionNumber);
+        if ((source == ScriptVersionSource.Restore) != restoredFromVersionId.HasValue)
+            throw new ArgumentException("Chỉ bản khôi phục mới ghi bản nguồn, và phải ghi.", nameof(restoredFromVersionId));
         var text = string.IsNullOrWhiteSpace(message) ? $"Phiên bản {versionNumber}" : message.Trim();
         if (text.Length > MaxMessageLength) text = text[..MaxMessageLength];
 
@@ -50,6 +57,8 @@ public class ScriptVersion : BaseEntity
             ContentHash = contentHash,
             RowsJson = rowsJson,
             LineCount = lineCount,
+            Source = source,
+            RestoredFromVersionId = restoredFromVersionId,
             CreatedBy = authorUserId.ToString()
         };
     }
