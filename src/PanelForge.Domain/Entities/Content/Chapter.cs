@@ -27,6 +27,8 @@ public class Chapter : BaseEntity
     public const int StoryTimeLabelMaxLength = 100;
     /// <summary>T1: nhãn thời gian tự do, vd "Mùa đông năm thứ 3".</summary>
     public string? StoryTimeLabel { get; private set; }
+    /// <summary>COL-04: chương nguồn trong Series viết riêng mà chương này được nhập từ đó; null = chương của Studio.</summary>
+    public Guid? SourceChapterId { get; private set; }
     /// <summary>xmin, chỉ đọc: token cho các lệnh lớp cốt truyện trên chương. Không phải concurrency token của EF.</summary>
     public uint RowVersion { get; private set; }
 
@@ -88,6 +90,17 @@ public class Chapter : BaseEntity
             TargetReleaseDate = targetReleaseDate,
             TargetPageCount = targetPageCount
         };
+    }
+
+    /// <summary>COL-04: chép chương sang Series khác (Draft, PreProduction), giữ dấu chương nguồn.</summary>
+    public Chapter CopyTo(Guid seriesId)
+    {
+        var copy = Create(seriesId, ChapterNumber, Title, targetPageCount: TargetPageCount);
+        copy.Outline = Outline;
+        copy.InStoryOrder = InStoryOrder;
+        copy.StoryTimeLabel = StoryTimeLabel;
+        copy.SourceChapterId = Id;
+        return copy;
     }
 
     /// <summary>PG-3: đổi số trang mục tiêu, chỉ khi chưa qua Gate 1.</summary>

@@ -89,7 +89,13 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 s.ColorMode,
                 s.ColorFirstPageCount,
                 s.ReaderLayout,
-                s.AiEnabled
+                s.AiEnabled,
+                s.OwnershipMode,
+                s.SourceSeriesId,
+                _dbContext.Users.Where(u => u.Id == s.OriginAuthorUserId).Select(u => u.FullName).FirstOrDefault(),
+                isOwnerOrProducer
+                    || (s.Workspace != null && s.Workspace.Kind == WorkspaceKind.Personal && s.Workspace.OwnerId == query.UserId)
+                    || (s.OwnershipMode == SeriesOwnershipMode.CoProduced && s.OriginAuthorUserId == query.UserId)
             ))
             .ToListAsync(cancellationToken);
 

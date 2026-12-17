@@ -19,7 +19,9 @@ public sealed record SeriesCollaborationDto(
     string? DeclineReason,
     DateTime CreatedAt,
     DateTime? RespondedAt,
-    IReadOnlyList<SeriesCollaborationSampleDto> Samples);
+    IReadOnlyList<SeriesCollaborationSampleDto> Samples,
+    /// <summary>Series CoProduced trong Studio; có từ lúc Active (COL-04).</summary>
+    Guid? StudioSeriesId = null);
 
 /// <summary>Email Producer ứng với nhiều Studio: client gửi lại kèm <c>studioWorkspaceId</c> chọn từ danh sách này.</summary>
 public sealed record CollaborationStudioOptionDto(Guid Id, string Name);

@@ -171,7 +171,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             AiImageLevel: series.AiImageLevel,
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
-            ReaderLayout: series.ReaderLayout
+            ReaderLayout: series.ReaderLayout,
+            CanEditBasics: true
         ));
     }
 }

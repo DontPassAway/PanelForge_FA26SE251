@@ -12,7 +12,8 @@ internal static class ScriptSubmitRules
 {
     /// <summary>Đánh dấu chương và phiên bản đã gửi, báo Editor và Producer. Chỉ thêm vào DbContext; người gọi SaveChanges. Trả lỗi 409 hoặc null.</summary>
     public static async Task<string?> ApplySubmitAsync(
-        IPanelForgeDbContext db, Chapter chapter, ScriptVersion version, Guid userId, Guid workspaceId, CancellationToken ct)
+        IPanelForgeDbContext db, Chapter chapter, ScriptVersion version, Guid userId, Guid workspaceId, CancellationToken ct,
+        bool notify = true)
     {
         try
         {
@@ -28,6 +29,7 @@ internal static class ScriptSubmitRules
         // D2: đóng băng phiên bản Bible chương đang dùng lúc gửi; Gate 1 so lại để chặn chuỗi kế thừa đổi sau khi Editor đọc
         db.SubmittedScriptManifests.Add(await SubmittedScriptManifestBuilder.CreateAsync(db, chapter.Id, version, userId, ct));
 
+        if (!notify) return null;
         // D10: Editor của Series + Producer của Studio
         var recipients = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct))
             .Concat(await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct))

@@ -27,6 +27,9 @@ public class SeriesQueryAuthorizationTests
         _dbContextMock.Setup(db => db.WorkspaceAiConfigs).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceAiConfig>()));
         _dbContextMock.Setup(db => db.AiProviderCredentials).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiProviderCredential>()));
         _dbContextMock.Setup(db => db.AiRoutes).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiRoute>()));
+        // COL-07, COL-16: tên nguyên tác và quyền sửa thông tin Series
+        _dbContextMock.Setup(db => db.Users).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Identity.User>()));
+        _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
     }
 
     [Fact]

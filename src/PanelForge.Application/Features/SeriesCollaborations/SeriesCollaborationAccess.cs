@@ -42,7 +42,8 @@ internal static class SeriesCollaborationAccess
                         ? new SeriesCollaborationSampleDto(s.ChapterId, ch.ChapterNumber, ch.Title, s.ScriptVersionId)
                         : new SeriesCollaborationSampleDto(s.ChapterId, 0, null, s.ScriptVersionId))
                     .OrderBy(s => s.ChapterNumber)
-                    .ToList()))
+                    .ToList(),
+                c.StudioSeriesId))
             .ToList();
     }
 }

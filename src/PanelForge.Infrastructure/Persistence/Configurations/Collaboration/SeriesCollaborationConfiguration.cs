@@ -40,6 +40,8 @@ internal sealed class SeriesCollaborationConfiguration : IEntityTypeConfiguratio
         builder.Property(c => c.DeclineReason).HasColumnName("decline_reason").HasColumnType($"varchar({SeriesCollaboration.ReasonMaxLength})");
         builder.Property(c => c.RespondedAt).HasColumnName("responded_at");
         builder.Property(c => c.RespondedByUserId).HasColumnName("responded_by_user_id").HasColumnType("uuid");
+        builder.Property(c => c.StudioSeriesId).HasColumnName("studio_series_id").HasColumnType("uuid");
+        builder.HasOne<Series>().WithMany().HasForeignKey(c => c.StudioSeriesId).OnDelete(DeleteBehavior.SetNull);
 
         builder.OwnsMany(c => c.Samples, s =>
         {

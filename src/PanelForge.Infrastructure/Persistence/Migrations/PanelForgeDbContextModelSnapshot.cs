@@ -2046,6 +2046,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(20)")
                         .HasColumnName("status");
 
+                    b.Property<Guid?>("StudioSeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("studio_series_id");
+
                     b.Property<Guid>("StudioWorkspaceId")
                         .HasColumnType("uuid")
                         .HasColumnName("studio_workspace_id");
@@ -2066,6 +2070,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ProposedByUserId")
                         .HasDatabaseName("ix_series_collaborations_proposed_by_user_id");
+
+                    b.HasIndex("StudioSeriesId");
 
                     b.HasIndex("StudioWorkspaceId")
                         .HasDatabaseName("ix_series_collaborations_studio_workspace_id");
@@ -2199,6 +2205,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");
 
+                    b.Property<Guid?>("SourceChapterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_chapter_id");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -2255,6 +2265,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Status", "SeriesId")
                         .HasDatabaseName("ix_chapters_status_series");
+
+                    b.HasIndex(new[] { "SeriesId", "SourceChapterId" }, "ux_chapters_series_source_chapter")
+                        .IsUnique()
+                        .HasFilter("source_chapter_id IS NOT NULL AND is_deleted = false");
 
                     b.ToTable("chapters", null, t =>
                         {
@@ -4385,12 +4399,23 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(200)")
                         .HasColumnName("logline");
 
+                    b.Property<Guid?>("OriginAuthorUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("origin_author_user_id");
+
                     b.Property<string>("OriginalLanguage")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasColumnType("varchar(10)")
                         .HasDefaultValue("vi")
                         .HasColumnName("original_language");
+
+                    b.Property<string>("OwnershipMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("Studio")
+                        .HasColumnName("ownership_mode");
 
                     b.Property<Guid?>("PipelineDefinitionId")
                         .HasColumnType("uuid")
@@ -4420,6 +4445,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<int>("ScriptPoolReminderDays")
                         .HasColumnType("integer")
                         .HasColumnName("script_pool_reminder_days");
+
+                    b.Property<Guid?>("SourceSeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_series_id");
 
                     b.Property<string>("StoryArc")
                         .HasColumnType("text")
@@ -4451,6 +4480,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnName("workspace_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OriginAuthorUserId");
+
+                    b.HasIndex("SourceSeriesId")
+                        .HasDatabaseName("ix_series_source_series_id");
 
                     b.HasIndex("WorkspaceId")
                         .HasDatabaseName("ix_series_workspace_id");
@@ -8745,6 +8779,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
+                        .WithMany()
+                        .HasForeignKey("StudioSeriesId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PanelForge.Domain.Entities.Workspaces.StudioWorkspace", null)
                         .WithMany()
                         .HasForeignKey("StudioWorkspaceId")
@@ -9198,6 +9237,16 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.Series", b =>
                 {
+                    b.HasOne("PanelForge.Domain.Entities.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("OriginAuthorUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
+                        .WithMany()
+                        .HasForeignKey("SourceSeriesId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PanelForge.Domain.Entities.Workspaces.StudioWorkspace", "Workspace")
                         .WithMany("Series")
                         .HasForeignKey("WorkspaceId")

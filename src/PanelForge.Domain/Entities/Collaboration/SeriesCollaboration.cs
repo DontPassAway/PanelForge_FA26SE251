@@ -22,6 +22,8 @@ public class SeriesCollaboration : BaseEntity
     public string? DeclineReason { get; private set; }
     public DateTime? RespondedAt { get; private set; }
     public Guid? RespondedByUserId { get; private set; }
+    /// <summary>Series CoProduced tạo trong Studio lúc chấp nhận (COL-04).</summary>
+    public Guid? StudioSeriesId { get; private set; }
     public uint RowVersion { get; private set; }
 
     /// <summary>Chương mẫu kèm phiên bản kịch bản lúc đề nghị: Producer đọc đúng bản này dù Writer sửa tiếp (COL-02).</summary>
@@ -73,10 +75,11 @@ public class SeriesCollaboration : BaseEntity
         RespondedByUserId = producerId;
     }
 
-    public void Accept(Guid producerId)
+    public void Accept(Guid producerId, Guid studioSeriesId)
     {
         EnsurePending("Đề nghị không còn chờ xử lý.");
         Status = SeriesCollaborationStatus.Active;
+        StudioSeriesId = studioSeriesId;
         RespondedAt = DateTime.UtcNow;
         RespondedByUserId = producerId;
     }

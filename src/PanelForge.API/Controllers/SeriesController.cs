@@ -133,7 +133,7 @@ public sealed class SeriesController : ControllerBase
     /// PUT /api/series/{seriesId}
     /// </summary>
     [HttpPut("api/series/{seriesId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)] // Writer: COL-16, handler kiểm
     [ProducesResponseType(typeof(SeriesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -194,7 +194,7 @@ public sealed class SeriesController : ControllerBase
     /// Trả <c>value</c> = coverUrl mới (cũng có trong SeriesDto.coverUrl).
     /// </summary>
     [HttpPut("api/series/{seriesId:guid}/cover")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)] // Writer: COL-16, handler kiểm
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
@@ -213,7 +213,7 @@ public sealed class SeriesController : ControllerBase
 
     /// <summary>DELETE /api/series/{seriesId}/cover — Producer xoá ảnh bìa (FE quay về bìa chữ cái).</summary>
     [HttpDelete("api/series/{seriesId:guid}/cover")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)] // Writer: COL-16, handler kiểm
     [ProducesResponseType(typeof(TextValueResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ClearCover([FromRoute] Guid seriesId, CancellationToken cancellationToken)
@@ -254,7 +254,7 @@ public sealed class SeriesController : ControllerBase
 
     /// <summary>PUT /api/series/{seriesId}/{avatar|banner} (multipart: file) — Producer tải ảnh riêng (PNG/JPEG/WebP, giới hạn theo upload-limits).</summary>
     [HttpPut("api/series/{seriesId:guid}/{kind:regex(^(avatar|banner)$)}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)] // Writer: COL-16, handler kiểm
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ImageCeilingBytes + 1024 * 1024)]
@@ -277,7 +277,7 @@ public sealed class SeriesController : ControllerBase
     /// (Presets/series) rồi lưu lên kho asset (R2) theo đúng luồng tải ảnh; không nhận URL hay đường dẫn từ client.
     /// </summary>
     [HttpPut("api/series/{seriesId:guid}/{kind:regex(^(avatar|banner)$)}/preset")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)] // Writer: COL-16, handler kiểm
     [ProducesResponseType(typeof(TextValueResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -302,7 +302,7 @@ public sealed class SeriesController : ControllerBase
 
     /// <summary>DELETE /api/series/{seriesId}/{avatar|banner} — Producer xoá (FE về fallback). File cũ giữ nguyên trên kho.</summary>
     [HttpDelete("api/series/{seriesId:guid}/{kind:regex(^(avatar|banner)$)}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)] // Writer: COL-16, handler kiểm
     [ProducesResponseType(typeof(TextValueResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ClearImage([FromRoute] Guid seriesId, [FromRoute] string kind, CancellationToken cancellationToken)
