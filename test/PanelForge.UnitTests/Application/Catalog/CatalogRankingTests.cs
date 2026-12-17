@@ -449,6 +449,28 @@ public class CatalogRankingTests
     }
 
     [Fact]
+    public async Task CoProducedSeries_CarriesOriginAuthorName_InEveryRankingList()
+    {
+        var writer = PanelForge.Domain.Entities.Identity.User.Create("origin@test.com", "Lan Nguyên Tác");
+        _db.Users.Add(writer);
+        var source = DomainSeries.Create(Guid.NewGuid(), "Bến đò", ReadingDirection.RightToLeft, "Synopsis", "Fantasy");
+        var co = DomainSeries.CreateCoProduced(source, _studio.Id, writer.Id);
+        _db.Series.Add(co);
+        _db.SaveChanges();
+        HistoryMarker(_now.AddDays(-30));
+        var ch = AddChapter(co, 1, publishedAt: _now.AddDays(-1));
+        AddViews(ch, 3, _now.AddHours(-2));
+        AddViews(AddChapter(AddSeries("Studio riêng"), 1, publishedAt: _now.AddDays(-2)), 1, _now.AddHours(-2));
+
+        var series = (await Rankings()).Value!.Items;
+        series.Single(e => e.SeriesId == co.Id).OriginAuthorName.Should().Be("Lan Nguyên Tác");
+        series.Single(e => e.SeriesId != co.Id).OriginAuthorName.Should().BeNull();
+        (await Rankings(type: "chapter")).Value!.Items.Single(e => e.SeriesId == co.Id).OriginAuthorName.Should().Be("Lan Nguyên Tác");
+        var recent = (await new GetRecentlyReleasedQueryHandler(_db).Handle(new GetRecentlyReleasedQuery(), default)).Value!;
+        recent.Single(i => i.SeriesId == co.Id).OriginAuthorName.Should().Be("Lan Nguyên Tác");
+    }
+
+    [Fact]
     public async Task Genres_OnlyFromPublicSeries_WithCounts()
     {
         AddChapter(AddSeries("A", "Fantasy"), 1);

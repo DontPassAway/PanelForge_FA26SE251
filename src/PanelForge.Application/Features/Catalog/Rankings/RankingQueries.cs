@@ -37,7 +37,8 @@ public sealed record RankingEntryDto(
     decimal? ChapterNumber,
     string? ChapterTitle,
     string? ChapterCoverUrl,
-    DateTime? ChapterPublishedAt);
+    DateTime? ChapterPublishedAt,
+    string? OriginAuthorName = null);
 
 /// <summary>Cùng các trường với <c>PagedResult</c> (items, totalCount, pageIndex, pageSize, totalPages) cộng metadata kỳ.</summary>
 public sealed record RankingPageDto(
@@ -119,7 +120,7 @@ internal static class RankingDetails
             return new RankingEntryDto(
                 RankingTypes.Series, e.Rank, metric, e.Reads, e.Reads, Movement(e),
                 s.SeriesId, s.Title, s.CoverUrl, s.StudioName, s.Genres, s.PublicationStatus, s.LatestChapter,
-                null, null, null, null, null);
+                null, null, null, null, null, s.OriginAuthorName);
         }).ToList();
     }
 
@@ -134,7 +135,8 @@ internal static class RankingDetails
             {
                 c.Id, c.Title, c.ChapterNumber, c.PublishedAt, c.CoverImageSha256, c.SeriesId,
                 SeriesTitle = c.Series.Title, SeriesCover = c.Series.CoverImageSha256, c.Series.Genre,
-                StudioName = c.Series.Workspace.Name, c.Series.IsCompleted
+                StudioName = c.Series.Workspace.Name, c.Series.IsCompleted,
+                OriginAuthorName = db.Users.Where(u => u.Id == c.Series.OriginAuthorUserId).Select(u => u.FullName).FirstOrDefault()
             })
             .ToDictionaryAsync(x => x.Id, ct);
 
@@ -146,13 +148,13 @@ internal static class RankingDetails
                 c.SeriesId, c.SeriesTitle, GetPublicSeriesCoverQueryHandler.CoverUrl(c.SeriesId, c.SeriesCover),
                 c.StudioName, [c.Genre], PublicationStatuses.Of(c.IsCompleted), null,
                 c.Id, c.ChapterNumber, c.Title, GetPublicChapterCoverQueryHandler.CoverUrl(c.Id, c.CoverImageSha256),
-                c.PublishedAt);
+                c.PublishedAt, c.OriginAuthorName);
         }).ToList();
     }
 
     internal sealed record SeriesCard(
         Guid SeriesId, string Title, string? CoverUrl, string StudioName, IReadOnlyList<string> Genres,
-        string PublicationStatus, RankingChapterRefDto? LatestChapter);
+        string PublicationStatus, RankingChapterRefDto? LatestChapter, string? OriginAuthorName);
 
     /// <summary>Thẻ Series công khai + chương công khai mới nhất (theo PublishedAt, rồi số chương).</summary>
     internal static async Task<Dictionary<Guid, SeriesCard>> SeriesCardsAsync(
@@ -163,6 +165,7 @@ internal static class RankingDetails
             .Select(s => new
             {
                 s.Id, s.Title, s.CoverImageSha256, StudioName = s.Workspace.Name, s.Genre, s.IsCompleted,
+                OriginAuthorName = db.Users.Where(u => u.Id == s.OriginAuthorUserId).Select(u => u.FullName).FirstOrDefault(),
                 Latest = s.Chapters
                     .Where(c => c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt != null && c.PublishedAt <= now)
                     .OrderByDescending(c => c.PublishedAt).ThenByDescending(c => c.ChapterNumber)
@@ -174,7 +177,8 @@ internal static class RankingDetails
         return rows.ToDictionary(r => r.Id, r => new SeriesCard(
             r.Id, r.Title, GetPublicSeriesCoverQueryHandler.CoverUrl(r.Id, r.CoverImageSha256), r.StudioName,
             [r.Genre], PublicationStatuses.Of(r.IsCompleted),
-            r.Latest is null ? null : new RankingChapterRefDto(r.Latest.Id, r.Latest.ChapterNumber, r.Latest.Title, r.Latest.PublishedAt)));
+            r.Latest is null ? null : new RankingChapterRefDto(r.Latest.Id, r.Latest.ChapterNumber, r.Latest.Title, r.Latest.PublishedAt),
+            r.OriginAuthorName));
     }
 
     private static RankingMovementDto Movement(RankedEntry e) => new(e.Movement, e.PreviousRank, e.RankDelta);
@@ -261,7 +265,8 @@ public sealed record TrendingSeriesDto(
     long PreviousReads,
     long Growth,
     double? GrowthPercent,
-    bool ZeroBaseline);
+    bool ZeroBaseline,
+    string? OriginAuthorName = null);
 
 public sealed record TrendingResponseDto(
     bool Available,
@@ -329,7 +334,7 @@ public sealed class GetTrendingSeriesQueryHandler : IRequestHandler<GetTrendingS
                     i + 1, s.SeriesId, s.Title, s.CoverUrl, s.StudioName, s.Genres, s.PublicationStatus, s.LatestChapter,
                     c.Cur, c.Prev, c.Cur - c.Prev,
                     c.Prev > 0 ? Math.Round((c.Cur - c.Prev) * 100.0 / c.Prev, 1) : null,
-                    c.Prev == 0);
+                    c.Prev == 0, s.OriginAuthorName);
             })
             .ToList();
 
@@ -348,7 +353,8 @@ public sealed record RecentlyReleasedSeriesDto(
     IReadOnlyList<string> Genres,
     string PublicationStatus,
     RankingChapterRefDto LatestChapter,
-    string? LatestChapterCoverUrl);
+    string? LatestChapterCoverUrl,
+    string? OriginAuthorName = null);
 
 public sealed record GetRecentlyReleasedQuery(int Limit = RankingLimits.DefaultListLimit, string? Genre = null)
     : IRequest<Result<IReadOnlyList<RecentlyReleasedSeriesDto>>>;
@@ -394,7 +400,8 @@ public sealed class GetRecentlyReleasedQueryHandler
                 var ch = s.LatestChapter!;
                 return new RecentlyReleasedSeriesDto(
                     s.SeriesId, s.Title, s.CoverUrl, s.StudioName, s.Genres, s.PublicationStatus, ch,
-                    GetPublicChapterCoverQueryHandler.CoverUrl(ch.ChapterId, chapterCovers.GetValueOrDefault(ch.ChapterId)));
+                    GetPublicChapterCoverQueryHandler.CoverUrl(ch.ChapterId, chapterCovers.GetValueOrDefault(ch.ChapterId)),
+                    s.OriginAuthorName);
             })
             .ToList();
         return Result<IReadOnlyList<RecentlyReleasedSeriesDto>>.Success(items);
