@@ -77,6 +77,33 @@ public class ScriptCommentNotificationTests
     }
 
     [Fact]
+    public async Task TwoComments_WithinFiveMinutes_GroupIntoOneNotification_WithCount()
+    {
+        var handler = new ScriptCommentHandlers(_db.Object, _auth.Object);
+
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 1 dài quá"), default);
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 2 sai tên"), default);
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 3 thiếu cảm xúc"), default);
+
+        var note = _notifications.Should().ContainSingle(n => n.UserId == _writerId).Subject;
+        note.Title.Should().Be("3 góp ý mới trên Chương 1");
+        note.Message.Should().Be("Dòng 3 thiếu cảm xúc");
+    }
+
+    [Fact]
+    public async Task Comment_AfterFiveMinutes_StartsNewNotification()
+    {
+        var handler = new ScriptCommentHandlers(_db.Object, _auth.Object);
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 1 dài quá"), default);
+        _notifications.Single().CreatedAt = DateTime.UtcNow.AddMinutes(-6);
+
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 2 sai tên"), default);
+
+        _notifications.Where(n => n.UserId == _writerId).Should().HaveCount(2)
+            .And.OnlyContain(n => n.Title == "Góp ý mới trên kịch bản Chương 1");
+    }
+
+    [Fact]
     public async Task AddScriptComment_ByWriter_IsForbidden_AndNotifiesNobody()
     {
         var handler = new ScriptCommentHandlers(_db.Object, _auth.Object);

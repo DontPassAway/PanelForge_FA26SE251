@@ -13,22 +13,52 @@ namespace PanelForge.Application.Features.Chapters.Common;
 /// </summary>
 internal static class ScriptNotifications
 {
+    /// <summary>MK-5, MK-7: thông báo cùng người nhận, cùng loại, cùng chương, chưa đọc trong khoảng này thì gộp làm một.</summary>
+    public static readonly TimeSpan GroupWindow = TimeSpan.FromMinutes(5);
+
     public static async Task NotifyWritersAsync(
         IPanelForgeDbContext db, Chapter chapter, Guid actorUserId, string title, string message, CancellationToken ct,
         NotificationType type = NotificationType.AssignmentUpdated)
     {
-        var workspaceId = await db.Series.AsNoTracking()
-            .Where(s => s.Id == chapter.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct);
-        if (workspaceId is null) return;
-
-        // D10: Writer của Series
-        var writers = await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, chapter.SeriesId, WorkspaceRole.Writer, ct);
-        if (chapter.ScriptSubmittedById is { } submitter) writers.Add(submitter);
-
-        foreach (var userId in writers.Where(id => id != actorUserId).Distinct())
+        foreach (var userId in await WriterRecipientsAsync(db, chapter, actorUserId, ct))
         {
             db.Notifications.Add(Notification.Create(
                 userId, type, title, message, chapterId: chapter.Id));
         }
+    }
+
+    public static async Task<List<Guid>> WriterRecipientsAsync(
+        IPanelForgeDbContext db, Chapter chapter, Guid actorUserId, CancellationToken ct)
+    {
+        var workspaceId = await db.Series.AsNoTracking()
+            .Where(s => s.Id == chapter.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct);
+        if (workspaceId is null) return [];
+
+        // D10: Writer của Series
+        var writers = await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, chapter.SeriesId, WorkspaceRole.Writer, ct);
+        if (chapter.ScriptSubmittedById is { } submitter) writers.Add(submitter);
+        return writers.Where(id => id != actorUserId).Distinct().ToList();
+    }
+
+    /// <summary>Thông báo đang mở để gộp vào, hoặc null thì tạo mới.</summary>
+    public static Task<Notification?> FindGroupAsync(
+        IPanelForgeDbContext db, Guid userId, NotificationType type, Guid chapterId, DateTime now, CancellationToken ct)
+    {
+        var since = now - GroupWindow;
+        return db.Notifications
+            .Where(n => n.UserId == userId && n.Type == type && n.ChapterId == chapterId && n.AssignmentId == null
+                && n.ReadAt == null && n.CreatedAt > since)
+            .OrderByDescending(n => n.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    public static async Task AddOrRefreshAsync(
+        IPanelForgeDbContext db, Guid userId, NotificationType type, Guid chapterId, string title, string message, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (await FindGroupAsync(db, userId, type, chapterId, now, ct) is { } group)
+            group.Refresh(title, message, now);
+        else
+            db.Notifications.Add(Notification.Create(userId, type, title, message, chapterId: chapterId));
     }
 }

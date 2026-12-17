@@ -413,6 +413,41 @@ public class SaveChapterScriptTests
         refreshedChapter.ScriptSubmittedAt.Should().NotBeNull();
     }
 
+    private async Task<List<Notification>> SubmitTwiceAsync(TimeSpan ageOfFirstNotification)
+    {
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, _producerId, WorkspaceRole.Producer));
+        await _db.SaveChangesAsync();
+        var first = await CreateSubmitHandler().Handle(new SubmitChapterScriptCommand(_chapter.Id, _writerId, OnePanel(null, "Bản một")), default);
+        first.IsSuccess.Should().BeTrue();
+        foreach (var n in _db.Notifications) n.CreatedAt -= ageOfFirstNotification;
+        await _db.SaveChangesAsync();
+
+        var second = await CreateSubmitHandler().Handle(
+            new SubmitChapterScriptCommand(_chapter.Id, _writerId, OnePanel(first.Value!.RevisionId, "Bản hai")), default);
+        second.IsSuccess.Should().BeTrue();
+        return await _db.Notifications.Where(n => n.UserId == _producerId).OrderBy(n => n.CreatedAt).ToListAsync();
+    }
+
+    [Fact]
+    public async Task SubmitTwice_WithinFiveMinutes_RefreshesOneNotification_WithResubmitText()
+    {
+        var notes = await SubmitTwiceAsync(TimeSpan.FromMinutes(1));
+
+        notes.Should().ContainSingle();
+        notes[0].Title.Should().Be("Writer đã cập nhật bản gửi duyệt Chương 1");
+        notes[0].ReadAt.Should().BeNull();
+        notes[0].CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task SubmitTwice_OutsideFiveMinutes_CreatesTwoNotifications()
+    {
+        var notes = await SubmitTwiceAsync(TimeSpan.FromMinutes(6));
+
+        notes.Select(n => n.Title).Should().Equal(
+            "Kịch bản Chương 1 chờ duyệt", "Writer đã cập nhật bản gửi duyệt Chương 1");
+    }
+
     private static ChapterScriptBody OnePanel(Guid? expected, string text) => new(expected,
         [new ScriptTreePage(null, 1, [new ScriptTreePanel(null, 1, null, null,
             [new ScriptTreeLine(null, ScriptLineKind.Action, null, text)])])]);

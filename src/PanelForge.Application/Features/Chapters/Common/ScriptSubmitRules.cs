@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
-using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Common;
@@ -15,6 +14,7 @@ internal static class ScriptSubmitRules
         IPanelForgeDbContext db, Chapter chapter, ScriptVersion version, Guid userId, Guid workspaceId, CancellationToken ct,
         bool notify = true)
     {
+        var isResubmit = chapter.LastSubmittedVersionId is not null;
         try
         {
             chapter.SubmitScript(userId, version.Id);
@@ -34,15 +34,15 @@ internal static class ScriptSubmitRules
         var recipients = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct))
             .Concat(await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct))
             .Where(id => id != userId).Distinct().ToList();
+        // MK-5: một nút Gửi duyệt, nhưng lần gửi lại báo khác để người duyệt biết có bản mới
+        var (title, message) = isResubmit
+            ? ($"Writer đã cập nhật bản gửi duyệt Chương {chapter.ChapterNumber}",
+                $"Writer đã gửi lại kịch bản Chương {chapter.ChapterNumber}. Editor xem bản mới để góp ý; Producer bấm Bắt đầu sản xuất khi sẵn sàng.")
+            : ($"Kịch bản Chương {chapter.ChapterNumber} chờ duyệt",
+                $"Writer đã gửi duyệt kịch bản Chương {chapter.ChapterNumber}. Editor góp ý theo dòng; Producer bấm Bắt đầu sản xuất khi sẵn sàng.");
         foreach (var recipientId in recipients)
-        {
-            db.Notifications.Add(Notification.Create(
-                recipientId,
-                NotificationType.AssignmentSubmitted,
-                $"Kịch bản Chương {chapter.ChapterNumber} chờ duyệt",
-                $"Writer đã gửi duyệt kịch bản Chương {chapter.ChapterNumber}. Editor góp ý theo dòng; Producer bấm Bắt đầu sản xuất khi sẵn sàng.",
-                chapterId: chapter.Id));
-        }
+            await ScriptNotifications.AddOrRefreshAsync(
+                db, recipientId, NotificationType.AssignmentSubmitted, chapter.Id, title, message, ct);
         return null;
     }
 }

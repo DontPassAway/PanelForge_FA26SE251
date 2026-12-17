@@ -19,9 +19,9 @@ public sealed record UpdateChapterCommand(
     long? ExpectedChapterVersion = null,
     decimal? ChapterNumber = null,
     int? TargetPageCount = null
-) : IRequest<Result<ChapterDto>>;
+) : IRequest<Result<UpdateChapterResultDto>>;
 
-public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterCommand, Result<ChapterDto>>
+public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterCommand, Result<UpdateChapterResultDto>>
 {
     private readonly IPanelForgeDbContext _dbContext;
 
@@ -30,35 +30,41 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
         _dbContext = dbContext;
     }
 
-    public async Task<Result<ChapterDto>> Handle(UpdateChapterCommand command, CancellationToken cancellationToken)
+    public async Task<Result<UpdateChapterResultDto>> Handle(UpdateChapterCommand command, CancellationToken cancellationToken)
     {
         var chapter = await _dbContext.Chapters
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == command.ChapterId, cancellationToken);
 
         if (chapter == null)
-            return Result<ChapterDto>.Failure($"Chapter {command.ChapterId} không tồn tại.");
+            return Result<UpdateChapterResultDto>.Failure($"Chapter {command.ChapterId} không tồn tại.");
 
         if (ChapterEditGuard.ReadOnlyReason(chapter) is { } readOnly)
-            return Result<ChapterDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+            return Result<UpdateChapterResultDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
 
         // BR-11: client gửi version đã đọc thì phải khớp, không thì người khác vừa sửa → 409 thay vì đè
         if (command.ExpectedChapterVersion is { } expected && expected != chapter.VersionVector)
-            return Result<ChapterDto>.Failure(
+            return Result<UpdateChapterResultDto>.Failure(
                 $"Chương vừa được người khác cập nhật (expected={expected}, actual={chapter.VersionVector}). Tải lại rồi thử lại.",
                 ResultErrorCodes.Conflict);
 
+        List<ThreadRefDto> threadsAtOldNumber = [];
         // SCR-43 (D9a): số chương (cho phép lẻ như 12.5) chỉ đổi được khi còn PreProduction
         if (command.ChapterNumber is { } number && number != chapter.ChapterNumber)
         {
             if (number <= 0 || number != Math.Round(number, 1))
-                return Result<ChapterDto>.Failure("Số chương phải lớn hơn 0 và tối đa 1 chữ số thập phân.");
+                return Result<UpdateChapterResultDto>.Failure("Số chương phải lớn hơn 0 và tối đa 1 chữ số thập phân.");
             if (chapter.Status != ChapterStatus.PreProduction)
-                return Result<ChapterDto>.Failure("Chương đã vào sản xuất, không đổi được số chương.", ResultErrorCodes.Conflict);
+                return Result<UpdateChapterResultDto>.Failure("Chương đã vào sản xuất, không đổi được số chương.", ResultErrorCodes.Conflict);
             var taken = await _dbContext.Chapters.AnyAsync(
                 c => c.SeriesId == chapter.SeriesId && c.Id != chapter.Id && c.ChapterNumber == number, cancellationToken);
             if (taken)
-                return Result<ChapterDto>.Failure($"Số chương {number} đã tồn tại trong bộ truyện.", ResultErrorCodes.Conflict);
+                return Result<UpdateChapterResultDto>.Failure($"Số chương {number} đã tồn tại trong bộ truyện.", ResultErrorCodes.Conflict);
+            threadsAtOldNumber = await _dbContext.PlotThreads.AsNoTracking()
+                .Where(t => t.SeriesId == chapter.SeriesId && t.PlannedPayoffChapter == chapter.ChapterNumber)
+                .OrderBy(t => t.Title)
+                .Select(t => new ThreadRefDto(t.Id, t.Title))
+                .ToListAsync(cancellationToken);
             chapter.Renumber(number);
         }
 
@@ -70,11 +76,11 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             }
             catch (ArgumentOutOfRangeException ex)
             {
-                return Result<ChapterDto>.Failure(ex.Message, ResultErrorCodes.Validation);
+                return Result<UpdateChapterResultDto>.Failure(ex.Message, ResultErrorCodes.Validation);
             }
             catch (InvalidOperationException ex)
             {
-                return Result<ChapterDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
+                return Result<UpdateChapterResultDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
             }
         }
 
@@ -88,7 +94,7 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        return Result<ChapterDto>.Success(new ChapterDto(
+        return Result<UpdateChapterResultDto>.Success(new UpdateChapterResultDto(new ChapterDto(
             Id: chapter.Id,
             SeriesId: chapter.SeriesId,
             ChapterNumber: chapter.ChapterNumber,
@@ -112,6 +118,6 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             LastSubmittedVersionId: chapter.LastSubmittedVersionId,
             PreviousSubmittedVersionId: chapter.PreviousSubmittedVersionId,
             TargetPageCount: chapter.TargetPageCount
-        ));
+        ), threadsAtOldNumber));
     }
 }

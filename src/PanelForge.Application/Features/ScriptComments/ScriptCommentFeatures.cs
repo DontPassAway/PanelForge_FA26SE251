@@ -129,11 +129,30 @@ public sealed class ScriptCommentHandlers :
             cmd.ChapterId, cmd.ScriptLineId, cmd.QuotedText, cmd.Body, cmd.UserId, chapter.LastSubmittedVersionId!.Value);
         _db.ScriptComments.Add(comment);
 
-        await ScriptNotifications.NotifyWritersAsync(_db, chapter, cmd.UserId,
-            $"Góp ý mới trên kịch bản Chương {chapter.ChapterNumber}", Preview(comment.Body), ct, NotificationType.ScriptCommentAdded);
+        await NotifyWritersGroupedAsync(chapter, cmd.UserId, Preview(comment.Body), ct);
 
         await _db.SaveChangesAsync(ct);
         return Result<ScriptCommentDto>.Success(await ToDtoAsync(comment, ct));
+    }
+
+    /// <summary>MK-7: góp ý trong cùng nhóm 5 phút sửa một thông báo, tiêu đề đếm số góp ý mới.</summary>
+    private async Task NotifyWritersGroupedAsync(Chapter chapter, Guid actorUserId, string preview, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var writerId in await ScriptNotifications.WriterRecipientsAsync(_db, chapter, actorUserId, ct))
+        {
+            var group = await ScriptNotifications.FindGroupAsync(_db, writerId, NotificationType.ScriptCommentAdded, chapter.Id, now, ct);
+            if (group is null)
+            {
+                _db.Notifications.Add(Notification.Create(writerId, NotificationType.ScriptCommentAdded,
+                    $"Góp ý mới trên kịch bản Chương {chapter.ChapterNumber}", preview, chapterId: chapter.Id));
+                continue;
+            }
+
+            // ponytail: số góp ý đọc lại từ tiêu đề do chính hàm này viết; thêm cột đếm nếu tiêu đề đổi định dạng
+            var count = 1 + (int.TryParse(group.Title.Split(' ')[0], out var grouped) ? grouped : 1);
+            group.Refresh($"{count} góp ý mới trên Chương {chapter.ChapterNumber}", preview, now);
+        }
     }
 
     public async Task<Result<ScriptCommentDto>> Handle(CloseScriptCommentCommand cmd, CancellationToken ct)
