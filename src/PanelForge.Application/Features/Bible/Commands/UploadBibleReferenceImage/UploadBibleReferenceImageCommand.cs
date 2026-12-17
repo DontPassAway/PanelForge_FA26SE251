@@ -80,8 +80,8 @@ public sealed class UploadBibleReferenceImageCommandHandler : IRequestHandler<Up
             return Result<BibleReferenceImageDto>.Failure($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
 
         var sha = AssetRules.ComputeSha256(cmd.Content);
-        if (!await StorageQuota.TryReserveAsync(_db, _storage, workspaceId.Value, StorageKey(cmd.SeriesId, sha), cmd.Content.Length, ct))
-            return Result<BibleReferenceImageDto>.Failure(StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+        if (await StorageQuota.ReserveAsync(_db, _storage, workspaceId.Value, StorageKey(cmd.SeriesId, sha), cmd.Content.Length, ct) is { } reserveError)
+            return Result<BibleReferenceImageDto>.Failure(reserveError, ResultErrorCodes.Conflict);
         await _storage.SaveAsync(StorageKey(cmd.SeriesId, sha), cmd.Content,
             new AssetObjectInfo(contentType, new Dictionary<string, string> { ["kind"] = "bible-reference" }), ct);
         try

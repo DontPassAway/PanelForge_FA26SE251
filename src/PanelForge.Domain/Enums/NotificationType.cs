@@ -102,5 +102,9 @@ public enum NotificationType
     /// <summary>GY-3: Writer đóng góp ý kịch bản (Fixed / Kept); gửi người góp ý và người đã trả lời, kèm câu phản hồi.</summary>
     ScriptCommentClosed = 49,
     /// <summary>GY-4: người góp ý mở lại góp ý kịch bản kèm lý do; gửi Writer của chương.</summary>
-    ScriptCommentReopened = 50
+    ScriptCommentReopened = 50,
+    /// <summary>COL-03: Writer đề nghị hợp tác một Series viết riêng; gửi Producer của Studio nhận.</summary>
+    CollaborationProposed = 51,
+    /// <summary>COL-03: Producer từ chối đề nghị hợp tác kèm lý do; gửi Writer đề nghị.</summary>
+    CollaborationDeclined = 52
 }

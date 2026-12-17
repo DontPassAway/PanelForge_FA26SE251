@@ -63,6 +63,8 @@ public sealed class AddWorkspaceMemberCommandHandler
             .FirstOrDefaultAsync(w => w.Id == command.WorkspaceId, cancellationToken);
         if (workspace is null)
             return Result<WorkspaceMemberDto>.Failure("Workspace không tồn tại.", ResultErrorCodes.NotFound);
+        if (workspace.IsPersonal)
+            return Result<WorkspaceMemberDto>.Failure(StudioWorkspace.PersonalTextOnlyMessage, ResultErrorCodes.Forbidden);
 
         var email = command.Email.Trim().ToLowerInvariant();
         var targetUser = await _dbContext.Users.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);

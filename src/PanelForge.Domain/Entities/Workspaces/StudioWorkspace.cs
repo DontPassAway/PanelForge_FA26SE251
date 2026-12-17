@@ -1,6 +1,7 @@
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Domain.Entities.Workspaces;
 
@@ -10,6 +11,13 @@ public class StudioWorkspace : BaseEntity
     public uint RowVersion { get; private set; }
 
     public string Name { get; private set; } = default!;
+
+    /// <summary>COL-01: Personal không có ê-kíp, Gate 1 và ảnh; chủ là Writer chứ không phải Producer.</summary>
+    public WorkspaceKind Kind { get; private set; } = WorkspaceKind.Studio;
+    public bool IsPersonal => Kind == WorkspaceKind.Personal;
+
+    public const string PersonalTextOnlyMessage =
+        "Không gian viết riêng chỉ có chữ: không có ê-kíp, không bắt đầu sản xuất và không tải ảnh (COL-01).";
     public Guid OwnerId { get; private set; }
     public long StorageQuotaBytes { get; private set; }
     public long UsedStorageBytes { get; private set; }
@@ -44,6 +52,14 @@ public class StudioWorkspace : BaseEntity
             StorageQuotaBytes = storageQuotaBytes,
             UsedStorageBytes = 0
         };
+    }
+
+    /// <summary>Spec V3 §15.1 bước 1: không gian viết riêng không chia dung lượng vì không lưu ảnh.</summary>
+    public static StudioWorkspace CreatePersonal(string name, Guid ownerId)
+    {
+        var workspace = Create(name, ownerId);
+        workspace.Kind = WorkspaceKind.Personal;
+        return workspace;
     }
 
     public void Rename(string newName)
@@ -85,7 +101,7 @@ public class StudioWorkspace : BaseEntity
     public bool TryReserveStorage(long bytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(bytes);
-        if (!HasStorageCapacity(bytes)) return false;
+        if (IsPersonal || !HasStorageCapacity(bytes)) return false;
         UsedStorageBytes += bytes;
         return true;
     }

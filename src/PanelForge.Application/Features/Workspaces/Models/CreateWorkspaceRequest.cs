@@ -12,3 +12,9 @@ public record CreateWorkspaceRequest
     [Range(1, long.MaxValue, ErrorMessage = "Dung lượng chia cho Studio phải lớn hơn 0.")]
     public long? StorageQuotaBytes { get; init; }
 }
+
+public record CreatePersonalWorkspaceRequest
+{
+    [MaxLength(100, ErrorMessage = "Tên không gian viết riêng không được vượt quá 100 ký tự.")]
+    public string? Name { get; init; }
+}

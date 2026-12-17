@@ -8,9 +8,9 @@ namespace PanelForge.Application.Features.Workspaces.Common;
 
 internal static class WorkspaceMapper
 {
-    /// <summary>Owner luôn được coi là Producer của Studio mình tạo (BR-22).</summary>
+    /// <summary>Owner luôn được coi là Producer của Studio mình tạo (BR-22); chủ không gian viết riêng là Writer (COL-01).</summary>
     public static WorkspaceRole? RoleOf(StudioWorkspace workspace, Guid userId)
-        => workspace.OwnerId == userId
+        => workspace.OwnerId == userId && workspace.Kind == WorkspaceKind.Studio
             ? WorkspaceRole.Producer
             : workspace.Members.FirstOrDefault(m => m.UserId == userId && m.Status == WorkspaceMemberStatus.Active)?.Role;
 
@@ -42,7 +42,8 @@ internal static class WorkspaceMapper
             PendingEditorReviews: pendingEditorReviews,
             SeriesCount: activity?.SeriesCount ?? 0,
             SeriesPreviews: activity?.SeriesPreviews,
-            LastActivityAt: activity?.LastActivityAt);
+            LastActivityAt: activity?.LastActivityAt,
+            Kind: workspace.Kind);
 
     /// <summary>Tóm tắt series và hoạt động gần nhất của một Studio cho danh sách Studio.</summary>
     public sealed record WorkspaceActivity(int SeriesCount, IReadOnlyList<WorkspaceSeriesPreviewDto> SeriesPreviews, DateTime? LastActivityAt);

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Domain.Entities.Workspaces;
 
 namespace PanelForge.Application.Features.Assets.Common;
 
@@ -14,15 +15,18 @@ internal static class StorageQuota
     public const string ExceededMessage = "Vượt quota dung lượng của Studio, không thể tải thêm.";
     public const string ConcurrentMessage = "Studio vừa có upload khác cùng lúc. Tải lại rồi thử lại.";
 
-    public static async Task<bool> TryReserveAsync(
+    /// <returns>null nếu giữ chỗ được; ngược lại là lý do để trả 409. COL-01: không gian viết riêng không nhận ảnh.</returns>
+    public static async Task<string?> ReserveAsync(
         IPanelForgeDbContext db, IAssetStorage storage, Guid workspaceId, string key, long bytes, CancellationToken ct)
     {
         await using (var existing = await storage.OpenReadAsync(key, ct))
         {
-            if (existing is not null) return true;
+            if (existing is not null) return null;
         }
 
         var workspace = await db.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, ct);
-        return workspace is not null && workspace.TryReserveStorage(bytes);
+        if (workspace is null) return ExceededMessage;
+        if (workspace.IsPersonal) return StudioWorkspace.PersonalTextOnlyMessage;
+        return workspace.TryReserveStorage(bytes) ? null : ExceededMessage;
     }
 }

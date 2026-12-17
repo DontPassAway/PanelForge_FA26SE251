@@ -46,7 +46,7 @@ public sealed class SeriesController : ControllerBase
     /// Task 7: Clones stages from PipelineTemplate (DB-backed).
     /// </summary>
     [HttpPost("api/workspaces/{workspaceId:guid}/series")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)] // Writer chỉ qua được ở không gian viết riêng; handler kiểm (COL-01)
     [ProducesResponseType(typeof(SeriesDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -77,6 +77,8 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Forbidden)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
 
             return BadRequest(new { error = result.ErrorMessage });
         }

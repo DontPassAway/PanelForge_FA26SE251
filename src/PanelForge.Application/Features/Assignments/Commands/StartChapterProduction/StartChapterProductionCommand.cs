@@ -1,3 +1,4 @@
+using PanelForge.Domain.Entities.Workspaces;
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -67,6 +68,8 @@ public sealed class StartChapterProductionCommandHandler
                     .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, tct);
                 if (chapter is null)
                     return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+                if (await _db.Series.AnyAsync(s => s.Id == chapter.SeriesId && s.Workspace.Kind == WorkspaceKind.Personal, tct))
+                    return Fail(StudioWorkspace.PersonalTextOnlyMessage, ResultErrorCodes.Forbidden);
                 if (chapter.Status != ChapterStatus.PreProduction)
                     return Fail(
                         "Chương đã bắt đầu sản xuất, kịch bản đã khoá vĩnh viễn (Q32).",

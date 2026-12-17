@@ -65,8 +65,8 @@ public sealed class SetSeriesImageCommandHandler : IRequestHandler<SetSeriesImag
                 return Result<string?>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
 
             sha = AssetRules.ComputeSha256(cmd.Content);
-            if (!await StorageQuota.TryReserveAsync(_db, _storage, series.WorkspaceId, StorageKey(series.Id, cmd.Kind, sha), cmd.Content.Length, ct))
-                return Result<string?>.Failure(StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+            if (await StorageQuota.ReserveAsync(_db, _storage, series.WorkspaceId, StorageKey(series.Id, cmd.Kind, sha), cmd.Content.Length, ct) is { } reserveError)
+                return Result<string?>.Failure(reserveError, ResultErrorCodes.Conflict);
             await _storage.SaveAsync(StorageKey(series.Id, cmd.Kind, sha), cmd.Content,
                 new AssetObjectInfo(contentType, new Dictionary<string, string> { ["kind"] = $"series-{Segment(cmd.Kind)}" }), ct);
         }

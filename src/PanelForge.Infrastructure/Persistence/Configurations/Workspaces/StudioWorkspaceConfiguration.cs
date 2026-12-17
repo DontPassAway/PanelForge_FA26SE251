@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PanelForge.Domain.Entities.Workspaces;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.Persistence.Configurations.Workspaces;
 
@@ -22,6 +23,17 @@ internal sealed class StudioWorkspaceConfiguration : IEntityTypeConfiguration<St
                .HasColumnName("name")
                .HasColumnType("varchar(255)")
                .IsRequired();
+
+        builder.Property(w => w.Kind)
+               .HasColumnName("kind")
+               .HasColumnType("varchar(20)")
+               .HasConversion(v => v.ToString(), v => Enum.Parse<WorkspaceKind>(v))
+               .HasDefaultValue(WorkspaceKind.Studio)
+               .IsRequired();
+        // COL-01: mỗi người tối đa một không gian viết riêng
+        builder.HasIndex(w => w.OwnerId, "ux_studio_workspaces_personal_owner")
+               .IsUnique()
+               .HasFilter("kind = 'Personal' AND is_deleted = false");
 
         builder.Property(w => w.OwnerId)
                .HasColumnName("owner_id")
