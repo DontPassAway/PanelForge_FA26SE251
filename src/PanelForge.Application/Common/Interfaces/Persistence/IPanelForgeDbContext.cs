@@ -111,6 +111,7 @@ public interface IPanelForgeDbContext
     DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones { get; }
     DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress { get; }
     DbSet<PanelForge.Domain.Entities.Story.StoryArc> StoryArcs { get; }
+    DbSet<PanelForge.Domain.Entities.Collaboration.SeriesCollaboration> SeriesCollaborations { get; }
     DbSet<PanelForge.Domain.Entities.Story.StoryArcChapter> StoryArcChapters { get; }
     DbSet<PanelForge.Domain.Entities.Story.PlotThread> PlotThreads { get; }
     DbSet<PanelForge.Domain.Entities.Story.PlotThreadBeat> PlotThreadBeats { get; }

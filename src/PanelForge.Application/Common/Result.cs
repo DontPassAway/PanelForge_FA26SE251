@@ -101,6 +101,8 @@ public static class ResultErrorCodes
     public const string InsufficientStudioResources = "INSUFFICIENT_STUDIO_RESOURCES";
     /// <summary>OPS-43: đã tạo đủ số Studio của gói mở Studio cao nhất đã có → HTTP 409.</summary>
     public const string StudioLimitReached = "STUDIO_LIMIT_REACHED";
+    /// <summary>COL-01: người dùng đã có không gian viết riêng → HTTP 409.</summary>
+    public const string PersonalWorkspaceExists = "PERSONAL_WORKSPACE_EXISTS";
 
     /// <summary>Không gửi được email chứa mã OTP (SMTP chưa cấu hình / lỗi) → HTTP 503, người dùng thử lại sau.</summary>
     public const string EmailDeliveryFailed = "EMAIL_DELIVERY_FAILED";

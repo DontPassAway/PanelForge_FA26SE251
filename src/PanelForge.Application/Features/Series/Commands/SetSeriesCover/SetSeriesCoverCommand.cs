@@ -52,8 +52,8 @@ public sealed class SetSeriesCoverCommandHandler : IRequestHandler<SetSeriesCove
                 return Result<string?>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
 
             sha = AssetRules.ComputeSha256(cmd.Content);
-            if (!await StorageQuota.TryReserveAsync(_db, _storage, series.WorkspaceId, StorageKey(series.Id, sha), cmd.Content.Length, ct))
-                return Result<string?>.Failure(StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+            if (await StorageQuota.ReserveAsync(_db, _storage, series.WorkspaceId, StorageKey(series.Id, sha), cmd.Content.Length, ct) is { } reserveError)
+                return Result<string?>.Failure(reserveError, ResultErrorCodes.Conflict);
             await _storage.SaveAsync(StorageKey(series.Id, sha), cmd.Content,
                 new AssetObjectInfo(contentType, new Dictionary<string, string> { ["kind"] = "series-cover" }), ct);
         }

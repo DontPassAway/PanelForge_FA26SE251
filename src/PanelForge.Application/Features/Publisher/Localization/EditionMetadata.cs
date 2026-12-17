@@ -298,10 +298,9 @@ public sealed class SetSeriesEditionCoverCommandHandler
 
             sha = PanelForge.Application.Features.Assets.Common.AssetRules.ComputeSha256(cmd.Content);
             var key = PanelForge.Application.Features.Series.Commands.SetSeriesCover.SetSeriesCoverCommandHandler.StorageKey(series.Id, sha);
-            if (!await PanelForge.Application.Features.Assets.Common.StorageQuota.TryReserveAsync(
-                    _db, _storage, series.WorkspaceId, key, cmd.Content.Length, ct))
-                return Result<SeriesEditionMetadataDto>.Failure(
-                    PanelForge.Application.Features.Assets.Common.StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+            if (await PanelForge.Application.Features.Assets.Common.StorageQuota.ReserveAsync(
+                    _db, _storage, series.WorkspaceId, key, cmd.Content.Length, ct) is { } reserveError)
+                return Result<SeriesEditionMetadataDto>.Failure(reserveError, ResultErrorCodes.Conflict);
             await _storage.SaveAsync(key, cmd.Content,
                 new PanelForge.Application.Common.Interfaces.Services.AssetObjectInfo(
                     contentType, new Dictionary<string, string> { ["kind"] = "series-cover", ["lang"] = language }), ct);

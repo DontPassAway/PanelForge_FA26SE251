@@ -1985,6 +1985,98 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("series_bibles", (string)null);
                 });
 
+            modelBuilder.Entity("PanelForge.Domain.Entities.Collaboration.SeriesCollaboration", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("DeclineReason")
+                        .HasColumnType("varchar(1000)")
+                        .HasColumnName("decline_reason");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("DeletedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Message")
+                        .HasColumnType("varchar(2000)")
+                        .HasColumnName("message");
+
+                    b.Property<Guid>("ProposedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("proposed_by_user_id");
+
+                    b.Property<DateTime?>("RespondedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("responded_at");
+
+                    b.Property<Guid?>("RespondedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("responded_by_user_id");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<Guid>("SourceSeriesId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_series_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("StudioWorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("studio_workspace_id");
+
+                    b.Property<DateTime>("TermsAcceptedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("terms_accepted_at");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProposedByUserId")
+                        .HasDatabaseName("ix_series_collaborations_proposed_by_user_id");
+
+                    b.HasIndex("StudioWorkspaceId")
+                        .HasDatabaseName("ix_series_collaborations_studio_workspace_id");
+
+                    b.HasIndex(new[] { "SourceSeriesId" }, "ux_series_collaborations_source_open")
+                        .IsUnique()
+                        .HasFilter("status IN ('Pending', 'Active') AND is_deleted = false");
+
+                    b.ToTable("series_collaborations", (string)null);
+                });
+
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.Chapter", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8104,6 +8196,13 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("Studio")
+                        .HasColumnName("kind");
+
                     b.Property<int?>("MaxConcurrentSessions")
                         .HasColumnType("integer")
                         .HasColumnName("max_concurrent_sessions");
@@ -8155,6 +8254,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OwnerId")
                         .HasDatabaseName("ix_studio_workspaces_owner_id");
+
+                    b.HasIndex(new[] { "OwnerId" }, "ux_studio_workspaces_personal_owner")
+                        .IsUnique()
+                        .HasFilter("kind = 'Personal' AND is_deleted = false");
 
                     b.ToTable("studio_workspaces", (string)null);
                 });
@@ -8632,6 +8735,46 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("Series");
 
                     b.Navigation("Workspace");
+                });
+
+            modelBuilder.Entity("PanelForge.Domain.Entities.Collaboration.SeriesCollaboration", b =>
+                {
+                    b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
+                        .WithMany()
+                        .HasForeignKey("SourceSeriesId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Workspaces.StudioWorkspace", null)
+                        .WithMany()
+                        .HasForeignKey("StudioWorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.OwnsMany("PanelForge.Domain.Entities.Collaboration.SeriesCollaborationSample", "Samples", b1 =>
+                        {
+                            b1.Property<Guid>("CollaborationId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("collaboration_id");
+
+                            b1.Property<Guid>("ChapterId")
+                                .ValueGeneratedOnAdd()
+                                .HasColumnType("uuid")
+                                .HasColumnName("chapter_id");
+
+                            b1.Property<Guid>("ScriptVersionId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("script_version_id");
+
+                            b1.HasKey("CollaborationId", "ChapterId");
+
+                            b1.ToTable("series_collaboration_samples", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("CollaborationId");
+                        });
+
+                    b.Navigation("Samples");
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.Chapter", b =>
