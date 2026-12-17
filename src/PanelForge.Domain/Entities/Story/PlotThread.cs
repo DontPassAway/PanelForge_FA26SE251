@@ -51,6 +51,41 @@ public class PlotThread : BaseEntity
         return thread;
     }
 
+    /// <summary>
+    /// COL-04: chép tuyến sang Series khác với các dấu mốc còn hiệu lực có chương trong <paramref name="chapterMap"/>.
+    /// Null khi chương của S không được chép. P không được chép thì tuyến về Open.
+    /// </summary>
+    public PlotThread? CopyTo(Guid seriesId, IReadOnlyDictionary<Guid, Guid> chapterMap, IReadOnlyDictionary<Guid, Guid> lineMap)
+    {
+        if (!chapterMap.TryGetValue(OpenedInChapterId, out var openedIn)) return null;
+        var copy = new PlotThread
+        {
+            SeriesId = seriesId,
+            Title = Title,
+            Kind = Kind,
+            Status = Status,
+            OpenedInChapterId = openedIn,
+            PlannedPayoffChapter = PlannedPayoffChapter,
+            OwnerUserId = OwnerUserId,
+            AbandonReason = AbandonReason,
+            ReopenReason = ReopenReason
+        };
+        foreach (var beat in LiveBeats.Where(b => chapterMap.ContainsKey(b.ChapterId)))
+        {
+            var lineId = beat.ScriptLineId is { } l && lineMap.TryGetValue(l, out var mapped) ? mapped : (Guid?)null;
+            var beatCopy = new PlotThreadBeat(copy.Id, beat.BeatKind, chapterMap[beat.ChapterId], lineId,
+                lineId is null ? null : beat.QuotedText, beat.CreatedBy);
+            copy.Beats.Add(beatCopy);
+            if (beat.Id == ResolvedByBeatId)
+            {
+                copy.ResolvedByBeatId = beatCopy.Id;
+                copy.ResolvedInChapterId = beatCopy.ChapterId;
+            }
+        }
+        if (copy.Status == PlotThreadStatus.Resolved && copy.ResolvedByBeatId is null) copy.ClearResolution();
+        return copy;
+    }
+
     public IEnumerable<PlotThreadBeat> LiveBeats => Beats.Where(b => b.IsLive);
 
     public void UpdateDetails(string title, PlotThreadKind kind)

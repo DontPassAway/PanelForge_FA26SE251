@@ -131,6 +131,22 @@ public class ScriptLine : BaseEntity
 
     public void AssignToPanel(Guid? panelId) => PanelId = panelId;
 
+    /// <summary>COL-04: chép dòng sang chương khác, neo vào <paramref name="panelId"/>.</summary>
+    public ScriptLine CopyTo(Guid chapterId, Guid? panelId) => new()
+    {
+        ChapterId = chapterId,
+        PanelId = panelId,
+        LineOrder = LineOrder,
+        Kind = Kind,
+        Text = Text,
+        SpeakerLabel = SpeakerLabel,
+        DialogueText = DialogueText,
+        StageDirection = StageDirection,
+        NarrationMode = NarrationMode,
+        SfxFontFamily = SfxFontFamily,
+        SfxSizeLevel = SfxSizeLevel
+    };
+
 
     public void Reorder(int newOrder)
     {

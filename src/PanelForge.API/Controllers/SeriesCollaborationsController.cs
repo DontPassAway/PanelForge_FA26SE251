@@ -60,6 +60,21 @@ public sealed class SeriesCollaborationsController(IMediator mediator) : Control
     public async Task<IActionResult> Decline(Guid id, [FromBody] DeclineSeriesCollaborationRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new DeclineSeriesCollaborationCommand(id, CurrentUserId, body.Reason), ct));
 
+    [HttpPost("api/series-collaborations/{id:guid}/accept")]
+    [ProducesResponseType(typeof(SeriesCollaborationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Accept(Guid id, CancellationToken ct) =>
+        ToResult(await mediator.Send(new AcceptSeriesCollaborationCommand(id, CurrentUserId), ct));
+
+    [HttpPost("api/series/{sourceSeriesId:guid}/chapters/{chapterId:guid}/send-to-studio")]
+    [ProducesResponseType(typeof(SentChapterDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SendChapterToStudio(Guid sourceSeriesId, Guid chapterId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new SendChapterToStudioCommand(sourceSeriesId, chapterId, CurrentUserId), ct));
+
     private IActionResult ToResult<T>(Result<T> result) => result.IsSuccess ? Ok(result.Value) : ToError(result);
 
     private IActionResult ToError<T>(Result<T> result) => result.ErrorCode switch

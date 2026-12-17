@@ -104,6 +104,31 @@ public class BibleEntry : BaseEntity
         };
     }
 
+    /// <summary>
+    /// COL-04: chép phần chữ của mục sang Bible khác, bỏ ảnh tham chiếu và người vẽ. Mọi bản về Draft: Canon cần concept do
+    /// Artist của Studio vẽ và Editor khoá.
+    /// </summary>
+    public BibleEntry CopyTextTo(Guid seriesBibleId)
+    {
+        var copy = new BibleEntry
+        {
+            SeriesBibleId = seriesBibleId,
+            Category = Category,
+            Name = Name,
+            NormalizedName = NormalizedName,
+            Description = Description,
+            DetailsJson = DetailsJson,
+            IsStub = IsStub,
+            IsCrowd = IsCrowd,
+            DefaultStageName = DefaultStageName,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        foreach (var r in Revisions.OrderBy(r => r.CreatedAt).ThenBy(r => r.VersionNumber))
+            copy.AddRevision(r.Summary, r.SnapshotJson, r.ContentHash, r.AuthorId, isInitialVersion: r.IsInitialVersion, stageName: r.StageName);
+        return copy;
+    }
+
     public void SetCrowd(bool isCrowd)
     {
         IsCrowd = isCrowd;

@@ -95,6 +95,12 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
                .IsRequired();
 
         // T1 (spec V3 §7.7)
+        builder.Property(c => c.SourceChapterId).HasColumnName("source_chapter_id").HasColumnType("uuid");
+        // COL-12: mỗi chương nguồn vào một Series Studio tối đa một lần
+        builder.HasIndex(c => new { c.SeriesId, c.SourceChapterId }, "ux_chapters_series_source_chapter")
+               .IsUnique()
+               .HasFilter("source_chapter_id IS NOT NULL AND is_deleted = false");
+
         builder.Property(c => c.InStoryOrder)
                .HasColumnName("in_story_order")
                .HasColumnType("integer");

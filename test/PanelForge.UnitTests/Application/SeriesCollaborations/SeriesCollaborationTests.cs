@@ -98,7 +98,7 @@ public class SeriesCollaborationTests
 
         (await Propose()).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
 
-        _db.SeriesCollaborations.Single().Accept(_producer.Id);
+        _db.SeriesCollaborations.Single().Accept(_producer.Id, Guid.NewGuid());
         await _db.SaveChangesAsync();
         (await Propose()).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }

@@ -106,5 +106,7 @@ public enum NotificationType
     /// <summary>COL-03: Writer đề nghị hợp tác một Series viết riêng; gửi Producer của Studio nhận.</summary>
     CollaborationProposed = 51,
     /// <summary>COL-03: Producer từ chối đề nghị hợp tác kèm lý do; gửi Writer đề nghị.</summary>
-    CollaborationDeclined = 52
+    CollaborationDeclined = 52,
+    /// <summary>COL-04: Producer chấp nhận đề nghị hợp tác, Series đã nhập vào Studio; gửi Writer đề nghị.</summary>
+    CollaborationAccepted = 53
 }

@@ -19,6 +19,8 @@ namespace PanelForge.UnitTests.Application.Quotas;
 /// <summary>Giới hạn kích thước file do Admin đặt: mặc định, append-only, áp ngay cho mọi luồng nhận file.</summary>
 public class UploadLimitTests
 {
+    private static readonly Guid ProducerId = Guid.NewGuid();
+
     private const long MiB = UploadLimitPolicy.MiB;
 
     /// <summary>PNG hợp lệ (đủ chữ ký) với kích thước tuỳ ý.</summary>
@@ -33,7 +35,7 @@ public class UploadLimitTests
     private static (PanelForgeDbContext db, StudioWorkspace studio, SeriesEntity series) Seed()
     {
         var db = InMemoryDb.Create();
-        var studio = StudioWorkspace.Create("Studio Mưa", Guid.NewGuid());
+        var studio = StudioWorkspace.Create("Studio Mưa", ProducerId);
         db.StudioWorkspaces.Add(studio);
         var series = SeriesEntity.Create(studio.Id, "Thành phố mưa", ReadingDirection.RightToLeft);
         db.Series.Add(series);
@@ -94,7 +96,7 @@ public class UploadLimitTests
         var storage = new Mock<IAssetStorage>();
 
         var result = await new SetSeriesCoverCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesCoverCommand(series.Id, Guid.NewGuid(), Png(5 * MiB + 1)), default);
+            .Handle(new SetSeriesCoverCommand(series.Id, ProducerId, Png(5 * MiB + 1)), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.FileTooLarge);
         storage.Verify(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(), It.IsAny<CancellationToken>()), Times.Never);

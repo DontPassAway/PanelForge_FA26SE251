@@ -46,6 +46,9 @@ public class StoryArc : BaseEntity
 
     public void MoveTo(int order) => Order = order;
 
+    /// <summary>COL-04: chép arc sang Series khác ở trạng thái Planned; chương nhập chưa Frozen nên không giữ Closed (A2).</summary>
+    public StoryArc CopyTo(Guid seriesId) => Create(seriesId, Title, Goal, Order);
+
     /// <summary>A6: chương thuộc 0..n arc, cùng Series. Arc đã đóng phải mở lại trước khi đổi danh sách chương (giữ A2).</summary>
     public StoryArcChapter Link(Chapter chapter)
     {

@@ -63,6 +63,12 @@ public class Series : BaseEntity
     /// <summary>Các ngôn ngữ phát hành (BR-34): cố định Việt, Anh, Nhật cho mọi Series (quyết định 2026-12-10).</summary>
     public List<string> ReleaseLanguages { get; private set; } = [.. ContentLanguages.All];
 
+    /// <summary>Spec V3 §15: CoProduced = bản sao nhập từ Series viết riêng của <see cref="OriginAuthorUserId"/> (COL-07).</summary>
+    public SeriesOwnershipMode OwnershipMode { get; private set; } = SeriesOwnershipMode.Studio;
+    /// <summary>Series nguyên tác trong không gian viết riêng; bản gốc không đổi khi Studio làm việc (COL-03).</summary>
+    public Guid? SourceSeriesId { get; private set; }
+    public Guid? OriginAuthorUserId { get; private set; }
+
     public StudioWorkspace Workspace { get; private set; } = default!;
     public SeriesBible? Bible { get; private set; }
     public PipelineDefinition? PipelineDefinition { get; private set; }
@@ -95,6 +101,23 @@ public class Series : BaseEntity
             Format = string.IsNullOrWhiteSpace(format) ? "Manga" : format.Trim(),
             ReleaseScheduleJson = releaseScheduleJson?.Trim()
         };
+    }
+
+    /// <summary>COL-04: Series CoProduced trong Studio, chép phần chữ của nguyên tác (không ảnh, không thiết lập AI).</summary>
+    public static Series CreateCoProduced(Series source, Guid studioWorkspaceId, Guid originAuthorUserId)
+    {
+        var series = Create(studioWorkspaceId, source.Title, source.ReadingDirection, source.Synopsis,
+            source.Genre, source.Format, readerLayout: source.ReaderLayout);
+        series.Logline = source.Logline;
+        series.Teaser = source.Teaser;
+        series.AgeRating = source.AgeRating;
+        series.StoryArc = source.StoryArc;
+        series.ColorMode = source.ColorMode;
+        series.ColorFirstPageCount = source.ColorFirstPageCount;
+        series.OwnershipMode = SeriesOwnershipMode.CoProduced;
+        series.SourceSeriesId = source.Id;
+        series.OriginAuthorUserId = originAuthorUserId;
+        return series;
     }
 
     /// <summary>MK-3 / X9: nhắc Producer khi chương ở Kho kịch bản quá N ngày; 0 là tắt.</summary>

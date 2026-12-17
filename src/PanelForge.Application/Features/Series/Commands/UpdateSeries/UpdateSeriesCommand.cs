@@ -7,6 +7,8 @@ using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.SeriesPipeline.Common;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Series.Common;
+using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.Application.Features.Series.Commands.UpdateSeries;
 
@@ -52,6 +54,12 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
 
         if (series == null)
             return Result<SeriesDto>.Failure($"Series {command.SeriesId} không tồn tại.");
+
+        var access = await SeriesEditAccess.LevelAsync(_dbContext, series, command.UserId, cancellationToken);
+        if (access == SeriesEditLevel.None)
+            return Result<SeriesDto>.Failure("Chỉ Producer được sửa Series này.", ResultErrorCodes.Forbidden);
+        if (access == SeriesEditLevel.Basics && ChangesStudioSettings(command, series))
+            return Result<SeriesDto>.Failure("Writer chỉ sửa được tên và giới thiệu Series (COL-16).", ResultErrorCodes.Forbidden);
 
         if (!Enum.IsDefined(command.ReadingDirection) || command.ReaderLayout is { } layout && !Enum.IsDefined(layout))
             return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
@@ -119,9 +127,31 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
             ReaderLayout: series.ReaderLayout,
-            AiEnabled: series.AiEnabled
+            AiEnabled: series.AiEnabled,
+            OwnershipMode: series.OwnershipMode,
+            SourceSeriesId: series.SourceSeriesId,
+            OriginAuthorName: series.OriginAuthorUserId is { } authorId
+                ? await _dbContext.Users.Where(u => u.Id == authorId).Select(u => u.FullName).FirstOrDefaultAsync(cancellationToken)
+                : null,
+            CanEditBasics: true
         ));
     }
+
+    // COL-16: Writer gửi lại cả form; trường Studio giữ nguyên giá trị thì cho qua, đổi thì từ chối.
+    private static bool ChangesStudioSettings(UpdateSeriesCommand c, DomainSeries s) =>
+        c.ReadingDirection != s.ReadingDirection
+        || !string.IsNullOrWhiteSpace(c.Genre) && c.Genre.Trim() != s.Genre
+        || !string.IsNullOrWhiteSpace(c.Format) && c.Format.Trim() != s.Format
+        || c.ReleaseScheduleJson is { } schedule && schedule.Trim() != s.ReleaseScheduleJson
+        || c.StoryArc is { } arc && (string.IsNullOrWhiteSpace(arc) ? null : arc.Trim()) != s.StoryArc
+        || c.ReaderLayout is { } layout && layout != s.ReaderLayout
+        || c.IsCompleted is { } completed && completed != s.IsCompleted
+        || c.AllowSoloCreatorReview is { } solo && solo != s.AllowSoloCreatorReview
+        || c.AiImageLevel is { } level && level != s.AiImageLevel
+        || c.AiReviewMode is { } mode && mode != s.AiReviewMode
+        || c.ResetAiImageModelPin
+        || c.ColorMode is { } color && (color != s.ColorMode || c.ColorFirstPageCount != s.ColorFirstPageCount)
+        || c.AiEnabled is { } ai && ai != s.AiEnabled;
 
     /// <summary>
     /// TASK-36: kiểu màu và công đoạn Color của pipeline phải khớp nhau. Không màu thì tắt Color, có màu thì bật;
