@@ -361,7 +361,9 @@ public sealed class AiImageDraftsController : ControllerBase
             var sheet = await _mediator.Send(new CreateBibleAiImageDraftCommand(seriesId, entryId, CurrentUserId, body?.Instruction, draftId), ct);
             return sheet.IsSuccess ? Accepted(sheet.Value) : ToError(sheet);
         }
-        var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, parent.Value.PanelId!.Value, CurrentUserId,
+        if (parent.Value.PanelId is not { } panelId)
+            return ToError(Result<AiImageDraftDto>.Failure("Chưa hỗ trợ sinh lại nháp ảnh cả trang.", ResultErrorCodes.Validation));
+        var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, panelId, CurrentUserId,
             parent.Value.Purpose, parent.Value.BackgroundOnly, body?.Instruction, draftId, EditedPrompt: body?.EditedPrompt,
             DiscardOldest: body?.DiscardOldest ?? false, UseParentAsReference: body?.UseParentAsReference ?? false), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);

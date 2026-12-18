@@ -3,6 +3,7 @@ using Moq;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiImages.Common;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -196,5 +197,38 @@ public class ApprovedPriorInputTests
         invalid.SourceReferenceIds.Should().BeEmpty();
         Func<Task> invalidBuild = () => Build(invalid);
         await invalidBuild.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task Page_freshness_compares_the_current_approval_and_skips_bible_drafts()
+    {
+        var id = Art();
+        var cell = Submit([id]);
+        AiImageDraft PageDraft(Guid? inputId)
+        {
+            var draft = AiImageDraft.Create(Guid.NewGuid(), Guid.NewGuid(), _page.ChapterId, _page.Id, Guid.NewGuid(),
+                _target.Id, AiImageTool.LineArt, AiImageDraftPurpose.Draft, false, Guid.NewGuid(), null,
+                "prompt", "tpl", "[]", "[]", inputId, null, "p", "m", contentFingerprint: "old");
+            // Mô phỏng dữ liệu nháp trang trước khi có factory trong Domain.
+            typeof(AiImageDraft).GetProperty(nameof(AiImageDraft.PanelId))!.SetValue(draft, null);
+            return draft;
+        }
+
+        var current = PageDraft(id);
+        var other = PageDraft(Art(version: 2));
+        var noInput = PageDraft(null);
+        var bible = AiImageDraft.CreateForBibleEntry(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), null, "prompt", "tpl", "[]", "[]", null, "p", "m");
+        var result = await AiImageDraftRules.FreshnessAsync(_db.Object, [current, other, noInput, bible], default);
+        result.Should().NotContainKey(bible.Id);
+        result[current.Id].InputIsCurrent.Should().BeTrue();
+        result[current.Id].InputStageName.Should().Be(_prior.Name);
+        result[current.Id].ContentChanged.Should().BeNull();
+        result[other.Id].InputIsCurrent.Should().BeFalse();
+        result[noInput.Id].InputIsCurrent.Should().BeNull();
+
+        cell.Reopen();
+        var reopened = await AiImageDraftRules.FreshnessAsync(_db.Object, [current], default);
+        reopened[current.Id].InputIsCurrent.Should().BeFalse();
     }
 }

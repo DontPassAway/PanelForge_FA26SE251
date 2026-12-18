@@ -332,7 +332,7 @@ internal static class AiImageDraftRules
         var stageNames = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
         var panelIds = drafts.Select(d => d.PanelId).Distinct().ToList();
         var panels = await db.Panels.AsNoTracking().Where(p => panelIds.Contains(p.Id)).ToListAsync(ct);
-        var currentInput = new Dictionary<(Guid Panel, Guid Stage), Guid?>();
+        var currentInput = new Dictionary<(Guid? Panel, Guid Page, Guid Stage), Guid?>();
         var fingerprints = new Dictionary<(Guid Panel, bool Background), string>();
 
         foreach (var d in drafts)
@@ -340,20 +340,23 @@ internal static class AiImageDraftRules
             var pending = d.Status is AiImageDraftStatus.Queued or AiImageDraftStatus.Running or AiImageDraftStatus.Ready;
             var input = inputs.FirstOrDefault(i => i.Id == d.InputAssetReferenceId);
             bool? inputCurrent = null;
-            if (d.PanelTarget is not { } at) continue;
-            if (input is not null && pending && d.PipelineStageId is { } stageId)
+            if (d.ChapterId is not { } chapterId || d.PageId is not { } pageId) continue;
+            if (pending && d.PipelineStageId is { } stageId && d.InputAssetReferenceId is { } inputId
+                && (d.PanelId is null || input is not null))
             {
-                if (!currentInput.TryGetValue((at.Panel, stageId), out var cur))
-                    currentInput[(at.Panel, stageId)] = cur =
-                        (await ApprovedPriorInputAsync(db, at.Chapter, at.Page, at.Panel, stageId, ct))?.Id;
-                inputCurrent = cur == input.Id;
+                var key = (d.PanelId, pageId, stageId);
+                if (!currentInput.TryGetValue(key, out var cur))
+                    currentInput[key] = cur = d.PanelId is { } panelId
+                        ? (await ApprovedPriorInputAsync(db, chapterId, pageId, panelId, stageId, ct))?.Id
+                        : (await ResolveApprovedPriorPageInputAsync(db, chapterId, pageId, stageId, ct)).ReferenceId;
+                inputCurrent = cur == inputId;
             }
             bool? contentChanged = null;
-            if (pending && d.ContentFingerprint is not null && panels.FirstOrDefault(p => p.Id == d.PanelId) is { } panel)
+            if (pending && d.PanelId is not null && d.ContentFingerprint is not null && panels.FirstOrDefault(p => p.Id == d.PanelId) is { } panel)
             {
                 if (!fingerprints.TryGetValue((panel.Id, d.BackgroundOnly), out var now))
                     fingerprints[(panel.Id, d.BackgroundOnly)] = now =
-                        await CurrentContentFingerprintAsync(db, panel, at.Chapter, d.BackgroundOnly, ct);
+                        await CurrentContentFingerprintAsync(db, panel, chapterId, d.BackgroundOnly, ct);
                 contentChanged = now != d.ContentFingerprint;
             }
             result[d.Id] = new AiImageDraftFreshness(input is null ? null : stageNames.GetValueOrDefault(input.PipelineStageId),
@@ -394,28 +397,76 @@ internal static class AiImageDraftRules
         }
     }
 
-    /// <summary>
-    /// Ảnh character sheet theo ĐÚNG Bible revision đã chốt lúc tạo nháp (không chọn lại), nên ảnh tham chiếu khớp truy vết.
-    /// Đọc qua <see cref="BibleImageReader"/> (không tải URL ngoài).
-    /// </summary>
-    public static async Task<List<ImageReference>> LoadSheetsAsync(IPanelForgeDbContext db, IAssetStorage storage, Guid seriesId,
-        IReadOnlyList<Guid> entryIds, IReadOnlyList<Guid> revisionIds, int max, CancellationToken ct)
+    internal sealed record SheetSource(Guid EntryId, Guid? RevisionId, IReadOnlyList<int> PanelNumbers);
+    internal sealed record MissingSheet(SheetSource Source, string Reason);
+    internal sealed record SheetResult(List<ImageReference> References, List<MissingSheet> Missing);
+
+    /// <summary>Đọc đúng từng cặp mục và biến thể đã chốt, gộp các khung dùng chung một ảnh.</summary>
+    public static async Task<SheetResult> LoadSheetsAsync(IPanelForgeDbContext db, IAssetStorage storage, Guid seriesId,
+        IReadOnlyList<SheetSource> sources, int max, bool requireCanon, CancellationToken ct)
     {
-        var result = new List<ImageReference>();
-        if (max <= 0 || entryIds.Count == 0) return result;
-        var entries = await db.BibleEntries.AsNoTracking().Where(e => entryIds.Contains(e.Id))
-            .Select(e => new { e.Id, e.Name, e.ReferenceImageUrl }).ToListAsync(ct);
+        var result = new SheetResult([], []);
+        if (sources.Count == 0 || (!requireCanon && max <= 0)) return result;
+        var pairs = sources.GroupBy(s => (s.EntryId, s.RevisionId))
+            .Select(g => new SheetSource(g.Key.EntryId, g.Key.RevisionId,
+                g.SelectMany(s => s.PanelNumbers).Distinct().Order().ToList())).ToList();
+        var entryIds = pairs.Select(s => s.EntryId).Distinct().ToList();
+        var revisionIds = pairs.Where(s => s.RevisionId.HasValue).Select(s => s.RevisionId!.Value).ToList();
+        var query = db.BibleEntries.AsNoTracking().Where(e => entryIds.Contains(e.Id));
+        if (requireCanon)
+            query = query.Where(e => db.SeriesBibles.Any(b => b.SeriesId == seriesId && b.Id == e.SeriesBibleId));
+        var entries = await query.Select(e => new { e.Id, e.Name, e.ReferenceImageUrl }).ToDictionaryAsync(e => e.Id, ct);
         var revisions = await db.BibleEntryRevisions.AsNoTracking().Where(r => revisionIds.Contains(r.Id))
-            .Select(r => new { r.BibleEntryId, r.ConceptImageUrl }).ToListAsync(ct);
-        foreach (var id in entryIds.Distinct())
+            .Select(r => new { r.Id, r.BibleEntryId, r.StageName, r.ReviewStatus, r.ConceptImageUrl })
+            .ToDictionaryAsync(r => r.Id, ct);
+
+        foreach (var source in pairs)
         {
-            if (result.Count == max) break;
-            var entry = entries.FirstOrDefault(e => e.Id == id);
-            if (entry is null) continue;
-            var url = revisions.FirstOrDefault(r => r.BibleEntryId == id)?.ConceptImageUrl;
-            var bytes = await BibleImageReader.ReadAsync(db, storage, seriesId, string.IsNullOrWhiteSpace(url) ? entry.ReferenceImageUrl : url, ct);
+            if (result.References.Count >= max)
+            {
+                if (!requireCanon) break;
+                result.Missing.Add(new(source, "Vượt giới hạn số ảnh tham chiếu."));
+                continue;
+            }
+            if (!entries.TryGetValue(source.EntryId, out var entry))
+            {
+                if (requireCanon) result.Missing.Add(new(source, "Không tìm thấy mục Bible trong bộ truyện."));
+                continue;
+            }
+            var revision = source.RevisionId is { } id ? revisions.GetValueOrDefault(id) : null;
+            if (revision?.BibleEntryId != entry.Id) revision = null;
+            if (requireCanon && revision?.ReviewStatus != BibleRevisionStatus.CanonLocked)
+            {
+                result.Missing.Add(new(source, $"{entry.Name}: không có đúng biến thể đã khoá Canon."));
+                continue;
+            }
+            var url = revision?.ConceptImageUrl;
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                if (requireCanon)
+                {
+                    result.Missing.Add(new(source, $"{entry.Name}: biến thể đã khoá chưa có ảnh concept."));
+                    continue;
+                }
+                url = entry.ReferenceImageUrl;
+            }
+            byte[]? bytes;
+            try { bytes = await BibleImageReader.ReadAsync(db, storage, seriesId, url, ct); }
+            catch (Exception ex) when (requireCanon && ex is IOException or HttpRequestException)
+            {
+                result.Missing.Add(new(source, $"{entry.Name}: không đọc được kho ảnh concept."));
+                continue;
+            }
             var mime = bytes is { Length: > 0 and <= MaxReferenceBytes } ? AssetRules.DetectImageContentType(bytes) : null;
-            if (mime is not null) result.Add(new ImageReference(entry.Name, mime, Convert.ToBase64String(bytes!)));
+            if (mime is null)
+            {
+                if (requireCanon) result.Missing.Add(new(source, $"{entry.Name}: không đọc được ảnh concept hợp lệ."));
+                continue;
+            }
+            var label = entry.Name;
+            if (revision is not null && pairs.Count(p => p.EntryId == entry.Id) > 1) label += $" ({revision.StageName})";
+            if (source.PanelNumbers.Count > 0) label += $" – khung {string.Join(", ", source.PanelNumbers)}";
+            result.References.Add(new ImageReference(label, mime, Convert.ToBase64String(bytes!)));
         }
         return result;
     }
