@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using PanelForge.AI.Contracts;
+using SkiaSharp;
 
 namespace PanelForge.AI.Gateway;
 
@@ -13,6 +14,7 @@ public sealed class ImageGenOptions
 {
     public const string SectionName = "ImageGen";
 
+    public bool UseFakeGenerator { get; set; }
     public string GeminiBaseUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta/models/";
     public string OpenAiBaseUrl { get; set; } = "https://api.openai.com/v1/";
     public int TimeoutSeconds { get; set; } = 90;
@@ -24,12 +26,18 @@ public interface IImageGenerator
     Task<ImageGenResponse> GenerateAsync(ImageGenRequest req, CancellationToken ct);
 }
 
-public sealed class ImageGeneratorFactory(IHttpClientFactory http, IOptions<ImageGenOptions> options)
+public sealed class ImageGeneratorFactory(IHttpClientFactory http, IOptions<ImageGenOptions> options, IHostEnvironment environment)
 {
     public const string HttpClientName = "image-gen";
 
+    private readonly bool useFake = options.Value.UseFakeGenerator && environment.IsDevelopment();
+
+    public bool AcceptsInput(ImageGenRequest req) =>
+        req.References is { Count: <= ImageGenRequest.MaxReferences } && (useFake || !string.IsNullOrWhiteSpace(req.ApiKey));
+
     public IImageGenerator? Create(string provider) => provider switch
     {
+        _ when useFake && ImageProviders.IsKnown(provider) => new FakeImageGenerator(),
         ImageProviders.Gemini => new GeminiImageGenerator(http.CreateClient(HttpClientName), options.Value),
         ImageProviders.OpenAi => new OpenAiImageGenerator(http.CreateClient(HttpClientName), options.Value),
         _ => null
@@ -41,8 +49,16 @@ internal static class ImageGen
     public static ImageGenResponse Fail(DateTime started, string code, string message, bool safety = false) =>
         new(false, null, null, safety, null, null, started, DateTime.UtcNow, code, message);
 
-    public static ImageGenResponse Ok(DateTime started, byte[] bytes, string mime, long? promptTokens = null, long? outTokens = null) =>
-        new(true, Convert.ToBase64String(bytes), mime, false, promptTokens, outTokens, started, DateTime.UtcNow, null, null);
+    public static ImageGenResponse Ok(DateTime started, byte[] bytes, string mime, long? promptTokens = null, long? outTokens = null)
+    {
+        using var stream = new SKMemoryStream(bytes);
+        using var codec = SKCodec.Create(stream);
+        return new(true, Convert.ToBase64String(bytes), mime, false, promptTokens, outTokens, started, DateTime.UtcNow,
+            null, null, codec?.Info.Width, codec?.Info.Height);
+    }
+
+    public static ImageGenResponse AspectRejected(DateTime started) =>
+        Fail(started, "PROVIDER_ERROR", "Model không nhận tỉ lệ khung yêu cầu.");
 
     /// <summary>Không retry: mỗi ảnh tốn quota. 429/5xx báo người dùng thử lại sau.</summary>
     /// <summary>401/403 tách riêng để Backend chuyển sang API dự phòng và báo Admin (plan 24).</summary>
@@ -68,7 +84,20 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
     public async Task<ImageGenResponse> GenerateAsync(ImageGenRequest req, CancellationToken ct)
     {
         var started = DateTime.UtcNow;
-        using var res = await SendAsync(req, ct);
+        var aspect = ImageAspect.ForGemini(req.AspectRatio);
+        using var first = Message(req, aspect);
+        using var res = await http.SendAsync(first, ct);
+        if (aspect is null || res.StatusCode != HttpStatusCode.BadRequest)
+            return await ReadAsync(started, res, ct);
+
+        if (req.StrictAspect) return ImageGen.AspectRejected(started);
+        using var retry = Message(req, null);
+        using var fallback = await http.SendAsync(retry, ct);
+        return (await ReadAsync(started, fallback, ct)) with { WasDowngraded = true };
+    }
+
+    private static async Task<ImageGenResponse> ReadAsync(DateTime started, HttpResponseMessage res, CancellationToken ct)
+    {
         if (!res.IsSuccessStatusCode) return ImageGen.Fail(started, ImageGen.HttpCode(res.StatusCode), ImageGen.HttpError(res.StatusCode));
 
         var json = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct));
@@ -92,21 +121,6 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
             : ImageGen.Fail(started, "NO_IMAGE", $"Gemini không trả ảnh (finishReason {(finish.Length > 0 ? finish : "trống")}). Model có hỗ trợ sinh ảnh không?");
     }
 
-    /// <summary>
-    /// Gửi kèm tỉ lệ khung (generationConfig.imageConfig.aspectRatio). Model không nhận imageConfig trả 400: gửi lại không kèm tỉ lệ
-    /// (400 không sinh ảnh nên không tốn lượt).
-    /// </summary>
-    private async Task<HttpResponseMessage> SendAsync(ImageGenRequest req, CancellationToken ct)
-    {
-        var aspect = ImageAspect.ForGemini(req.AspectRatio);
-        using var first = Message(req, aspect);
-        var res = await http.SendAsync(first, ct);
-        if (aspect is null || res.StatusCode != HttpStatusCode.BadRequest) return res;
-        res.Dispose();
-        using var retry = Message(req, null);
-        return await http.SendAsync(retry, ct);
-    }
-
     private HttpRequestMessage Message(ImageGenRequest req, string? aspect)
     {
         var parts = new JsonArray();
@@ -114,6 +128,7 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
         {
             parts.Add(new JsonObject { ["text"] = r.Label switch
             {
+                ImageReference.GuideFrameLabel => "ảnh bố cục khung của trang, vẽ mỗi cảnh đúng trong ô tương ứng, không thêm, bớt hay dời ô, không vẽ ra ngoài ô.",
                 ImageReference.InputLabel => "Ảnh đầu vào cần biến đổi theo yêu cầu bên dưới. Giữ bố cục và nét của ảnh này.",
                 ImageReference.PreviousPanelLabel => "Ảnh panel liền trước: giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
                 ImageReference.ParentDraftLabel => "Bản nháp trước của chính panel này: giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
@@ -159,7 +174,7 @@ public static class ImageAspect
             ? options.MinBy(o => Math.Abs(Math.Log(Ratio(o, separator)) - Math.Log(r)))
             : null;
 
-    private static double Ratio(string option, char separator)
+    internal static double Ratio(string option, char separator)
     {
         var parts = option.Split(separator);
         return double.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture)
@@ -182,7 +197,16 @@ public sealed class OpenAiImageGenerator(HttpClient http, ImageGenOptions option
         // Model không nhận size (lỗi trỏ vào tham số size): gửi lại không kèm. 400 không sinh ảnh nên không tốn lượt; lỗi kiểm duyệt
         // không trỏ vào size nên không bị gửi lại
         if (size is not null && status == HttpStatusCode.BadRequest && ErrorField(json, "param") == "size")
+        {
+            if (req.StrictAspect) return ImageGen.AspectRejected(started);
             (status, json) = await SendAsync(req, null, ct);
+            return Read(started, status, json) with { WasDowngraded = true };
+        }
+        return Read(started, status, json);
+    }
+
+    private static ImageGenResponse Read(DateTime started, HttpStatusCode status, JsonNode? json)
+    {
 
         if ((int)status is < 200 or >= 300)
         {
@@ -246,6 +270,7 @@ public sealed class OpenAiImageGenerator(HttpClient http, ImageGenOptions option
     {
         var lines = req.References.Select((r, i) => $"Ảnh {i + 1}: " + r.Label switch
         {
+            ImageReference.GuideFrameLabel => "ảnh bố cục khung của trang, vẽ mỗi cảnh đúng trong ô tương ứng, không thêm, bớt hay dời ô, không vẽ ra ngoài ô.",
             ImageReference.InputLabel => "ảnh đầu vào cần biến đổi theo yêu cầu bên dưới; giữ bố cục và nét của ảnh này.",
             ImageReference.PreviousPanelLabel => "panel liền trước; giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
             ImageReference.ParentDraftLabel => "bản nháp trước của chính panel này; giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",

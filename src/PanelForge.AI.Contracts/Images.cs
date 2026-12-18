@@ -5,10 +5,11 @@ namespace PanelForge.AI.Contracts;
 /// <summary>
 /// Ảnh tham chiếu gửi kèm prompt (Gemini và OpenAI đều nhận). <see cref="Label"/> là
 /// <see cref="InputLabel"/> (ảnh cần biến đổi), <see cref="PreviousPanelLabel"/> (panel liền trước), <see cref="ParentDraftLabel"/>
-/// (nháp trước của chính panel, khi "Sinh lại từ ảnh này") hoặc tên nhân vật (character sheet).
+/// (nháp trước của chính panel, khi "Sinh lại từ ảnh này") <see cref="GuideFrameLabel"/> (bố cục trang) hoặc tên nhân vật (character sheet).
 /// </summary>
 public sealed record ImageReference(string Label, string MimeType, string Base64)
 {
+    public const string GuideFrameLabel = "guide frame";
     public const string InputLabel = "input", PreviousPanelLabel = "previous panel", ParentDraftLabel = "previous version";
 }
 
@@ -25,10 +26,12 @@ public sealed record ImageGenRequest(
     IReadOnlyList<ImageReference> References,
     int SchemaVersion = AiProtocol.SchemaVersion,
     string? AccountId = null,
-    double? AspectRatio = null)
+    double? AspectRatio = null,
+    bool StrictAspect = false,
+    string? Tool = null)
 {
-    /// <summary>Trần dùng chung Backend ↔ AI service (Plan 19 AIIMG-01): 1 ảnh đầu vào/panel trước + tối đa 3 character sheet.</summary>
-    public const int MaxReferences = 4, MaxPromptChars = 4000;
+    /// <summary>Trần truyền tải chung. Backend giới hạn thêm theo model và công đoạn.</summary>
+    public const int MaxReferences = 8, MaxPromptChars = 4000;
 
     private bool PrintMembers(StringBuilder builder)
     {
@@ -48,7 +51,10 @@ public sealed record ImageGenResponse(
     DateTime StartedAtUtc,
     DateTime CompletedAtUtc,
     string? ErrorCode,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    int? ActualWidth = null,
+    int? ActualHeight = null,
+    bool WasDowngraded = false);
 
 /// <summary>Payload AiSuggestion kind Thumbnail. Ảnh đã nằm trong kho (AssetId); Accept chỉ tạo AssetReference phiên bản mới cho panel.</summary>
 public sealed record ThumbnailSuggestion(
