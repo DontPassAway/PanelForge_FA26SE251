@@ -58,6 +58,11 @@ public class ApiSecurityRatchetTests
         "SeriesMembersController.RemoveSeriesMember", "SeriesMembersController.UpdateSeriesMemberRole",
         // Hành động của người đọc trên truyện đã phát hành (handler trả 404 nếu chưa phát hành)
         "ChapterRatingsController.Rate", "SeriesRatingsController.Rate", "ReaderLibraryController.Add", "ReaderLibraryController.Remove",
+        // Rà 2026-12-19, hợp tác Writer–Studio
+        "SeriesCollaborationsController.Inbox",               // IsProducerOfAsync(workspaceId)
+        "SeriesCollaborationsController.Propose",             // chỉ chủ không gian viết riêng của series
+        "SeriesCollaborationsController.Sample",              // người gửi, hoặc Producer của Studio nhận khi còn Pending; chương phải là mẫu
+        "SeriesCollaborationsController.SendChapterToStudio", // OwnedActiveStudioSeriesAsync: chủ nguyên tác; chương lọc SeriesId
     ];
 
     // Tham số route trỏ tới tài nguyên thuộc một studio (dễ bị IDOR nếu chỉ kiểm đăng nhập).
@@ -89,6 +94,10 @@ public class ApiSecurityRatchetTests
         "WorkspacesController.GetMembers",         // handler: IsMemberAsync (Owner hoặc thành viên Active); ẩn liên hệ người chưa tham gia
         "WorkspacesController.GetWorkspaceById",   // handler: IsMemberAsync (Owner hoặc thành viên Active)
         "WorkspacesController.RemoveMember",       // handler: tự rời hoặc IsOwnerOrProducerAsync(id); lọc m.WorkspaceId == id
+        "SeriesCollaborationsController.Accept",         // Producer của Studio nhận đề nghị, còn lại 404
+        "SeriesCollaborationsController.Decline",        // như Accept
+        "SeriesCollaborationsController.StudioChapters", // OwnedActiveStudioSeriesAsync: chủ nguyên tác
+        "SeriesCollaborationsController.Withdraw",       // chỉ người gửi đề nghị
     ];
 
     // Endpoint có từ 2 ID trên route: [RequireWorkspaceRole] chỉ kiểm 1 ID, ID còn lại handler phải tự kiểm thuộc cùng phạm vi.
@@ -109,6 +118,14 @@ public class ApiSecurityRatchetTests
         "AiAgentsController.RequestChanges",                  // ReviewSuggestionCommand lọc suggestion.SeriesId == seriesId
         "AiAgentsController.DraftSummary",                   // chapter lookup checks seriesId before loading the frozen version
         "StoryController.SaveSummary",                       // chapter lookup checks seriesId before updating its summary
+        "SeriesCollaborationsController.Sample",              // chương phải nằm trong Samples của đề nghị
+        "SeriesCollaborationsController.SendChapterToStudio", // lọc c.Id == chapterId && c.SeriesId == sourceSeriesId
+        "StoryController.DeleteFact",                         // lọc f.SeriesId == seriesId && f.Id == factId
+        "StoryController.EndFact",                            // như DeleteFact
+        "StoryController.UpdateFact",                         // như DeleteFact; mục Bible trong body cũng lọc theo series
+        "StoryController.Reply",                              // lọc x.Id == commentId && x.SeriesId == seriesId
+        "StoryController.Resolve",                            // như Reply
+        "StoryController.Revert",                             // lọc r.Id == revisionId && r.SeriesId == seriesId
         "AiAgentsController.RunBibleStubDraft",               // entry join bible, lọc b.SeriesId == seriesId
         "AssetsController.GetPageArtwork",                    // lọc p.Id == pageId && p.ChapterId == chapterId
         "AssetsController.IssueAccessLink",                   // lọc r.Id == assetRefId && r.ChapterId == chapterId
@@ -218,6 +235,8 @@ public class ApiSecurityRatchetTests
         "PanelForge.Application/Features/Workspaces/Commands/RejectInvitation/RejectWorkspaceInvitationCommand.cs", // lời mời của chính người gọi
         "PanelForge.Application/Features/Workspaces/Commands/AddMember/AddWorkspaceMemberCommand.cs",       // tìm hàng cũ để mời lại; Add
         "PanelForge.Application/Features/Workspaces/Commands/CreateWorkspace/CreateWorkspaceCommand.cs",    // chỉ Add chủ studio
+        "PanelForge.Application/Features/Workspaces/Commands/CreatePersonalWorkspace/CreatePersonalWorkspaceCommand.cs", // chỉ Add chủ không gian
+        "PanelForge.Application/Features/SeriesCollaborations/SeriesImportCommands.cs", // tìm hàng cũ của tác giả để thêm hoặc kích hoạt lại; không kiểm quyền
         "PanelForge.Application/Features/Workspaces/Commands/DeleteWorkspace/DeleteWorkspaceCommand.cs",    // RemoveRange khi Owner xoá studio
         "PanelForge.Application/Features/Workspaces/Commands/RemoveMember/RemoveWorkspaceMemberCommand.cs", // gỡ cả lời mời đang chờ; quyền kiểm qua IsOwnerOrProducerAsync
         "PanelForge.Application/Features/Workspaces/Commands/ResendInvitation/ResendWorkspaceInvitationCommand.cs", // mục tiêu là người đang chờ
