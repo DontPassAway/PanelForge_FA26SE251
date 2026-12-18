@@ -72,6 +72,59 @@ public class PublicCatalogQueryTests
         (await handler.Handle(new GetPublicCatalogQuery(Genre: "Romance"), default)).Value!.TotalCount.Should().Be(0);
     }
 
+    private DomainSeries AddPublishedSeries(string title, DateTime publishedAt, DateTime createdAt, bool completed, int views)
+    {
+        var series = DomainSeries.Create(_published.WorkspaceId, title, ReadingDirection.LeftToRight, genre: "Fantasy");
+        series.CreatedAt = createdAt;
+        series.SetCompleted(completed);
+        var chapter = Chapter.Create(series.Id, 1, "Một");
+        SetPublished(chapter, publishedAt);
+        _db.Series.Add(series);
+        _db.Chapters.Add(chapter);
+        for (var i = 0; i < views; i++)
+            _db.ChapterViews.Add(ChapterView.Create(chapter.Id, series.Id, $"u:{title}:{i}", DateTime.UtcNow.AddHours(-1)));
+        _db.SaveChanges();
+        return series;
+    }
+
+    [Fact]
+    public async Task List_FiltersByStatus()
+    {
+        var done = AddPublishedSeries("Done Story", new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc), DateTime.UtcNow, completed: true, views: 0);
+        var handler = new GetPublicCatalogQueryHandler(_db);
+
+        (await handler.Handle(new GetPublicCatalogQuery(Status: "completed"), default)).Value!.Items
+            .Should().ContainSingle().Which.Id.Should().Be(done.Id);
+        (await handler.Handle(new GetPublicCatalogQuery(Status: "ONGOING"), default)).Value!.Items
+            .Should().ContainSingle().Which.Id.Should().Be(_published.Id);
+        (await handler.Handle(new GetPublicCatalogQuery(Status: "all"), default)).Value!.TotalCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task List_SortsByUpdatedViewsOrNewest()
+    {
+        // _published: chương 2026-09-01, 0 lượt đọc, tạo lúc dựng test (mới nhất).
+        var popular = AddPublishedSeries("Popular", new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), false, views: 3);
+        var recent = AddPublishedSeries("Recent", new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc), false, views: 1);
+        var handler = new GetPublicCatalogQueryHandler(_db);
+
+        async Task<IEnumerable<Guid>> Ids(string? sort) =>
+            (await handler.Handle(new GetPublicCatalogQuery(Sort: sort), default)).Value!.Items.Select(i => i.Id);
+
+        (await Ids(null)).Should().Equal(recent.Id, _published.Id, popular.Id);
+        (await Ids("views")).Should().Equal(popular.Id, recent.Id, _published.Id);
+        (await Ids("newest")).Should().Equal(_published.Id, popular.Id, recent.Id);
+    }
+
+    [Fact]
+    public async Task List_RejectsUnknownStatusOrSort()
+    {
+        var handler = new GetPublicCatalogQueryHandler(_db);
+
+        (await handler.Handle(new GetPublicCatalogQuery(Status: "paused"), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await handler.Handle(new GetPublicCatalogQuery(Sort: "likes"), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
     private void AddEdition(string language, DateTime? publishAt)
     {
         var edition = ChapterEdition.Create(_publishedChapter.Id, language, EditionStatus.Approved);
