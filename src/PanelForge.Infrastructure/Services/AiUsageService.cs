@@ -149,9 +149,10 @@ public sealed class AiUsageService : IAiUsageService
         {
             if (config is not null)
             {
-                ResetIfNewMonth(config);
-                var used = entry.Status == AiUsageStatus.Succeeded ? record.TotalTokens : 0;
-                if (entry.ReservedTokens > 0)
+                var reset = ResetIfNewMonth(config);
+                var used = entry.Status == AiUsageStatus.Succeeded || entry.ChargeActualTokens ? record.TotalTokens : 0;
+                // Sau reset, chỉ ngân sách trả trước còn giữ chỗ của tháng cũ.
+                if (entry.ReservedTokens > 0 && (!reset || config.IsPrepaidTokenBudget))
                     config.SettleReservedTokens(entry.ReservedTokens, used);
                 else
                     config.RecordUsage(used);

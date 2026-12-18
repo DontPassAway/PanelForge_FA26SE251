@@ -154,6 +154,42 @@ public class AiUsageServiceTests
     }
 
     [Fact]
+    public async Task Record_RejectedImage_ChargesActualUsageAndKeepsFailedStatus()
+    {
+        var config = await AddConfigAsync(10_000);
+        await _service.TryStartRequestAsync(_workspaceId, 4_000);
+
+        var record = await _service.RecordAsync(new AiUsageEntry(_workspaceId, "Image", AiUsageStatus.Failed,
+            PromptTokens: 100, CompletionTokens: 250, ReservedTokens: 4_000, ChargeActualTokens: true));
+
+        record.Status.Should().Be(AiUsageStatus.Failed);
+        config.UsedTokensCurrentMonth.Should().Be(350);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Record_AcrossMonthBoundary_SettlesOnlyReservationsThatSurviveReset(bool prepaid)
+    {
+        var owner = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Studio", owner);
+        var pool = StudioResourcePool.Create(owner, 0, tokens: 10_000);
+        var config = WorkspaceAiConfig.Create(workspace.Id, 10_000);
+        if (prepaid) config.UseSharedTokenPool();
+        _db.AddRange(workspace, pool, config);
+        await _db.SaveChangesAsync();
+        (await _service.TryStartRequestAsync(workspace.Id, 4_000)).IsAvailable.Should().BeTrue();
+        _db.Entry(config).Property(x => x.LastResetAt).CurrentValue = DateTime.UtcNow.AddMonths(-1);
+        await _db.SaveChangesAsync();
+
+        await _service.RecordAsync(new AiUsageEntry(workspace.Id, "Image", AiUsageStatus.Succeeded,
+            PromptTokens: 100, CompletionTokens: 250, ReservedTokens: 4_000));
+
+        config.UsedTokensCurrentMonth.Should().Be(350);
+        pool.UsedTokens.Should().Be(prepaid ? 350 : 0);
+    }
+
+    [Fact]
     public async Task ReserveTokens_WhenReservationWouldPassQuota_ShouldRefuse_OPS03()
     {
         var config = await AddConfigAsync(quota: 5_000);

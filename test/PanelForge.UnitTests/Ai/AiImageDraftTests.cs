@@ -44,6 +44,7 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence.Seeders;
+using PanelForge.Infrastructure.Services;
 using Xunit;
 
 namespace PanelForge.UnitTests.Ai;
@@ -523,10 +524,8 @@ public sealed class AiImageDraftTests
         sent.Single().AspectRatio.Should().BeApproximately(0.5, 1e-9, "khung dọc 300×600 thì ảnh cũng dọc, không ra ảnh vuông");
     }
 
-    [Fact]
-    public async Task ModelSheet_AiUnavailable_FailsBeforeCallingAi_LikePanelDrafts()
+    private static async Task QueueModelSheetAsync(Ctx c)
     {
-        var c = await SetupAsync();
         var bible = await c.H.Db.SeriesBibles.SingleAsync(b => b.SeriesId == AiDemoSeeder.SeriesId);
         var mai = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "MAI", "Mai", "Cô gái tóc ngắn màu cam");
         c.H.Db.BibleEntries.Add(mai);
@@ -535,6 +534,13 @@ public sealed class AiImageDraftTests
         var created = await new CreateBibleAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object)
             .Handle(new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, mai.Id, AiHarness.Editor, "thêm ô dù"), default);
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ModelSheet_AiUnavailable_FailsBeforeCallingAi_LikePanelDrafts()
+    {
+        var c = await SetupAsync();
+        await QueueModelSheetAsync(c);
         // AI của Studio bị tắt sau khi đã xếp hàng: worker phải kiểm lại như nháp panel
         c.H.Usage.Setup(u => u.CheckAvailabilityAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AiAvailability.Blocked(AiUsageStatus.Disabled, "AI của Studio đang tắt."));
@@ -742,6 +748,100 @@ public sealed class AiImageDraftTests
 
     private static ImageGenResponse ProviderError() =>
         new(false, null, null, false, null, null, DateTime.UtcNow, DateTime.UtcNow, "PROVIDER_ERROR", "HTTP 503");
+
+    [Fact]
+    public async Task Fallback_Success_SettlesReservationOnlyAtLastAttempt() =>
+        await CheckFallbackReservationAsync(true);
+
+    [Fact]
+    public async Task Fallback_AllFailed_ReleasesEntireReservation() =>
+        await CheckFallbackReservationAsync(false);
+
+    private static async Task CheckFallbackReservationAsync(bool success)
+    {
+        var c = await SetupAsync();
+        await UseImageCredentialAsync(c, ImageProviders.Gemini, "img-a-001", "img-b-001");
+        (await CreateAsync(c)).IsSuccess.Should().BeTrue();
+        var db = c.H.Db;
+        var config = await db.WorkspaceAiConfigs.SingleAsync();
+        var before = config.UsedTokensCurrentMonth;
+        var usage = new AiUsageService(db, Mock.Of<ICurrentUserService>());
+        c.H.Usage.Setup(u => u.RecordAsync(It.IsAny<AiUsageEntry>(), It.IsAny<CancellationToken>()))
+            .Returns((AiUsageEntry e, CancellationToken ct) => usage.RecordAsync(e, ct));
+        c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (ImageGenRequest r, CancellationToken ct) =>
+            {
+                var draft = await db.AiImageDrafts.SingleAsync(ct);
+                var run = await db.AiWorkflowRuns.SingleAsync(x => x.Id == draft.RunId, ct);
+                if (r.Model == "img-a-001")
+                {
+                    // Luồng panel hiện giữ 0. Mô phỏng run có giữ chỗ trước khi ghi bước đầu.
+                    config.TryReserveTokens(400).Should().BeTrue();
+                    run.HoldReservation(400);
+                    return ProviderError() with { PromptTokens = 10 };
+                }
+                run.ReservedTokens.Should().Be(400);
+                config.UsedTokensCurrentMonth.Should().Be(before + 400);
+                var response = success ? await new MockImageGenerator().GenerateAsync(r, ct) : ProviderError();
+                return response with { PromptTokens = 20, CompletionTokens = 30 };
+            });
+
+        await ProcessAsync(c);
+
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Model == "img-a-001" && e.ReservedTokens == 0),
+            It.IsAny<CancellationToken>()), Times.Once);
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Model == "img-b-001" && e.ReservedTokens == 400),
+            It.IsAny<CancellationToken>()), Times.Once);
+        config.UsedTokensCurrentMonth.Should().Be(before + (success ? 50 : 0));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task InvalidOutput_ChargesOnlyReturnedImages_EvenBeforeFallback(bool sheet, bool hasImage)
+    {
+        var c = await SetupAsync();
+        await UseImageCredentialAsync(c, ImageProviders.Gemini, "img-a-001", "img-b-001");
+        if (sheet) await QueueModelSheetAsync(c);
+        else (await CreateAsync(c)).IsSuccess.Should().BeTrue();
+        c.H.AiClient.SetupSequence(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ImageGenResponse(true, hasImage ? "AQID" : null, null, false, 20, 30,
+                DateTime.UtcNow, DateTime.UtcNow, null, null))
+            .ReturnsAsync(ProviderError() with { PromptTokens = 15 });
+
+        await ProcessAsync(c);
+
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Model == "img-a-001" && e.Status == AiUsageStatus.Failed
+            && e.ChargeActualTokens == hasImage && e.PromptTokens == 20 && e.CompletionTokens == 30), It.IsAny<CancellationToken>()), Times.Once);
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Model == "img-b-001" && !e.ChargeActualTokens),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StorageQuotaAfterGeneration_ChargesRejectedImage(bool sheet)
+    {
+        var c = await SetupAsync();
+        if (sheet) await QueueModelSheetAsync(c);
+        else (await CreateAsync(c)).IsSuccess.Should().BeTrue();
+        var workspace = await c.H.Db.StudioWorkspaces.SingleAsync(w => w.Id == AiDemoSeeder.WorkspaceId);
+        c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (ImageGenRequest r, CancellationToken ct) =>
+            {
+                workspace.SetStorageQuota(1);
+                var response = await new MockImageGenerator().GenerateAsync(r, ct);
+                return response with { PromptTokens = 20, CompletionTokens = 30 };
+            });
+
+        await ProcessAsync(c);
+
+        (await c.H.Db.AiImageDrafts.SingleAsync()).ErrorCode.Should().Be("STORAGE_QUOTA");
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Status == AiUsageStatus.Failed
+            && e.ChargeActualTokens && e.PromptTokens == 20 && e.CompletionTokens == 30), It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact]
     public async Task PrimaryModelFails_FallbackMakesTheDraft_SeriesPinsModels_SafetyNeverFallsBack()

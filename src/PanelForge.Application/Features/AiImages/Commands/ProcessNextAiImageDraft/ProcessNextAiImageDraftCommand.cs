@@ -125,6 +125,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         ImageGenResponse response = null!;
         byte[]? bytes = null;
         string? contentType = null;
+        var receivedImage = false;
         var current = attempts[0];
         var attempt = 1;
         for (var i = 0; i < attempts.Count; i++)
@@ -132,11 +133,11 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             if (i > 0)
             {
                 if (!AiImageModels.ShouldTryNext(response, current, attempts[i])) break;
-                await RecordStepAsync(run, current, references.Count, aspect, draft, response, null, i, ct);
+                await RecordStepAsync(run, current, references.Count, aspect, draft, response, null, i, receivedImage, isFinalAttempt: false, ct);
             }
             (current, attempt) = (attempts[i], i + 1);
             (provider, model) = (current.Provider, current.Model);
-            (response, bytes, contentType) = await CallAsync(current, draft.Prompt, references, aspect, ct);
+            (response, bytes, contentType, receivedImage) = await CallAsync(current, draft.Prompt, references, aspect, ct);
         }
 
         (response, var asset) = await StoreAsync(draft, config, response, bytes, contentType, new Dictionary<string, string>
@@ -145,7 +146,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             ["source"] = $"ai-image-draft {draft.Tool} {provider}/{model}"
         }, ct);
 
-        await RecordStepAsync(run, current, references.Count, aspect, draft, response, asset, attempt, ct);
+        await RecordStepAsync(run, current, references.Count, aspect, draft, response, asset, attempt, receivedImage, isFinalAttempt: true, ct);
 
         if (!response.Succeeded)
             return await FailAsync(draft, run, response.SafetyBlocked ? "SAFETY_BLOCKED" : response.ErrorCode ?? ResultErrorCodes.AiUnavailable,
@@ -193,20 +194,25 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         ImageGenResponse response = null!;
         byte[]? bytes = null;
         string? contentType = null;
+        var receivedImage = false;
         var current = choice.Attempts[0];
         for (var i = 0; i < choice.Attempts.Count; i++)
         {
-            if (i > 0 && !AiImageModels.ShouldTryNext(response, current, choice.Attempts[i])) break;
+            if (i > 0)
+            {
+                if (!AiImageModels.ShouldTryNext(response, current, choice.Attempts[i])) break;
+                await RecordModelSheetUsageAsync(draft, current, response, receivedImage, ct);
+            }
             current = choice.Attempts[i];
             (provider, model) = (current.Provider, current.Model);
-            (response, bytes, contentType) = await CallAsync(current, draft.Prompt, references, null, ct);
-            await RecordModelSheetUsageAsync(draft, current, response, ct);
+            (response, bytes, contentType, receivedImage) = await CallAsync(current, draft.Prompt, references, null, ct);
         }
 
         (response, var asset) = await StoreAsync(draft, config, response, bytes, contentType, new Dictionary<string, string>
         {
             ["series"] = series.Title, ["bible-entry"] = entryName, ["source"] = $"ai-model-sheet {provider}/{model}"
         }, ct);
+        await RecordModelSheetUsageAsync(draft, current, response, receivedImage, ct);
         if (!response.Succeeded)
             return await FailSheetAsync(draft, entryName, response.SafetyBlocked ? "SAFETY_BLOCKED" : response.ErrorCode ?? ResultErrorCodes.AiUnavailable,
                 response.ErrorMessage ?? "Không sinh được ảnh.", ct);
@@ -271,16 +277,18 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
     }
 
     /// <summary>Gọi một model. Ảnh trả về phải là PNG/JPEG/WebP và không vượt cỡ artwork, nếu không coi như lỗi INVALID_OUTPUT (được thử model kế).</summary>
-    private async Task<(ImageGenResponse Response, byte[]? Bytes, string? ContentType)> CallAsync(AiImageAttempt attempt, string prompt,
+    private async Task<(ImageGenResponse Response, byte[]? Bytes, string? ContentType, bool ReceivedImage)> CallAsync(AiImageAttempt attempt, string prompt,
         IReadOnlyList<ImageReference> references, double? aspectRatio, CancellationToken ct)
     {
         var response = await _aiClient.GenerateImageAsync(new ImageGenRequest(attempt.Provider, attempt.Model, attempt.Credential.ApiKey,
             prompt, references, AccountId: attempt.Credential.AccountId, AspectRatio: aspectRatio), ct);
-        var bytes = response is { Succeeded: true, ImageBase64: { Length: > 0 } b64 } ? TryDecode(b64) : null;
+        // Ghi nhận trước khi kiểm định dạng và lưu kho, vì cả hai bước đều có thể từ chối ảnh đã sinh.
+        var receivedImage = response.Succeeded && !string.IsNullOrWhiteSpace(response.ImageBase64);
+        var bytes = receivedImage ? TryDecode(response.ImageBase64!) : null;
         var contentType = bytes is null ? null : AssetRules.DetectImageContentType(bytes);
         if (response.Succeeded && (contentType is null || bytes!.Length > AssetRules.MaxArtworkBytes))
             response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = "Ảnh trả về không hợp lệ (không phải PNG/JPEG/WebP hoặc quá lớn)." };
-        return (response, bytes, contentType);
+        return (response, bytes, contentType, receivedImage);
     }
 
     /// <summary>
@@ -323,7 +331,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         return await FailAsync(draft, null, code, message, ct);
     }
 
-    private async Task RecordModelSheetUsageAsync(AiImageDraft draft, AiImageAttempt attempt, ImageGenResponse response, CancellationToken ct)
+    private async Task RecordModelSheetUsageAsync(AiImageDraft draft, AiImageAttempt attempt, ImageGenResponse response, bool receivedImage, CancellationToken ct)
     {
         if (AiAlerts.PrimaryRejected(response.ErrorCode, attempt.IsFallbackApi, primaryAuthFailed: false))
             await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Image, ct);
@@ -334,7 +342,8 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             ErrorMessage: response.ErrorMessage,
             DurationMs: (int)Math.Max(0, (response.CompletedAtUtc - response.StartedAtUtc).TotalMilliseconds),
             UserId: draft.RequestedByUserId, Provider: attempt.Provider, CredentialId: attempt.Credential.CredentialId,
-            Capability: AiCapability.Image, IsFallback: attempt.IsFallbackApi), ct);
+            Capability: AiCapability.Image, IsFallback: attempt.IsFallbackApi,
+            ChargeActualTokens: receivedImage && !response.Succeeded), ct);
     }
 
     /// <summary>Ảnh AI đầu tiên của Series ghim model chính + dự phòng (TASK-425.34). Lưu riêng: lỗi ghim không làm mất ảnh vừa sinh.</summary>
@@ -350,7 +359,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
     }
 
     private async Task RecordStepAsync(AiWorkflowRun run, AiImageAttempt attempt, int referenceCount, double? aspectRatio,
-        AiImageDraft draft, ImageGenResponse response, Asset? asset, int stepIndex, CancellationToken ct) =>
+        AiImageDraft draft, ImageGenResponse response, Asset? asset, int stepIndex, bool receivedImage, bool isFinalAttempt, CancellationToken ct) =>
         await CopilotGate.RecordAttemptAsync(_db, _usage, run, AiAgentType.Artist, attempt.Credential, attempt.Model,
             AiCapability.Image, attempt.IsFallbackApi, 0, $"AiAgents.Copilot.{draft.PromptTemplate}", draft.PromptTemplate,
             new CopilotResponse(response.Succeeded, null, null, draft.PromptTemplate, $"image:{attempt.Provider}", response.PromptTokens,
@@ -358,7 +367,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             new { provider = attempt.Provider, model = attempt.Model, references = referenceCount, aspectRatio, timeoutSeconds = _settings.ImageTimeoutSeconds },
             new { draftId = draft.Id, draft.Tool, draft.Prompt, draft.InputAssetReferenceId, response.SafetyBlocked },
             response.Succeeded ? AiJson.Serialize(new { draftId = draft.Id, assetId = asset!.Id, asset.Sha256 }) : null,
-            draft.RequestedByUserId, ct, stepIndex);
+            draft.RequestedByUserId, ct, stepIndex, isFinalAttempt, chargeActualTokens: receivedImage && !response.Succeeded);
 
     /// <summary>Ưu tiên người lâu nhất chưa được chạy job (không ai chiếm hết hàng đợi), rồi job tạo sớm nhất.</summary>
     private async Task<AiImageDraft?> PickFairAsync(CancellationToken ct)
