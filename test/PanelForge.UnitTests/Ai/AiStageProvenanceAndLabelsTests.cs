@@ -21,6 +21,7 @@ using PanelForge.Application.Features.Assets.Queries.GetPageArtwork;
 using PanelForge.Application.Features.Catalog;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterSnapshot;
+using PanelForge.Application.Features.Chapters.Queries.GetEditionPageArt;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
@@ -720,6 +721,7 @@ public sealed class AiStageProvenanceAndLabelsTests
         var f = new SceneFixture();
         var p1 = f.AddArtwork(f.Pencil, 1, f.Panel1.Id, hashChecked: true);
         var p2 = f.AddArtwork(f.Pencil, 1, f.Panel2.Id, hashChecked: true);
+        var deletedPanelArt = f.AddArtwork(f.Pencil, 1, Guid.NewGuid(), hashChecked: true);
         f.ApproveStage(f.Pencil, p1, p2);
 
         var inkPageDraft = f.AddReadyDraft(
@@ -750,6 +752,13 @@ public sealed class AiStageProvenanceAndLabelsTests
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
         var report = pubReport.Value!;
+        JsonElement ArtworkProduction(Guid id) => JsonSerializer.SerializeToElement(
+            report.Nodes.Single(n => n.Id == id).Details).GetProperty("production");
+        ArtworkProduction(p1.Id).GetProperty("panelNumber").GetInt32().Should().Be(1);
+        ArtworkProduction(p2.Id).GetProperty("panelNumber").GetInt32().Should().Be(2);
+        ArtworkProduction(inkWhole.Id).GetProperty("panelNumber").ValueKind.Should().Be(JsonValueKind.Null);
+        ArtworkProduction(deletedPanelArt.Id).GetProperty("panelNumber").ValueKind.Should().Be(JsonValueKind.Null);
+
         var pageDraftNode = report.Nodes.Single(n => n.Id == inkPageDraft.Id);
         pageDraftNode.Summary.Should().Contain("cả trang").And.NotContain("khung ?");
 
@@ -851,5 +860,324 @@ public sealed class AiStageProvenanceAndLabelsTests
 
         (await cleanup.Handle(new CleanupAiImageDraftFilesCommand(afterRetention), default)).Should().Be(1);
         (await f.Db.Assets.AnyAsync(a => a.Id == chapterAsset.Id)).Should().BeFalse();
+    }
+
+    // ── 8. Nghiệm thu vòng 1: 1a, 1b, 2, 3, 4, 5 ──
+
+    [Fact]
+    public async Task LegacySnapshot_InkAiWithManualColorInManifest_PreservesIptcLabel_AndIgnoresFutureAi()
+    {
+        static string BuildLegacyJson(Guid chapterId, Guid pageId, Guid refId) =>
+            $"{{\"chapterId\":\"{chapterId}\",\"chapterVersion\":1,\"pages\":[{{\"pageId\":\"{pageId}\",\"pageNumber\":1,\"canvasStreamVersion\":-1,\"artworkReferenceId\":\"{refId}\",\"artworkSha256\":\"sha\",\"panelArtworks\":null,\"widthPx\":1200,\"heightPx\":1800}}],\"frozenScriptVersionId\":null,\"cast\":[],\"panelVariants\":[],\"scriptRevisionIds\":[],\"bibleRevisionIds\":[]}}";
+
+        // 1a) Ink dùng AI được duyệt <= CreatedAt + Color vẽ tay ghi trong manifest snapshot cũ -> giữ IPTC
+        var f = new SceneFixture();
+        var inkAiDraft = f.AddReadyDraft(f.Ink, AiImageDraftKind.Page);
+        var inkAi = f.AddArtwork(f.Ink, 1, null, sourceDraftId: inkAiDraft.Id);
+        var (_, inkSub) = f.ApproveStage(f.Ink, inkAi);
+
+        var colorAsset = f.StoreValidPng(SKColors.DarkGreen);
+        var colorManual = f.AddArtwork(f.Color, 1, null, hashChecked: true, asset: colorAsset);
+        var (_, colorSub) = f.ApproveStage(f.Color, colorManual);
+
+        var oldJson = BuildLegacyJson(f.Chapter.Id, f.Page.Id, colorManual.Id);
+        var oldSnap = ChapterSnapshot.Create(
+            f.Chapter.Id, 1, 1, f.ProducerId, oldJson, AiContentValidator.Sha256(oldJson), ContentLanguages.Original);
+        f.Db.Entry(inkSub).Property(s => s.DecidedAt).CurrentValue = oldSnap.CreatedAt.AddMinutes(-5);
+        f.Db.Entry(colorSub).Property(s => s.DecidedAt).CurrentValue = oldSnap.CreatedAt.AddMinutes(-1);
+
+        f.Chapter.Approve();
+        f.Chapter.HandOff(f.ProducerId);
+        f.Chapter.Publish(DateTime.UtcNow.AddMinutes(-2));
+        f.Db.ChapterSnapshots.Add(oldSnap);
+        var ed = ChapterEdition.Create(f.Chapter.Id, ContentLanguages.Original);
+        ed.Approve(oldSnap.Id, f.ProducerId);
+        ed.SetMonetization(false, 0m, 0, f.PublisherId);
+        ed.Publish(DateTime.UtcNow.AddMinutes(-2));
+        f.Db.ChapterEditions.Add(ed);
+        await f.Db.SaveChangesAsync();
+
+        var reader = (await new GetPublicChapterQueryHandler(f.Db, new FakeCurrentUser())
+            .Handle(new GetPublicChapterQuery(f.Chapter.Id), default)).Value!;
+        reader.AiStages.Should().Equal(new PublicAiStageDto("ink", "Đi nét"));
+
+        var pageImage = await GetPublicPageImageQueryHandler.LoadImageAsync(
+            f.Db, f.Storage.Object, f.PageRepo.Object, Mock.Of<IPageLetteringCompositor>(),
+            f.Chapter.Id, f.Page.Id, ContentLanguages.Original, default);
+        pageImage.Should().NotBeNull();
+        using var buf = new MemoryStream();
+        await pageImage!.Content.CopyToAsync(buf);
+        AiContentLabel.Read(buf.ToArray()).Should().Be(AiContentLabel.CompositeWithTrainedAlgorithmicMedia);
+
+        // Ngược lại: tại mốc CreatedAt cả Ink lẫn Color đều vẽ tay, AI ở Ink chỉ duyệt SAU CreatedAt -> không gắn nhãn
+        var f2 = new SceneFixture();
+        var inkManual = f2.AddArtwork(f2.Ink, 1, null, hashChecked: true);
+        var (inkTask2, inkManualSub) = f2.ApproveStage(f2.Ink, inkManual);
+        var colorManual2 = f2.AddArtwork(f2.Color, 1, null, hashChecked: true, asset: f2.StoreValidPng(SKColors.Blue));
+        var (_, colorSub2) = f2.ApproveStage(f2.Color, colorManual2);
+
+        var oldJson2 = BuildLegacyJson(f2.Chapter.Id, f2.Page.Id, colorManual2.Id);
+        var oldSnap2 = ChapterSnapshot.Create(
+            f2.Chapter.Id, 1, 1, f2.ProducerId, oldJson2, AiContentValidator.Sha256(oldJson2), ContentLanguages.Original);
+        f2.Db.Entry(inkManualSub).Property(s => s.DecidedAt).CurrentValue = oldSnap2.CreatedAt.AddMinutes(-5);
+        f2.Db.Entry(colorSub2).Property(s => s.DecidedAt).CurrentValue = oldSnap2.CreatedAt.AddMinutes(-1);
+
+        f2.Chapter.Approve();
+        f2.Chapter.HandOff(f2.ProducerId);
+        f2.Chapter.Publish(DateTime.UtcNow.AddMinutes(-2));
+        f2.Db.ChapterSnapshots.Add(oldSnap2);
+        var ed2 = ChapterEdition.Create(f2.Chapter.Id, ContentLanguages.Original);
+        ed2.Approve(oldSnap2.Id, f2.ProducerId);
+        ed2.SetMonetization(false, 0m, 0, f2.PublisherId);
+        ed2.Publish(DateTime.UtcNow.AddMinutes(-2));
+        f2.Db.ChapterEditions.Add(ed2);
+        await f2.Db.SaveChangesAsync();
+
+        var futureInkAiDraft = f2.AddReadyDraft(f2.Ink, AiImageDraftKind.Page);
+        var futureInkAi = f2.AddArtwork(f2.Ink, 2, null, sourceDraftId: futureInkAiDraft.Id);
+        inkTask2.Reopen("Sửa sau phát hành");
+        await f2.Db.SaveChangesAsync();
+        var (_, futureInkSub) = f2.ApproveStage(f2.Ink, futureInkAi);
+        f2.Db.Entry(futureInkSub).Property(s => s.DecidedAt).CurrentValue = oldSnap2.CreatedAt.AddMinutes(5);
+        await f2.Db.SaveChangesAsync();
+
+        var pageImage2 = await GetPublicPageImageQueryHandler.LoadImageAsync(
+            f2.Db, f2.Storage.Object, f2.PageRepo.Object, Mock.Of<IPageLetteringCompositor>(),
+            f2.Chapter.Id, f2.Page.Id, ContentLanguages.Original, default);
+        using var buf2 = new MemoryStream();
+        await pageImage2!.Content.CopyToAsync(buf2);
+        AiContentLabel.Read(buf2.ToArray()).Should().BeNull("tại mốc snapshot cũ chưa có AI ở bất kỳ công đoạn AiPixelsInFinal nào");
+    }
+
+    [Fact]
+    public async Task NoSnapshot_GetEditionPageArt_WithUnsubmittedAiOrApprovedPriorAi_EmbedsIptcLabel()
+    {
+        var handler = (SceneFixture f) => new GetEditionPageArtQueryHandler(
+            f.Db, f.Storage.Object, f.PageRepo.Object, Mock.Of<IPageLetteringCompositor>());
+
+        // 1b-1) Ô chưa nộp lần nào, artwork mới nhất là ảnh AI -> FinalArtwork lấy bản mới nhất và vẫn phải gắn IPTC
+        var f1 = new SceneFixture();
+        var inkPng = f1.StoreValidPng(SKColors.Teal);
+        var inkDraft = f1.AddReadyDraft(f1.Ink, AiImageDraftKind.Page, asset: inkPng);
+        f1.AddArtwork(f1.Ink, 1, null, sourceDraftId: inkDraft.Id, asset: inkPng);
+
+        var res1 = await handler(f1).Handle(new GetEditionPageArtQuery(f1.Chapter.Id, f1.Page.Id), default);
+        res1.IsSuccess.Should().BeTrue(res1.ErrorMessage);
+        using var buf1 = new MemoryStream();
+        await res1.Value!.Content.CopyToAsync(buf1);
+        AiContentLabel.Read(buf1.ToArray()).Should().Be(AiContentLabel.CompositeWithTrainedAlgorithmicMedia);
+
+        // 1b-2) Ink đã duyệt có AI, Color mới tải lên bản vẽ tay chưa nộp -> FinalArtwork trả bản Color vẽ tay, vẫn giữ IPTC từ Ink
+        var f2 = new SceneFixture();
+        var inkDraft2 = f2.AddReadyDraft(f2.Ink, AiImageDraftKind.Page);
+        var inkAi2 = f2.AddArtwork(f2.Ink, 1, null, sourceDraftId: inkDraft2.Id);
+        f2.ApproveStage(f2.Ink, inkAi2);
+        f2.AddArtwork(f2.Color, 1, null, hashChecked: true, asset: f2.StoreValidPng(SKColors.Orange));
+
+        var res2 = await handler(f2).Handle(new GetEditionPageArtQuery(f2.Chapter.Id, f2.Page.Id), default);
+        res2.IsSuccess.Should().BeTrue(res2.ErrorMessage);
+        using var buf2 = new MemoryStream();
+        await res2.Value!.Content.CopyToAsync(buf2);
+        AiContentLabel.Read(buf2.ToArray()).Should().Be(AiContentLabel.CompositeWithTrainedAlgorithmicMedia);
+    }
+
+    [Fact]
+    public async Task LoadImageAsync_CorruptSnapshotManifestJson_ThrowsInsteadOfFallingBackToLiveArtwork()
+    {
+        var f = new SceneFixture();
+        var livePng = f.StoreValidPng(SKColors.Navy);
+        var liveInk = f.AddArtwork(f.Ink, 1, null, hashChecked: true, asset: livePng);
+        f.ApproveStage(f.Ink, liveInk);
+
+        var corruptSnap = ChapterSnapshot.Create(
+            f.Chapter.Id, 1, 1, f.ProducerId, "{invalid-json", "deadbeef", ContentLanguages.Original);
+        f.Chapter.Approve();
+        f.Chapter.HandOff(f.ProducerId);
+        f.Chapter.Publish(DateTime.UtcNow.AddMinutes(-1));
+        f.Db.ChapterSnapshots.Add(corruptSnap);
+        var ed = ChapterEdition.Create(f.Chapter.Id, ContentLanguages.Original);
+        ed.Approve(corruptSnap.Id, f.ProducerId);
+        ed.SetMonetization(false, 0m, 0, f.PublisherId);
+        ed.Publish(DateTime.UtcNow.AddMinutes(-1));
+        f.Db.ChapterEditions.Add(ed);
+        await f.Db.SaveChangesAsync();
+
+        await FluentActions.Awaiting(() => GetPublicPageImageQueryHandler.LoadImageAsync(
+                f.Db, f.Storage.Object, f.PageRepo.Object, Mock.Of<IPageLetteringCompositor>(),
+                f.Chapter.Id, f.Page.Id, ContentLanguages.Original, default))
+            .Should().ThrowAsync<JsonException>();
+
+        // GetPublicChapterQueryHandler vẫn trả chương với nhãn null khi ManifestJson hỏng
+        var reader = await new GetPublicChapterQueryHandler(f.Db, new FakeCurrentUser())
+            .Handle(new GetPublicChapterQuery(f.Chapter.Id), default);
+        reader.IsSuccess.Should().BeTrue();
+        reader.Value!.AiStages.Should().BeNull();
+        reader.Value.TranslationAiAssisted.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RejectedSubmissionOnly_CurrentScopeFallsBackToLatestArtwork_WhileApprovedOnlyRemainsEmpty()
+    {
+        var f = new SceneFixture();
+        var pencilManual = f.AddArtwork(f.Pencil, 1, null, hashChecked: true);
+        f.ApproveStage(f.Pencil, pencilManual);
+        var inkManual = f.AddArtwork(f.Ink, 1, null, hashChecked: true);
+        f.ApproveStage(f.Ink, inkManual);
+
+        var colorDraft = f.AddReadyDraft(f.Color, AiImageDraftKind.Page);
+        var colorAiV1 = f.AddArtwork(f.Color, 1, null, sourceDraftId: colorDraft.Id);
+        var rejectedSub = f.SubmitPendingStage(f.Color, colorAiV1);
+        var colorTask = await f.Db.StageTasks.SingleAsync(t => t.Id == rejectedSub.StageTaskId);
+        colorTask.OpenReview(f.EditorId);
+        rejectedSub.Reject(f.EditorId, "Làm lại hoàn toàn");
+        colorTask.RequestChanges(prerequisitesApproved: true);
+        await f.Db.SaveChangesAsync();
+
+        // Ô chỉ có lần nộp bị trả về (chưa có Approved/Pending): Current vẫn lấy bản mới nhất -> còn cờ AI
+        var flagsWithAiLatest = (await AiImageProvenanceRules.PageFlagsAsync(f.Db, [f.Page.Id], default))[f.Page.Id];
+        flagsWithAiLatest.HasAiInFinal.Should().BeTrue();
+        flagsWithAiLatest.HasUneditedAi.Should().BeTrue();
+
+        var approvedOnly = await AiImageProvenanceRules.SelectStageArtworksAsync(
+            f.Db, [f.Page.Id], AiImageProvenanceRules.StageArtworkScope.ApprovedOnly, default);
+        approvedOnly.Should().NotContain(x => x.PipelineStageId == f.Color.Id);
+
+        // Artist tải bản vẽ tay mới khi đang sửa -> cờ Current chuyển sang bản mới nhất (hết AI)
+        f.AddArtwork(f.Color, 2, null, hashChecked: true);
+        var flagsAfterManualUpload = (await AiImageProvenanceRules.PageFlagsAsync(f.Db, [f.Page.Id], default))[f.Page.Id];
+        flagsAfterManualUpload.HasAiInFinal.Should().BeFalse();
+        flagsAfterManualUpload.HasUneditedAi.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ChapterSnapshotBuilder_CanvasStreamVersionZero_DoesNotQueryMartenAtVersionZero()
+    {
+        var f = new SceneFixture();
+        var inkManual = f.AddArtwork(f.Ink, 1, null, hashChecked: true);
+        f.ApproveStage(f.Ink, inkManual);
+
+        // Nếu caller truyền nhầm version 0 vào Marten, mock cố tình trả Page có dịch AI để phát hiện bug
+        var sneakyPage = Page.CreateNew(f.Chapter.Id, 2, LayoutFormat.StandardPage, 1200, 1800, 300);
+        sneakyPage.AddElement("SPEECH_BALLOON", 10, 10, 200, 100, 1, f.ArtistId, "Xin chào");
+        sneakyPage.BranchTranslationLayer("en", f.WriterId);
+        var target = sneakyPage.ActiveTranslationLayer("en").Single();
+        sneakyPage.UpsertTranslationElement("en", target.ElementId, "SPEECH_BALLOON", 10, 10, 200, 100, 0, 1,
+            "Hello", null, null, f.WriterId, TranslationDisposition.Translated, null,
+            providerUsed: TranslationProvider.Gemini, isFallbackUsed: false, isHumanEdited: false);
+
+        f.PageRepo.Setup(p => p.GetStreamVersionsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, long> { [f.Page.Id] = 0L });
+        f.PageRepo.Setup(p => p.GetAtVersionAsync(f.Page.Id, 0L, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(sneakyPage);
+
+        var snap = await ChapterSnapshotBuilder.CreateAsync(f.Db, f.PageRepo.Object, f.Chapter, f.ProducerId, default, "en");
+        var manifest = AiJson.Deserialize<SnapshotManifest>(snap.ManifestJson)!;
+
+        manifest.TranslationAiAssisted.Should().BeFalse("CanvasStreamVersion == 0 không phải bản đã ghim ở Marten");
+        f.PageRepo.Verify(p => p.GetAtVersionAsync(It.IsAny<Guid>(), 0L, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("whole-page")]
+    [InlineData("all-panels")]
+    [InlineData("missing-panel")]
+    [InlineData("reopened")]
+    [InlineData("is-input-outdated")]
+    [InlineData("multiple-whole-pages")]
+    public async Task ComputeInputFreshnessAsync_MatchesOriginalPriorInputResolvers_AcrossAllCases(string scenario)
+    {
+        var f = new SceneFixture();
+        var whole1 = f.AddArtwork(f.Pencil, 1, null, hashChecked: true);
+        var whole2 = f.AddArtwork(f.Pencil, 2, null, hashChecked: true);
+        var p1Art = f.AddArtwork(f.Pencil, 1, f.Panel1.Id, hashChecked: true);
+        var p2Art = f.AddArtwork(f.Pencil, 1, f.Panel2.Id, hashChecked: true);
+        var staleOther = f.AddArtwork(f.Pencil, 9, null, hashChecked: true);
+
+        StageTask pencilTask;
+        switch (scenario)
+        {
+            case "whole-page":
+                (pencilTask, _) = f.ApproveStage(f.Pencil, whole1);
+                break;
+            case "all-panels":
+                (pencilTask, _) = f.ApproveStage(f.Pencil, p1Art, p2Art);
+                break;
+            case "missing-panel":
+                (pencilTask, _) = f.ApproveStage(f.Pencil, p1Art);
+                break;
+            case "reopened":
+                (pencilTask, _) = f.ApproveStage(f.Pencil, whole1);
+                pencilTask.Reopen("Mở lại phác thảo");
+                await f.Db.SaveChangesAsync();
+                break;
+            case "is-input-outdated":
+                (pencilTask, _) = f.ApproveStage(f.Pencil, whole1);
+                pencilTask.MarkInputOutdated("Kịch bản đổi");
+                await f.Db.SaveChangesAsync();
+                break;
+            default: // multiple-whole-pages
+                (pencilTask, _) = f.ApproveStage(f.Pencil, whole1, whole2);
+                break;
+        }
+
+        var drafts = new List<(AiImageDraft Draft, AssetReference Artwork)>();
+        void AddCase(AiImageDraftKind kind, Guid? panelId, Guid? inputRefId, IReadOnlyList<Guid>? srcIds, int version, Guid? baseId = null)
+        {
+            var d = f.AddReadyDraft(
+                f.Ink, kind, panelId: panelId, inputAssetRefId: inputRefId,
+                inputSourceRefIds: srcIds, baseRefId: baseId,
+                patchPanelId: kind == AiImageDraftKind.Patch ? f.Panel1.Id : null);
+            var a = f.AddArtwork(f.Ink, version, kind == AiImageDraftKind.Panel ? panelId : null, sourceDraftId: d.Id);
+            drafts.Add((d, a));
+        }
+
+        var manualBase = f.AddArtwork(f.Ink, 1, null, hashChecked: true);
+        // Page: khớp bản cả trang, khớp đủ 2 panel, và lệch
+        AddCase(AiImageDraftKind.Page, null, whole1.Id, [whole1.Id], 2);
+        AddCase(AiImageDraftKind.Page, null, null, [p1Art.Id, p2Art.Id], 3);
+        AddCase(AiImageDraftKind.Page, null, staleOther.Id, [staleOther.Id], 4);
+        // Patch: khớp bản cả trang, khớp đủ 2 panel, và lệch
+        AddCase(AiImageDraftKind.Patch, null, whole1.Id, [whole1.Id], 5, manualBase.Id);
+        AddCase(AiImageDraftKind.Patch, null, null, [p1Art.Id, p2Art.Id], 6, manualBase.Id);
+        AddCase(AiImageDraftKind.Patch, null, staleOther.Id, [staleOther.Id], 7, manualBase.Id);
+        // Panel: Panel1 khớp whole / panel, Panel2 khớp whole / panel, và lệch
+        AddCase(AiImageDraftKind.Panel, f.Panel1.Id, whole1.Id, null, 2);
+        AddCase(AiImageDraftKind.Panel, f.Panel1.Id, p1Art.Id, null, 3);
+        AddCase(AiImageDraftKind.Panel, f.Panel2.Id, p2Art.Id, null, 2);
+        AddCase(AiImageDraftKind.Panel, f.Panel1.Id, staleOther.Id, null, 4);
+
+        var actual = await AiImageProvenanceRules.ComputeInputFreshnessAsync(
+            f.Db, drafts.Select(x => x.Artwork).ToList(), default);
+
+        var expectedPagePrior = await AiImageDraftRules.ResolveApprovedPriorPageInputAsync(
+            f.Db, f.Chapter.Id, f.Page.Id, f.Ink.Id, default);
+        var expectedPanel1Prior = await AiImageDraftRules.ApprovedPriorInputAsync(
+            f.Db, f.Chapter.Id, f.Page.Id, f.Panel1.Id, f.Ink.Id, default);
+        var expectedPanel2Prior = await AiImageDraftRules.ApprovedPriorInputAsync(
+            f.Db, f.Chapter.Id, f.Page.Id, f.Panel2.Id, f.Ink.Id, default);
+
+        foreach (var (draft, artwork) in drafts)
+        {
+            string expected;
+            if (draft.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch)
+            {
+                expected = expectedPagePrior.Reason is not null
+                    ? AiImageProvenanceRules.ArtworkInputFreshness.Unknown
+                    : AiImageDraftRules.MatchesPageInput(draft, expectedPagePrior)
+                        ? AiImageProvenanceRules.ArtworkInputFreshness.Current
+                        : AiImageProvenanceRules.ArtworkInputFreshness.Outdated;
+            }
+            else
+            {
+                var priorPanelRef = draft.PanelId == f.Panel1.Id ? expectedPanel1Prior : expectedPanel2Prior;
+                expected = priorPanelRef is null
+                    ? AiImageProvenanceRules.ArtworkInputFreshness.Unknown
+                    : priorPanelRef.Id == draft.InputAssetReferenceId
+                        ? AiImageProvenanceRules.ArtworkInputFreshness.Current
+                        : AiImageProvenanceRules.ArtworkInputFreshness.Outdated;
+            }
+
+            actual[artwork.Id].Should().Be(expected, $"scenario={scenario}, kind={draft.Kind}, panel={draft.PanelId}");
+        }
     }
 }

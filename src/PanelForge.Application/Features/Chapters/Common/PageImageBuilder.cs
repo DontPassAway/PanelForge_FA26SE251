@@ -20,7 +20,7 @@ internal static class PageImageBuilder
         IPanelForgeDbContext db, IAssetStorage storage, IPageRepository pageRepository, IPageLetteringCompositor compositor,
         Guid pageId, IReadOnlyCollection<Guid> assetReferenceIds, CancellationToken ct, string? languageCode = null,
         long? canvasStreamVersion = null, SnapshotPage? pinned = null, bool lettering = true,
-        SnapshotManifest? pinnedManifest = null)
+        SnapshotManifest? pinnedManifest = null, DateTime? pinnedSnapshotCreatedAtUtc = null)
     {
         // Snapshot có thể trỏ tới trang/Panel đã xoá sau khi duyệt: bỏ bộ lọc xoá mềm để dựng lại đúng bản đã duyệt
         var page = await db.Pages.IgnoreQueryFilters().AsNoTracking().Where(p => p.Id == pageId)
@@ -40,16 +40,21 @@ internal static class PageImageBuilder
         // REL-08: người gọi đã có trang trong snapshot của đúng ấn bản (Reader) thì ghim theo nó; còn lại tìm trong snapshot bản gốc
         SnapshotPage? pin;
         SnapshotManifest? manifest;
+        DateTime? snapshotCreatedAt;
         if (pinned is { WidthPx: not null, HeightPx: not null })
         {
             pin = pinned;
             manifest = pinnedManifest;
+            snapshotCreatedAt = pinnedSnapshotCreatedAtUtc;
         }
         else
         {
-            (pin, var foundManifest) = await FindPinWithManifestAsync(
+            (pin, var foundManifest, var foundCreatedAt) = await FindPinWithManifestAsync(
                 db, page.ChapterId, pageId, refs.Select(r => r.Id).ToHashSet(), ct);
             manifest = pinnedManifest ?? foundManifest;
+            snapshotCreatedAt = pinnedManifest is not null
+                ? pinnedSnapshotCreatedAtUtc ?? foundCreatedAt
+                : foundCreatedAt;
         }
         int width = pin?.WidthPx ?? (page.WidthPx > 0 ? page.WidthPx : 1200);
         int height = pin?.HeightPx ?? (page.HeightPx > 0 ? page.HeightPx : 1800);
@@ -96,14 +101,14 @@ internal static class PageImageBuilder
             : await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
                 canvasStreamVersion, pin?.CanvasStreamVersion);
         // TASK-456.13 / TASK-425.19: trang có điểm ảnh AI trong bản cuối mang nhãn IPTC "ảnh ghép có AI" trong file.
-        // Snapshot mới lấy theo AiFinalPageIds đã đóng băng; snapshot cũ lấy theo dấu AI trên artwork của snapshot;
-        // chưa có snapshot thì dùng hàm nguồn duy nhất với phạm vi lần nộp đã duyệt.
+        // Snapshot mới lấy theo AiFinalPageIds đã đóng băng; snapshot cũ và nhánh không snapshot xét cả dấu AI của chính refs
+        // đang dựng (ở công đoạn AiPixelsInFinal) HOẶC kết quả đã duyệt (nhánh snapshot cũ giới hạn tới mốc CreatedAt của snapshot).
         bool hasAiInFinal;
         if (manifest?.AiFinalPageIds is not null)
         {
             hasAiInFinal = manifest.AiFinalPageIds.Contains(pageId);
         }
-        else if (manifest is not null)
+        else
         {
             var stageIds = refs.Select(x => x.Ref.PipelineStageId).Distinct().ToList();
             var finalStageIds = stageIds.Count == 0 || db.PipelineStages is null
@@ -114,12 +119,13 @@ internal static class PageImageBuilder
                     .ToListAsync(ct)).ToHashSet();
             hasAiInFinal = refs.Any(x => finalStageIds.Contains(x.Ref.PipelineStageId)
                                          && (x.Ref.HasAiLineage || x.Ref.AiBackgroundKept == true));
-        }
-        else
-        {
-            var selected = await AiImageProvenanceRules.SelectStageArtworksAsync(
-                db, [pageId], AiImageProvenanceRules.StageArtworkScope.ApprovedOnly, ct);
-            hasAiInFinal = selected.Any(x => x.HasAiInFinal);
+            if (!hasAiInFinal)
+            {
+                var selected = await AiImageProvenanceRules.SelectStageArtworksAsync(
+                    db, [pageId], AiImageProvenanceRules.StageArtworkScope.ApprovedOnly, ct,
+                    approvedAsOfUtc: manifest is not null ? snapshotCreatedAt : null);
+                hasAiInFinal = selected.Any(x => x.HasAiInFinal);
+            }
         }
 
         return hasAiInFinal
@@ -138,25 +144,25 @@ internal static class PageImageBuilder
         IPanelForgeDbContext db, Guid chapterId, Guid pageId, IReadOnlySet<Guid> pageRefIds, CancellationToken ct) =>
         (await FindPinWithManifestAsync(db, chapterId, pageId, pageRefIds, ct)).Page;
 
-    internal static async Task<(SnapshotPage? Page, SnapshotManifest? Manifest)> FindPinWithManifestAsync(
+    internal static async Task<(SnapshotPage? Page, SnapshotManifest? Manifest, DateTime? CreatedAt)> FindPinWithManifestAsync(
         IPanelForgeDbContext db, Guid chapterId, Guid pageId, IReadOnlySet<Guid> pageRefIds, CancellationToken ct)
     {
-        var manifests = await db.ChapterSnapshots.AsNoTracking()
+        var snapshots = await db.ChapterSnapshots.AsNoTracking()
             .Where(s => s.ChapterId == chapterId && s.LanguageCode == ContentLanguages.Original)
-            .OrderByDescending(s => s.SnapshotNumber).Select(s => s.ManifestJson).ToListAsync(ct);
-        foreach (var json in manifests)
+            .OrderByDescending(s => s.SnapshotNumber).Select(s => new { s.ManifestJson, s.CreatedAt }).ToListAsync(ct);
+        foreach (var s in snapshots)
         {
             SnapshotManifest? manifest;
-            try { manifest = PanelForge.AI.Contracts.AiJson.Deserialize<SnapshotManifest>(json); }
+            try { manifest = PanelForge.AI.Contracts.AiJson.Deserialize<SnapshotManifest>(s.ManifestJson); }
             catch (JsonException) { continue; }
             var sp = manifest?.Pages.FirstOrDefault(p => p.PageId == pageId);
             if (sp?.WidthPx is null || sp.HeightPx is null) continue;
             var ids = sp.ArtworkReferenceId is { } w
                 ? new HashSet<Guid> { w }
                 : (sp.PanelArtworks ?? []).Select(a => a.ArtworkReferenceId).ToHashSet();
-            if (ids.Count > 0 && ids.SetEquals(pageRefIds)) return (sp, manifest);
+            if (ids.Count > 0 && ids.SetEquals(pageRefIds)) return (sp, manifest, s.CreatedAt);
         }
-        return (null, null);
+        return (null, null, null);
     }
 
     /// <summary>

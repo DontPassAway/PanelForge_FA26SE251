@@ -138,6 +138,7 @@ internal sealed class ProductionHistory
             };
             var sourceDraft = a.SourceAiImageDraftId is { } sdId ? draftById.GetValueOrDefault(sdId) : null;
             var sourceInputIds = sourceDraft is null ? null : AiRunHelpers.ReadGuidList(sourceDraft.InputSourceReferenceIdsJson);
+            int? artworkPanelNumber = a.PanelId is { } ap && panelNumbers.TryGetValue(ap, out var apn) ? apn : null;
             int? sourcePatchPanelNumber = sourceDraft?.PatchPanelId is { } spp && panelNumbers.TryGetValue(spp, out var spn) ? spn : null;
             var inputFreshness = inputFreshnessByArtwork.GetValueOrDefault(a.Id);
             var isSelected = selectedArtworkIds.Contains(a.Id);
@@ -148,7 +149,7 @@ internal sealed class ProductionHistory
                 $"Artwork {Stage(a.PipelineStageId)} — {Target(a.PageId, a.PanelId)}: {a.FileName}{aiNote}", a.UploadedByUserId,
                 (Func<Func<Guid, string>, object>)(name => new
                 {
-                    a.PageId, pageNumber = pageNumbers.GetValueOrDefault(a.PageId), a.PanelId,
+                    a.PageId, pageNumber = pageNumbers.GetValueOrDefault(a.PageId), a.PanelId, panelNumber = artworkPanelNumber,
                     a.PipelineStageId, stage = Stage(a.PipelineStageId), a.FileName, a.LayerType,
                     aiSource, a.AiDraftHashChecked, isSelected, inputFreshness,
                     a.SourceAiImageDraftId, a.SourceAiSuggestionId, a.AiDownloadDraftIds, a.AiDownloadDeclined,

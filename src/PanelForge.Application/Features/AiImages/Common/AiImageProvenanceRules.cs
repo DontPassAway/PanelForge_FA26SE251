@@ -436,7 +436,7 @@ public static class AiImageProvenanceRules
                                 .OrderByDescending(s => s.AttemptNumber)
                                 .FirstOrDefault();
                     }
-                    candidates = sub is null ? [] : groupRefs.Where(r => sub.ArtworkReferenceIds.Contains(r.Id)).ToList();
+                    candidates = sub is null ? groupRefs : groupRefs.Where(r => sub.ArtworkReferenceIds.Contains(r.Id)).ToList();
                 }
             }
 

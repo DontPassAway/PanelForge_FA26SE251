@@ -176,7 +176,7 @@ internal static class ChapterSnapshotBuilder
         var translationAiAssisted = false;
         if (normalizedLang is not null && !string.Equals(normalizedLang, originalLanguage, StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var sp in snapshotPages.Where(p => p.CanvasStreamVersion >= 0))
+            foreach (var sp in snapshotPages.Where(p => p.CanvasStreamVersion > 0))
             {
                 var pageAtVersion = await pages.GetAtVersionAsync(sp.PageId, sp.CanvasStreamVersion, ct);
                 if (pageAtVersion?.ActiveTranslationLayer(normalizedLang)

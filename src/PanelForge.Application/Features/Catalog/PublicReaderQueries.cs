@@ -371,18 +371,17 @@ public sealed class GetPublicPageImageQueryHandler : IRequestHandler<GetPublicPa
         Guid chapterId, Guid pageId, string language, CancellationToken ct)
     {
         // BR-34: ấn bản có snapshot → dựng đúng artwork + lớp chữ đã nghiệm thu; ấn bản đã phát hành giữ snapshot cũ
-        // kể cả khi chương/ấn bản bị mở lại để sửa.
-        var snapshotJson = await (
-            from e in db.ChapterEditions.AsNoTracking()
-            where e.ChapterId == chapterId && e.LanguageCode == language && e.CurrentSnapshotId != null
-            join s in db.ChapterSnapshots.AsNoTracking() on e.CurrentSnapshotId equals s.Id
-            select s.ManifestJson).FirstOrDefaultAsync(ct);
-        SnapshotManifest? manifest = null;
-        if (snapshotJson is not null)
-        {
-            try { manifest = PanelForge.AI.Contracts.AiJson.Deserialize<SnapshotManifest>(snapshotJson); }
-            catch (JsonException) { }
-        }
+        // kể cả khi chương/ấn bản bị mở lại để sửa. Manifest hỏng để nổi lỗi (fail-closed), không rơi về dữ liệu đang sửa.
+        var snapshot = db.ChapterEditions is null || db.ChapterSnapshots is null
+            ? null
+            : await (
+                from e in db.ChapterEditions.AsNoTracking()
+                where e.ChapterId == chapterId && e.LanguageCode == language && e.CurrentSnapshotId != null
+                join s in db.ChapterSnapshots.AsNoTracking() on e.CurrentSnapshotId equals s.Id
+                select new { s.ManifestJson, s.CreatedAt }).FirstOrDefaultAsync(ct);
+        var manifest = snapshot is null
+            ? null
+            : PanelForge.AI.Contracts.AiJson.Deserialize<SnapshotManifest>(snapshot.ManifestJson);
         var snapPage = manifest?.Pages.FirstOrDefault(p => p.PageId == pageId);
 
         List<Guid> refIds;
@@ -403,7 +402,8 @@ public sealed class GetPublicPageImageQueryHandler : IRequestHandler<GetPublicPa
         if (refIds.Count == 0) return null;
 
         var image = await PageImageBuilder.BuildAsync(
-            db, storage, pages, compositor, pageId, refIds, ct, language, canvasVersion, pinned: snapPage, pinnedManifest: manifest);
+            db, storage, pages, compositor, pageId, refIds, ct, language, canvasVersion,
+            pinned: snapPage, pinnedManifest: manifest, pinnedSnapshotCreatedAtUtc: snapshot?.CreatedAt);
         return image is null
             ? null
             : new AssetDownloadDto(new MemoryStream(image.Content), image.ContentType, $"trang-{image.PageNumber}-{language}.png");
