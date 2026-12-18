@@ -16,13 +16,19 @@ public sealed class ChangeRequestDetector(IPanelForgeDbContext db) : IAttentionD
             join chapter in ctx.ProductionChapters on cr.ChapterId equals chapter.Id
             where cr.Status == ChangeRequestStatus.Open && cr.DueDate <= ctx.DueThrough
             select new { cr, chapter }).ToListAsync(ct);
-        return rows.Select(row =>
+        var result = new List<AttentionCandidate>();
+        foreach (var row in rows)
         {
             var overdue = row.cr.DueDate < ctx.Now;
-            return new AttentionCandidate(new(overdue ? AttentionKind.ChangeRequestOverdue : AttentionKind.ChangeRequestDue,
+            var recipients = new List<Guid> { row.cr.ResponsibleUserId, row.cr.CreatedByUserId };
+            if (row.cr.DueDate <= ctx.Now.AddHours(-ctx.Options.EscalationHours))
+                recipients.AddRange(await ctx.ProducersAsync(row.chapter.WorkspaceId, ct));
+            result.Add(new AttentionCandidate(new(overdue ? AttentionKind.ChangeRequestOverdue : AttentionKind.ChangeRequestDue,
                 "ChangeRequest", row.cr.Id), row.chapter.WorkspaceId, row.chapter.SeriesId, row.chapter.Id,
                 overdue ? AttentionSeverity.Warning : AttentionSeverity.Info,
-                [overdue ? AssignmentNotifications.ChangeRequestOverdue(row.cr) : AssignmentNotifications.ChangeRequestDueSoon(row.cr)]);
-        }).ToList();
+                overdue ? recipients.Distinct().Select(id => AssignmentNotifications.ChangeRequestOverdue(id, row.cr)).ToList()
+                    : [AssignmentNotifications.ChangeRequestDueSoon(row.cr)]));
+        }
+        return result;
     }
 }

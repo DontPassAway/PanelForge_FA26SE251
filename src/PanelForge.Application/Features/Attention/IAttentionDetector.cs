@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -51,5 +52,16 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
             producers.Add(workspaceId, users);
         }
         return users;
+    }
+
+    public DateTime ReviewQueueCutoff => Now.AddHours(-Options.ReviewQueueHours);
+
+    /// <summary>UHC-S2: bài chờ duyệt quá N giờ thì nhắc người duyệt, quá 2N thì thêm Producer.</summary>
+    public async Task<IReadOnlyList<Guid>> ReviewQueueRecipientsAsync(Guid workspaceId, Guid seriesId, Guid? submitterId,
+        DateTime waitingSince, CancellationToken ct)
+    {
+        var users = await AssignmentRules.ReviewerUserIdsAsync(db, workspaceId, seriesId, submitterId ?? Guid.Empty, ct);
+        if (waitingSince <= Now.AddHours(-2 * Options.ReviewQueueHours)) users.AddRange(await ProducersAsync(workspaceId, ct));
+        return users.Distinct().ToList();
     }
 }
