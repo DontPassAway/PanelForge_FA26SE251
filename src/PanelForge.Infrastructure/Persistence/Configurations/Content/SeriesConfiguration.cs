@@ -11,7 +11,9 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
 {
     public void Configure(EntityTypeBuilder<Series> builder)
     {
-        builder.ToTable("series");
+        builder.ToTable("series", t => t.HasCheckConstraint("ck_series_ai_tries_per_page_stage",
+            "ai_tries_per_page_stage BETWEEN 1 AND 50"));
+        builder.Property(s => s.AiTriesPerPageStage).HasColumnName("ai_tries_per_page_stage").HasDefaultValue(5);
 
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Id)

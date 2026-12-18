@@ -38,6 +38,7 @@ public class Series : BaseEntity
     public bool AllowSoloCreatorReview { get; private set; }
     /// <summary>Plan 28 Q8: Producer bật/tắt AI (viết, dịch, gợi ý) cho riêng Series này. Mặc định bật.</summary>
     public bool AiEnabled { get; private set; } = true;
+    public int AiTriesPerPageStage { get; private set; } = 5;
     /// <summary>Mức AI sinh ảnh của Series (Tắt / Chỉ gợi ý / Nháp theo bước); Producer đặt, mặc định Tắt.</summary>
     public AiImageLevel AiImageLevel { get; private set; } = AiImageLevel.Off;
     /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt: giữ chờ duyệt (mặc định) hay cho qua kèm dấu (TASK-425.22).</summary>
@@ -124,6 +125,14 @@ public class Series : BaseEntity
         SeriesColorMode.ColorFirstPages => pageNumber <= (ColorFirstPageCount ?? 0),
         _ => true
     };
+
+    public void SetAiTriesPerPageStage(int value)
+    {
+        if (value is < 1 or > 50) throw new ArgumentOutOfRangeException(nameof(value));
+        if (AiTriesPerPageStage == value) return;
+        AiTriesPerPageStage = value;
+        UpdatedAt = DateTime.UtcNow;
+    }
 
     public void SetAiImageLevel(AiImageLevel level)
     {

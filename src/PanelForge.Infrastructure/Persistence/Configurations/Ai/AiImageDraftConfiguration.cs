@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PanelForge.Domain.Entities.Ai;
+using PanelForge.Domain.Entities.Assets;
+using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.Persistence.Configurations.Ai;
@@ -9,10 +11,33 @@ internal sealed class AiImageDraftConfiguration : IEntityTypeConfiguration<AiIma
 {
     public void Configure(EntityTypeBuilder<AiImageDraft> builder)
     {
-        // Nháp gắn đúng một chỗ: panel (chapter + page + panel) hoặc mục Bible (Model Sheet, Plan 19 AIIMG-02)
-        builder.ToTable("ai_image_drafts", t => t.HasCheckConstraint("ck_ai_image_drafts_target",
-            "(chapter_id IS NOT NULL AND page_id IS NOT NULL AND panel_id IS NOT NULL AND bible_entry_id IS NULL) OR "
-            + "(chapter_id IS NULL AND page_id IS NULL AND panel_id IS NULL AND bible_entry_id IS NOT NULL)"));
+        builder.ToTable("ai_image_drafts", t =>
+        {
+            t.HasCheckConstraint("ck_ai_image_drafts_target",
+                "(chapter_id IS NOT NULL AND page_id IS NOT NULL AND bible_entry_id IS NULL) OR "
+                + "(chapter_id IS NULL AND page_id IS NULL AND panel_id IS NULL AND bible_entry_id IS NOT NULL)");
+            t.HasCheckConstraint("ck_ai_image_drafts_kind",
+                "((kind = 0 AND panel_id IS NOT NULL) OR (kind = 3 AND bible_entry_id IS NOT NULL) OR "
+                + "(kind IN (1, 2) AND panel_id IS NULL AND bible_entry_id IS NULL)) AND "
+                + "((kind = 2 AND base_reference_id IS NOT NULL AND patch_panel_id IS NOT NULL) OR "
+                + "(kind <> 2 AND base_reference_id IS NULL AND patch_panel_id IS NULL))");
+        });
+        builder.Property(d => d.Kind).HasColumnName("kind").HasConversion<int>().HasDefaultValue(AiImageDraftKind.Panel);
+        builder.Property(d => d.GeometrySnapshotJson).HasColumnName("geometry_snapshot").HasColumnType("jsonb");
+        builder.Property(d => d.LayoutHash).HasColumnName("layout_hash").HasColumnType("varchar(64)");
+        builder.Property(d => d.CanvasTransformJson).HasColumnName("canvas_transform").HasColumnType("jsonb");
+        builder.Property(d => d.CheckResultJson).HasColumnName("check_result").HasColumnType("jsonb");
+        builder.Ignore(d => d.CheckResult);
+        builder.Property(d => d.InputSourceReferenceIdsJson).HasColumnName("input_source_reference_ids")
+            .HasColumnType("jsonb").HasDefaultValue("[]");
+        builder.Property(d => d.BaseReferenceId).HasColumnName("base_reference_id");
+        builder.Property(d => d.PatchPanelId).HasColumnName("patch_panel_id");
+        builder.HasOne<AssetReference>().WithMany().HasForeignKey(d => d.BaseReferenceId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Panel>().WithMany().HasForeignKey(d => d.PatchPanelId).OnDelete(DeleteBehavior.Restrict);
+        builder.Property(d => d.ReservedTokens).HasColumnName("reserved_tokens").HasDefaultValue(0L);
+        builder.Property(d => d.ReservationSettled).HasColumnName("reservation_settled").HasDefaultValue(true);
+        builder.Property(d => d.CountsTowardTryLimit).HasColumnName("counts_toward_try_limit").HasDefaultValue(false);
+        builder.HasIndex(d => new { d.PageId, d.PipelineStageId, d.Kind }).HasDatabaseName("ix_ai_image_drafts_page_stage_kind");
         builder.HasKey(d => d.Id);
         builder.Property(d => d.Id).HasColumnName("id").HasColumnType("uuid").ValueGeneratedNever();
 
