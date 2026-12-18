@@ -13,7 +13,7 @@ public sealed record PageGeometry(int PageWidthPx, int PageHeightPx, PageCanvas 
 {
     private const double MinAspectFit = 0.75;
     private const double MaxEdgeMismatchPx = 1.5;
-    private const int BorderPx = 2;
+    public const int BorderPx = 2;
     private const int MinGutterPx = BorderPx + 2;
     private const int MinSlotPx = 160;
 
@@ -55,11 +55,12 @@ public sealed record PageGeometry(int PageWidthPx, int PageHeightPx, PageCanvas 
                 continue;
             }
 
-            var edge = box.ToEdges(pageWidthPx, pageHeightPx).Rounded();
+            var slot = new PageSlot(panel.Id, panel.ReadingOrder, box.X, box.Y, box.W, box.H);
+            var edge = PixelEdges(slot, pageWidthPx, pageHeightPx);
             if (edge.Left <= 0 || edge.Top <= 0 || edge.Right >= pageWidthPx || edge.Bottom >= pageHeightPx)
                 errors.Add((Issue.Edge, panel.Id));
-            edges.Add(edge);
-            slots.Add(new(panel.Id, panel.ReadingOrder, box.X, box.Y, box.W, box.H));
+            edges.Add(new(edge.Left, edge.Top, edge.Right, edge.Bottom));
+            slots.Add(slot);
         }
         if (errors.Count > 0)
         {
@@ -108,10 +109,13 @@ public sealed record PageGeometry(int PageWidthPx, int PageHeightPx, PageCanvas 
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }
 
+    /// <summary>Làm tròn từng cạnh, cạnh phải và dưới không thuộc ô.</summary>
+    public static (int Left, int Top, int Right, int Bottom) PixelEdges(PageSlot slot, int width, int height) =>
+        (int.CreateSaturating(Math.Round(slot.X * width)), int.CreateSaturating(Math.Round(slot.Y * height)),
+            int.CreateSaturating(Math.Round((slot.X + slot.W) * width)), int.CreateSaturating(Math.Round((slot.Y + slot.H) * height)));
+
     private readonly record struct Edges(double Left, double Top, double Right, double Bottom)
     {
-        public Edges Rounded() => new(Math.Round(Left), Math.Round(Top), Math.Round(Right), Math.Round(Bottom));
-
         public double Gap(Edges other) => Math.Max(Math.Max(other.Left - Right, Left - other.Right),
             Math.Max(other.Top - Bottom, Top - other.Bottom));
 
