@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Story.Facts;
 using System.Security.Claims;
 using PanelForge.Domain.Entities.Story;
 using PanelForge.Application.Features.Story.Commands.ChapterSummaries;
@@ -28,6 +29,36 @@ namespace PanelForge.API.Controllers;
 [Route("api/series/{seriesId:guid}/story")]
 public sealed class StoryController(IMediator mediator) : ControllerBase
 {
+    [HttpGet("facts")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Publisher, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [ProducesResponseType(typeof(List<StoryFact>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetFacts(Guid seriesId, Guid? subjectEntryId, decimal? atChapter, CancellationToken ct) =>
+        ToResult(await mediator.Send(new GetFactsQuery(seriesId, CurrentUserId, subjectEntryId, atChapter), ct));
+
+    [HttpPost("facts")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(StoryFact), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CreateFact(Guid seriesId, FactInput body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new CreateFactCommand(seriesId, CurrentUserId, body), ct));
+
+    [HttpPut("facts/{factId:guid}")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(StoryFact), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateFact(Guid seriesId, Guid factId, UpdateFactInput body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new UpdateFactCommand(seriesId, CurrentUserId, factId, body), ct));
+
+    [HttpPost("facts/{factId:guid}/end")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(StoryFact), StatusCodes.Status200OK)]
+    public async Task<IActionResult> EndFact(Guid seriesId, Guid factId, EndFactInput body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new EndFactCommand(seriesId, CurrentUserId, factId, body), ct));
+
+    [HttpDelete("facts/{factId:guid}")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(StoryFact), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DeleteFact(Guid seriesId, Guid factId, [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] uint rowVersion, CancellationToken ct) =>
+        ToResult(await mediator.Send(new DeleteFactCommand(seriesId, CurrentUserId, factId, rowVersion), ct));
+
     private Guid CurrentUserId =>
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
 
