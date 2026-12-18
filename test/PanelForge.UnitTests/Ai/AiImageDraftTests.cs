@@ -505,6 +505,50 @@ public sealed class AiImageDraftTests
         c.Storage.Verify(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task Worker_SendsPanelAspectRatio_SoImageMatchesPanelShape()
+    {
+        var c = await SetupAsync();
+        c.H.Db.Entry(c.Panel).Property(p => p.BoundingBox).CurrentValue = """{"x":0,"y":0,"width":300,"height":600}""";
+        await c.H.Db.SaveChangesAsync();
+        var sent = new List<ImageGenRequest>();
+        c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((ImageGenRequest r, CancellationToken _) => sent.Add(r))
+            .Returns((ImageGenRequest r, CancellationToken ct) => new MockImageGenerator().GenerateAsync(r, ct));
+        (await CreateAsync(c)).IsSuccess.Should().BeTrue();
+
+        (await ProcessAsync(c)).Should().BeTrue();
+
+        (await c.H.Db.AiImageDrafts.SingleAsync()).Status.Should().Be(AiImageDraftStatus.Ready);
+        sent.Single().AspectRatio.Should().BeApproximately(0.5, 1e-9, "khung dọc 300×600 thì ảnh cũng dọc, không ra ảnh vuông");
+    }
+
+    [Fact]
+    public async Task ModelSheet_AiUnavailable_FailsBeforeCallingAi_LikePanelDrafts()
+    {
+        var c = await SetupAsync();
+        var bible = await c.H.Db.SeriesBibles.SingleAsync(b => b.SeriesId == AiDemoSeeder.SeriesId);
+        var mai = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "MAI", "Mai", "Cô gái tóc ngắn màu cam");
+        c.H.Db.BibleEntries.Add(mai);
+        c.H.Db.BibleEntryRevisions.Add(mai.AddRevision("Bản đầu", "{}", "hash-mai", isInitialVersion: true));
+        await c.H.Db.SaveChangesAsync();
+        var created = await new CreateBibleAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object)
+            .Handle(new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, mai.Id, AiHarness.Editor, "thêm ô dù"), default);
+        created.IsSuccess.Should().BeTrue(created.ErrorMessage);
+        // AI của Studio bị tắt sau khi đã xếp hàng: worker phải kiểm lại như nháp panel
+        c.H.Usage.Setup(u => u.CheckAvailabilityAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AiAvailability.Blocked(AiUsageStatus.Disabled, "AI của Studio đang tắt."));
+
+        (await ProcessAsync(c)).Should().BeTrue();
+
+        var draft = await c.H.Db.AiImageDrafts.SingleAsync();
+        draft.Status.Should().Be(AiImageDraftStatus.Failed);
+        draft.ErrorCode.Should().Be(ResultErrorCodes.AiDisabled);
+        c.H.AiClient.Verify(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Feature == ProcessNextAiImageDraftCommandHandler.ModelSheetFeature
+            && e.Status == AiUsageStatus.Disabled), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── TASK-425.27: "Tải PNG gốc" ghi nguồn AI cho lần tải lên kế tiếp ──
 
     private static async Task<Guid> ReadyDraftAsync(Ctx c)
@@ -741,11 +785,8 @@ public sealed class AiImageDraftTests
         calls.Should().Equal(["img-a-001"], "bị chặn an toàn thì không gửi prompt sang model dự phòng");
         (await c.H.Db.AiImageDrafts.OrderBy(d => d.CreatedAt).LastAsync()).ErrorCode.Should().Be("SAFETY_BLOCKED");
 
-        // Ghim của nhà cung cấp khác → chặn, Producer phải bỏ ghim; bỏ ghim thì theo model hiện tại
+        // Ghim của nhà cung cấp khác (Admin đã đổi key) → không chặn, theo model của API ảnh hiện tại
         series.PinAiImageModel(ImageProviders.OpenAi, "gpt-image-2", null);
-        await c.H.Db.SaveChangesAsync();
-        (await CreateAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        series.ClearAiImageModelPin();
         await c.H.Db.SaveChangesAsync();
         (await CreateAsync(c)).Value!.Model.Should().Be("img-c-002");
     }
@@ -1080,6 +1121,8 @@ public sealed class AiImageDraftTests
         draft.RunId.Should().BeNull("run bắt buộc gắn Chapter; lượt gọi ghi vào usage");
         c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Feature == ProcessNextAiImageDraftCommandHandler.ModelSheetFeature
             && e.Status == AiUsageStatus.Succeeded), It.IsAny<CancellationToken>()), Times.Once);
+        (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Editor && n.Type == NotificationType.AiRunCompleted
+            && n.BibleEntryId == mai.Id)).Should().Be(1, "Model Sheet xong thì báo người yêu cầu như nháp panel");
         var listed = await new ListBibleAiImageDraftsQueryHandler(c.H.Db, c.H.Auth)
             .Handle(new ListBibleAiImageDraftsQuery(AiDemoSeeder.SeriesId, mai.Id, AiHarness.Writer), default);
         listed.Value!.Select(d => d.Id).Should().Equal(draft.Id);

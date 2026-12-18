@@ -80,6 +80,18 @@ internal static class AiImageDraftRules
     /// <summary>Tỉ lệ điểm ảnh có màu trên ngưỡng này = ảnh màu (giấy ngả vàng, nét ngả nâu của phác chì vẫn dưới ngưỡng).</summary>
     public const double MaxMonochromeColorFraction = 0.05;
 
+    /// <summary>
+    /// Tỉ lệ rộng/cao của khung panel để ảnh sinh ra đúng hình khung (không có thì Gemini ra ảnh vuông). Khung chưa đặt trên trang
+    /// (không có diện tích) → null: để model tự chọn, không đoán theo khung mặc định.
+    /// </summary>
+    public static double? PanelAspectRatio(string boundingBox, int pageWidthPx, int pageHeightPx)
+    {
+        if (!PanelForge.Domain.Services.PanelOverlap.HasArea(boundingBox)) return null;
+        var box = PanelForge.Application.Features.Chapters.Common.PanelBox.Parse(boundingBox, pageWidthPx, pageHeightPx);
+        var ratio = box.Width / box.Height;
+        return double.IsFinite(ratio) && ratio > 0 ? ratio : null;
+    }
+
     public sealed record CharacterContext(Guid EntryId, string Name, string? Description, Guid? RevisionId,
         BibleEntryCategory Category = BibleEntryCategory.Character);
 

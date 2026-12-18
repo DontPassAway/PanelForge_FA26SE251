@@ -63,6 +63,24 @@ public class PublicCatalogQueryTests
     }
 
     [Fact]
+    public async Task List_ExcludesDeletedStudiosFromCountAndResults()
+    {
+        _db.StudioWorkspaces.Single().IsDeleted = true;
+        await _db.SaveChangesAsync();
+
+        var result = await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(), default);
+        result.Value!.Items.Should().BeEmpty();
+        result.Value.TotalCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task List_ShouldFindPublishedSynopsis()
+    {
+        var result = await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(Search: "synopsis"), default);
+        result.Value!.Items.Should().ContainSingle().Which.Id.Should().Be(_published.Id);
+    }
+
+    [Fact]
     public async Task List_ShouldFilterBySearchAndGenre()
     {
         var handler = new GetPublicCatalogQueryHandler(_db);

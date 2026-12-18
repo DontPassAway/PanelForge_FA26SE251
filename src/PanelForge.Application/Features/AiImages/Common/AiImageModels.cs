@@ -42,15 +42,10 @@ public static class AiImageModels
     public static Result<AiImageModelChoice> Choose(ResolvedAiRoute route, SeriesEntity series)
     {
         var primary = route.Primary;
-        if (series.AiImageModel is not null)
-        {
-            if (series.AiImageProvider != primary.Provider)
-                return Result<AiImageModelChoice>.Failure(
-                    $"Series đang ghim model ảnh {series.AiImageModel} ({series.AiImageProvider}) nhưng API ảnh của nền tảng đã chuyển sang {primary.Provider}. "
-                    + "Producer hãy bỏ ghim model trong cài đặt Series (ảnh mới sẽ theo phong cách của model mới).", ResultErrorCodes.Conflict);
+        // Ghim chỉ giữ khi API ảnh của nền tảng vẫn cùng nhà cung cấp; Admin đổi key sang nhà cung cấp khác thì theo key mới, không chặn.
+        if (series.AiImageModel is not null && series.AiImageProvider == primary.Provider)
             return Result<AiImageModelChoice>.Success(new AiImageModelChoice(
                 Models(primary, series.AiImageModel, series.AiImageFallbackModel), Pinned: true));
-        }
 
         var attempts = Models(primary, primary.ImageModel!, primary.ImageFallbackModel);
         if (route.Fallback is { } fallback)

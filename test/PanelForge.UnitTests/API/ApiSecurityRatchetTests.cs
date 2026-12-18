@@ -53,6 +53,10 @@ public class ApiSecurityRatchetTests
     [
         // Rà 2026-12-09: StudioLedgerAccess kiểm quyền theo Studio trong handler (chỉ xem)
         "WorkspacePaymentsController.GetWorkspacePayments", // handler: Producer/Owner hoặc Publisher của Studio
+        // Rà 2026-12-07: handler kiểm AiSeriesAccess.CanView/LoadForEditor hoặc IsOwnerOrProducer, và BR-06 (không tự duyệt)
+        "AiImageDraftsController.AiSubmission", "AiImageDraftsController.ApproveAllAiPages", "AiImageDraftsController.ChapterAiReview",
+        "AiImageDraftsController.ReopenAiChapter", "AiImageDraftsController.ReviewAiPage", "AiImageDraftsController.SeriesAiProgress",
+        "AiImageDraftsController.SubmitAiChapter",
         // Đọc: IsSeriesMember; sửa: IsOwnerOrProducer
         "SeriesMembersController.AddSeriesMember", "SeriesMembersController.GetSeriesCandidates", "SeriesMembersController.GetSeriesMembers",
         "SeriesMembersController.RemoveSeriesMember", "SeriesMembersController.UpdateSeriesMemberRole",
@@ -108,6 +112,22 @@ public class ApiSecurityRatchetTests
         "AiAgentsController.Reject",                          // ReviewSuggestionCommand lọc suggestion.SeriesId == seriesId
         "AiAgentsController.RequestChanges",                  // ReviewSuggestionCommand lọc suggestion.SeriesId == seriesId
         "AiAgentsController.RunBibleStubDraft",               // entry join bible, lọc b.SeriesId == seriesId
+        "AiImageDraftsController.CheckConsistency",           // lọc d.Id == draftId && d.SeriesId == seriesId
+        "AiImageDraftsController.Create",                     // panel -> page -> chương có SeriesId == seriesId, không thì 404
+        "AiImageDraftsController.CreateForBibleEntry",        // entry lọc theo bible của seriesId
+        "AiImageDraftsController.Discard",                    // lọc d.Id == draftId && d.SeriesId == seriesId
+        "AiImageDraftsController.Download",                   // lọc d.Id == draftId && d.SeriesId == seriesId
+        "AiImageDraftsController.DownloadPage",               // mỗi draft lọc SeriesId == seriesId và PageId == pageId
+        "AiImageDraftsController.Get",                        // lọc d.Id == draftId && d.SeriesId == seriesId
+        "AiImageDraftsController.Image",                      // lọc d.Id == draftId && d.SeriesId == seriesId
+        "AiImageDraftsController.List",                       // lọc d.SeriesId == seriesId && d.PanelId == panelId
+        "AiImageDraftsController.ListForBibleEntry",          // lọc d.SeriesId == seriesId && d.BibleEntryId == entryId
+        "AiImageDraftsController.Preview",                    // như Create: panel -> chương có SeriesId == seriesId
+        "AiImageDraftsController.Regenerate",                 // draft lọc SeriesId == seriesId; panel/entry lấy từ draft
+        "AiImageDraftsController.ReviewAiPage",               // kiểm Producer theo studio của chương; page lọc theo chương
+        "AiImageDraftsController.Use",                        // lọc d.Id == draftId && d.SeriesId == seriesId
+        "AiImageDraftsController.UseInBible",                 // draft lọc SeriesId; entry lọc theo bible của draft.SeriesId
+        "AiImageDraftsController.VersionGraph",               // panel -> page -> chương lọc SeriesId == seriesId
         "AssetsController.GetPageArtwork",                    // lọc p.Id == pageId && p.ChapterId == chapterId
         "AssetsController.IssueAccessLink",                   // lọc r.Id == assetRefId && r.ChapterId == chapterId
         "AssetsController.RestoreVersion",                    // lọc r.Id == assetRefId && r.ChapterId == chapterId

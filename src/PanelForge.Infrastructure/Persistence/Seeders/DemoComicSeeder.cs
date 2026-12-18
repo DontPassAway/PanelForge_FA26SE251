@@ -58,6 +58,33 @@ public static class DemoComicSeeder
             ["Nước Đi Mở Màn", "Thí Tốt", "Nhập Thành", "Chiếu Tướng", "Hoà Cờ?", "Ván Cuối", "Tàn Cuộc"]),
     ];
 
+    public static readonly Guid ShowcaseWorkspaceId = Guid.Parse("b4000000-0000-0000-0000-000000000001");
+    private static readonly Guid ProducerUser = Guid.Parse("33333333-3333-3333-3333-333333333333");
+
+    private static readonly DemoSeries[] ShowcaseList =
+    [
+        new(Guid.Parse("b4000000-0000-0000-0000-000000000002"), "Kỵ Sĩ Mây Trắng",
+            "Cậu bé chăn cừu nhặt được thanh kiếm rơi từ trời và trở thành kỵ sĩ cuối cùng của vương quốc trên mây.",
+            "Fantasy / Adventure", "MANGA", ReadingDirection.RightToLeft,
+            new SKColor(0x1E, 0x3A, 0x8A), new SKColor(0xF8, 0xFA, 0xFC),
+            ["Thanh Kiếm Rơi", "Lên Mây", "Hội Kỵ Sĩ", "Rồng Bão", "Lời Thề", "Bầu Trời Mới"]),
+        new(Guid.Parse("b4000000-0000-0000-0000-000000000003"), "Vệt Sáng Cuối Phố",
+            "Hai người lạ cùng thuê một căn gác nhỏ ở Hà Nội, mỗi người giữ một bí mật về con phố cũ.",
+            "Romance / Slice of Life", "WEBTOON", ReadingDirection.LeftToRight,
+            new SKColor(0xFD, 0xE6, 0x8A), new SKColor(0x7C, 0x2D, 0x12),
+            ["Căn Gác Hai Người", "Ly Cà Phê Muối", "Mưa Phùn", "Bức Thư Cũ", "Cuối Phố"]),
+        new(Guid.Parse("b4000000-0000-0000-0000-000000000004"), "Hồ Sơ Mèo Đen",
+            "Một chú mèo đen biết đọc chữ giúp cô thám tử tập sự phá những vụ án không ai tin là có thật.",
+            "Mystery / Comedy", "MANGA", ReadingDirection.RightToLeft,
+            new SKColor(0x11, 0x18, 0x27), new SKColor(0xA7, 0xF3, 0xD0),
+            ["Vị Khách Bốn Chân", "Chiếc Chìa Khoá Mất", "Đêm Trăng Tròn", "Hồ Sơ Khép Lại"]),
+        new(Guid.Parse("b4000000-0000-0000-0000-000000000005"), "Bếp Đêm Sài Gòn",
+            "Quán ăn chỉ mở từ nửa đêm, mỗi món ăn kể lại một ký ức của người khách ghé qua.",
+            "Food / Drama", "WEBTOON", ReadingDirection.LeftToRight,
+            new SKColor(0xC2, 0x41, 0x0C), new SKColor(0xFF, 0xF7, 0xED),
+            ["Bát Hủ Tiếu Đầu Tiên", "Cơm Tấm Ba Giờ Sáng", "Chè Của Mẹ", "Khách Quen"]),
+    ];
+
     /// <returns>Số bộ truyện vừa seed (0 nếu đã có hoặc thiếu dữ liệu nền).</returns>
     public static async Task<int> SeedAsync(
         PanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, CancellationToken ct = default)
@@ -71,7 +98,36 @@ public static class DemoComicSeeder
 
         if (await db.Series.IgnoreQueryFilters().AnyAsync(s => s.Id == SeriesList[0].Id, ct)) return 0;
 
-        foreach (var d in SeriesList)
+        return await SeedSeriesAsync(db, pages, storage, workspaceId, SeriesList, ct);
+    }
+
+    /// <summary>
+    /// Studio demo thứ hai cho trang chủ Reader: 4 bộ truyện hoàn thành, có bìa, tóm tắt và chương đã phát hành.
+    /// Không phụ thuộc KomaForge (DB dev có thể đã xoá mềm KomaForge). Idempotent theo Id studio, kể cả khi studio
+    /// đã bị xoá mềm: người dùng xoá studio thì không seed lại.
+    /// </summary>
+    /// <returns>Số bộ truyện vừa seed (0 nếu đã có hoặc thiếu tài khoản Producer seed).</returns>
+    public static async Task<int> SeedShowcaseAsync(
+        PanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, CancellationToken ct = default)
+    {
+        if (await db.StudioWorkspaces.IgnoreQueryFilters().AnyAsync(w => w.Id == ShowcaseWorkspaceId, ct)) return 0;
+        if (!await db.Users.AnyAsync(u => u.Id == ProducerUser, ct)) return 0;
+
+        var workspace = StudioWorkspace.Create("Studio Bình Minh", ProducerUser);
+        SetId(workspace, ShowcaseWorkspaceId);
+        db.StudioWorkspaces.Add(workspace);
+        db.WorkspaceMembers.Add(WorkspaceMember.Create(ShowcaseWorkspaceId, ProducerUser, WorkspaceRole.Producer));
+        await db.SaveChangesAsync(ct);
+        await EnsureMembersAsync(db, ShowcaseWorkspaceId, ct);
+
+        return await SeedSeriesAsync(db, pages, storage, ShowcaseWorkspaceId, ShowcaseList, ct);
+    }
+
+    private static async Task<int> SeedSeriesAsync(
+        PanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, Guid workspaceId, DemoSeries[] seriesList,
+        CancellationToken ct)
+    {
+        foreach (var d in seriesList)
         {
             var series = Series.Create(workspaceId, d.Title, d.Direction, d.Synopsis, d.Genre, d.Format);
             SetId(series, d.Id);
@@ -87,7 +143,7 @@ public static class DemoComicSeeder
         await db.SaveChangesAsync(ct);
 
         // Ảnh trang phải gắn vào stage cuối pipeline của bộ truyện thì Reader mới thấy (FinalArtwork).
-        var ids = SeriesList.Select(s => s.Id).ToList();
+        var ids = seriesList.Select(s => s.Id).ToList();
         await DemoPipelineSeeder.EnsureAsync(db, ct, ids);
         var finalStage = await db.Series.Where(s => ids.Contains(s.Id))
             .Select(s => new
@@ -98,7 +154,7 @@ public static class DemoComicSeeder
             })
             .ToDictionaryAsync(x => x.Id, x => x.StageId, ct);
 
-        foreach (var d in SeriesList)
+        foreach (var d in seriesList)
         {
             for (var n = 1; n <= d.Chapters.Length; n++)
             {
@@ -132,7 +188,7 @@ public static class DemoComicSeeder
                 await db.SaveChangesAsync(ct);
             }
         }
-        return SeriesList.Length;
+        return seriesList.Length;
     }
 
     private static async Task EnsureMembersAsync(PanelForgeDbContext db, Guid workspaceId, CancellationToken ct)

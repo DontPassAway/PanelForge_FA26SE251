@@ -71,11 +71,11 @@ public class SeriesCommandTests
         result.Value.WorkspaceId.Should().Be(workspaceId);
     }
 
-    /// <summary>Q45 (Plan 19): Producer bật AI sinh ảnh ngay trong modal tạo Series, chỉ khi Studio đã bật AI.</summary>
+    /// <summary>TASK-445: key ảnh do Admin cấu hình toàn hệ thống, Producer bật AI sinh ảnh khi tạo Series mà không cần Studio có cấu hình AI riêng.</summary>
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task CreateSeries_WithAiImageOn_RequiresStudioAi(bool studioAiEnabled, bool expectSuccess)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CreateSeries_WithAiImageOn_DoesNotNeedStudioAiConfig(bool studioAiEnabled)
     {
         var workspaceId = Guid.NewGuid();
         var userId = Guid.NewGuid();
@@ -99,9 +99,8 @@ public class SeriesCommandTests
         var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
             new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.DraftPerStep), CancellationToken.None);
 
-        result.IsSuccess.Should().Be(expectSuccess, result.ErrorMessage);
-        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
-        else result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.AiDisabled);
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
     }
 
     /// <summary>

@@ -16,6 +16,7 @@ using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
+using SeriesEntity = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.Application.Features.AiImages.Commands.ProcessNextAiImageDraft;
 
@@ -66,38 +67,9 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == draft.PanelId, ct);
         if (series is null || chapter is null || panel is null)
             return await FailAsync(draft, null, ResultErrorCodes.NotFound, "Panel của nháp không còn tồn tại.", ct);
-        if (series.AiImageLevel == AiImageLevel.Off)
-            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "AI sinh ảnh đã bị tắt cho Series này.", ct);
 
-        // ── Cổng: AI bật, availability (reset tháng + token), quota ảnh, dung lượng, provider, credential, model ──
-        var config = await _db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == draft.WorkspaceId, ct);
-        if (config is null)
-            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "Studio chưa có cấu hình AI.", ct);
-        var availability = await _usage.CheckAvailabilityAsync(draft.WorkspaceId, ct);
-        if (!availability.IsAvailable)
-        {
-            await _usage.RecordAsync(new AiUsageEntry(draft.WorkspaceId, AiImageDraftRules.Feature, availability.BlockedReason!.Value,
-                ErrorMessage: availability.Message, UserId: draft.RequestedByUserId), ct);
-            return await FailAsync(draft, null, availability.BlockedReason == AiUsageStatus.QuotaExceeded
-                ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled, availability.Message ?? "AI không khả dụng.", ct);
-        }
-        if (!config.HasImageQuotaFor(1))
-            return await FailAsync(draft, null, ResultErrorCodes.AiQuotaExceeded,
-                $"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}).", ct);
-        var hasRoom = await _db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == draft.WorkspaceId)
-            .Select(w => w.StorageQuotaBytes == 0 || w.UsedStorageBytes + AiImageDraftRules.EstimatedImageBytes <= w.StorageQuotaBytes)
-            .FirstOrDefaultAsync(ct);
-        if (!hasRoom)
-            return await FailAsync(draft, null, ResultErrorCodes.Conflict, "Vượt quota dung lượng của Workspace, không đủ chỗ lưu ảnh AI.", ct);
-
-        // TASK-425.34, plan 24: tuyến Ảnh của nền tảng, Series đã ghim thì theo model ghim
-        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
-        if (!route.IsSuccess)
-            return await FailAsync(draft, null, route.ErrorCode!, route.ErrorMessage!, ct);
-        var chosen = AiImageModels.Choose(route.Value!, series);
-        if (!chosen.IsSuccess)
-            return await FailAsync(draft, null, chosen.ErrorCode!, chosen.ErrorMessage!, ct);
-        var choice = chosen.Value!;
+        if (await PassGatesAsync(draft, series, AiImageDraftRules.Feature, ct) is not { } gate) return true;
+        var (config, choice) = (gate.Config, gate.Choice);
         var (provider, model) = (choice.Provider, choice.Model);
         var attempts = choice.Attempts;
 
@@ -143,6 +115,11 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
                 JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [],
                 Math.Max(0, Math.Min(AiImageDraftRules.MaxReferences, ImageGenRequest.MaxReferences - references.Count)), ct));
 
+        // Ảnh theo đúng hình khung panel (không truyền thì Gemini ra ảnh vuông); khung chưa đặt trên trang thì để model tự chọn
+        var page = await _db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId)
+            .Select(p => new { p.WidthPx, p.HeightPx }).FirstOrDefaultAsync(ct);
+        var aspect = page is null ? null : AiImageDraftRules.PanelAspectRatio(panel.BoundingBox, page.WidthPx, page.HeightPx);
+
         // TASK-425.34, plan 24: lỗi phía nhà cung cấp → model dự phòng cùng API → API dự phòng. Một lượt gọi AI đã tính ở trên;
         // lượt lỗi vẫn ghi log. Bị chặn an toàn thì KHÔNG thử tiếp.
         ImageGenResponse response = null!;
@@ -155,49 +132,20 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             if (i > 0)
             {
                 if (!AiImageModels.ShouldTryNext(response, current, attempts[i])) break;
-                await RecordStepAsync(run, current, references.Count, draft, response, null, i, ct);
+                await RecordStepAsync(run, current, references.Count, aspect, draft, response, null, i, ct);
             }
             (current, attempt) = (attempts[i], i + 1);
             (provider, model) = (current.Provider, current.Model);
-            response = await _aiClient.GenerateImageAsync(new ImageGenRequest(provider, model, current.Credential.ApiKey, draft.Prompt,
-                references, AccountId: current.Credential.AccountId), ct);
-            bytes = response is { Succeeded: true, ImageBase64: { Length: > 0 } b64 } ? TryDecode(b64) : null;
-            contentType = bytes is null ? null : AssetRules.DetectImageContentType(bytes);
-            if (response.Succeeded && (contentType is null || bytes!.Length > AssetRules.MaxArtworkBytes))
-                response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = "Ảnh trả về không hợp lệ (không phải PNG/JPEG/WebP hoặc quá lớn)." };
+            (response, bytes, contentType) = await CallAsync(current, draft.Prompt, references, aspect, ct);
         }
 
-        Asset? asset = null;
-        if (response.Succeeded)
+        (response, var asset) = await StoreAsync(draft, config, response, bytes, contentType, new Dictionary<string, string>
         {
-            var hash = AssetRules.ComputeSha256(bytes!);
-            asset = await _db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == draft.WorkspaceId && a.Sha256 == hash, ct);
-            if (asset is null)
-            {
-                var workspace = await _db.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == draft.WorkspaceId, ct);
-                if (workspace is null || !workspace.TryReserveStorage(bytes!.Length))
-                    response = response with { Succeeded = false, ErrorCode = "STORAGE_QUOTA", ErrorMessage = "Vượt quota dung lượng của Workspace, không lưu được ảnh." };
-                else
-                {
-                    asset = Asset.Create(draft.WorkspaceId, hash, bytes.Length, contentType!);
-                    await _storage.SaveAsync(asset.StorageKey, bytes, new AssetObjectInfo(contentType!, new Dictionary<string, string>
-                    {
-                        ["series"] = series.Title, ["chapter"] = $"{chapter.ChapterNumber:0.##}", ["panel"] = panel.PanelNumber.ToString(),
-                        ["source"] = $"ai-image-draft {draft.Tool} {provider}/{model}",
-                        ["generated-at"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    }), ct);
-                    _db.Assets.Add(asset);
-                }
-            }
-            if (response.Succeeded)
-            {
-                var wasNear = config.IsImageQuotaNearLimit(DateTime.UtcNow);
-                config.RecordImages(1);
-                if (!wasNear && config.IsImageQuotaNearLimit(DateTime.UtcNow)) await WarnProducersAsync(config, ct);
-            }
-        }
+            ["series"] = series.Title, ["chapter"] = $"{chapter.ChapterNumber:0.##}", ["panel"] = panel.PanelNumber.ToString(),
+            ["source"] = $"ai-image-draft {draft.Tool} {provider}/{model}"
+        }, ct);
 
-        await RecordStepAsync(run, current, references.Count, draft, response, asset, attempt, ct);
+        await RecordStepAsync(run, current, references.Count, aspect, draft, response, asset, attempt, ct);
 
         if (!response.Succeeded)
             return await FailAsync(draft, run, response.SafetyBlocked ? "SAFETY_BLOCKED" : response.ErrorCode ?? ResultErrorCodes.AiUnavailable,
@@ -221,27 +169,10 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         var entryName = await _db.BibleEntries.AsNoTracking().Where(e => e.Id == draft.BibleEntryId).Select(e => e.Name).FirstOrDefaultAsync(ct);
         if (series is null || entryName is null)
             return await FailAsync(draft, null, ResultErrorCodes.NotFound, "Mục Bible của nháp không còn tồn tại.", ct);
-        if (series.AiImageLevel == AiImageLevel.Off)
-            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "AI sinh ảnh đã bị tắt cho Series này.", ct);
 
-        var config = await _db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == draft.WorkspaceId, ct);
-        if (config is null)
-            return await FailAsync(draft, null, ResultErrorCodes.AiDisabled, "Studio chưa có cấu hình AI.", ct);
-        if (!config.HasImageQuotaFor(1))
-            return await FailAsync(draft, null, ResultErrorCodes.AiQuotaExceeded,
-                $"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}).", ct);
-        var hasRoom = await _db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == draft.WorkspaceId)
-            .Select(w => w.StorageQuotaBytes == 0 || w.UsedStorageBytes + AiImageDraftRules.EstimatedImageBytes <= w.StorageQuotaBytes)
-            .FirstOrDefaultAsync(ct);
-        if (!hasRoom)
-            return await FailAsync(draft, null, ResultErrorCodes.Conflict, "Vượt quota dung lượng của Workspace, không đủ chỗ lưu ảnh AI.", ct);
-
-        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
-        if (!route.IsSuccess) return await FailAsync(draft, null, route.ErrorCode!, route.ErrorMessage!, ct);
-        var chosen = AiImageModels.Choose(route.Value!, series);
-        if (!chosen.IsSuccess) return await FailAsync(draft, null, chosen.ErrorCode!, chosen.ErrorMessage!, ct);
-        var choice = chosen.Value!;
-        var provider = choice.Provider;
+        if (await PassGatesAsync(draft, series, ModelSheetFeature, ct) is not { } gate) return true;
+        var (config, choice) = (gate.Config, gate.Choice);
+        var (provider, model) = (choice.Provider, choice.Model);
 
         draft.Start(null);
         try { await _db.SaveChangesAsync(ct); }
@@ -252,71 +183,145 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         {
             await _usage.RecordAsync(new AiUsageEntry(draft.WorkspaceId, ModelSheetFeature, started.BlockedReason!.Value,
                 ErrorMessage: started.Message, UserId: draft.RequestedByUserId), ct);
-            return await FailAsync(draft, null, ResultErrorCodes.AiQuotaExceeded, started.Message ?? "Đã chạm giới hạn lượt gọi AI.", ct);
+            return await FailSheetAsync(draft, entryName, ResultErrorCodes.AiQuotaExceeded, started.Message ?? "Đã chạm giới hạn lượt gọi AI.", ct);
         }
         var references = await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
             JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
             JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [], 1, ct);
 
+        // Model Sheet không gắn khung panel: để model tự chọn tỉ lệ
         ImageGenResponse response = null!;
         byte[]? bytes = null;
         string? contentType = null;
-        var model = choice.Model;
         var current = choice.Attempts[0];
         for (var i = 0; i < choice.Attempts.Count; i++)
         {
             if (i > 0 && !AiImageModels.ShouldTryNext(response, current, choice.Attempts[i])) break;
             current = choice.Attempts[i];
             (provider, model) = (current.Provider, current.Model);
-            response = await _aiClient.GenerateImageAsync(new ImageGenRequest(provider, model, current.Credential.ApiKey, draft.Prompt,
-                references, AccountId: current.Credential.AccountId), ct);
-            bytes = response is { Succeeded: true, ImageBase64: { Length: > 0 } b64 } ? TryDecode(b64) : null;
-            contentType = bytes is null ? null : AssetRules.DetectImageContentType(bytes);
-            if (response.Succeeded && (contentType is null || bytes!.Length > AssetRules.MaxArtworkBytes))
-                response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = "Ảnh trả về không hợp lệ (không phải PNG/JPEG/WebP hoặc quá lớn)." };
+            (response, bytes, contentType) = await CallAsync(current, draft.Prompt, references, null, ct);
             await RecordModelSheetUsageAsync(draft, current, response, ct);
         }
 
-        Asset? asset = null;
-        if (response.Succeeded)
+        (response, var asset) = await StoreAsync(draft, config, response, bytes, contentType, new Dictionary<string, string>
         {
-            var hash = AssetRules.ComputeSha256(bytes!);
-            asset = await _db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == draft.WorkspaceId && a.Sha256 == hash, ct);
-            if (asset is null)
-            {
-                var workspace = await _db.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == draft.WorkspaceId, ct);
-                if (workspace is null || !workspace.TryReserveStorage(bytes!.Length))
-                    response = response with { Succeeded = false, ErrorCode = "STORAGE_QUOTA", ErrorMessage = "Vượt quota dung lượng của Workspace, không lưu được ảnh." };
-                else
-                {
-                    asset = Asset.Create(draft.WorkspaceId, hash, bytes.Length, contentType!);
-                    await _storage.SaveAsync(asset.StorageKey, bytes, new AssetObjectInfo(contentType!, new Dictionary<string, string>
-                    {
-                        ["series"] = series.Title, ["bible-entry"] = entryName,
-                        ["source"] = $"ai-model-sheet {provider}/{model}",
-                        ["generated-at"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    }), ct);
-                    _db.Assets.Add(asset);
-                }
-            }
-            if (response.Succeeded)
-            {
-                var wasNear = config.IsImageQuotaNearLimit(DateTime.UtcNow);
-                config.RecordImages(1);
-                if (!wasNear && config.IsImageQuotaNearLimit(DateTime.UtcNow)) await WarnProducersAsync(config, ct);
-            }
-        }
+            ["series"] = series.Title, ["bible-entry"] = entryName, ["source"] = $"ai-model-sheet {provider}/{model}"
+        }, ct);
         if (!response.Succeeded)
-            return await FailAsync(draft, null, response.SafetyBlocked ? "SAFETY_BLOCKED" : response.ErrorCode ?? ResultErrorCodes.AiUnavailable,
+            return await FailSheetAsync(draft, entryName, response.SafetyBlocked ? "SAFETY_BLOCKED" : response.ErrorCode ?? ResultErrorCodes.AiUnavailable,
                 response.ErrorMessage ?? "Không sinh được ảnh.", ct);
 
         draft.MarkReady(asset!.Id, asset.Sha256, provider, model);
+        NotifySheetFinished(draft, entryName, null);
         await _db.SaveChangesAsync(ct);
         if (!choice.Pinned && !current.IsFallbackApi) await PinSeriesAsync(series.Id, current, ct);
         return true;
     }
 
     public const string ModelSheetFeature = "AiImages.BibleModelSheet";
+
+    private sealed record Gate(WorkspaceAiConfig Config, AiImageModelChoice Choice);
+
+    /// <summary>
+    /// Cổng chung của nháp panel và Model Sheet, kiểm lại lúc chạy vì có thể đã đổi từ lúc xếp hàng: mức AI của Series, AI khả dụng
+    /// (bật, reset tháng, token), quota ảnh, dung lượng, tuyến Ảnh + model. null = nháp đã bị đánh thất bại (chưa gọi AI, chưa báo ai).
+    /// </summary>
+    private async Task<Gate?> PassGatesAsync(AiImageDraft draft, SeriesEntity series, string feature, CancellationToken ct)
+    {
+        if (series.AiImageLevel == AiImageLevel.Off)
+            return await FailGateAsync(draft, ResultErrorCodes.AiDisabled, "AI sinh ảnh đã bị tắt cho Series này.", ct);
+
+        var config = await _db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == draft.WorkspaceId, ct);
+        if (config is null)
+        {
+            // Key ảnh nằm ở Admin; Studio chưa có cấu hình AI thì tạo mặc định (không giới hạn ảnh) để vẫn đếm lượt dùng.
+            config = WorkspaceAiConfig.Create(draft.WorkspaceId);
+            _db.WorkspaceAiConfigs.Add(config);
+            await _db.SaveChangesAsync(ct);
+        }
+        var availability = await _usage.CheckAvailabilityAsync(draft.WorkspaceId, ct);
+        if (!availability.IsAvailable)
+        {
+            await _usage.RecordAsync(new AiUsageEntry(draft.WorkspaceId, feature, availability.BlockedReason!.Value,
+                ErrorMessage: availability.Message, UserId: draft.RequestedByUserId), ct);
+            return await FailGateAsync(draft, availability.BlockedReason == AiUsageStatus.QuotaExceeded
+                ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled, availability.Message ?? "AI không khả dụng.", ct);
+        }
+        if (!config.HasImageQuotaFor(1))
+            return await FailGateAsync(draft, ResultErrorCodes.AiQuotaExceeded,
+                $"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}).", ct);
+        var hasRoom = await _db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == draft.WorkspaceId)
+            .Select(w => w.StorageQuotaBytes == 0 || w.UsedStorageBytes + AiImageDraftRules.EstimatedImageBytes <= w.StorageQuotaBytes)
+            .FirstOrDefaultAsync(ct);
+        if (!hasRoom)
+            return await FailGateAsync(draft, ResultErrorCodes.Conflict, "Vượt quota dung lượng của Workspace, không đủ chỗ lưu ảnh AI.", ct);
+
+        // TASK-425.34, plan 24: tuyến Ảnh của nền tảng, Series đã ghim thì theo model ghim
+        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
+        if (!route.IsSuccess) return await FailGateAsync(draft, route.ErrorCode!, route.ErrorMessage!, ct);
+        var chosen = AiImageModels.Choose(route.Value!, series);
+        if (!chosen.IsSuccess) return await FailGateAsync(draft, chosen.ErrorCode!, chosen.ErrorMessage!, ct);
+        return new Gate(config, chosen.Value!);
+    }
+
+    private async Task<Gate?> FailGateAsync(AiImageDraft draft, string code, string message, CancellationToken ct)
+    {
+        await FailAsync(draft, null, code, message, ct);
+        return null;
+    }
+
+    /// <summary>Gọi một model. Ảnh trả về phải là PNG/JPEG/WebP và không vượt cỡ artwork, nếu không coi như lỗi INVALID_OUTPUT (được thử model kế).</summary>
+    private async Task<(ImageGenResponse Response, byte[]? Bytes, string? ContentType)> CallAsync(AiImageAttempt attempt, string prompt,
+        IReadOnlyList<ImageReference> references, double? aspectRatio, CancellationToken ct)
+    {
+        var response = await _aiClient.GenerateImageAsync(new ImageGenRequest(attempt.Provider, attempt.Model, attempt.Credential.ApiKey,
+            prompt, references, AccountId: attempt.Credential.AccountId, AspectRatio: aspectRatio), ct);
+        var bytes = response is { Succeeded: true, ImageBase64: { Length: > 0 } b64 } ? TryDecode(b64) : null;
+        var contentType = bytes is null ? null : AssetRules.DetectImageContentType(bytes);
+        if (response.Succeeded && (contentType is null || bytes!.Length > AssetRules.MaxArtworkBytes))
+            response = response with { Succeeded = false, ErrorCode = "INVALID_OUTPUT", ErrorMessage = "Ảnh trả về không hợp lệ (không phải PNG/JPEG/WebP hoặc quá lớn)." };
+        return (response, bytes, contentType);
+    }
+
+    /// <summary>
+    /// Lưu ảnh vào kho theo hash (BR-13; trùng nội dung thì dùng lại Asset) rồi đếm quota ảnh, chạm 80% thì báo Producer một lần.
+    /// Hết dung lượng Workspace → lượt thành thất bại STORAGE_QUOTA. Lượt đã thất bại thì trả nguyên.
+    /// </summary>
+    private async Task<(ImageGenResponse Response, Asset? Asset)> StoreAsync(AiImageDraft draft, WorkspaceAiConfig config,
+        ImageGenResponse response, byte[]? bytes, string? contentType, Dictionary<string, string> info, CancellationToken ct)
+    {
+        if (!response.Succeeded) return (response, null);
+        var hash = AssetRules.ComputeSha256(bytes!);
+        var asset = await _db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == draft.WorkspaceId && a.Sha256 == hash, ct);
+        if (asset is null)
+        {
+            var workspace = await _db.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == draft.WorkspaceId, ct);
+            if (workspace is null || !workspace.TryReserveStorage(bytes!.Length))
+                return (response with { Succeeded = false, ErrorCode = "STORAGE_QUOTA", ErrorMessage = "Vượt quota dung lượng của Workspace, không lưu được ảnh." }, null);
+            asset = Asset.Create(draft.WorkspaceId, hash, bytes.Length, contentType!);
+            info["generated-at"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            await _storage.SaveAsync(asset.StorageKey, bytes, new AssetObjectInfo(contentType!, info), ct);
+            _db.Assets.Add(asset);
+        }
+        var wasNear = config.IsImageQuotaNearLimit(DateTime.UtcNow);
+        config.RecordImages(1);
+        if (!wasNear && config.IsImageQuotaNearLimit(DateTime.UtcNow)) await WarnProducersAsync(config, ct);
+        return (response, asset);
+    }
+
+    /// <summary>Model Sheet không có AiWorkflowRun nên báo người yêu cầu trực tiếp, như nháp panel báo qua NotifyRequesterOfFinish.</summary>
+    private void NotifySheetFinished(AiImageDraft draft, string entryName, string? error) =>
+        _db.Notifications.Add(Notification.Create(draft.RequestedByUserId,
+            error is null ? NotificationType.AiRunCompleted : NotificationType.AiRunFailed,
+            error is null ? "Model Sheet AI đã xong" : "Không sinh được Model Sheet AI",
+            error is null ? $"Nháp Model Sheet của {entryName} đang chờ bạn quyết định." : error,
+            seriesId: draft.SeriesId, bibleEntryId: draft.BibleEntryId));
+
+    private async Task<bool> FailSheetAsync(AiImageDraft draft, string entryName, string code, string message, CancellationToken ct)
+    {
+        NotifySheetFinished(draft, entryName, message);
+        return await FailAsync(draft, null, code, message, ct);
+    }
 
     private async Task RecordModelSheetUsageAsync(AiImageDraft draft, AiImageAttempt attempt, ImageGenResponse response, CancellationToken ct)
     {
@@ -344,13 +349,13 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         catch (DbUpdateConcurrencyException) { } // Series vừa được sửa: ảnh kế tiếp ghim lại
     }
 
-    private async Task RecordStepAsync(AiWorkflowRun run, AiImageAttempt attempt, int referenceCount,
+    private async Task RecordStepAsync(AiWorkflowRun run, AiImageAttempt attempt, int referenceCount, double? aspectRatio,
         AiImageDraft draft, ImageGenResponse response, Asset? asset, int stepIndex, CancellationToken ct) =>
         await CopilotGate.RecordAttemptAsync(_db, _usage, run, AiAgentType.Artist, attempt.Credential, attempt.Model,
             AiCapability.Image, attempt.IsFallbackApi, 0, $"AiAgents.Copilot.{draft.PromptTemplate}", draft.PromptTemplate,
             new CopilotResponse(response.Succeeded, null, null, draft.PromptTemplate, $"image:{attempt.Provider}", response.PromptTokens,
                 response.CompletionTokens, 0, response.StartedAtUtc, response.CompletedAtUtc, response.ErrorCode, response.ErrorMessage),
-            new { provider = attempt.Provider, model = attempt.Model, references = referenceCount, timeoutSeconds = _settings.ImageTimeoutSeconds },
+            new { provider = attempt.Provider, model = attempt.Model, references = referenceCount, aspectRatio, timeoutSeconds = _settings.ImageTimeoutSeconds },
             new { draftId = draft.Id, draft.Tool, draft.Prompt, draft.InputAssetReferenceId, response.SafetyBlocked },
             response.Succeeded ? AiJson.Serialize(new { draftId = draft.Id, assetId = asset!.Id, asset.Sha256 }) : null,
             draft.RequestedByUserId, ct, stepIndex);

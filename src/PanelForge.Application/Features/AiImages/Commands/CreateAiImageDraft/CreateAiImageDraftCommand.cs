@@ -157,11 +157,10 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
 
         // ── Cổng rẻ trước khi vào hàng đợi; worker kiểm lại đầy đủ (quota token, credential) lúc chạy ──
         var config = await _db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, ct);
-        if (config is null)
-            return Fail("Studio chưa có cấu hình AI.", ResultErrorCodes.AiDisabled);
+        // Key ảnh nằm ở Admin (tuyến Ảnh của nền tảng); Studio chưa có cấu hình AI = chưa giới hạn quota ảnh.
         var pendingInWorkspace = await _db.AiImageDrafts.AsNoTracking().CountAsync(d => d.WorkspaceId == series.WorkspaceId
             && (d.Status == AiImageDraftStatus.Queued || d.Status == AiImageDraftStatus.Running), ct);
-        if (!config.HasImageQuotaFor(pendingInWorkspace + 1))
+        if (config is not null && !config.HasImageQuotaFor(pendingInWorkspace + 1))
             return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}, đang chờ {pendingInWorkspace}).",
                 ResultErrorCodes.AiQuotaExceeded);
         // TASK-425.34: model theo API ảnh của Studio / model ghim của Series (worker chọn lại lúc chạy, có thể sang model dự phòng)

@@ -79,11 +79,6 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
         if (!Enum.IsDefined(readingDir) || !Enum.IsDefined(readerLayout))
             return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
 
-        // Q45: Producer bật AI sinh ảnh ở cấp Series ngay khi tạo, chỉ khi Studio đã bật AI
-        if (command.AiImageLevel != AiImageLevel.Off
-            && !await _dbContext.WorkspaceAiConfigs.AnyAsync(c => c.WorkspaceId == command.WorkspaceId, cancellationToken))
-            return Result<SeriesDto>.Failure("Studio chưa có cấu hình AI nên chưa bật được AI sinh ảnh cho Series.", ResultErrorCodes.AiDisabled);
-
         // 4. Tạo Series entity
         DomainSeries series;
         try
