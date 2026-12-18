@@ -38,6 +38,7 @@ using PanelForge.Application.Features.Assets.Commands.RestoreArtworkVersion;
 using PanelForge.Application.Features.Assets.Commands.UploadArtwork;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Pages.Queries.GetPageById;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Workspaces;
@@ -1150,9 +1151,34 @@ public sealed class AiImageDraftTests
 
         await ChooseImageAsync(c, panels[0].Id);
         if (panels.Count > 1)
-            (await SubmitAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "còn panel chưa có ảnh chốt");
+        {
+            // Tạm coi như chương chưa có lưới để kiểm luật "đủ ảnh" của luồng cũ, rồi trả lại trạng thái ô.
+            var cells = (await c.H.Db.StageTasks.ToListAsync()).Select(t => (Cell: t, t.Status)).ToList();
+            foreach (var (cell, _) in cells) c.H.Db.Entry(cell).Property(x => x.Status).CurrentValue = StageTaskStatus.Cancelled;
+            await c.H.Db.SaveChangesAsync();
+            (await SubmitAsync(c)).ErrorMessage.Should().Contain("chưa đủ ảnh chốt");
+            foreach (var (cell, status) in cells) c.H.Db.Entry(cell).Property(x => x.Status).CurrentValue = status;
+            await c.H.Db.SaveChangesAsync();
+        }
         foreach (var panel in panels.Skip(1)) await ChooseImageAsync(c, panel.Id);
         await ChooseRemainingPagesAsync(c);
+
+        // 456.19: chương còn lưới thì cả bốn lệnh của luồng cũ đều bị từ chối, kể cả khi còn dòng nộp cũ.
+        var oldSubmission = AiChapterSubmission.Create(Guid.NewGuid(), AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId,
+            AiChapterSubmissionAction.Submitted, AiHarness.Editor);
+        c.H.Db.AiChapterSubmissions.Add(oldSubmission);
+        await c.H.Db.SaveChangesAsync();
+        (await SubmitAsync(c)).ErrorMessage.Should().Contain("đã có lưới việc");
+        (await new ReopenAiChapterCommandHandler(c.H.Db, c.H.Auth)
+                .Handle(new ReopenAiChapterCommand(AiDemoSeeder.ChapterId, AiHarness.Editor), default))
+            .ErrorMessage.Should().Contain("đã có lưới việc");
+        (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved)).ErrorMessage.Should().Contain("đã có lưới việc");
+        (await ApproveAllAsync(c)).ErrorMessage.Should().Contain("đã có lưới việc");
+        (await c.H.Db.AiPageReviews.AnyAsync()).Should().BeFalse();
+        c.H.Db.AiChapterSubmissions.Remove(oldSubmission);
+        // Khoá chữ và cổng Q45 chỉ áp dụng cho chương không còn ô hoạt động (456.19).
+        foreach (var cell in await c.H.Db.StageTasks.ToListAsync()) cell.Cancel();
+        await c.H.Db.SaveChangesAsync();
 
         (await ReviewPageAsync(c, AiHarness.Producer, AiPageReviewDecision.Approved)).ErrorCode
             .Should().Be(ResultErrorCodes.AiChapterNotSubmitted, "Producer chỉ duyệt khi Editor đã nộp chương");
@@ -1169,7 +1195,7 @@ public sealed class AiImageDraftTests
         (await SubmitAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "đã nộp rồi");
         (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
                 new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panels[0].Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, null), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "ảnh bị khoá khi chương đã nộp");
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "chương không còn ô thì không Artist nào giữ ô để tạo nháp");
         (await new AddElementCommandHandler(c.H.Pages.Object, c.H.Db).Handle(new AddElementCommand(
                 c.Panel.PageId, "SPEECH_BALLOON", 0, 0, 600, 400, 99, "thêm", null, AiHarness.Editor), default))
             .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "lớp chữ cũng khoá khi chương đã nộp");
@@ -1187,9 +1213,6 @@ public sealed class AiImageDraftTests
         async Task<ChapterLockGateItem?> GateItemAsync() =>
             (await ChapterLockGate.EvaluateAsync(c.H.Db, await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId), default))
             .FirstOrDefault(i => i.Code == "AI_PAGES_NOT_APPROVED");
-        // Cổng Q45 chỉ áp dụng cho chương không còn ô hoạt động.
-        foreach (var cell in await c.H.Db.StageTasks.ToListAsync()) cell.Cancel();
-        await c.H.Db.SaveChangesAsync();
         var gate = await GateItemAsync();
         Assert.NotNull(gate);
         gate.Blocking.Should().BeTrue();
