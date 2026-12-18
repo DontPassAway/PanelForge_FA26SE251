@@ -7794,6 +7794,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(500)")
                         .HasColumnName("reopen_reason");
 
+                    b.Property<DateTime?>("ReviewClaimedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("review_claimed_at");
+
                     b.Property<Guid?>("ReviewerUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("reviewer_user_id");

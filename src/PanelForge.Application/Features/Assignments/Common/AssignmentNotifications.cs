@@ -17,8 +17,8 @@ internal static class AssignmentNotifications
     public static Notification ChangeRequestDueSoon(ChangeRequest cr) => Notification.Create(
         cr.ResponsibleUserId, NotificationType.ChangeRequestDueSoon, "Yêu cầu sửa sắp đến hạn", DescribeChangeRequest(cr), cr.WorkItemId, cr.ChapterId);
 
-    public static Notification ChangeRequestOverdue(ChangeRequest cr) => Notification.Create(
-        cr.ResponsibleUserId, NotificationType.ChangeRequestOverdue, "Yêu cầu sửa đã quá hạn", DescribeChangeRequest(cr), cr.WorkItemId, cr.ChapterId);
+    public static Notification ChangeRequestOverdue(Guid userId, ChangeRequest cr) => Notification.Create(
+        userId, NotificationType.ChangeRequestOverdue, "Yêu cầu sửa đã quá hạn", DescribeChangeRequest(cr), cr.WorkItemId, cr.ChapterId);
 
     private static string DescribeChangeRequest(ChangeRequest cr)
     {

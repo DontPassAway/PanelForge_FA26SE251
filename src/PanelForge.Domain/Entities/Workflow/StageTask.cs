@@ -29,6 +29,8 @@ public class StageTask : BaseEntity
     /// </summary>
     public List<Guid> FlaggedPanelIds { get; private set; } = [];
     public Guid? ReviewerUserId { get; private set; }
+    /// <summary>UHC-S1: lúc Editor mở duyệt; chỉ có giá trị khi ô đang UnderReview.</summary>
+    public DateTime? ReviewClaimedAt { get; private set; }
     public Guid? CurrentSubmissionId { get; private set; }
     public DateTime? StartedAt { get; private set; }
     /// <summary>
@@ -178,6 +180,7 @@ public class StageTask : BaseEntity
         if (Status != StageTaskStatus.Submitted) throw Invalid("mở duyệt");
         ReviewerUserId = reviewerUserId;
         Status = StageTaskStatus.UnderReview;
+        ReviewClaimedAt = DateTime.UtcNow;
         Touch();
     }
 
@@ -367,7 +370,12 @@ public class StageTask : BaseEntity
         OutdatedReason = null;
     }
 
-    private void Touch() => UpdatedAt = DateTime.UtcNow;
+    private void Touch()
+    {
+        // Mọi chuyển trạng thái đều qua đây: rời UnderReview bằng đường nào thì khoá duyệt cũng hết.
+        if (Status != StageTaskStatus.UnderReview) ReviewClaimedAt = null;
+        UpdatedAt = DateTime.UtcNow;
+    }
 
     private InvalidOperationException Invalid(string action) =>
         new($"Không thể {action} ô việc đang ở trạng thái {Status}.");

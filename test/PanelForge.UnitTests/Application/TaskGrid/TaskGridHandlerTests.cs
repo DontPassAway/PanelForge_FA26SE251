@@ -2324,6 +2324,25 @@ public class TaskGridHandlerTests
         cr.Status.Should().Be(ChangeRequestStatus.Verified);
     }
 
+    /// <summary>UHC-S10: phiếu chỉ gửi sang ô Chữ vẫn phải tôn trọng khoá duyệt của Editor khác trên ô tranh.</summary>
+    [Fact]
+    public async Task RequestChanges_LetteringLayer_WhileAnotherEditorReviewsColor_IsConflict()
+    {
+        var f = new Fixture();
+        var color = (await f.SubmitColorBothPages())[0];
+        var panel = f.Panels.First(p => p.PageId == color.PageId);
+        var item = new StageTaskChangeItemRequest(panel.Id, ChangeRequestLayer.Lettering, "Thoại tràn bóng");
+        color.OpenReview(Guid.NewGuid());
+
+        (await RequestChanges(f, color, item)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        f.ChangeRequests.Should().BeEmpty();
+        f.Cell(f.Lettering, 0).Status.Should().Be(StageTaskStatus.Approved);
+
+        color.ReleaseReview();
+        color.OpenReview(f.EditorId);
+        (await RequestChanges(f, color, item)).IsSuccess.Should().BeTrue();
+    }
+
     /// <summary>
     /// Q41/BR-39: Letter đã nộp nhưng nhánh tranh (Ink) còn đang làm. Duyệt chờ đủ nhánh, còn trả sửa lớp Chữ thì làm riêng được:
     /// chỉ ô Letter về ReworkRequired, Ink giữ nguyên, Letterer nhận phiếu. Người làm chữ không tự trả ô mình (BR-06).

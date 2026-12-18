@@ -114,5 +114,19 @@ public enum NotificationType
     ThreadOverdue = 56,
     WalletTopupCredited = 57,
     WalletRefundCredited = 58,
-    PaymentExceptionRecorded = 59
+    PaymentExceptionRecorded = 59,
+    /// <summary>Gửi Editor đang giữ khoá duyệt quá lâu, rồi Producer (UHC-S1).</summary>
+    ReviewLockHeld = 60,
+    /// <summary>Gửi người duyệt khi bài nộp chờ quá lâu, rồi Producer (UHC-S2, S7, S8).</summary>
+    ReviewQueueStale = 61,
+    /// <summary>Gửi Producer và Publisher khi chương có nguy cơ trễ ngày phát hành (UHC-S6).</summary>
+    ReleaseAtRisk = 62,
+    /// <summary>Gửi người dịch khi ấn bản sắp đến hạn (UHC-S7).</summary>
+    EditionDue = 63,
+    /// <summary>Gửi người dịch, người giao và Producer khi ấn bản quá hạn (UHC-S7).</summary>
+    EditionOverdue = 64,
+    /// <summary>Gửi Artist khi thiết kế Bible sắp đến hạn, thêm Editor khi quá hạn (UHC-S8).</summary>
+    BibleDesignDue = 65,
+    /// <summary>Gửi Producer khi chương chưa bắt đầu sản xuất nằm yên quá lâu (UHC-S9).</summary>
+    PreProductionIdle = 66
 }
