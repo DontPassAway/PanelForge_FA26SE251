@@ -67,6 +67,14 @@ public sealed class SeriesCollaborationsController(IMediator mediator) : Control
     public async Task<IActionResult> Accept(Guid id, CancellationToken ct) =>
         ToResult(await mediator.Send(new AcceptSeriesCollaborationCommand(id, CurrentUserId), ct));
 
+    [HttpGet("api/series/{sourceSeriesId:guid}/studio-chapters")]
+    [ProducesResponseType(typeof(IReadOnlyList<StudioChapterStateDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> StudioChapters(Guid sourceSeriesId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new GetStudioChapterStatesQuery(sourceSeriesId, CurrentUserId), ct));
+
     [HttpPost("api/series/{sourceSeriesId:guid}/chapters/{chapterId:guid}/send-to-studio")]
     [ProducesResponseType(typeof(SentChapterDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
