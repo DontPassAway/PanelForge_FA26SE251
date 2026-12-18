@@ -3,11 +3,13 @@ using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionReadiness;
 using PanelForge.Application.Features.Chapters.Queries.GetMyEditionTasks;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workflow;
@@ -229,15 +231,44 @@ public class EditionBranchTests
         result.Value.AssigneeUserId.Should().Be(_lettererId);
     }
 
+    /// <summary>Chương AI cũ chưa có lưới: bản dịch vẫn mở khi Editor đang sửa và khoá khi đã nộp, như trước.</summary>
+    [Fact]
+    public async Task AiChapterWithoutGrid_KeepsOldTranslationLock()
+    {
+        _series.SetAiImageLevel(AiImageLevel.DraftPerStep);
+        var chapter = Chapter.Create(_series.Id, 12, "Chương AI cũ").InProduction();
+        var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
+        _db.Chapters.Add(chapter);
+        _db.Pages.Add(page);
+        await _db.SaveChangesAsync();
+
+        (await EditionWorkGuard.PageTranslationLocksAsync(_db, chapter, [page.Id], default))[page.Id].Should().BeNull();
+
+        _db.AiChapterSubmissions.Add(AiChapterSubmission.Create(_series.WorkspaceId, _series.Id, chapter.Id,
+            AiChapterSubmissionAction.Submitted, _editorId));
+        await _db.SaveChangesAsync();
+        (await EditionWorkGuard.PageTranslationLocksAsync(_db, chapter, [page.Id], default))[page.Id]
+            .Should().Be(EditionWorkGuard.AiSubmittedLock);
+    }
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TranslationOpensOnEditorPencil_WithoutWaitingForOriginalLetter(bool pencilApprovedByEditor)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TranslationOpensOnEditorPencil_WithoutWaitingForOriginalLetter(bool pencilApprovedByEditor, bool aiSeries)
     {
         var chapter = Chapter.Create(_series.Id, 11, "Đang sản xuất").InProduction();
         var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
         _db.Chapters.Add(chapter);
         _db.Pages.Add(page);
+        if (aiSeries)
+        {
+            // Chương AI có lưới: dòng nộp của luồng cũ không còn mở hay khoá bản dịch.
+            _series.SetAiImageLevel(AiImageLevel.DraftPerStep);
+            _db.AiChapterSubmissions.Add(AiChapterSubmission.Create(_series.WorkspaceId, _series.Id, chapter.Id,
+                AiChapterSubmissionAction.Submitted, _editorId));
+        }
         _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
         var pipeline = PipelineDefinition.Create(Guid.NewGuid(), "Quy trình", seriesId: _series.Id);
         var pencilStage = pipeline.AddStage("Phác hoạ", "sketch", 1, "#3B82F6", WorkspaceRole.Artist);

@@ -1142,6 +1142,9 @@ public sealed class AiImageDraftTests
         (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
                 new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panels[0].Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, null), default))
             .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "ảnh bị khoá khi chương đã nộp");
+        // Khoá chữ và cổng Q45 chỉ áp dụng cho chương không còn ô hoạt động (456.19).
+        foreach (var cell in await c.H.Db.StageTasks.ToListAsync()) cell.Cancel();
+        await c.H.Db.SaveChangesAsync();
         (await new AddElementCommandHandler(c.H.Pages.Object, c.H.Db).Handle(new AddElementCommand(
                 c.Panel.PageId, "SPEECH_BALLOON", 0, 0, 600, 400, 99, "thêm", null, AiHarness.Editor), default))
             .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "lớp chữ cũng khoá khi chương đã nộp");
@@ -1159,9 +1162,6 @@ public sealed class AiImageDraftTests
         async Task<ChapterLockGateItem?> GateItemAsync() =>
             (await ChapterLockGate.EvaluateAsync(c.H.Db, await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId), default))
             .FirstOrDefault(i => i.Code == "AI_PAGES_NOT_APPROVED");
-        // Cổng Q45 chỉ áp dụng cho chương không còn ô hoạt động.
-        foreach (var cell in await c.H.Db.StageTasks.ToListAsync()) cell.Cancel();
-        await c.H.Db.SaveChangesAsync();
         var gate = await GateItemAsync();
         Assert.NotNull(gate);
         gate.Blocking.Should().BeTrue();
