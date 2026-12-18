@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PanelForge.AI.Contracts;
@@ -216,7 +217,12 @@ public sealed class ProcessAiPageDraftTests
         var issue = Assert.Single(draft.CheckResult!.BlockingErrors);
         Assert.Equal(code, issue.Code);
         Assert.Equal(code == "IMAGE_ASPECT_MISMATCH" ? (Guid?)null : seed.Panel.Id, issue.PanelId);
-        if (code == "IMAGE_ASPECT_MISMATCH") Assert.Equal(raw, _stored);
+        if (code == "IMAGE_ASPECT_MISMATCH")
+        {
+            Assert.Equal(raw, _stored);
+            Assert.Null(draft.CanvasTransformJson);
+        }
+        else Assert.NotNull(draft.CanvasTransformJson);
         Assert.Throws<InvalidOperationException>(() => draft.MarkUsed(Guid.NewGuid(), seed.Artist));
     }
 
@@ -426,8 +432,9 @@ public sealed class ProcessAiPageDraftTests
         var mock = new Mock<IAiUsageService>();
         var actual = new AiUsageService(_db, Mock.Of<ICurrentUserService>());
         var releases = 0;
-        mock.Setup(u => u.ReleaseReservedTokensAsync(seed.Series.WorkspaceId, 4500, It.IsAny<CancellationToken>()))
-            .Returns(() => ++releases == 1 ? Task.FromException(new IOException()) : actual.ReleaseReservedTokensAsync(seed.Series.WorkspaceId, 4500));
+        mock.Setup(u => u.ReleaseReservedTokensAsync(seed.Series.WorkspaceId, 4500, It.IsAny<CancellationToken>(), It.IsAny<DateTime?>()))
+            .Returns((Guid ws, long tokens, CancellationToken token, DateTime? reservedAt) =>
+                ++releases == 1 ? Task.FromException(new IOException()) : actual.ReleaseReservedTokensAsync(ws, tokens, token, reservedAt));
         Assert.False(await Run(usage: mock.Object));
         Assert.Equal(2, releases);
         Assert.Equal(AiImageDraftStatus.Running, jobs[2].Status);
@@ -457,5 +464,105 @@ public sealed class ProcessAiPageDraftTests
         Assert.True(result.Width < 1024);
         Assert.Equal(SKColors.White, result.GetPixel(result.Width / 10, 10));
         Assert.Equal(SKColors.Red, result.GetPixel(result.Width / 5, 10));
+    }
+
+    private sealed class RecordImagesConflictInterceptor : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData data,
+            InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            if (data.Context!.ChangeTracker.Entries<WorkspaceAiConfig>()
+                .Any(e => e.State == EntityState.Modified && e.Property(c => c.UsedImagesCurrentMonth).IsModified))
+                throw new DbUpdateConcurrencyException("xmin conflict");
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Shutdown_DuringPrepare_LeavesDraftQueuedAndTryCountUnchanged()
+    {
+        var seed = await Seed();
+        var draft = await Queue(seed);
+        using var cts = new CancellationTokenSource();
+        var mockUsage = new Mock<IAiUsageService>();
+        mockUsage.Setup(u => u.CheckAvailabilityAsync(seed.Series.WorkspaceId, It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<AiAvailability>(new OperationCanceledException(cts.Token));
+            });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(cts.Token, usage: mockUsage.Object));
+        var stored = await _db.AiImageDrafts.AsNoTracking().SingleAsync();
+        Assert.Equal(AiImageDraftStatus.Queued, stored.Status);
+        Assert.True(stored.CountsTowardTryLimit);
+        Assert.Null(stored.ErrorCode);
+        Assert.Equal(0, stored.ReservedTokens);
+        Assert.True(stored.ReservationSettled);
+        Assert.Empty(_sent);
+        Assert.Empty(await _db.AiWorkflowRuns.AsNoTracking().ToListAsync());
+    }
+
+    [Fact]
+    public async Task DisabledTextToImage_BlocksPageDraft_ButAllowsModelSheet()
+    {
+        var seed = await Seed();
+        _settings.DisabledImageTools.Add(AiImageTool.TextToImage);
+        var bible = SeriesBible.Create(seed.Series.Id, seed.Series.WorkspaceId, "Bible");
+        var entry = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "MAI", "Mai", "Mai");
+        var revision = entry.AddRevision("Initial", "{}", "rev", isInitialVersion: true);
+        var bibleDraft = AiImageDraft.CreateForBibleEntry(seed.Series.WorkspaceId, seed.Series.Id, entry.Id, seed.Artist,
+            null, "sketch", "bible", JsonSerializer.Serialize(new[] { revision.Id }), "[]", null, "Gemini", "gemini-2.5-flash-image");
+        _db.AddRange(bible, entry, revision, bibleDraft);
+        await _db.SaveChangesAsync();
+
+        Assert.True(await Run());
+        Assert.Equal(AiImageDraftStatus.Ready, (await _db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == bibleDraft.Id)).Status);
+        Assert.Single(_sent);
+
+        var pageDraft = AiImageDraft.CreateForPage(seed.Series.WorkspaceId, seed.Series.Id, seed.Chapter.Id, seed.Page.Id,
+            seed.Stage.Id, AiImageTool.TextToImage, seed.Artist, null, "test", "page", "[]", "[]", null, null,
+            "Gemini", "gemini-2.5-flash-image", "{}", "hash");
+        _db.AiImageDrafts.Add(pageDraft);
+        await _db.SaveChangesAsync();
+
+        Assert.True(await Run());
+        var failedPage = await _db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == pageDraft.Id);
+        Assert.Equal(AiImageDraftStatus.Failed, failedPage.Status);
+        Assert.Equal("IMAGE_TOOL_DISABLED", failedPage.ErrorCode);
+        Assert.Single(_sent);
+        Assert.Equal(0, failedPage.ReservedTokens);
+        Assert.False(failedPage.CountsTowardTryLimit);
+    }
+
+    [Fact]
+    public async Task RecordImages_ConcurrencyConflict_DoesNotFailReadyDraft()
+    {
+        var db = new PanelForgeDbContext(new DbContextOptionsBuilder<PanelForgeDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .AddInterceptors(new RecordImagesConflictInterceptor())
+            .Options);
+        var seed = await PageSeed.CreateAsync(db);
+        seed.Config.UseSharedTokenPool();
+        seed.Config.SetMonthlyImageQuota(10);
+        db.Add(StudioResourcePool.Create(seed.Producer, 0, 100_000));
+        await db.SaveChangesAsync();
+
+        var created = await new CreateAiPageDraftCommandHandler(db, new WorkspaceAuthorizationService(db),
+            PageSeed.Keys(), _settings, _storage.Object).Handle(seed.Command, default);
+        Assert.True(created.IsSuccess, created.ErrorMessage);
+
+        var ok = await new ProcessNextAiImageDraftCommandHandler(db, new AiUsageService(db, Mock.Of<ICurrentUserService>()),
+            PageSeed.Keys(), _client.Object, _storage.Object, _settings, new PassThroughUnitOfWork(), new WorkspaceAuthorizationService(db),
+            new SkiaPageFrameRenderer(), new SkiaPageLetteringCompositor(),
+            NullLogger<ProcessNextAiImageDraftCommandHandler>.Instance).Handle(new(), default);
+
+        Assert.True(ok);
+        var draft = await db.AiImageDrafts.AsNoTracking().SingleAsync();
+        Assert.Equal(AiImageDraftStatus.Ready, draft.Status);
+        Assert.True(draft.CountsTowardTryLimit);
+        Assert.Equal(50, (await db.WorkspaceAiConfigs.AsNoTracking().SingleAsync()).UsedTokensCurrentMonth);
+        Assert.Equal(50, (await db.StudioResourcePools.AsNoTracking().SingleAsync()).UsedTokens);
+        Assert.NotNull((await db.Series.AsNoTracking().SingleAsync()).AiImageModel);
     }
 }

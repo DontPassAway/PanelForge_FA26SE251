@@ -56,7 +56,8 @@ public sealed record AiImageDraftDto(
     AiImageCheckResult? CheckResult = null,
     int? TriesUsed = null,
     int? TriesLimit = null,
-    long? EstimatedTokens = null)
+    long? EstimatedTokens = null,
+    bool CountsTowardTryLimit = false)
 {
     public static AiImageDraftDto From(AiImageDraft d, int? queuePosition = null,
         AiImageDraftFreshness? freshness = null) => new(
@@ -67,7 +68,7 @@ public sealed record AiImageDraftDto(
         d.Status == AiImageDraftStatus.Queued ? queuePosition : null, d.PreviousPanelAssetReferenceId,
         Split(d.Prompt).Editable, Split(d.Prompt).Locked,
         freshness?.InputStageName, freshness?.InputVersionNumber, freshness?.InputIsCurrent, freshness?.ContentChanged, d.Seed,
-        d.BibleEntryId, d.UsedBibleRevisionId, d.Kind, d.CheckResult);
+        d.BibleEntryId, d.UsedBibleRevisionId, d.Kind, d.CheckResult, CountsTowardTryLimit: d.CountsTowardTryLimit);
 
     private static (string Editable, string Locked) Split(string prompt)
     {

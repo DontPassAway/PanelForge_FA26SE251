@@ -96,7 +96,7 @@ internal static class AiPageDraftRules
                 && d.SeriesId == series.Id && d.ChapterId == chapterId && d.PageId == pageId && d.PipelineStageId == stageId, ct);
             if (parent == null) return Result<PageEvaluation>.Failure("Không tìm thấy nháp gốc.", ResultErrorCodes.NotFound);
             if (!parent.IsFinished) errors.Add(new(ResultErrorCodes.Conflict, "Nháp gốc còn đang chạy."));
-            if (string.IsNullOrWhiteSpace(instruction)) instruction = parent.Instruction;
+            if (instruction is null) instruction = parent.Instruction;
         }
         var denied = await AssignmentAsync(db, auth, chapter, workspaceId, stageId, pageId, userId, CreateStates, ct);
         if (denied?.Code == ResultErrorCodes.Forbidden) return Result<PageEvaluation>.Failure(denied.Message, denied.Code);
@@ -158,7 +158,8 @@ internal static class AiPageDraftRules
             if (remaining <= 0 || remaining < reserved) errors.Add(new(ResultErrorCodes.AiQuotaExceeded, "Không đủ token để giữ chỗ."));
         }
         return Result<PageEvaluation>.Success(new(target, tool, geometry.Value, prior, content, model.Value,
-            new(estimated, reserved, remaining, tries, series.AiTriesPerPageStage, errors), instruction?.Trim()));
+            new(estimated, reserved, remaining, tries, series.AiTriesPerPageStage, errors),
+            string.IsNullOrWhiteSpace(instruction) ? null : instruction.Trim()));
     }
 
     private static async Task CheckSheetsAsync(IPanelForgeDbContext db, IAssetStorage? storage, Guid seriesId,

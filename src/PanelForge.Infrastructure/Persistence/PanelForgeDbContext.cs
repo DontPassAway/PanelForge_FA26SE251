@@ -170,9 +170,10 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
         }
     }
 
+    // NO KEY UPDATE: không chặn các INSERT có khoá ngoại tới studio_workspaces (ai_usage_records, ai_workflow_runs...).
     public Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default) =>
         Database.IsRelational()
-            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR UPDATE", cancellationToken)
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR NO KEY UPDATE", cancellationToken)
             : Task.CompletedTask;
 
     // NO KEY UPDATE: không chặn các INSERT có khoá ngoại tới users (ví, bình luận, lượt đọc...).

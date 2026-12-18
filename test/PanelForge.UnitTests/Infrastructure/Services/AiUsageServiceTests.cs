@@ -209,6 +209,42 @@ public class AiUsageServiceTests
         config.UsedTokensCurrentMonth.Should().Be(350);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReleaseReservedTokens_AfterAnotherRequestResetsMonth_PreservesNewUsage(bool prepaid)
+    {
+        var owner = Guid.NewGuid();
+        var workspace = StudioWorkspace.Create("Studio", owner);
+        var pool = StudioResourcePool.Create(owner, 0, tokens: 10_000);
+        var config = WorkspaceAiConfig.Create(workspace.Id, 10_000);
+        if (prepaid) config.UseSharedTokenPool();
+        _db.AddRange(workspace, pool, config);
+        await _db.SaveChangesAsync();
+
+        var previousMonth = AiMonth.Start(DateTime.UtcNow).AddSeconds(-1);
+        (await _service.TryStartRequestAsync(workspace.Id, 4_000)).IsAvailable.Should().BeTrue();
+        _db.Entry(config).Property(x => x.LastResetAt).CurrentValue = previousMonth;
+        await _db.SaveChangesAsync();
+
+        await _service.RecordAsync(new AiUsageEntry(workspace.Id, "Other", AiUsageStatus.Succeeded, PromptTokens: 100));
+        await _service.ReleaseReservedTokensAsync(workspace.Id, 4_000, default, previousMonth);
+
+        config.UsedTokensCurrentMonth.Should().Be(100);
+        pool.UsedTokens.Should().Be(prepaid ? 100 : 0);
+    }
+
+    [Fact]
+    public async Task ReleaseReservedTokens_InSameMonthWithReservedAtUtc_ReleasesMonthlyUsage()
+    {
+        var config = await AddConfigAsync(10_000);
+        (await _service.TryStartRequestAsync(_workspaceId, 4_000)).IsAvailable.Should().BeTrue();
+
+        await _service.ReleaseReservedTokensAsync(_workspaceId, 4_000, default, DateTime.UtcNow);
+
+        config.UsedTokensCurrentMonth.Should().Be(0);
+    }
+
     [Fact]
     public async Task ReserveTokens_WhenReservationWouldPassQuota_ShouldRefuse_OPS03()
     {
