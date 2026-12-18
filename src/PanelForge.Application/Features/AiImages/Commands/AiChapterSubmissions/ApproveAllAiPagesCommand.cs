@@ -46,6 +46,8 @@ public sealed class ApproveAllAiPagesCommandHandler : IRequestHandler<ApproveAll
             return Fail("AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.AiDisabled);
         if (chapter.Status != ChapterStatus.InProduction)
             return Fail($"Chương đang ở trạng thái {chapter.Status}; chỉ duyệt ảnh AI khi chương đang sản xuất.", ResultErrorCodes.Conflict);
+        if (await AiChapterSubmissionAccess.GridDeniedReasonAsync(_db, chapter.Id, ct) is { } grid)
+            return Fail(grid, ResultErrorCodes.Conflict);
         if ((await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct)).State == AiChapterSubmissionState.Editing)
             return Fail("Editor chưa nộp chương này (hoặc đã rút về để chỉnh sửa).", ResultErrorCodes.AiChapterNotSubmitted);
 

@@ -85,8 +85,6 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
                 "Chương chưa bắt đầu sản xuất: kịch bản cần được duyệt và Producer chốt Gate 1 trước khi sinh ảnh.",
                 ResultErrorCodes.AiChapterNotStarted,
                 new { chapterStatus = chapter.Status.ToString(), scriptStatus = chapter.ScriptStatus.ToString() });
-        if ((await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct)).State != AiChapterSubmissionState.Editing)
-            return Fail(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
 
         AiImageDraft? parent = null;
         if (cmd.ParentDraftId is { } parentId)

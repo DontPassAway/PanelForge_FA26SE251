@@ -264,9 +264,9 @@ public class EditionBranchTests
         _db.Pages.Add(page);
         if (aiSeries)
         {
-            // Chương AI có lưới: dòng nộp của luồng cũ không còn mở hay khoá bản dịch.
+            // Chương AI có lưới chỉ theo ô Pencil. Đã duyệt: dòng nộp cũ không khoá lại. Chưa duyệt: "chưa nộp" không mở sớm.
             _series.SetAiImageLevel(AiImageLevel.DraftPerStep);
-            _db.AiChapterSubmissions.Add(AiChapterSubmission.Create(_series.WorkspaceId, _series.Id, chapter.Id,
+            if (pencilApprovedByEditor) _db.AiChapterSubmissions.Add(AiChapterSubmission.Create(_series.WorkspaceId, _series.Id, chapter.Id,
                 AiChapterSubmissionAction.Submitted, _editorId));
         }
         _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);

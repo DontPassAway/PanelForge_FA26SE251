@@ -134,6 +134,9 @@ public sealed class StartChapterProductionTests
         await f.Db.SaveChangesAsync();
 
         (await WorkScopeGuard.DenyAsync(f.Db, f.ArtistId, pageId, null, default)).Should().BeNull("Artist đang giữ ô");
+        var page2 = f.Db.Pages.Single(p => p.PageNumber == 2).Id;
+        (await WorkScopeGuard.DenyAsync(f.Db, f.ArtistId, page2, null, default))!.Code
+            .Should().Be(ResultErrorCodes.Forbidden, "trang chưa giao vẫn theo luật lưới");
         var gate = await ChapterLockGate.EvaluateAsync(f.Db, f.Chapter, default);
         gate.Should().Contain(i => i.Code == "TASK_GRID_NOT_APPROVED" && i.Blocking);
         gate.Should().NotContain(i => i.Code.StartsWith("AI_"));
