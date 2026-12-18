@@ -6,6 +6,7 @@ namespace PanelForge.Domain.Entities.Workflow;
 public sealed class AttentionItem
 {
     public Guid Id { get; private set; }
+    /// <summary>Studio workspace id, or <see cref="Guid.Empty"/> for platform-level items (payments, wallets).</summary>
     public Guid WorkspaceId { get; private set; }
     public Guid? SeriesId { get; private set; }
     public Guid? ChapterId { get; private set; }

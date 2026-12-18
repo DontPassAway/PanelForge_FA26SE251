@@ -30,10 +30,12 @@ public class AuditLog : BaseEntity
         string? userEmail = null,
         string? changesJson = null,
         string? ipAddress = null,
-        string? details = null)
+        string? details = null,
+        DateTime? timestampUtc = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(action);
         ArgumentException.ThrowIfNullOrWhiteSpace(entityName);
+        var now = timestampUtc ?? DateTime.UtcNow;
 
         return new AuditLog
         {
@@ -44,11 +46,11 @@ public class AuditLog : BaseEntity
             UserId = userId,
             UserEmail = userEmail?.Trim(),
             ChangesJson = changesJson?.Trim(),
-            TimestampUtc = DateTime.UtcNow,
+            TimestampUtc = now,
             IpAddress = ipAddress?.Trim(),
             Details = details?.Trim(),
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
+            CreatedAt = now,
+            UpdatedAt = now
         };
     }
 }
