@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using PanelForge.Domain.Entities.Story;
+using PanelForge.Application.Features.Story.Commands.ChapterSummaries;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -28,6 +30,13 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
 {
     private Guid CurrentUserId =>
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
+
+    [HttpPut("chapters/{chapterId:guid}/summary")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(ChapterSummaryDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SaveSummary(Guid seriesId, Guid chapterId, SaveChapterSummaryRequest body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new SaveChapterSummaryCommand(seriesId, chapterId, CurrentUserId, body.Text,
+            body.Source, body.SuggestionId, body.RowVersion), ct));
 
     [HttpGet("outline")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer,
@@ -169,6 +178,8 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
         };
 }
 
+public sealed record SaveChapterSummaryRequest(string Text, ChapterSummarySource Source = ChapterSummarySource.Manual,
+    Guid? SuggestionId = null, uint? RowVersion = null);
 public sealed record SaveStoryArcRequest(string Title, string? Goal);
 public sealed record UpdateStoryArcRequest(string Title, string? Goal, uint RowVersion);
 public sealed record ReorderStoryArcsRequest(IReadOnlyList<StoryArcOrderItem> Arcs);

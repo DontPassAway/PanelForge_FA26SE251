@@ -1,4 +1,6 @@
 using FluentAssertions;
+using PanelForge.Application.Features.Story.Commands.ChapterSummaries;
+using PanelForge.Application.Features.AiAgents.Commands.RunChapterRecap;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Story.Commands.AssignChapterToArcs;
 using PanelForge.Application.Features.Story.Commands.CloseStoryArc;
@@ -63,6 +65,53 @@ public class StoryHandlerTests
         new CreateStoryArcCommandHandler(_db, Auth).Handle(new CreateStoryArcCommand(_series.Id, userId, title, "Mục tiêu"), default);
 
     private async Task<StoryArcDto> CreateOk(string title = "Arc 1") => (await Create(_writerId, title)).Value!;
+
+    [Fact]
+    public async Task Summary_RequiresWriterAndFrozenVersion()
+    {
+        var handler = new SaveChapterSummaryCommandHandler(_db, Auth);
+        var cmd = new SaveChapterSummaryCommand(_series.Id, _ch1.Id, _editorId, "Recap", ChapterSummarySource.Manual, null, null);
+        (await handler.Handle(cmd, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await handler.Handle(cmd with { UserId = _writerId }, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var draft = new RunChapterRecapCommandHandler(_db, Auth, null!, null!, null!, null!);
+        (await draft.Handle(new(_series.Id, _ch1.Id, _writerId), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    [Fact]
+    public async Task Summary_CreateUpdateAndOutline_UseFrozenVersionAndToken()
+    {
+        var version = Guid.NewGuid();
+        _ch1.SubmitScript(_writerId, version);
+        _ch1.StartProduction(_producerId, null, version);
+        await _db.SaveChangesAsync();
+        var handler = new SaveChapterSummaryCommandHandler(_db, Auth);
+        var cmd = new SaveChapterSummaryCommand(_series.Id, _ch1.Id, _writerId, "  Recap  ", ChapterSummarySource.Manual, null, null);
+        (await handler.Handle(cmd with { Source = ChapterSummarySource.AiAccepted, SuggestionId = Guid.NewGuid() }, default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        var created = (await handler.Handle(cmd, default)).Value!;
+        created.Text.Should().Be("Recap");
+        created.ScriptVersionId.Should().Be(version);
+        (await handler.Handle(cmd with { RowVersion = created.RowVersion + 1 }, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var updated = (await handler.Handle(cmd with { RowVersion = created.RowVersion, Text = "Edited" }, default)).Value!;
+        updated.IsStale.Should().BeFalse();
+        _db.Entry(_ch1).Property(c => c.FrozenScriptVersionId).CurrentValue = Guid.NewGuid();
+        await _db.SaveChangesAsync();
+        var outline = (await new GetStoryOutlineQueryHandler(_db, Auth).Handle(new(_series.Id, _writerId), default)).Value!;
+        var summary = outline.Chapters.Single(c => c.Id == _ch1.Id).Summary!;
+        summary.Text.Should().Be("Edited");
+        summary.IsStale.Should().BeTrue();
+        outline.Chapters.Single(c => c.Id == _ch2.Id).Summary.Should().BeNull();
+    }
+
+    [Fact]
+    public void Summary_RejectsInvalidTextAndSource()
+    {
+        var summary = new ChapterSummary(_ch1.Id, Guid.NewGuid(), " first ", ChapterSummarySource.Manual, null, _writerId);
+        foreach (var invalid in new[] { "", " ", new string('x', 2001) })
+            Assert.Throws<ArgumentException>(() => summary.Update(Guid.NewGuid(), invalid, ChapterSummarySource.Manual, null, _writerId));
+        Assert.Throws<ArgumentException>(() => summary.Update(Guid.NewGuid(), "second", ChapterSummarySource.AiAccepted, null, _writerId));
+        summary.Text.Should().Be("first");
+    }
 
     [Fact]
     public async Task Create_ByWriter_AppendsPlannedArc()

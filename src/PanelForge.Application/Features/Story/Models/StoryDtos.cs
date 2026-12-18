@@ -27,7 +27,7 @@ public sealed record StoryChapterDto(
     int? InStoryOrder,
     string? StoryTimeLabel,
     IReadOnlyList<Guid> ArcIds,
-    uint RowVersion)
+    uint RowVersion, ChapterSummaryDto? Summary = null)
 {
     public static StoryChapterDto From(Chapter c, IReadOnlyList<Guid> arcIds) =>
         new(c.Id, c.ChapterNumber, c.Title, c.Status, c.ScriptStatus, c.InStoryOrder, c.StoryTimeLabel, arcIds, c.RowVersion);
@@ -36,3 +36,12 @@ public sealed record StoryChapterDto(
 public sealed record StoryOutlineDto(Guid SeriesId, IReadOnlyList<StoryArcDto> Arcs, IReadOnlyList<StoryChapterDto> Chapters);
 
 public sealed record StoryArcOrderItem(Guid ArcId, uint RowVersion);
+
+public sealed record ChapterSummaryDto(Guid ChapterId, Guid ScriptVersionId, string Text, ChapterSummarySource Source,
+    bool IsStale, Guid UpdatedBy, DateTime UpdatedAt, uint RowVersion)
+{
+    public static ChapterSummaryDto From(ChapterSummary s, Chapter chapter) =>
+        new(s.ChapterId, s.ScriptVersionId, s.Text, s.Source,
+            chapter.ScriptStatus != ScriptStatus.Frozen || chapter.FrozenScriptVersionId != s.ScriptVersionId,
+            s.UpdatedBy, s.UpdatedAt, s.RowVersion);
+}

@@ -87,6 +87,7 @@ app.MapPost("/copilot/{task}", async (string task, CopilotRequest req, HttpConte
         || !AiProtocol.CredentialsOk(req.Provider, req.ApiKey, req.AccountId) || string.IsNullOrWhiteSpace(req.Model)
         || (task == CopilotTasks.WriterNextLine ? NextLineRules.NormalizeKind(req.NextLine?.Kind) is null
             : task == CopilotTasks.ImpactRipple ? req.Ripple is not { Changes.Count: > 0 }
+            : task == CopilotTasks.ChapterRecap ? string.IsNullOrWhiteSpace(req.RecapRows)
             : task == CopilotTasks.BibleStubDraft ? req.Stub is not { Evidence.Count: > 0 }
             : task == CopilotTasks.TranslationBatch ? req.Translation is not { Elements.Count: > 0 and <= TranslationRules.MaxElements }
                 || string.IsNullOrWhiteSpace(req.Translation.SourceLanguage) || string.IsNullOrWhiteSpace(req.Translation.TargetLanguage)

@@ -18,6 +18,7 @@ public sealed class CopilotAgent
         [CopilotTasks.WriterRewrite] = PromptLibrary.Load("copilot_writer_rewrite"),
         [CopilotTasks.LettererShorten] = PromptLibrary.Load("copilot_letterer_shorten"),
         [CopilotTasks.PublisherMetadata] = PromptLibrary.Load("copilot_publisher_metadata"),
+        [CopilotTasks.ChapterRecap] = PromptLibrary.Load("copilot_chapter_recap"),
         [CopilotTasks.BibleStubDraft] = PromptLibrary.Load("copilot_bible_stub"),
         [CopilotTasks.ImpactRipple] = PromptLibrary.Load("copilot_impact_ripple"),
         [CopilotTasks.WriterNextLine] = PromptLibrary.Load("copilot_writer_next_line"),
@@ -43,6 +44,17 @@ public sealed class CopilotAgent
         if (req.Task == CopilotTasks.WriterNextLine) return await RunNextLineAsync(prompt, req, ct);
         if (req.Task == CopilotTasks.TranslationBatch) return await RunTranslationBatchAsync(prompt, req, ct);
         if (req.Task == CopilotTasks.TranslationSfx) return await RunSfxAsync(prompt, req, ct);
+        if (req.Task == CopilotTasks.ChapterRecap)
+        {
+            var recap = await _runner.RunAsync<CopilotOutput>(prompt, $"[[agent:copilot]] [[task:{req.Task}]]\n{req.RecapRows}", text =>
+            {
+                var output = OutputParser.Parse<CopilotOutput>(text, out var error);
+                return output?.Text?.Trim() is { Length: > 0 and <= 2000 } ? (output, []) : (null, [error ?? "Invalid recap length."]);
+            }, ct, light: true);
+            return new CopilotResponse(recap.Succeeded, recap.Payload?.Text?.Trim(), null, prompt.Version, prompt.Ref,
+                recap.PromptTokens, recap.CompletionTokens, recap.RepairAttempts, recap.StartedAtUtc, recap.CompletedAtUtc,
+                recap.ErrorCode, recap.ErrorMessage);
+        }
         var line = req.Line!;
         var bible = req.Bible ?? [];
         var speaker = bible.FirstOrDefault(b => b.EntryId == line.SpeakerId);

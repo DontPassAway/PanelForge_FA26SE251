@@ -121,7 +121,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         var decision = AiSuggestionDecision.Create(
             suggestion.Id, cmd.UserId, cmd.Decision, cmd.Reason, versionSeen, revisionId,
             appliesOutsideContent: suggestion.Kind is AiSuggestionKind.SeriesMetadata or AiSuggestionKind.Thumbnail
-                or AiSuggestionKind.Lettering or AiSuggestionKind.BibleStub or AiSuggestionKind.ImpactRipple);
+                or AiSuggestionKind.Lettering or AiSuggestionKind.ChapterRecap or AiSuggestionKind.BibleStub or AiSuggestionKind.ImpactRipple);
         _db.AiSuggestionDecisions.Add(decision);
 
         await _db.SaveChangesAsync(ct);
@@ -168,7 +168,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         // Chữ bóng thoại có version riêng theo element, không thuộc kịch bản nên không phụ thuộc Frozen
         if (s.Kind == AiSuggestionKind.Lettering) return await ApplyBubbleShortenAsync(cmd, s, ct);
         // Hồ sơ nháp: Accept chỉ ghi nhận đã dùng làm nháp, Bible chỉ đổi khi người viết tự lưu
-        if (s.Kind == AiSuggestionKind.BibleStub) return new Applied(null, null, null);
+        if (s.Kind is AiSuggestionKind.ChapterRecap or AiSuggestionKind.BibleStub) return new Applied(null, null, null);
         if (s.Kind == AiSuggestionKind.ImpactRipple) return await ApplyImpactAsync(cmd, s, chapter, ct);
 
         // BR-12: chương Approved/Locked/Published chỉ đọc
