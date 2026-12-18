@@ -114,5 +114,11 @@ public enum NotificationType
     ThreadOverdue = 56,
     WalletTopupCredited = 57,
     WalletRefundCredited = 58,
-    PaymentExceptionRecorded = 59
+    PaymentExceptionRecorded = 59,
+    /// <summary>UHC-P3/P4/P5: người rời Studio hoặc Series để lại việc chưa giao; gửi Producer và Owner.</summary>
+    MemberWorkUnassigned = 70,
+    /// <summary>UHC-P1: Editor bị gỡ hoặc đổi vai, ô đang giữ để duyệt về lại hàng đợi; gửi Producer và Owner.</summary>
+    ReviewLockReleased = 71,
+    /// <summary>UHC-08: ô bị yêu cầu sửa nhưng người nộp đã rời, chờ Producer giao người; gửi Producer và Owner.</summary>
+    ReworkNeedsAssignee = 72
 }

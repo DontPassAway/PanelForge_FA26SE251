@@ -175,7 +175,7 @@ public class AdminController : ControllerBase
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> DeleteUser(Guid id, CancellationToken cancellationToken)
     {
-        var result = await _mediator.Send(new DeactivateUserCommand(id), cancellationToken);
+        var result = await _mediator.Send(new DeactivateUserCommand(id, CurrentUserId()), cancellationToken);
         if (!result.IsSuccess) return ToError(result);
 
         return Ok(new { message = $"Đã vô hiệu hóa tài khoản {result.Value!.Email} thành công." });

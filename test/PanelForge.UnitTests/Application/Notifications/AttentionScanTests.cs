@@ -91,7 +91,7 @@ public class AttentionScanTests
         var chapter = Chapter.Create(series.Id, 1).InProduction();
         var now = DateTime.UtcNow;
         winner.AddRange(studio, series, chapter, ChangeRequest.CreateForStageTask(Guid.NewGuid(), chapter.Id,
-            Guid.NewGuid(), Guid.NewGuid(), "Revise", dueDate: now));
+            studio.OwnerId, Guid.NewGuid(), "Revise", dueDate: now));
         await winner.SaveChangesAsync();
 
         // InMemory ignores filtered unique indexes. Interleave a second scan at the insert,

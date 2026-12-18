@@ -24,8 +24,9 @@ public sealed class LotDetector(IPanelForgeDbContext db) : IAttentionDetector
         {
             var lot = row.lot;
             var overdue = lot.DueDate < ctx.Now;
+            var active = await ctx.ActiveUsersAsync(row.chapter.WorkspaceId, row.chapter.SeriesId, ct);
             Guid[] recipients = overdue ? [.. new[] { lot.AssigneeUserId, lot.AssignedByUserId }.Distinct()] : [lot.AssigneeUserId];
-            var notes = recipients.Select(id => TaskGridNotifications.LotDue(id, lot, row.count, overdue)).ToList();
+            var notes = recipients.Where(active.Contains).Select(id => TaskGridNotifications.LotDue(id, lot, row.count, overdue)).ToList();
             if (lot.DueDate <= ctx.Now.AddHours(-ctx.Options.EscalationHours) && overdue)
             {
                 var producers = await ctx.ProducersAsync(row.chapter.WorkspaceId, ct);

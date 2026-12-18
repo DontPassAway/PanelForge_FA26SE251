@@ -3,9 +3,14 @@ using MediatR;
 using PanelForge.Application.Features.Readership;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.MemberWork.Commands.ReassignMemberWork;
+using PanelForge.Application.Features.MemberWork.Models;
+using PanelForge.Application.Features.MemberWork.Queries.GetMemberOpenWork;
+using PanelForge.Application.Features.MemberWork.Queries.GetUnassignedMemberWork;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Application.Features.AiConfig.Queries.GetWorkspaceAiConfig;
 using PanelForge.Application.Features.Audit.Queries.GetAuditLogs;
@@ -327,16 +332,70 @@ public class WorkspacesController : ControllerBase
             : ToError(result, notFoundStatus: StatusCodes.Status400BadRequest);
     }
 
-    [HttpDelete("{id:guid}/members/{userId:guid}")]
-    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
-    public async Task<IActionResult> RemoveMember(Guid id, Guid userId, CancellationToken cancellationToken)
+    /// <summary>GET /api/workspaces/{id}/members/{userId}/open-work?seriesId= — việc chưa xong của một người, chia bốn nhóm (UHC-07).</summary>
+    [HttpGet("{id:guid}/members/{userId:guid}/open-work")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(MemberOpenWorkDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMemberOpenWork(Guid id, Guid userId, [FromQuery] Guid? seriesId, CancellationToken cancellationToken)
     {
         if (GetCurrentUserId() is not { } actorId)
             return UnknownUser();
 
-        var result = await _mediator.Send(new RemoveWorkspaceMemberCommand(actorId, id, userId), cancellationToken);
+        var result = await _mediator.Send(new GetMemberOpenWorkQuery(actorId, id, userId, seriesId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>GET /api/workspaces/{id}/unassigned-work — card "Việc chưa giao": mỗi người đã rời một dòng kèm số việc.</summary>
+    [HttpGet("{id:guid}/unassigned-work")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<UnassignedMemberWorkDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetUnassignedWork(Guid id, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } actorId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new GetUnassignedMemberWorkQuery(actorId, id), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// POST /api/workspaces/{id}/members/{userId}/open-work/reassign — giao việc còn lại của người đã rời, tất cả hoặc không.
+    /// 409 khi người này vẫn trong đội ngũ của Series hoặc việc vừa có người nhận.
+    /// </summary>
+    [HttpPost("{id:guid}/members/{userId:guid}/open-work/reassign")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(MemberWorkResultDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReassignMemberWork(
+        Guid id, Guid userId, [FromBody] MemberWorkReassignmentsRequest request, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } actorId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new ReassignMemberWorkCommand(actorId, id, userId, request.Reassignments ?? []), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// DELETE /api/workspaces/{id}/members/{userId} — gỡ thành viên, kèm danh sách giao lại việc nếu có (UHC-07).
+    /// Dòng giao lại hỏng thì không gỡ (409).
+    /// </summary>
+    [HttpDelete("{id:guid}/members/{userId:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> RemoveMember(
+        Guid id, Guid userId, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] MemberWorkReassignmentsRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } actorId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new RemoveWorkspaceMemberCommand(actorId, id, userId, request?.Reassignments), cancellationToken);
         return result.IsSuccess
-            ? Ok(new { message = "Xóa thành viên khỏi Workspace thành công." })
+            ? Ok(new
+            {
+                message = "Xóa thành viên khỏi Workspace thành công.",
+                reassignedCount = result.Value!.ReassignedCount,
+                unassignedCount = result.Value.UnassignedCount
+            })
             : ToError(result, notFoundStatus: StatusCodes.Status400BadRequest);
     }
 

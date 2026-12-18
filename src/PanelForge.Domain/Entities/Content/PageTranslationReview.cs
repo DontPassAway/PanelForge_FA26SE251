@@ -73,6 +73,18 @@ public class PageTranslationReview : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>
+    /// UHC-P6: người dịch cũ không còn là thành viên nên trang chờ duyệt cũng đổi người được, để bị trả sửa thì có người nhận.
+    /// Bản nộp vẫn ghi người đã nộp (<see cref="SubmittedByUserId"/>).
+    /// </summary>
+    public void TakeOver(Guid assigneeUserId)
+    {
+        if (Status == PageTranslationStatus.Approved)
+            throw new InvalidOperationException("Trang đã duyệt, không đổi được người dịch.");
+        AssigneeUserId = assigneeUserId;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void MarkInProgress()
     {
         if (Status == PageTranslationStatus.NotStarted)

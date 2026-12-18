@@ -8,6 +8,6 @@ internal static class AttentionTestScan
 {
     internal static Task<int> Run(PanelForgeDbContext db, DateTime now, Guid? producer = null) =>
         new ScanAttentionItemsCommandHandler(db, [new ChangeRequestDetector(db), new LotDetector(db),
-            new CellsStaleDetector(db), new ThreadOverdueDetector(db)], Options.Create(new AttentionOptions()))
+            new CellsStaleDetector(db), new ThreadOverdueDetector(db), new OrphanWorkDetector(db)], Options.Create(new AttentionOptions()))
             .Handle(new(now, producer), default);
 }

@@ -33,7 +33,8 @@ public sealed class ReopenChangeRequestCommandHandler : IRequestHandler<ReopenCh
         catch (InvalidOperationException ex) { return Result<ChangeRequestDto>.Failure(ex.Message, ResultErrorCodes.Conflict); }
 
         cr.UpdatedBy = cmd.UserId.ToString();
-        _db.Notifications.Add(AssignmentNotifications.ChangeRequestReopened(cr));
+        // Phiếu đang chờ Producer chọn người (UHC-08) thì chưa có ai để báo
+        if (cr.ResponsibleUserId != Guid.Empty) _db.Notifications.Add(AssignmentNotifications.ChangeRequestReopened(cr));
 
         await _db.SaveChangesAsync(ct);
         return Result<ChangeRequestDto>.Success(ChangeRequestDto.From(cr));

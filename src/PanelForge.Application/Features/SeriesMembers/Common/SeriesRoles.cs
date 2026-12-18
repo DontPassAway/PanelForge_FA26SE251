@@ -41,6 +41,20 @@ public static class SeriesRoles
         return map;
     }
 
+    /// <summary>
+    /// Người còn làm việc được trong Series: giữ vai trong Series, Producer của Studio hoặc Owner, và tài khoản chưa bị vô hiệu hoá.
+    /// Ngoài danh sách này thì không giao việc, không gắn phiếu sửa, không nhắc (UHC-P2, UHC-P5).
+    /// </summary>
+    public static async Task<HashSet<Guid>> ActiveUserIdsAsync(
+        IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, CancellationToken ct)
+    {
+        var ids = (await Holders(db, workspaceId, seriesId).Select(sm => sm.UserId).ToListAsync(ct)).ToHashSet();
+        ids.UnionWith(await StudioProducerIdsAsync(db, workspaceId, ct));
+        ids.UnionWith(await db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).ToListAsync(ct));
+        ids.ExceptWith(await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id) && !u.IsActive).Select(u => u.Id).ToListAsync(ct));
+        return ids;
+    }
+
     /// <summary>Producer của Studio (vai trò Producer ở cấp Studio, D10).</summary>
     public static Task<List<Guid>> StudioProducerIdsAsync(IPanelForgeDbContext db, Guid workspaceId, CancellationToken ct) =>
         db.WorkspaceMembers.AsNoTracking()

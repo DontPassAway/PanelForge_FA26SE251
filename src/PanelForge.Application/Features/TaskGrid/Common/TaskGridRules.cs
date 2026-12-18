@@ -193,13 +193,12 @@ internal static class TaskGridRules
 
     /// <summary>
     /// Thành viên rời Workspace: ô chưa nộp của họ về Unassigned để Producer giao lại; ô đã nộp/đang duyệt giữ nguyên
-    /// để Editor vẫn chấm được bài (BR-01: không bỏ thành quả). Báo Owner, Producer, Editor các chương còn sửa được để giao lại.
+    /// để Editor vẫn chấm được bài (BR-01: không bỏ thành quả). Báo Editor các chương còn sửa được; Producer và Owner nhận một
+    /// thông báo gộp mọi loại việc ở <see cref="MemberWork.Common.MemberWorkRelease"/>. Trả các ô vừa về chưa giao.
     /// </summary>
-    public static async Task ReleaseMemberCellsAsync(
-        IPanelForgeDbContext db, Guid userId, Guid workspaceId, Guid ownerId, IReadOnlyCollection<Guid> seriesIds, CancellationToken ct)
+    public static async Task<List<StageTask>> ReleaseMemberCellsAsync(
+        IPanelForgeDbContext db, Guid userId, Guid workspaceId, IReadOnlyCollection<Guid> seriesIds, CancellationToken ct)
     {
-        // N5: làm trước đoạn thoát sớm, vì Editor thường không giữ lô nào
-        await ReleaseReviewerAsync(db, userId, seriesIds, ct);
         var cells = await UnfinishedCellsOf(db, userId, seriesIds)
             .Where(t => t.Status == StageTaskStatus.Assigned || t.Status == StageTaskStatus.InProgress ||
                         t.Status == StageTaskStatus.ReworkRequired)
@@ -207,39 +206,40 @@ internal static class TaskGridRules
         var lotIds = cells.Select(c => c.LotId).ToList();
         foreach (var c in cells) c.Unassign();
         await RefreshLotsAsync(db, lotIds, cells, ct);
-        if (cells.Count == 0) return;
+        if (cells.Count == 0) return cells;
 
-        // D10: Producer của Studio + Editor của các Series liên quan
         var seriesEditors = await db.SeriesMembers.AsNoTracking()
             .Where(sm => seriesIds.Contains(sm.SeriesId) && !sm.IsDeleted && sm.Role == WorkspaceRole.Editor
+                         && sm.UserId != userId
                          && db.WorkspaceMembers.Any(m => m.WorkspaceId == workspaceId && m.UserId == sm.UserId
                                                          && m.Status == WorkspaceMemberStatus.Active))
-            .Select(sm => sm.UserId).ToListAsync(ct);
-        var recipients = (await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct)).Concat(seriesEditors)
-            .Append(ownerId).Where(id => id != userId).Distinct().ToList();
+            .Select(sm => new { sm.SeriesId, sm.UserId }).ToListAsync(ct);
         var chapterIds = cells.Select(c => c.ChapterId).Distinct().ToList();
         var chapters = await db.Chapters.AsNoTracking().Where(c => chapterIds.Contains(c.Id)).ToListAsync(ct);
         foreach (var chapter in chapters.Where(c => c.IsContentEditable))
-            foreach (var recipient in recipients)
+            foreach (var editor in seriesEditors.Where(e => e.SeriesId == chapter.SeriesId))
                 db.Notifications.Add(TaskGridNotifications.NeedsReassign(
-                    recipient, chapter.Id, chapter.ChapterNumber, cells.Count(c => c.ChapterId == chapter.Id)));
+                    editor.UserId, chapter.Id, chapter.ChapterNumber, cells.Count(c => c.ChapterId == chapter.Id)));
+        return cells;
     }
 
     /// <summary>
     /// N5: người dùng thôi là Editor (rời Studio hoặc đổi vai trò). Bỏ gợi ý người duyệt trên ô Submitted và trả ô
-    /// UnderReview của họ về hàng đợi Submitted để Editor khác nhận.
+    /// UnderReview của họ về hàng đợi Submitted để Editor khác nhận. Trả số ô đang duyệt dở vừa về hàng đợi.
     /// </summary>
-    public static async Task ReleaseReviewerAsync(IPanelForgeDbContext db, Guid userId, IReadOnlyCollection<Guid> seriesIds, CancellationToken ct)
+    public static async Task<int> ReleaseReviewerAsync(IPanelForgeDbContext db, Guid userId, IReadOnlyCollection<Guid> seriesIds, CancellationToken ct)
     {
         var cells = await db.StageTasks
             .Where(t => t.ReviewerUserId == userId && seriesIds.Contains(t.SeriesId)
                         && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview))
             .ToListAsync(ct);
+        var released = cells.Count(c => c.Status == StageTaskStatus.UnderReview);
         foreach (var c in cells)
         {
             if (c.Status == StageTaskStatus.UnderReview) c.ReleaseReview();
             else c.ClearSuggestedReviewer();
         }
+        return released;
     }
 
     /// <summary>

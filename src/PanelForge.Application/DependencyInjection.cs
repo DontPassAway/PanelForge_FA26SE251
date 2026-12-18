@@ -21,6 +21,7 @@ public static class DependencyInjection
         services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.LotDetector>();
         services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.CellsStaleDetector>();
         services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.ThreadOverdueDetector>();
+        services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.OrphanWorkDetector>();
         services.AddScoped<Common.ChapterChangeBatch>();
 
         services.AddScoped<Features.Chapters.Services.IChapterCastService, Features.Chapters.Services.ChapterCastService>();

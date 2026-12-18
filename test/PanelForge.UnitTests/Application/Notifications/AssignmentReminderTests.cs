@@ -29,6 +29,11 @@ public class AssignmentReminderTests
         _db.StudioWorkspaces.Add(studio);
         _db.Series.Add(_series);
         _db.Chapters.Add(_chapter);
+        // Chỉ người còn trong đội ngũ mới được nhắc (UHC-P5)
+        _db.WorkspaceMembers.AddRange(WorkspaceMember.Create(studio.Id, _artist, WorkspaceRole.Member),
+            WorkspaceMember.Create(studio.Id, _assigner, WorkspaceRole.Member));
+        _db.SeriesMembers.AddRange(SeriesMember.Create(_series.Id, _artist, WorkspaceRole.Artist),
+            SeriesMember.Create(_series.Id, _assigner, WorkspaceRole.Producer));
         _db.SaveChanges();
     }
 

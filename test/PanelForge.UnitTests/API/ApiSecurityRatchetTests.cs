@@ -55,6 +55,7 @@ public class ApiSecurityRatchetTests
         "WorkspacePaymentsController.GetWorkspacePayments", // handler: Producer/Owner hoặc Publisher của Studio
         // Đọc: IsSeriesMember; sửa: IsOwnerOrProducer
         "SeriesMembersController.AddSeriesMember", "SeriesMembersController.GetSeriesCandidates", "SeriesMembersController.GetSeriesMembers",
+        "SeriesMembersController.GetMemberOpenWork", // handler: IsOwnerOrProducerAsync theo studio của series
         "SeriesMembersController.RemoveSeriesMember", "SeriesMembersController.UpdateSeriesMemberRole",
         // Hành động của người đọc trên truyện đã phát hành (handler trả 404 nếu chưa phát hành)
         "ChapterRatingsController.Rate", "SeriesRatingsController.Rate", "ReaderLibraryController.Add", "ReaderLibraryController.Remove",
@@ -176,6 +177,7 @@ public class ApiSecurityRatchetTests
         "PreviewLinksController.Revoke",                      // lọc l.Id == linkId && l.ChapterId == chapterId
         "PreviewLinksController.Triage",                      // lọc f.Id == feedbackId && f.ChapterId == chapterId
         "PublisherMonetizationController.GetPageImage",       // [RequireStudioPublisher] kiểm studio của chapterId (Q44); page lọc theo chapterId
+        "SeriesMembersController.GetMemberOpenWork",          // kiểm Owner/Producer studio của series; việc lọc theo series đó
         "SeriesMembersController.RemoveSeriesMember",         // kiểm Owner/Producer studio của series; lọc sm.SeriesId
         "SeriesMembersController.UpdateSeriesMemberRole",     // kiểm Owner/Producer studio của series; lọc sm.SeriesId
         "StoryController.AbandonThread",                      // lọc t.Id == threadId && t.SeriesId == seriesId
@@ -198,11 +200,14 @@ public class ApiSecurityRatchetTests
         "TaskGridController.Reopen",                          // task lọc ChapterId; panel phải thuộc page của task
         "TaskGridController.RequestChanges",                  // task lọc ChapterId; panel phải thuộc page của task
         "TaskGridController.ResolveImpact",                   // task lọc ChapterId == chapterId
+        "TaskGridController.ReworkCandidates",                // task lọc ChapterId == chapterId
         "TaskGridController.RollbackToPencil",                // task lọc ChapterId == chapterId
         "TaskGridController.Start",                           // task lọc ChapterId == chapterId
         "TaskGridController.Submissions",                     // kiểm t.Id == taskId && t.ChapterId == chapterId
         "TaskGridController.UpdateLot",                       // lọc lot.Id == lotId && lot.ChapterId == chapterId
         "TaskGridController.Withdraw",                        // lọc t.Id == taskId && t.ChapterId == chapterId
+        "WorkspacesController.GetMemberOpenWork",             // Owner/Producer(id); việc và series lọc WorkspaceId == id
+        "WorkspacesController.ReassignMemberWork",            // Owner/Producer(id); mỗi việc phải thuộc danh sách việc của userId trong studio id
         "WorkspacesController.RemoveMember",                  // tự rời hoặc Owner/Producer(id); lọc m.WorkspaceId == id
         "WorkspacesController.ResendInvitation",              // Owner/Producer(id); lọc m.WorkspaceId == id && m.UserId
         "WorkspacesController.RevokeSession",                 // chủ phiên phải là thành viên Active của studio id (20e04790)

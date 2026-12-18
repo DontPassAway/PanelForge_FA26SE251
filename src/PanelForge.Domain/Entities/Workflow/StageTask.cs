@@ -99,6 +99,21 @@ public class StageTask : BaseEntity
         Touch();
     }
 
+    /// <summary>
+    /// UHC-08 "Để Producer giao": người nộp đã rời, ô vừa bị yêu cầu sửa giữ ReworkRequired và Panel cần sửa nhưng không còn
+    /// người nhận. Producer giao lại như ô chưa giao.
+    /// </summary>
+    public void DetachHolder()
+    {
+        if (Status != StageTaskStatus.ReworkRequired) throw Invalid("bỏ người giữ");
+        LotId = null;
+        Touch();
+    }
+
+    /// <summary>Ô chưa có người nhận: chưa giao lần nào, hoặc cần sửa mà người nộp đã rời.</summary>
+    public bool AwaitsAssignee =>
+        Status == StageTaskStatus.Unassigned || (Status == StageTaskStatus.ReworkRequired && LotId is null);
+
     /// <param name="prerequisitesApproved">Mọi ô tiền đề trực tiếp đã Approved và không mang cờ lỗi thời.</param>
     public void Start(bool prerequisitesApproved)
     {
