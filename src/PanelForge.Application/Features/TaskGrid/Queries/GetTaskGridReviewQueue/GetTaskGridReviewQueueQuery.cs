@@ -65,7 +65,7 @@ public sealed class GetTaskGridReviewQueueQueryHandler
                 t.LotId is { } lid && assignees.TryGetValue(lid, out var a) ? a : null, t.ReviewerUserId,
                 sub?.AttemptNumber, sub?.SubmittedAt,
                 t.ReviewerUserId is { } rid ? reviewerNames.GetValueOrDefault(rid) : null, t.IsInputOutdated,
-                TaskGridRules.AwaitingSiblingBranch(t, stagesBySeries[t.SeriesId], tasksByChapter[t.ChapterId]));
+                TaskGridRules.AwaitingSiblingBranch(t, stagesBySeries[t.SeriesId], tasksByChapter[t.ChapterId]), t.CurrentSubmissionId);
         })
             .OrderBy(i => i.SubmittedAt ?? DateTime.MaxValue).ThenBy(i => i.ChapterNumber).ThenBy(i => i.PageNumber ?? 0)
             .ToList();

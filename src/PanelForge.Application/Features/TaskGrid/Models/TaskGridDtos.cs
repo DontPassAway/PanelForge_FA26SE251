@@ -187,7 +187,9 @@ public sealed record TaskGridReviewItemDto(
     Guid? AssigneeUserId, Guid? ReviewerUserId, int? AttemptNumber, DateTime? SubmittedAt,
     string? ReviewerName = null, bool IsInputOutdated = false,
     // Gate 2 ghép: tên công đoạn nhánh song song của trang chưa nộp; khác null thì chưa duyệt được
-    string? AwaitingStageName = null);
+    string? AwaitingStageName = null,
+    // Bắt buộc khi duyệt: đúng lần nộp đang hiển thị (BR-27)
+    Guid? CurrentSubmissionId = null);
 
 /// <summary>AG-16: Ô việc đang hoạt động của series ở các chương InProduction (Producer + Editor).</summary>
 public sealed record SeriesActiveTaskDto(

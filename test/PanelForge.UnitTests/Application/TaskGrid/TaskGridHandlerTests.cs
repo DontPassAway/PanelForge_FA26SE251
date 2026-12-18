@@ -2210,6 +2210,7 @@ public class TaskGridHandlerTests
         item.StageName.Should().Be("Color");
         item.AssigneeUserId.Should().Be(f.ArtistId);
         item.AttemptNumber.Should().Be(1);
+        item.CurrentSubmissionId.Should().Be(f.Cell(f.Color, 0).CurrentSubmissionId!.Value);
         item.AwaitingStageName.Should().Be("Lettering", "Gate 2 ghép: chữ của trang chưa nộp");
 
         // Đang có người duyệt: hàng đợi trả tên người giữ khoá, FE khỏi gọi danh sách thành viên
