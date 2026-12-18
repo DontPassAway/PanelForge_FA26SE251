@@ -1081,7 +1081,7 @@ public sealed class AiImageDraftTests
     }
 
     [Fact]
-    public async Task EditorMakesBibleModelSheet_UseSubmitsConcept_EditorSelfLocksCanon_LockedEntryConflicts()
+    public async Task EditorMakesBibleModelSheet_UseSubmitsConcept_OtherEditorLocksCanon_LockedEntryConflicts()
     {
         var c = await SetupAsync();
         var bible = await c.H.Db.SeriesBibles.SingleAsync(b => b.SeriesId == AiDemoSeeder.SeriesId);
@@ -1142,11 +1142,19 @@ public sealed class AiImageDraftTests
         var confirm = await new ConfirmBibleEntryRevisionCommandHandler(c.H.Db, Mock.Of<IChapterCastInheritanceResolver>(), c.H.Auth)
             .Handle(new ConfirmBibleEntryRevisionCommand(AiDemoSeeder.SeriesId, mai.Id, revision.Id, AiHarness.Editor,
                 revision.CurrentConceptEventId!.Value), default);
-        confirm.IsSuccess.Should().BeTrue("Series AI: Editor tự khoá Canon từ Model Sheet AI (Plan 19 §6) — " + confirm.ErrorMessage);
+        confirm.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        revision.IsLocked.Should().BeFalse();
+
+        var secondEditor = await c.H.Db.SeriesMembers.SingleAsync(m => m.SeriesId == AiDemoSeeder.SeriesId && m.UserId == AiHarness.Writer);
+        secondEditor.ChangeRole(WorkspaceRole.Editor);
+        await c.H.Db.SaveChangesAsync();
+        var reviewed = await new ConfirmBibleEntryRevisionCommandHandler(c.H.Db, Mock.Of<IChapterCastInheritanceResolver>(), c.H.Auth)
+            .Handle(new ConfirmBibleEntryRevisionCommand(AiDemoSeeder.SeriesId, mai.Id, revision.Id, secondEditor.UserId,
+                revision.CurrentConceptEventId!.Value), default);
+        reviewed.IsSuccess.Should().BeTrue(reviewed.ErrorMessage);
         (await c.H.Db.BibleEntryRevisions.SingleAsync(r => r.Id == revision.Id)).IsLocked.Should().BeTrue();
-        (await c.H.Db.AuditLogs.CountAsync(a => a.Action == "CANON_LOCK_SELF_APPROVED")).Should().Be(1);
-        (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Producer && n.Type == NotificationType.BibleCanonSelfLocked))
-            .Should().Be(1, "Producer không duyệt lại, chỉ nhận thông báo");
+        (await c.H.Db.AuditLogs.AnyAsync(a => a.Action == "CANON_LOCK_SELF_APPROVED")).Should().BeFalse();
+        (await c.H.Db.Notifications.AnyAsync(n => n.Type == NotificationType.BibleCanonSelfLocked)).Should().BeFalse();
 
         // Mục đã khoá Canon (An trong dữ liệu mẫu): Dùng → 409, Writer phải tạo bản Thay thế
         var an = await c.H.Db.BibleEntries.FirstAsync(e => e.Name == "An");
