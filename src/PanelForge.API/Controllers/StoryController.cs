@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Story.Common;
 using PanelForge.Application.Features.Story.Facts;
 using System.Security.Claims;
 using PanelForge.Domain.Entities.Story;
@@ -36,25 +37,25 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
         ToResult(await mediator.Send(new GetFactsQuery(seriesId, CurrentUserId, subjectEntryId, atChapter), ct));
 
     [HttpPost("facts")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StoryFactDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> CreateFact(Guid seriesId, FactInput body, CancellationToken ct) =>
         ToResult(await mediator.Send(new CreateFactCommand(seriesId, CurrentUserId, body), ct));
 
     [HttpPut("facts/{factId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StoryFactDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdateFact(Guid seriesId, Guid factId, UpdateFactInput body, CancellationToken ct) =>
         ToResult(await mediator.Send(new UpdateFactCommand(seriesId, CurrentUserId, factId, body), ct));
 
     [HttpPost("facts/{factId:guid}/end")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StoryFactDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> EndFact(Guid seriesId, Guid factId, EndFactInput body, CancellationToken ct) =>
         ToResult(await mediator.Send(new EndFactCommand(seriesId, CurrentUserId, factId, body), ct));
 
     [HttpDelete("facts/{factId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StoryFactDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> DeleteFact(Guid seriesId, Guid factId, [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] uint rowVersion, CancellationToken ct) =>
         ToResult(await mediator.Send(new DeleteFactCommand(seriesId, CurrentUserId, factId, rowVersion), ct));
@@ -63,7 +64,7 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
 
     [HttpPut("chapters/{chapterId:guid}/summary")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(ChapterSummaryDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> SaveSummary(Guid seriesId, Guid chapterId, SaveChapterSummaryRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new SaveChapterSummaryCommand(seriesId, chapterId, CurrentUserId, body.Text,
@@ -84,13 +85,13 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
 
     // Khai báo trước arcs/{arcId} cho dễ đọc; {arcId:guid} không khớp "order" nên không va route
     [HttpPut("arcs/order")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(IReadOnlyList<StoryArcDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ReorderArcs(Guid seriesId, [FromBody] ReorderStoryArcsRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new ReorderStoryArcsCommand(seriesId, CurrentUserId, body.Arcs), ct));
 
     [HttpPut("arcs/{arcId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StoryArcDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdateArc(Guid seriesId, Guid arcId, [FromBody] UpdateStoryArcRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(
@@ -110,7 +111,7 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
             new ReopenStoryArcCommand(seriesId, arcId, CurrentUserId, body.Reason, body.RowVersion), ct));
 
     [HttpPut("chapters/{chapterId:guid}/arcs")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StoryChapterDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> AssignChapterArcs(
         Guid seriesId, Guid chapterId, [FromBody] AssignChapterArcsRequest body, CancellationToken ct) =>
@@ -118,7 +119,7 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
             new AssignChapterToArcsCommand(seriesId, chapterId, CurrentUserId, body.ArcIds, body.RowVersion), ct));
 
     [HttpPut("chapters/{chapterId:guid}/story-time")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StoryChapterDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdateChapterStoryTime(
         Guid seriesId, Guid chapterId, [FromBody] UpdateChapterStoryTimeRequest body, CancellationToken ct) =>
@@ -147,21 +148,21 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
             seriesId, CurrentUserId, body.Title, body.Kind, body.Setup, body.PlannedPayoffChapter), ct));
 
     [HttpPut("threads/{threadId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdateThread(Guid seriesId, Guid threadId, [FromBody] UpdatePlotThreadRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new UpdatePlotThreadCommand(
             seriesId, threadId, CurrentUserId, body.Title, body.Kind, body.RowVersion), ct));
 
     [HttpPost("threads/{threadId:guid}/beats")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> AddBeat(Guid seriesId, Guid threadId, [FromBody] AddThreadBeatRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new AddThreadBeatCommand(seriesId, threadId, CurrentUserId, body.BeatKind,
             new BeatAnchorInput(body.ChapterId, body.ScriptLineId, body.QuotedText), body.RowVersion), ct));
 
     [HttpPost("threads/{threadId:guid}/beats/{beatId:guid}/retract")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> RetractBeat(Guid seriesId, Guid threadId, Guid beatId, [FromBody] ThreadReasonRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new RetractThreadBeatCommand(
@@ -180,23 +181,53 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
         ToResult(await mediator.Send(new ReopenPlotThreadCommand(seriesId, threadId, CurrentUserId, body.Reason, body.RowVersion), ct));
 
     [HttpPut("threads/{threadId:guid}/planned-payoff")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> MovePlannedPayoff(Guid seriesId, Guid threadId, [FromBody] MovePlannedPayoffRequest body, CancellationToken ct) =>
         ToResult(await mediator.Send(new MovePlannedPayoffCommand(
             seriesId, threadId, CurrentUserId, body.PlannedPayoffChapter, body.RowVersion), ct));
 
     [HttpPut("threads/{threadId:guid}/entries/{bibleEntryId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> LinkEntry(Guid seriesId, Guid threadId, Guid bibleEntryId, CancellationToken ct) =>
         ToResult(await mediator.Send(new SetPlotThreadEntryCommand(seriesId, threadId, bibleEntryId, CurrentUserId, true), ct));
 
     [HttpDelete("threads/{threadId:guid}/entries/{bibleEntryId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(PlotThreadChangeDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> UnlinkEntry(Guid seriesId, Guid threadId, Guid bibleEntryId, CancellationToken ct) =>
         ToResult(await mediator.Send(new SetPlotThreadEntryCommand(seriesId, threadId, bibleEntryId, CurrentUserId, false), ct));
+
+    [HttpGet("revisions")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Publisher)]
+    public async Task<IActionResult> GetHistory(Guid seriesId, [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] StoryTargetType targetType, [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] Guid targetId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new StoryHistoryQuery(seriesId, CurrentUserId, targetType, targetId), ct));
+
+    [HttpGet("comments")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Publisher)]
+    public async Task<IActionResult> GetComments(Guid seriesId, [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] StoryTargetType targetType, [FromQuery, Microsoft.AspNetCore.Mvc.ModelBinding.BindRequired] Guid targetId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new StoryCommentsQuery(seriesId, CurrentUserId, targetType, targetId), ct));
+
+    [HttpPost("comments")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    public async Task<IActionResult> AddComment(Guid seriesId, StoryCommentInput body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new AddStoryComment(seriesId, CurrentUserId, body.TargetType, body.TargetId, body.Body, null), ct));
+
+    [HttpPost("comments/{commentId:guid}/replies")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    public async Task<IActionResult> Reply(Guid seriesId, Guid commentId, StoryReplyInput body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new AddStoryComment(seriesId, CurrentUserId, default, default, body.Body, commentId), ct));
+
+    [HttpPost("comments/{commentId:guid}/resolve")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    public async Task<IActionResult> Resolve(Guid seriesId, Guid commentId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new ResolveStoryComment(seriesId, CurrentUserId, commentId), ct));
+
+    [HttpPost("revisions/{revisionId:guid}/revert")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    public async Task<IActionResult> Revert(Guid seriesId, Guid revisionId, StoryRevertInput body, CancellationToken ct) =>
+        ToResult(await mediator.Send(new RevertStoryRevision(seriesId, CurrentUserId, revisionId, body.RowVersion), ct));
 
     private IActionResult ToResult<T>(Result<T> result) => result.IsSuccess
         ? Ok(result.Value)
@@ -224,3 +255,7 @@ public sealed record AddThreadBeatRequest(
     PlotBeatKind BeatKind, Guid ChapterId, Guid? ScriptLineId, string? QuotedText, uint RowVersion);
 public sealed record ThreadReasonRequest(string Reason, uint RowVersion);
 public sealed record MovePlannedPayoffRequest(decimal? PlannedPayoffChapter, uint RowVersion);
+
+public sealed record StoryCommentInput([property: System.Text.Json.Serialization.JsonRequired] StoryTargetType TargetType, Guid TargetId, string Body);
+public sealed record StoryReplyInput(string Body);
+public sealed record StoryRevertInput([property: System.Text.Json.Serialization.JsonRequired] uint RowVersion);

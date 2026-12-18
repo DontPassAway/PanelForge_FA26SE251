@@ -17,8 +17,8 @@ public sealed class ReorderStoryArcsCommandHandler(IPanelForgeDbContext db, IWor
 {
     public async Task<Result<IReadOnlyList<StoryArcDto>>> Handle(ReorderStoryArcsCommand cmd, CancellationToken ct)
     {
-        if (!await StoryAccess.CanWriteAsync(auth, cmd.UserId, cmd.SeriesId, ct))
-            return StoryAccess.Forbidden<IReadOnlyList<StoryArcDto>>("Chỉ Writer của Series được sắp arc.");
+        if (!await StoryAccess.CanEditContentAsync(auth, cmd.UserId, cmd.SeriesId, ct))
+            return StoryAccess.Forbidden<IReadOnlyList<StoryArcDto>>("Series Writer, Editor or Producer required.");
 
         var arcs = await db.StoryArcs.Where(a => a.SeriesId == cmd.SeriesId).ToDictionaryAsync(a => a.Id, ct);
         var sent = cmd.Arcs.Select(a => a.ArcId).ToHashSet();
@@ -33,6 +33,8 @@ public sealed class ReorderStoryArcsCommandHandler(IPanelForgeDbContext db, IWor
             var arc = arcs[cmd.Arcs[i].ArcId];
             if (arc.Order != i + 1) arc.MoveTo(i + 1);
         }
+        foreach (var arc in arcs.Values)
+            await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, arc, ct);
         await db.SaveChangesAsync(ct);
 
         var links = await db.StoryArcChapters.AsNoTracking()

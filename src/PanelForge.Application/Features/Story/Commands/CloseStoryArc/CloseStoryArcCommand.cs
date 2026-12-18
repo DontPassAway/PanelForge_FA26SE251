@@ -24,7 +24,7 @@ public sealed class CloseStoryArcCommandHandler(IPanelForgeDbContext db, IWorksp
 {
     public async Task<Result<ClosedStoryArcDto>> Handle(CloseStoryArcCommand cmd, CancellationToken ct)
     {
-        if (!await StoryAccess.CanWriteAsync(auth, cmd.UserId, cmd.SeriesId, ct))
+        if (!await StoryAccess.IsSeriesWriterAsync(auth, cmd.UserId, cmd.SeriesId, ct))
             return StoryAccess.Forbidden<ClosedStoryArcDto>("Chỉ Writer của Series được đóng arc.");
 
         var arc = await StoryAccess.FindArcAsync(db, cmd.SeriesId, cmd.ArcId, ct);
@@ -65,6 +65,9 @@ public sealed class CloseStoryArcCommandHandler(IPanelForgeDbContext db, IWorksp
         }
 
         arc.Close(chapters);
+        foreach (var thread in due)
+            await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, thread, ct);
+        await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, arc, ct);
         await db.SaveChangesAsync(ct);
         return Result<ClosedStoryArcDto>.Success(new ClosedStoryArcDto(
             arc.Id, arc.Title, arc.Order, arc.Goal, arc.Status, arc.ReopenReason, arc.RowVersion,

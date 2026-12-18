@@ -1,4 +1,5 @@
 using MediatR;
+using PanelForge.Application.Features.Story.Common;
 using PanelForge.Domain.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -62,6 +63,7 @@ public sealed class BackfillStoryFactsHandler(IPanelForgeDbContext db)
                 added++;
             }
         }
+        var revisions = candidates.ToDictionary(f => f.Id, f => StoryHistory.RecordImportedFact(db, f));
         // Concurrent maintenance runs may have collected the same markers. Retry only
         // when a competing transaction committed at least one of our pending keys.
         while (added > 0)
@@ -74,6 +76,7 @@ public sealed class BackfillStoryFactsHandler(IPanelForgeDbContext db)
                 var committedKeys = committed.Select(f => (f.SubjectEntryId, f.Predicate, f.ObjectEntryId, f.Value, f.FromChapter)).ToHashSet();
                 var collisions = candidates.Where(f => committedKeys.Contains((f.SubjectEntryId, f.Predicate, f.ObjectEntryId, f.Value, f.FromChapter))).ToList();
                 if (collisions.Count == 0) throw;
+                db.StoryRevisions.RemoveRange(collisions.Select(f => revisions[f.Id]));
                 db.StoryFacts.RemoveRange(collisions);
                 candidates.RemoveAll(collisions.Contains);
                 added -= collisions.Count;

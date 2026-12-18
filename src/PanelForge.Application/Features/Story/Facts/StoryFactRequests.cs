@@ -53,8 +53,8 @@ public sealed class StoryFactHandlers(IPanelForgeDbContext db, IWorkspaceAuthori
     private async Task<Result<StoryFactDto>> Write(Guid series, Guid user, Guid? id, uint? version,
         FactInput? body, decimal? end, CancellationToken ct)
     {
-        if (!await StoryAccess.CanWriteAsync(auth, user, series, ct))
-            return StoryAccess.Forbidden<StoryFactDto>("Series Writer required.");
+        if (!await StoryAccess.CanEditContentAsync(auth, user, series, ct))
+            return StoryAccess.Forbidden<StoryFactDto>("Series Writer, Editor or Producer required.");
         StoryFact? fact = null;
         if (id.HasValue)
         {
@@ -83,6 +83,7 @@ public sealed class StoryFactHandlers(IPanelForgeDbContext db, IWorkspaceAuthori
             else if (end.HasValue)
                 fact.Update(fact.SubjectEntryId, fact.Predicate, fact.ObjectEntryId, fact.Value, fact.FromChapter, end, user);
             else db.StoryFacts.Remove(fact);
+            await StoryHistory.RecordAsync(db, auth, series, user, fact, ct, deleted: body == null && end == null);
             await db.SaveChangesAsync(ct);
             return Result<StoryFactDto>.Success(StoryFactDto.From(fact));
         }

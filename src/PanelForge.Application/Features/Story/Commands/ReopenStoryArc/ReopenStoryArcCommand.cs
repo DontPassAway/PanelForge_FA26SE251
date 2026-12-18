@@ -16,7 +16,7 @@ public sealed class ReopenStoryArcCommandHandler(IPanelForgeDbContext db, IWorks
 {
     public async Task<Result<StoryArcDto>> Handle(ReopenStoryArcCommand cmd, CancellationToken ct)
     {
-        if (!await StoryAccess.CanWriteAsync(auth, cmd.UserId, cmd.SeriesId, ct))
+        if (!await StoryAccess.IsSeriesWriterAsync(auth, cmd.UserId, cmd.SeriesId, ct))
             return StoryAccess.Forbidden<StoryArcDto>("Chỉ Writer của Series được mở lại arc.");
 
         var arc = await StoryAccess.FindArcAsync(db, cmd.SeriesId, cmd.ArcId, ct);
@@ -24,6 +24,7 @@ public sealed class ReopenStoryArcCommandHandler(IPanelForgeDbContext db, IWorks
         if (arc.RowVersion != cmd.RowVersion) return StoryAccess.Stale<StoryArcDto>("Arc");
         if (StoryAccess.Apply<StoryArcDto>(() => arc.Reopen(cmd.Reason)) is { } invalid) return invalid;
 
+        await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, arc, ct, reason: cmd.Reason);
         await db.SaveChangesAsync(ct);
         return Result<StoryArcDto>.Success(await StoryAccess.ArcDtoAsync(db, arc, ct));
     }

@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Story.Common;
 using FluentAssertions;
 using PanelForge.Application.Features.Story.Commands.ChapterSummaries;
 using PanelForge.Application.Features.AiAgents.Commands.RunChapterRecap;
@@ -67,11 +68,11 @@ public class StoryHandlerTests
     private async Task<StoryArcDto> CreateOk(string title = "Arc 1") => (await Create(_writerId, title)).Value!;
 
     [Fact]
-    public async Task Summary_RequiresWriterAndFrozenVersion()
+    public async Task Summary_RequiresFrozenVersionForContentEditors()
     {
         var handler = new SaveChapterSummaryCommandHandler(_db, Auth);
         var cmd = new SaveChapterSummaryCommand(_series.Id, _ch1.Id, _editorId, "Recap", ChapterSummarySource.Manual, null, null);
-        (await handler.Handle(cmd, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await handler.Handle(cmd, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         (await handler.Handle(cmd with { UserId = _writerId }, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         var draft = new RunChapterRecapCommandHandler(_db, Auth, null!, null!, null!, null!);
         (await draft.Handle(new(_series.Id, _ch1.Id, _writerId), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
@@ -101,6 +102,7 @@ public class StoryHandlerTests
         summary.Text.Should().Be("Edited");
         summary.IsStale.Should().BeTrue();
         outline.Chapters.Single(c => c.Id == _ch2.Id).Summary.Should().BeNull();
+        _db.StoryRevisions.Count(r => r.TargetType == StoryTargetType.Summary).Should().Be(2);
     }
 
     [Fact]
@@ -124,7 +126,7 @@ public class StoryHandlerTests
 
     [Theory]
     [MemberData(nameof(NonWriters))]
-    public async Task WriteCommands_ByNonWriter_AreForbidden(string who)
+    public async Task StoryCommands_EnforceContentAndStatusPermissions(string who)
     {
         var userId = UserOf(who);
         var arc = await CreateOk();
@@ -132,10 +134,10 @@ public class StoryHandlerTests
         (await Create(userId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await new UpdateStoryArcCommandHandler(_db, Auth).Handle(
             new UpdateStoryArcCommand(_series.Id, arc.Id, userId, "X", null, arc.RowVersion), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            .IsSuccess.Should().Be(who is "producer" or "editor");
         (await new ReorderStoryArcsCommandHandler(_db, Auth).Handle(
             new ReorderStoryArcsCommand(_series.Id, userId, [new(arc.Id, arc.RowVersion)]), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            .IsSuccess.Should().Be(who is "producer" or "editor");
         (await new CloseStoryArcCommandHandler(_db, Auth).Handle(
             new CloseStoryArcCommand(_series.Id, arc.Id, userId, arc.RowVersion), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
@@ -144,10 +146,39 @@ public class StoryHandlerTests
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await new UpdateChapterStoryTimeCommandHandler(_db, Auth).Handle(
             new UpdateChapterStoryTimeCommand(_series.Id, _ch1.Id, userId, 1, "x", _ch1.RowVersion), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            .IsSuccess.Should().Be(who is "producer" or "editor");
     }
 
-    public static TheoryData<string> NonWriters => new() { "producer", "editor", "outsider" };
+    [Fact]
+    public async Task StoryRevision_RevertAndCommentPermissions()
+    {
+        var arc = await CreateOk("Original");
+        _db.Notifications.Should().BeEmpty();
+        var edit = await new UpdateStoryArcCommandHandler(_db, Auth).Handle(
+            new(_series.Id, arc.Id, _editorId, "Edited", null, arc.RowVersion), default);
+        edit.IsSuccess.Should().BeTrue();
+        _db.Notifications.Single().UserId.Should().Be(_writerId);
+        var revision = _db.StoryRevisions.Single(r => r.ChangedBy == _editorId);
+        var revert = new RevertStoryRevisionHandler(_db, Auth);
+        (await revert.Handle(new(_series.Id, _writerId, revision.Id, edit.Value!.RowVersion + 1), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var restored = await revert.Handle(new(_series.Id, _writerId, revision.Id, edit.Value.RowVersion), default);
+        restored.Value!.RevertOfRevisionId.Should().Be(revision.Id);
+        _db.StoryArcs.Single().Title.Should().Be("Original");
+        _db.StoryRevisions.Count().Should().Be(3);
+        var comments = new StoryDiscussionHandlers(_db, Auth);
+        var publisher = Guid.NewGuid();
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, publisher, WorkspaceRole.Publisher));
+        await _db.SaveChangesAsync();
+        (await comments.Handle(new AddStoryComment(_series.Id, publisher, StoryTargetType.Arc, arc.Id, "Question", null), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var root = (await comments.Handle(new AddStoryComment(_series.Id, _artistId, StoryTargetType.Arc, arc.Id, "Question", null), default)).Value!;
+        var reply = (await comments.Handle(new AddStoryComment(_series.Id, _editorId, default, default, "Reply", root.Id), default)).Value!;
+        (await comments.Handle(new AddStoryComment(_series.Id, _writerId, default, default, "Nested", reply.Id), default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await comments.Handle(new ResolveStoryComment(_series.Id, _editorId, root.Id), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await comments.Handle(new ResolveStoryComment(_series.Id, _artistId, root.Id), default)).Value!.ResolvedBy.Should().Be(_artistId);
+    }
+
+    public static TheoryData<string> NonWriters => new() { "producer", "editor", "artist", "outsider" };
 
     private Guid UserOf(string who) => who switch
     {
@@ -161,7 +192,7 @@ public class StoryHandlerTests
     [Theory]
     [InlineData("producer", true)]
     [InlineData("writer", true)]
-    [InlineData("editor", false)]
+    [InlineData("editor", true)]
     [InlineData("outsider", false)]
     public async Task AssignChapter_ProducerOrWriterOnly(string who, bool allowed)
     {
@@ -221,6 +252,7 @@ public class StoryHandlerTests
         var ok = await handler.Handle(
             new ReorderStoryArcsCommand(_series.Id, _writerId, [new(b.Id, b.RowVersion), new(a.Id, a.RowVersion)]), default);
         ok.Value!.Select(x => (x.Title, x.Order)).Should().Equal(("B", 1), ("A", 2));
+        _db.StoryRevisions.Count().Should().Be(4);
     }
 
     [Fact]
@@ -259,6 +291,7 @@ public class StoryHandlerTests
             .ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await reopen.Handle(new ReopenStoryArcCommand(_series.Id, arc.Id, _writerId, "Thêm ngoại truyện", closed.Value.RowVersion), default))
             .Value!.Status.Should().Be(StoryArcStatus.Active);
+        _db.StoryRevisions.Count(r => r.TargetId == arc.Id).Should().Be(3);
     }
 
     [Fact]
@@ -295,5 +328,6 @@ public class StoryHandlerTests
         ch2.ArcIds.Should().Equal(a.Id, b.Id);
         (ch2.InStoryOrder, ch2.StoryTimeLabel).Should().Be((1, "Mười năm trước"));
         outline.Chapters[0].InStoryOrder.Should().BeNull();
+        _db.StoryRevisions.Count(r => r.TargetType == StoryTargetType.Chapter).Should().Be(3);
     }
 }

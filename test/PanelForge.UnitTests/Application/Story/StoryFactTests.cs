@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Story.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Story.Facts;
@@ -39,6 +40,18 @@ public class StoryFactTests
         db.SaveChanges();
     }
 
+    [Fact]
+    public async Task RevertingDeletedFactRestoresIdAndValue()
+    {
+        var fact = (await Handler.Handle(new CreateFactCommand(series.Id, writer, new(hero.Id, "Status", null, "Dead", 1, null)), default)).Value!;
+        Assert.True((await Handler.Handle(new DeleteFactCommand(series.Id, writer, fact.Id, fact.RowVersion), default)).IsSuccess);
+        var deletion = db.StoryRevisions.OrderByDescending(r => r.ChangedAt).First();
+        var revert = new RevertStoryRevisionHandler(db, new WorkspaceAuthorizationService(db));
+        Assert.True((await revert.Handle(new(series.Id, writer, deletion.Id, fact.RowVersion), default)).IsSuccess);
+        Assert.Equal(fact.Id, db.StoryFacts.Single().Id);
+        Assert.Equal("Dead", db.StoryFacts.Single().Value);
+    }
+
     [Theory]
     [InlineData("At", null, 3)]
     [InlineData("Knows", null, 3)]
@@ -50,7 +63,8 @@ public class StoryFactTests
         Assert.Throws<ArgumentException>(() => new StoryFact(series.Id, hero.Id, predicate, null, value, 2, end, "Manual", writer));
 
     [Theory]
-    [InlineData(WorkspaceRole.Editor)]
+    [InlineData(WorkspaceRole.Publisher)]
+    [InlineData(WorkspaceRole.Letterer)]
     [InlineData(WorkspaceRole.Artist)]
     public async Task WriterControlsFactsAndReadersSeeEffectiveInterval(WorkspaceRole role)
     {
@@ -72,6 +86,7 @@ public class StoryFactTests
         Assert.Empty((await Handler.Handle(new GetFactsQuery(series.Id, reader, hero.Id, 3), default)).Value!);
         Assert.True((await Handler.Handle(new DeleteFactCommand(series.Id, writer, fact.Id, fact.RowVersion), default)).IsSuccess);
         Assert.Empty(db.StoryFacts);
+        Assert.Equal(4, db.StoryRevisions.Count());
     }
 
     [Fact]

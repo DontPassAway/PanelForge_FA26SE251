@@ -51,5 +51,14 @@ public sealed class StoryFact
         UpdatedBy = user;
     }
 
+    public static StoryFact Restore(Guid id, Guid series, Guid subject, string predicate, Guid? target,
+        string? value, decimal from, decimal? to, string source, Guid creator, Guid actor)
+    {
+        var fact = new StoryFact(series, subject, predicate, target, value, from, to, source, actor);
+        fact.Id = id;
+        fact.CreatedBy = creator;
+        return fact;
+    }
+
     private static bool FitsChapter(decimal n) => n is >= -9999.9m and <= 9999.9m && decimal.Round(n, 1) == n;
 }
