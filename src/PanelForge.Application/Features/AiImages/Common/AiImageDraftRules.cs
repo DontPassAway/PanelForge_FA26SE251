@@ -75,11 +75,17 @@ internal static class AiImageDraftRules
     {
         AiImageTool.LineArt => true,
         AiImageTool.TextToImage => promptTemplate == AiPageContent.TemplateFor(tool)
+                                   || promptTemplate.StartsWith("page-text-to-image@", StringComparison.Ordinal)
+                                   || promptTemplate.StartsWith("patch-text-to-image@", StringComparison.Ordinal)
                                    || promptTemplate.StartsWith("text-to-image@1", StringComparison.Ordinal)
                                    || promptTemplate.StartsWith("text-to-image@2-sketch", StringComparison.Ordinal)
                                    || promptTemplate.StartsWith("text-to-image@2-ink", StringComparison.Ordinal),
         _ => false
     };
+
+    public static bool MustBeMonochrome(AiImageDraftKind kind, AiImageTool tool, string promptTemplate) =>
+        MustBeMonochrome(tool, promptTemplate)
+        || (kind is AiImageDraftKind.Page or AiImageDraftKind.Patch && tool == AiImageTool.TextToImage);
 
     /// <summary>Tỉ lệ điểm ảnh có màu trên ngưỡng này = ảnh màu (giấy ngả vàng, nét ngả nâu của phác chì vẫn dưới ngưỡng).</summary>
     public const double MaxMonochromeColorFraction = 0.05;
@@ -376,7 +382,7 @@ internal static class AiImageDraftRules
                         await CurrentContentFingerprintAsync(db, panel, chapterId, d.BackgroundOnly, ct);
                 contentChanged = now != d.ContentFingerprint;
             }
-            if (pending && d.Kind == AiImageDraftKind.Page && d.ContentFingerprint != null)
+            if (pending && d.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch && d.ContentFingerprint != null)
             {
                 if (!pageFingerprints.TryGetValue(pageId, out var now))
                 {

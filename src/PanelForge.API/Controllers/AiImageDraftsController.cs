@@ -313,7 +313,7 @@ public sealed class AiImageDraftsController : ControllerBase
 
     /// <summary>
     /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/download — "Tải PNG gốc": trả file gốc và ghi lượt tải; lần tải lên artwork kế tiếp
-    /// của người này ở cùng trang và bước mang nguồn AI (trừ khi khai báo declineDownloadedAi). Chỉ Editor của Series, ở mức "Nháp theo bước".
+    /// của người này ở cùng trang và bước mang nguồn AI (trừ khi khai báo declineDownloadedAi). Chỉ Artist được giao ô, ở mức "Nháp theo bước".
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/download")]
     [RequireWorkspaceRole]
@@ -325,8 +325,8 @@ public sealed class AiImageDraftsController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/series/{seriesId}/pages/{pageId}/ai-image-drafts/download — "Tải cả trang" (TASK-425.35): ZIP ảnh gốc của các nháp đã chọn
-    /// (mỗi panel một nháp, cùng trang), chỉ dành cho Editor của Series. Mỗi ảnh ghi nhận như "Tải PNG gốc"; một nháp không tải được → lỗi kèm details.draftId, không ghi gì.
+    /// POST /api/series/{seriesId}/pages/{pageId}/ai-image-drafts/download — "Tải cả trang" (TASK-425.35): ZIP ảnh gốc của các nháp theo panel đã chọn
+    /// (mỗi panel một nháp, cùng trang), chỉ dành cho Artist được giao ô. Mỗi ảnh ghi nhận như "Tải PNG gốc"; một nháp không tải được → lỗi kèm details.draftId, không ghi gì.
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/pages/{pageId:guid}/ai-image-drafts/download")]
     [RequireWorkspaceRole]
@@ -404,7 +404,7 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
-    /// <summary>POST /api/series/{seriesId}/ai-image-drafts/{draftId}/discard — "Bỏ" nháp hoặc huỷ job còn chờ (người tạo hoặc Producer).</summary>
+    /// <summary>POST /api/series/{seriesId}/ai-image-drafts/{draftId}/discard — "Bỏ" nháp hoặc huỷ job còn chờ (người tạo, Producer hoặc Artist đang giữ ô).</summary>
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/discard")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status200OK)]
@@ -474,7 +474,7 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict or ResultErrorCodes.AiSheetMissing or ResultErrorCodes.AiSheetLimit or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
+            ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved or ResultErrorCodes.AiSheetMissing or ResultErrorCodes.AiSheetLimit or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
                 or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted
                 or ResultErrorCodes.AiChapterNotStarted => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),

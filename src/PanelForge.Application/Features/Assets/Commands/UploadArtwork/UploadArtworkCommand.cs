@@ -161,12 +161,30 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
                 : "File này trùng ảnh nháp AI ở trang hoặc công đoạn khác.");
         }
 
-        // TASK-425.27: lượt "Tải PNG gốc" đang chờ của chính người này ở (trang, bước). Tải lên cả trang thì tính mọi khung của trang,
-        // để không lách được bằng cách đổi sang tải cả trang
+        // TASK-425.27 / TASK-456.11: lượt "Tải PNG gốc" đang chờ của chính người này ở (trang, bước).
+        // Tải lên cả trang: tính mọi lượt tải chưa dùng của trang rồi Consume hết.
+        // Tải lên một khung: lượt tải đúng khung được Consume; lượt tải cấp trang (PanelId null) hoặc của khung đã bị xoá
+        // khi đổi bố cục được ghi vào AiDownloadDraftIds nhưng không Consume, và bỏ qua nếu khung đã có version chứa DraftId đó tạo sau lượt tải.
         var pendingDownloads = await _db.AiImageDraftDownloads
             .Where(d => d.UserId == cmd.UserId && d.PageId == cmd.PageId && d.PipelineStageId == stageId
-                        && d.ConsumedByAssetReferenceId == null && (cmd.PanelId == null || d.PanelId == cmd.PanelId))
+                        && d.ConsumedByAssetReferenceId == null
+                        && (cmd.PanelId == null
+                            || d.PanelId == null
+                            || d.PanelId == cmd.PanelId
+                            || !_db.Panels.Any(p => (Guid?)p.Id == d.PanelId && p.PageId == cmd.PageId)))
             .OrderBy(d => d.CreatedAt).ToListAsync(ct);
+        if (cmd.PanelId is { } uploadPanelId && pendingDownloads.Any(d => d.PanelId != uploadPanelId))
+        {
+            var priorPanelRefs = await _db.AssetReferences.AsNoTracking()
+                .Where(r => r.PageId == cmd.PageId && r.PanelId == uploadPanelId && r.PipelineStageId == stageId
+                            && r.AiDownloadDraftIds.Count > 0)
+                .Select(r => new { r.CreatedAt, r.AiDownloadDraftIds })
+                .ToListAsync(ct);
+            pendingDownloads = pendingDownloads.Where(d =>
+                d.PanelId == uploadPanelId
+                || !priorPanelRefs.Any(r => r.CreatedAt > d.CreatedAt && r.AiDownloadDraftIds.Contains(d.DraftId)))
+                .ToList();
+        }
 
         // ── BR-13: dùng lại Asset nếu nội dung đã có; ngược lại giữ chỗ quota rồi lưu ──
         var asset = await _db.Assets.FirstOrDefaultAsync(a => a.WorkspaceId == workspaceId && a.Sha256 == hash, ct);
@@ -196,8 +214,11 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         reference.CreatedBy = cmd.UserId.ToString();
 
         _db.AssetReferences.Add(reference);
-        // Cùng SaveChanges với version: tải lên lỗi / xung đột thì lượt tải vẫn còn chờ
-        foreach (var d in pendingDownloads) d.Consume(reference.Id);
+        // Cùng SaveChanges với version: tải lên lỗi / xung đột thì lượt tải vẫn còn chờ.
+        // Tải lên cả trang hoặc lượt tải đúng khung mới Consume; lượt tải cấp trang / khung đã xoá giữ lại cho các khung khác.
+        foreach (var d in pendingDownloads)
+            if (cmd.PanelId == null || d.PanelId == cmd.PanelId)
+                d.Consume(reference.Id);
         // ART-06: tranh nét/màu mới (công đoạn vẽ sau Pencil) có thể làm lệch bóng thoại đã đặt → cờ Check Balloon Fit
         if (await ArtworkWriteRules.IsLaterArtStageAsync(_db, chapter.SeriesId, stageId, ct))
             await BalloonFitRules.FlagAsync(_db, _pages, cmd.PageId, cmd.PanelId, ct);

@@ -73,6 +73,8 @@ public class TaskGridHandlerTests
         public readonly List<AssetReference> Artwork;
         public readonly List<PanelForge.Domain.Entities.Audit.AuditLog> AuditLogs = [];
         public readonly List<AiImageDraft> AiDrafts = [];
+        public readonly List<AiImageDraftDownload> AiDraftDownloads = [];
+        public readonly List<Asset> Assets = [];
         public readonly Mock<IPanelForgeDbContext> Db = new();
         public readonly Mock<IPageRepository> PageRepo = new();
         public readonly List<ScriptVersion> ScriptVersions = [];
@@ -153,6 +155,8 @@ public class TaskGridHandlerTests
             Db.Setup(d => d.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(ScriptLines));
             Db.Setup(d => d.AssetReferences).Returns(DbSetMockHelper.CreateDbSetMock(Artwork));
             Db.Setup(d => d.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(AiDrafts));
+            Db.Setup(d => d.AiImageDraftDownloads).Returns(DbSetMockHelper.CreateDbSetMock(AiDraftDownloads));
+            Db.Setup(d => d.Assets).Returns(DbSetMockHelper.CreateDbSetMock(Assets));
             Db.Setup(d => d.ChangeRequests).Returns(DbSetMockHelper.CreateDbSetMock(ChangeRequests));
             Db.Setup(d => d.ConsistencyFindings).Returns(DbSetMockHelper.CreateDbSetMock(new List<ConsistencyFinding>()));
             Db.Setup(d => d.AiSuggestions).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiSuggestion>()));
@@ -414,10 +418,10 @@ public class TaskGridHandlerTests
     }
 
     [Fact]
-    public async Task Submit_NoGateStageWithAiArtwork_PassWithMark_AutoApprovesWithMark_GateWaitsForAcknowledge()
+    public async Task Submit_NoGateStageWithAiArtwork_PassWithMark_BypassesPassWithMark_HoldsForEditor_AndLegacyMarksStillAck()
     {
-        // TASK-425.22, luật 2: Series để PassWithMark → Ink (không cổng) có ảnh AI vẫn qua bước, nhưng mang dấu;
-        // Color (cổng) của trang đó chỉ duyệt được khi Editor đã xác nhận dấu
+        // Luật 2 (456.11): khi có AI, bỏ qua PassWithMark — ô luôn giữ chờ Editor duyệt, aiMarked = false.
+        // Dữ liệu + luồng xác nhận dấu của các lần nộp cũ (AiMarked = true) vẫn giữ nguyên.
         var f = new Fixture();
         f.SeriesEntity.SetAiReviewMode(AiReviewMode.PassWithMark);
         var ai = AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), f.Chapter.Id, f.Pages[0].Id,
@@ -425,32 +429,51 @@ public class TaskGridHandlerTests
         ai.CreatedAt = DateTime.UtcNow.AddYears(1);
         f.Artwork.Add(ai);
 
-        var color = await f.SubmitColorBothPages();
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        (await f.Assign(false,
+            f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0), f.Cell(f.Pencil, 1)),
+            f.Lot(f.Ink, f.ArtistId, f.Cell(f.Ink, 0), f.Cell(f.Ink, 1)),
+            f.Lot(f.Color, f.ArtistId, f.Cell(f.Color, 0), f.Cell(f.Color, 1)))).IsSuccess.Should().BeTrue();
+        foreach (var i in new[] { 0, 1 }) (await f.Start(f.Cell(f.Pencil, i), f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, f.Cell(f.Pencil, 0), f.Cell(f.Pencil, 1))).IsSuccess.Should().BeTrue();
+        foreach (var i in new[] { 0, 1 }) (await f.Start(f.Cell(f.Ink, i), f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, f.Cell(f.Ink, 0), f.Cell(f.Ink, 1))).IsSuccess.Should().BeTrue();
 
         var ink = f.Cell(f.Ink, 0);
-        ink.Status.Should().Be(StageTaskStatus.Approved, "PassWithMark: cho qua bước, bước sau mở như thường");
-        var marked = f.Submissions.Single(s => s.StageTaskId == ink.Id);
-        (marked.AiMarked, marked.Status).Should().Be((true, SubmissionStatus.Approved));
-        f.Submissions.Single(s => s.StageTaskId == f.Cell(f.Ink, 1).Id).AiMarked.Should().BeFalse("trang 2 không có ảnh AI");
+        ink.Status.Should().Be(StageTaskStatus.Submitted, "có AI phải giữ chờ Editor ngay cả khi Series đặt PassWithMark");
+        var sub = f.Submissions.Single(s => s.StageTaskId == ink.Id);
+        (sub.AiMarked, sub.Status).Should().Be((false, SubmissionStatus.Pending));
+        (await f.Start(f.Cell(f.Color, 0), f.ArtistId)).IsSuccess.Should().BeFalse("Ink trang 1 chưa duyệt nên Color trang 1 chưa bắt đầu được");
+        f.Cell(f.Ink, 1).Status.Should().Be(StageTaskStatus.Approved, "trang 2 không có AI vẫn tự duyệt");
+
+        var color1 = f.Cell(f.Color, 1);
+        (await f.Start(color1, f.ArtistId)).IsSuccess.Should().BeTrue();
+        (await f.Submit(f.ArtistId, color1)).IsSuccess.Should().BeTrue();
+        await f.SubmitLettering(1);
+
+        // Kiểm tra luồng xác nhận dấu cũ (legacy AiMarked = true): vẫn chặn cổng sau tới khi Editor xác nhận
+        var legacyCell = StageTask.Create(f.SeriesEntity.Id, f.Chapter.Id, f.Ink.Id, f.Pages[1].Id);
+        var legacyLot = f.Lots.First(l => l.PipelineStageId == f.Ink.Id);
+        legacyCell.AssignTo(legacyLot.Id, prerequisitesApproved: true);
+        legacyCell.Start(prerequisitesApproved: true);
+        var legacyMark = StageTaskSubmission.Create(legacyCell.Id, f.Chapter.Id, f.ArtistId, 1, null, autoApproved: true, aiMarked: true);
+        legacyCell.Submit(legacyMark.Id, isApprovalGate: false);
+        f.Tasks.Add(legacyCell);
+        f.Submissions.Add(legacyMark);
+
         var marks = await new GetUnreviewedAiMarksQueryHandler(f.Db.Object).Handle(new(f.Chapter.Id), default);
-        marks.Value.Should().ContainSingle().Which.Should().Match<AiMarkDto>(m => m.TaskId == ink.Id && m.PageNumber == 1);
+        marks.Value.Should().ContainSingle().Which.Should().Match<AiMarkDto>(m => m.TaskId == legacyCell.Id && m.PageNumber == 2);
+        var blockedGate = await f.Approve(color1, f.EditorId);
+        blockedGate.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        blockedGate.ErrorMessage.Should().Contain("ảnh AI");
 
-        var single = await f.Approve(color[0], f.EditorId);
-        single.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        single.ErrorMessage.Should().Contain("ảnh AI");
-        var many = await f.ApproveMany(f.EditorId, color);
-        many.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        many.ErrorMessage.Should().Contain("Trang 1").And.Contain("ảnh AI").And.NotContain("Trang 2");
-        (await f.Approve(color[1], f.EditorId)).IsSuccess.Should().BeTrue("trang 2 không vướng dấu AI");
-
-        (await AckAi(f, f.ArtistId, marked.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "BR-06");
-        var ack = await AckAi(f, f.EditorId, marked.Id);
+        (await AckAi(f, f.ArtistId, legacyMark.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "BR-06");
+        var ack = await AckAi(f, f.EditorId, legacyMark.Id);
         ack.IsSuccess.Should().BeTrue(ack.ErrorMessage);
-        (marked.AiReviewedByUserId, marked.AiReviewedAt.HasValue).Should().Be((f.EditorId, true));
-        (await AckAi(f, f.EditorId, marked.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "xác nhận một lần");
+        (legacyMark.AiReviewedByUserId, legacyMark.AiReviewedAt.HasValue).Should().Be((f.EditorId, true));
+        (await AckAi(f, f.EditorId, legacyMark.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "xác nhận một lần");
         (await new GetUnreviewedAiMarksQueryHandler(f.Db.Object).Handle(new(f.Chapter.Id), default)).Value.Should().BeEmpty();
-
-        (await f.Approve(color[0], f.EditorId)).IsSuccess.Should().BeTrue();
+        (await f.Approve(color1, f.EditorId)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -565,7 +588,10 @@ public class TaskGridHandlerTests
         }
         var v1 = Version(1, [Guid.NewGuid()]);
         var v2 = Version(2);
-        Task<bool> InkHasAi() => AiImageProvenanceRules.HasAiArtworkAsync(f.Db.Object, f.Ink.Id, [page.Id], default);
+        Task<bool> InkHasAi() => AiImageProvenanceRules.RequiresAiReviewAsync(
+            f.Db.Object, f.Ink.Id, [page.Id],
+            f.Artwork.Where(r => r.PipelineStageId == f.Ink.Id && r.PageId == page.Id).Select(r => r.Id).ToList(),
+            ct: default);
         async Task<bool> AiInFinal() => (await AiImageProvenanceRules.PageFlagsAsync(f.Db.Object, [page.Id], default))[page.Id].HasAiInFinal;
         (await InkHasAi()).Should().BeTrue();
         (await AiInFinal()).Should().BeTrue();
@@ -2204,6 +2230,36 @@ public class TaskGridHandlerTests
 
         ok.IsSuccess.Should().BeTrue(ok.ErrorMessage);
         f.ChangeRequests.Should().ContainSingle().Which.Reason.Should().Be(deviation);
+    }
+
+    [Fact]
+    public async Task RequestChanges_AiDeviatesFromPreviousStage_AllowsAnyPanelWhenWholePageArtworkHasAiLineage()
+    {
+        var f = new Fixture();
+        f.Color.SetAiImage(AiImageTool.FlatColor, false);
+        var page = f.Pages[0];
+        var panel1 = f.Panels.Single(p => p.PageId == page.Id);
+        var panel2 = Panel.Create(page.Id, 2, 2, "{\"x\":10,\"y\":0,\"width\":10,\"height\":10}");
+        f.Panels.Add(panel2);
+
+        var wholePageAi = AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), f.Chapter.Id, page.Id, f.Color.Id, 2, null, "whole-ai.png",
+            f.ArtistId, panelId: null, sourceAiImageDraftId: Guid.NewGuid());
+        wholePageAi.CreatedAt = DateTime.UtcNow.AddYears(2);
+        f.Artwork.Add(wholePageAi);
+        var colors = await f.SubmitColorBothPages();
+        const ChangeRequestReason deviation = ChangeRequestReason.AiDeviatesFromPreviousStage;
+        var otherPanel = f.Panels.Single(p => p.PageId == f.Pages[1].Id);
+
+        (await RequestChanges(f, colors[1], new StageTaskChangeItemRequest(otherPanel.Id, ChangeRequestLayer.Artwork, "Lệch", Reason: deviation)))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "trang 2 không có ảnh AI");
+
+        var ok = await RequestChanges(f, colors[0],
+            new StageTaskChangeItemRequest(panel1.Id, ChangeRequestLayer.Artwork, "Lệch khung 1", Reason: deviation),
+            new StageTaskChangeItemRequest(panel2.Id, ChangeRequestLayer.Artwork, "Lệch khung 2", Reason: deviation));
+
+        ok.IsSuccess.Should().BeTrue(ok.ErrorMessage);
+        f.ChangeRequests.Should().HaveCount(2);
+        f.ChangeRequests.Should().OnlyContain(c => c.Reason == deviation);
     }
 
     /// <summary>Q35 / BR-39: Trả sửa gồm 2 mục cho 2 khung tranh sinh đúng 2 ChangeRequest cho từng khung;

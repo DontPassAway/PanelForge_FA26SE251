@@ -26,6 +26,8 @@ internal static class AiPageDraftRules
 {
     internal static readonly IReadOnlyList<StageTaskStatus> CreateStates =
         [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired];
+    internal static readonly IReadOnlyList<StageTaskStatus> UseStates =
+        [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired, StageTaskStatus.Submitted];
 
     public static async Task<PageTarget?> TargetAsync(IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid stageId, CancellationToken ct)
     {
@@ -45,7 +47,7 @@ internal static class AiPageDraftRules
         IReadOnlyCollection<StageTaskStatus> allowed, CancellationToken ct)
     {
         var forbidden = new AiPageBlock(ResultErrorCodes.Forbidden, "Chỉ Artist được giao trang và công đoạn này mới được sinh ảnh.");
-        if (await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct) != WorkspaceRole.Artist) return forbidden;
+        if (!await auth.HasSeriesRoleAsync(userId, chapter.SeriesId, [WorkspaceRole.Artist], ct)) return forbidden;
         var cell = await (from t in db.StageTasks.AsNoTracking()
                           join l in db.StageTaskLots.AsNoTracking() on t.LotId equals l.Id
                           where t.ChapterId == chapter.Id && t.PageId == pageId && t.PipelineStageId == stageId
