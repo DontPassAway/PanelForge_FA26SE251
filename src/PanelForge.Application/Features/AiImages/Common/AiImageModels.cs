@@ -41,7 +41,6 @@ public sealed record AiImageModelChoice(IReadOnlyList<AiImageAttempt> Attempts, 
 /// </summary>
 public static class AiImageModels
 {
-    private const double RatioTolerance = 0.02;
     private const int HistorySize = 10;
 
     /// <summary>Chỉ giữ khổ dùng được ở mọi lần thử, với diện tích nhỏ nhất của từng tỉ lệ.</summary>
@@ -55,7 +54,8 @@ public static class AiImageModels
             var shared = true;
             foreach (var model in models.Skip(1))
             {
-                var match = model.Canvases.FirstOrDefault(c => SameRatio(candidate, c));
+                // Cùng tỉ lệ danh nghĩa nhưng kích thước pixel có thể khác giữa hai model.
+                var match = model.Canvases.FirstOrDefault(c => c.NominalRatio == candidate.NominalRatio);
                 if (match == default)
                 {
                     shared = false;
@@ -67,13 +67,6 @@ public static class AiImageModels
             if (shared) canvases.Add(new(smallest.Width, smallest.Height));
         }
         return new(models.Min(m => m.MaxReferences), canvases.AsReadOnly(), models.Max(m => m.DefaultTokens));
-    }
-
-    private static bool SameRatio(ImageModelCanvas a, ImageModelCanvas b)
-    {
-        var left = (double)a.Width * b.Height;
-        var right = (double)b.Width * a.Height;
-        return Math.Abs(left - right) <= RatioTolerance * Math.Min(left, right);
     }
 
     /// <summary>Một khoản giữ chỗ cho cả chuỗi. Mỗi model chỉ dùng lịch sử trong workspace và công đoạn này.</summary>

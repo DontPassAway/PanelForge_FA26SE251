@@ -47,18 +47,23 @@ public sealed class AiImageModelsTests
     [Fact]
     public void EveryCanvasMapsToItsGatewayRatioOrSize()
     {
-        string[] ratios = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
         foreach (var row in ImageModelCapabilities.All)
         {
             Assert.InRange(row.MaxReferences, 1, 8);
-            Assert.Equal(row.Provider == ImageProviders.Gemini ? ratios.Length : 3, row.Canvases.Count);
-            foreach (var (size, index) in row.Canvases.Select((size, index) => (size, index)))
+            Assert.Equal(row.Provider == ImageProviders.Gemini ? 10 : 3, row.Canvases.Count);
+            Assert.Equal(row.Canvases.Count, row.Canvases.Select(c => c.NominalRatio).Distinct().Count());
+            foreach (var size in row.Canvases)
             {
                 var ratio = (double)size.Width / size.Height;
                 if (row.Provider == ImageProviders.Gemini)
-                    Assert.Equal(ratios[index], ImageAspect.ForGemini(ratio));
+                    Assert.Equal(size.NominalRatio, ImageAspect.ForGemini(ratio));
                 else
-                    Assert.Equal($"{size.Width}x{size.Height}", ImageAspect.ForOpenAi(ratio));
+                {
+                    var parts = size.NominalRatio.Split(':');
+                    var nominal = (double)int.Parse(parts[0]) / int.Parse(parts[1]);
+                    Assert.Equal(ratio, nominal);
+                    Assert.Equal($"{size.Width}x{size.Height}", ImageAspect.ForOpenAi(nominal));
+                }
             }
         }
     }
@@ -77,14 +82,14 @@ public sealed class AiImageModelsTests
     }
 
     [Fact]
-    public void PixelRatiosWithinTwoPercentMatchButWiderDifferencesDoNot()
+    public void NanoAndFlashShareAllTenNominalRatiosWithTheSmallerCanvasForEach()
     {
-        var chain = AiImageModels.Capabilities(Choice(Nano, Flash));
-        Assert.Contains(new PageCanvas(832, 1248), chain.Canvases);
-        Assert.DoesNotContain(new PageCanvas(896, 1152), chain.Canvases);
-        Assert.DoesNotContain(new PageCanvas(928, 1152), chain.Canvases);
-        Assert.Equal(3, chain.Canvases.Count);
-        Assert.Equal(10, AiImageModels.Capabilities(Choice(Nano)).Canvases.Count);
+        var expected = AiImageModels.Capabilities(Choice(Flash)).Canvases;
+        Assert.Equal(10, expected.Count);
+        Assert.Contains(new PageCanvas(864, 1184), expected);
+        Assert.Contains(new PageCanvas(768, 1344), expected);
+        Assert.Equal(expected, AiImageModels.Capabilities(Choice(Nano, Flash)).Canvases);
+        Assert.Equal(expected, AiImageModels.Capabilities(Choice(Flash, Nano)).Canvases);
     }
 
     [Theory]

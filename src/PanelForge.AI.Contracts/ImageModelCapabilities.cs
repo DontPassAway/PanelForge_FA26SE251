@@ -1,6 +1,6 @@
 namespace PanelForge.AI.Contracts;
 
-public readonly record struct ImageModelCanvas(int Width, int Height);
+public readonly record struct ImageModelCanvas(int Width, int Height, string NominalRatio);
 
 /// <summary>Khả năng dùng được qua gateway. Tiền tố rỗng là mặc định của nhà cung cấp.</summary>
 public sealed record ImageModelCapabilities(
@@ -10,19 +10,21 @@ public sealed record ImageModelCapabilities(
     // https://ai.google.dev/gemini-api/docs/image-generation#aspect-ratios-and-image-size
     private static readonly IReadOnlyList<ImageModelCanvas> Flash25 = Array.AsReadOnly<ImageModelCanvas>(
     [
-        new(1024, 1024), new(832, 1248), new(1248, 832), new(864, 1184), new(1184, 864),
-        new(896, 1152), new(1152, 896), new(768, 1344), new(1344, 768), new(1536, 672)
+        new(1024, 1024, "1:1"), new(832, 1248, "2:3"), new(1248, 832, "3:2"),
+        new(864, 1184, "3:4"), new(1184, 864, "4:3"), new(896, 1152, "4:5"), new(1152, 896, "5:4"),
+        new(768, 1344, "9:16"), new(1344, 768, "16:9"), new(1536, 672, "21:9")
     ]);
 
     private static readonly IReadOnlyList<ImageModelCanvas> NanoBanana21 = Array.AsReadOnly<ImageModelCanvas>(
     [
-        new(1024, 1024), new(848, 1264), new(1264, 848), new(896, 1200), new(1200, 896),
-        new(928, 1152), new(1152, 928), new(768, 1376), new(1376, 768), new(1584, 672)
+        new(1024, 1024, "1:1"), new(848, 1264, "2:3"), new(1264, 848, "3:2"),
+        new(896, 1200, "3:4"), new(1200, 896, "4:3"), new(928, 1152, "4:5"), new(1152, 928, "5:4"),
+        new(768, 1376, "9:16"), new(1376, 768, "16:9"), new(1584, 672, "21:9")
     ]);
 
     // https://developers.openai.com/api/reference/resources/images/methods/edit
     private static readonly IReadOnlyList<ImageModelCanvas> Gpt = Array.AsReadOnly<ImageModelCanvas>(
-        [new(1024, 1024), new(1536, 1024), new(1024, 1536)]);
+        [new(1024, 1024, "1:1"), new(1536, 1024, "3:2"), new(1024, 1536, "2:3")]);
 
     public static IReadOnlyList<ImageModelCapabilities> All { get; } = Array.AsReadOnly<ImageModelCapabilities>(
     [
