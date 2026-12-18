@@ -36,10 +36,10 @@ internal static class ScriptSubmitRules
             .Where(id => id != userId).Distinct().ToList();
         // MK-5: một nút Gửi duyệt, nhưng lần gửi lại báo khác để người duyệt biết có bản mới
         var (title, message) = isResubmit
-            ? ($"Writer đã cập nhật bản gửi duyệt Chương {chapter.ChapterNumber}",
-                $"Writer đã gửi lại kịch bản Chương {chapter.ChapterNumber}. Editor xem bản mới để góp ý; Producer bấm Bắt đầu sản xuất khi sẵn sàng.")
-            : ($"Kịch bản Chương {chapter.ChapterNumber} chờ duyệt",
-                $"Writer đã gửi duyệt kịch bản Chương {chapter.ChapterNumber}. Editor góp ý theo dòng; Producer bấm Bắt đầu sản xuất khi sẵn sàng.");
+            ? ($"Writer đã cập nhật bản gửi duyệt Chương {chapter.ChapterNumber:0.##}",
+                $"Writer đã gửi lại kịch bản Chương {chapter.ChapterNumber:0.##}. Editor xem bản mới để góp ý; Producer bấm Bắt đầu sản xuất khi sẵn sàng.")
+            : ($"Kịch bản Chương {chapter.ChapterNumber:0.##} chờ duyệt",
+                $"Writer đã gửi duyệt kịch bản Chương {chapter.ChapterNumber:0.##}. Editor góp ý theo dòng; Producer bấm Bắt đầu sản xuất khi sẵn sàng.");
         foreach (var recipientId in recipients)
             await ScriptNotifications.AddOrRefreshAsync(
                 db, recipientId, NotificationType.AssignmentSubmitted, chapter.Id, title, message, ct);

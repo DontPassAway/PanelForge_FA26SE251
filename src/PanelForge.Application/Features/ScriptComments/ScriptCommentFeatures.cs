@@ -145,13 +145,13 @@ public sealed class ScriptCommentHandlers :
             if (group is null)
             {
                 _db.Notifications.Add(Notification.Create(writerId, NotificationType.ScriptCommentAdded,
-                    $"Góp ý mới trên kịch bản Chương {chapter.ChapterNumber}", preview, chapterId: chapter.Id));
+                    $"Góp ý mới trên kịch bản Chương {chapter.ChapterNumber:0.##}", preview, chapterId: chapter.Id));
                 continue;
             }
 
             // ponytail: số góp ý đọc lại từ tiêu đề do chính hàm này viết; thêm cột đếm nếu tiêu đề đổi định dạng
             var count = 1 + (int.TryParse(group.Title.Split(' ')[0], out var grouped) ? grouped : 1);
-            group.Refresh($"{count} góp ý mới trên Chương {chapter.ChapterNumber}", preview, now);
+            group.Refresh($"{count} góp ý mới trên Chương {chapter.ChapterNumber:0.##}", preview, now);
         }
     }
 
@@ -208,7 +208,7 @@ public sealed class ScriptCommentHandlers :
 
         var chapter = access.Value!.Chapter;
         await ScriptNotifications.NotifyWritersAsync(_db, chapter, cmd.UserId,
-            $"Góp ý kịch bản Chương {chapter.ChapterNumber} được mở lại", comment.ReopenReason!, ct,
+            $"Góp ý kịch bản Chương {chapter.ChapterNumber:0.##} được mở lại", comment.ReopenReason!, ct,
             NotificationType.ScriptCommentReopened);
         await _db.SaveChangesAsync(ct);
         return Result<ScriptCommentDto>.Success(await ToDtoAsync(comment, ct));
@@ -245,8 +245,8 @@ public sealed class ScriptCommentHandlers :
     private void NotifyClosed(ScriptComment comment, Chapter chapter, Guid actorUserId)
     {
         var title = comment.Resolution == ScriptCommentResolution.Fixed
-            ? $"Writer đã sửa theo góp ý kịch bản Chương {chapter.ChapterNumber}"
-            : $"Writer giữ nguyên dòng được góp ý ở Chương {chapter.ChapterNumber}";
+            ? $"Writer đã sửa theo góp ý kịch bản Chương {chapter.ChapterNumber:0.##}"
+            : $"Writer giữ nguyên dòng được góp ý ở Chương {chapter.ChapterNumber:0.##}";
         var message = comment.ResolutionReply ?? Preview(comment.Body);
         var recipients = new HashSet<Guid> { comment.AuthorUserId };
         if (comment.PreviousResolvedById is { } previous) recipients.Add(previous);
