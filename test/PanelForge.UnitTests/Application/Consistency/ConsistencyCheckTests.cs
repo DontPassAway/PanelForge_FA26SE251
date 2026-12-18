@@ -631,5 +631,55 @@ public class ConsistencyCheckTests
         Assert.Contains(first.Value.Findings, f => f.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         Assert.Equal(0, second.Value!.NewCount);
     }
+
+    [Fact]
+    public void Ordinary_location_and_character_links_do_not_require_knowledge()
+    {
+        var hero = Guid.NewGuid();
+        var friend = Guid.NewGuid();
+        var place = Guid.NewGuid();
+        var entries = new Dictionary<Guid, CheckEntry>
+        {
+            [hero] = new(hero, "Hero", BibleEntryCategory.Character, 1, 1),
+            [friend] = new(friend, "Friend", BibleEntryCategory.Character, 1, 1),
+            [place] = new(place, "Home", BibleEntryCategory.Location, 1, 1)
+        };
+        var findings = ConsistencyChecker.Check(2, [new(Guid.NewGuid(), 1, "Hello", null, hero, [place, friend])],
+            entries, [new(Guid.NewGuid(), friend, "Knows", hero, null, 1, null, "Manual", Guid.NewGuid())]);
+        Assert.DoesNotContain(findings, f => f.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal);
+    }
+
+    [Theory]
+    [InlineData(NarrationMode.Present, ConsistencyFindingSeverity.Blocking)]
+    [InlineData(NarrationMode.Flashback, ConsistencyFindingSeverity.Blocking)]
+    [InlineData(NarrationMode.UnreliableNarrator, ConsistencyFindingSeverity.Warning)]
+    [InlineData(NarrationMode.Dream, null)]
+    [InlineData(NarrationMode.Lie, null)]
+    public void Reader_reveal_keeps_legacy_narration_rules_in_a_series_with_facts(
+        NarrationMode mode, ConsistencyFindingSeverity? expected)
+    {
+        var hero = Guid.NewGuid();
+        var secret = Guid.NewGuid();
+        var entries = new Dictionary<Guid, CheckEntry>
+        {
+            [hero] = new(hero, "Hero", BibleEntryCategory.Character, 1, 1),
+            [secret] = new(secret, "Secret", BibleEntryCategory.PlotFact, 1, detailsJson: """{"revealedFromChapter":3}""")
+        };
+        var findings = ConsistencyChecker.Check(2.5m, [new(Guid.NewGuid(), 1, "Secret", null, hero, [secret], NarrationMode: mode)],
+            entries, [new(Guid.NewGuid(), hero, "Status", null, "Alive", 1, null, "Manual", Guid.NewGuid())]);
+        Assert.Equal(expected, findings.SingleOrDefault(f => f.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal)?.Severity);
+    }
+
+    [Fact]
+    public void Payoff_between_two_setups_uses_earliest_setup_regardless_of_input_order()
+    {
+        var id = Guid.NewGuid();
+        var findings = ConsistencyChecker.Check(2.5m, [], new Dictionary<Guid, CheckEntry>(),
+            threads: [new(id, "Mystery", PlotThreadStatus.Open, null)],
+            beats: [new(Guid.NewGuid(), id, PlotBeatKind.Setup, 2.5m, 5, null),
+                    new(Guid.NewGuid(), id, PlotBeatKind.Setup, 2.5m, 1, null),
+                    new(Guid.NewGuid(), id, PlotBeatKind.Payoff, 2.5m, 3, null)]);
+        Assert.DoesNotContain(findings, f => f.RuleCode == ConsistencyChecker.ThreadPayoffBeforeSetup);
+    }
 }
 

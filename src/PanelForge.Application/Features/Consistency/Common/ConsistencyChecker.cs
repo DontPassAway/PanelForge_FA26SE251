@@ -200,6 +200,7 @@ public static class ConsistencyChecker
         facts ??= [];
         var active = facts.Where(f => CompareBoundary(f.FromChapter) >= 0 &&
             (f.ToChapter is not decimal end || CompareBoundary(end) < 0)).ToList();
+        var knowledgeTargets = facts.Where(f => f.Predicate == "Knows").Select(f => f.ObjectEntryId).ToHashSet();
         var known = active.Where(f => f.Predicate == "Knows").Select(f => (f.SubjectEntryId, f.ObjectEntryId)).ToHashSet();
         var status = active.Where(f => f.Predicate == "Status").Select(f => (f.SubjectEntryId, f.Value)).ToHashSet();
         var props = facts.Where(f => f.Predicate == "Status" && f.Value == "Available").Select(f => f.SubjectEntryId).ToHashSet();
@@ -297,22 +298,20 @@ public static class ConsistencyChecker
             {
                 if (!entries.TryGetValue(entryId, out var entry)) continue;
 
-                if (useFacts)
+                if (useFacts && line.NarrationMode == NarrationMode.Present)
                 {
-                    if (line.NarrationMode != NarrationMode.Present) continue;
                     if (entry.Category == BibleEntryCategory.Prop && props.Contains(entryId) && !status.Contains((entryId, "Available")))
                         found.Add(new(PropNotBefore, ConsistencyFindingSeverity.Blocking,
                             $"{where}: đạo cụ {entry.Name} chưa có ở chương này.", text, line.Id, entryId));
                     if (line.SpeakerId is Guid speaker && entries.GetValueOrDefault(speaker)?.Category == BibleEntryCategory.Character &&
-                        !known.Contains((speaker, entryId)))
+                        knowledgeTargets.Contains(entryId) && !known.Contains((speaker, entryId)))
                         found.Add(new(KnowledgeBeforeReveal, ConsistencyFindingSeverity.Blocking,
                             $"{where}: {entries[speaker].Name} chưa biết về {entry.Name}.", text, line.Id, entryId));
-                    continue;
                 }
 
                 // PROP_NOT_BEFORE: Đạo cụ/sự kiện không được xuất hiện trước chương X
                 // Ngoại lệ có chủ ý (Dream / Imagination): giấc mơ không làm đạo cụ thực sự xuất hiện trong mạch truyện
-                if (line.NarrationMode is not (NarrationMode.Dream or NarrationMode.Imagination))
+                if (!useFacts && line.NarrationMode is not (NarrationMode.Dream or NarrationMode.Imagination))
                 {
                     if (entry.AvailableFromChapter is { } notBefore && chapterNumber < notBefore)
                     {
@@ -337,7 +336,7 @@ public static class ConsistencyChecker
                             ? ConsistencyFindingSeverity.Warning
                             : ConsistencyFindingSeverity.Blocking;
 
-                        if (entry.KnownBy is { Count: > 0 } knownList)
+                        if (!useFacts && entry.KnownBy is { Count: > 0 } knownList)
                         {
                             var ruleForSpeaker = knownList.FirstOrDefault(k =>
                                 (k.CharacterId.HasValue && k.CharacterId == speaker.Id) ||
@@ -358,7 +357,7 @@ public static class ConsistencyChecker
                                     text, line.Id, entryId));
                             }
                         }
-                        else if (entry.RevealedFromChapter is { } revFrom && chapterNumber < revFrom)
+                        else if (!knowledgeTargets.Contains(entryId) && entry.RevealedFromChapter is { } revFrom && chapterNumber < revFrom)
                         {
                             found.Add(new(KnowledgeBeforeReveal, sev,
                                 $"{where}: nhân vật \"{speaker.Name}\" nhắc tới \"{entry.Name}\" trước khi được tiết lộ (từ chương {revFrom}).",
@@ -401,7 +400,8 @@ public static class ConsistencyChecker
                 found.Add(new(ThreadOverdue, ConsistencyFindingSeverity.Warning,
                     $"Tuyến truyện '{thread.Title}' đã quá hạn trả ở chương {thread.PlannedPayoffChapter}.", null, null, null, thread.Id));
             var live = beatsByThread[thread.Id];
-            var setup = live.FirstOrDefault(b => b.Kind == PlotBeatKind.Setup);
+            var setup = live.Where(b => b.Kind == PlotBeatKind.Setup)
+                .OrderBy(b => new ReadingPosition(b.Chapter, b.LineOrder)).FirstOrDefault();
             if (setup is null) continue;
             foreach (var payoff in live.Where(b => b.Kind == PlotBeatKind.Payoff && b.Chapter == chapterNumber))
                 if (new ReadingPosition(payoff.Chapter, payoff.LineOrder).CompareTo(new(setup.Chapter, setup.LineOrder)) < 0)
