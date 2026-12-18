@@ -111,7 +111,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             references.Add(parentImage);
         if (!draft.BackgroundOnly)
             references.AddRange(await LoadDraftSheetsAsync(draft,
-                Math.Max(0, Math.Min(AiImageDraftRules.MaxReferences, ImageGenRequest.MaxReferences - references.Count)), ct));
+                AiImageModels.Capabilities(choice).PanelSheetLimit(references.Count), ct));
 
         // Ảnh theo đúng hình khung panel (không truyền thì Gemini ra ảnh vuông); khung chưa đặt trên trang thì để model tự chọn
         var page = await _db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId)
@@ -183,7 +183,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
                 ErrorMessage: started.Message, UserId: draft.RequestedByUserId), ct);
             return await FailSheetAsync(draft, entryName, ResultErrorCodes.AiQuotaExceeded, started.Message ?? "Đã chạm giới hạn lượt gọi AI.", ct);
         }
-        var references = await LoadDraftSheetsAsync(draft, 1, ct);
+        var references = await LoadDraftSheetsAsync(draft, AiImageModels.Capabilities(choice).BibleSheetLimit, ct);
 
         // Model Sheet không gắn khung panel: để model tự chọn tỉ lệ
         ImageGenResponse response = null!;
