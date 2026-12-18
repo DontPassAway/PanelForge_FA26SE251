@@ -112,6 +112,7 @@ public interface IPanelForgeDbContext
     DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress { get; }
     DbSet<PanelForge.Domain.Entities.Story.StoryArc> StoryArcs { get; }
     DbSet<PanelForge.Domain.Entities.Story.ChapterSummary> ChapterSummaries { get; }
+    DbSet<PanelForge.Domain.Entities.Story.StoryFact> StoryFacts { get; }
     DbSet<PanelForge.Domain.Entities.Collaboration.SeriesCollaboration> SeriesCollaborations { get; }
     DbSet<PanelForge.Domain.Entities.Story.StoryArcChapter> StoryArcChapters { get; }
     DbSet<PanelForge.Domain.Entities.Story.PlotThread> PlotThreads { get; }

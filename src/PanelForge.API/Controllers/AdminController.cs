@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Story.Facts;
 using MediatR;
 using PanelForge.Application.Features.Quotas.Commands.UpdateUploadLimits;
 using Microsoft.AspNetCore.Authorization;
@@ -1097,6 +1098,13 @@ public class AdminController : ControllerBase
     {
         var result = await _mediator.Send(new RunSepayReconciliationCommand(date), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("maintenance/backfill-story-facts")]
+    public async Task<IActionResult> BackfillStoryFacts(CancellationToken ct)
+    {
+        if (CurrentUserId() is not { } userId) return Unauthorized();
+        return Ok(await _mediator.Send(new BackfillStoryFactsCommand(userId), ct));
     }
 
     private Guid? CurrentUserId()

@@ -45,3 +45,23 @@ public sealed record ChapterSummaryDto(Guid ChapterId, Guid ScriptVersionId, str
             chapter.ScriptStatus != ScriptStatus.Frozen || chapter.FrozenScriptVersionId != s.ScriptVersionId,
             s.UpdatedBy, s.UpdatedAt, s.RowVersion);
 }
+
+public sealed record StoryFactDto(
+    Guid Id,
+    Guid SeriesId,
+    Guid SubjectEntryId,
+    string Predicate,
+    Guid? ObjectEntryId,
+    string? Value,
+    decimal FromChapter,
+    decimal? ToChapter,
+    string Source,
+    Guid CreatedBy,
+    Guid UpdatedBy,
+    DateTime UpdatedAt,
+    uint RowVersion)
+{
+    public static StoryFactDto From(StoryFact fact) =>
+        new(fact.Id, fact.SeriesId, fact.SubjectEntryId, fact.Predicate, fact.ObjectEntryId, fact.Value,
+            fact.FromChapter, fact.ToChapter, fact.Source, fact.CreatedBy, fact.UpdatedBy, fact.UpdatedAt, fact.RowVersion);
+}

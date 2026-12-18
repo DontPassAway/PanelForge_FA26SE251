@@ -141,6 +141,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress => Set<PanelForge.Domain.Entities.Content.ReaderReadingProgress>();
     public DbSet<PanelForge.Domain.Entities.Story.StoryArc> StoryArcs => Set<PanelForge.Domain.Entities.Story.StoryArc>();
     public DbSet<PanelForge.Domain.Entities.Story.ChapterSummary> ChapterSummaries => Set<PanelForge.Domain.Entities.Story.ChapterSummary>();
+    public DbSet<PanelForge.Domain.Entities.Story.StoryFact> StoryFacts => Set<PanelForge.Domain.Entities.Story.StoryFact>();
     public DbSet<PanelForge.Domain.Entities.Collaboration.SeriesCollaboration> SeriesCollaborations => Set<PanelForge.Domain.Entities.Collaboration.SeriesCollaboration>();
     public DbSet<PanelForge.Domain.Entities.Story.StoryArcChapter> StoryArcChapters => Set<PanelForge.Domain.Entities.Story.StoryArcChapter>();
     public DbSet<PanelForge.Domain.Entities.Story.PlotThread> PlotThreads => Set<PanelForge.Domain.Entities.Story.PlotThread>();

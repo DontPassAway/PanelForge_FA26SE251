@@ -217,6 +217,13 @@ public class ChapterCastGateTests
         var manifest = await _db.SubmittedScriptManifests.SingleAsync(m => m.ChapterId == ch2.Id);
         var chapter2 = await _db.Chapters.AsNoTracking().SingleAsync(c => c.Id == ch2.Id);
         manifest.ScriptVersionId.Should().Be(chapter2.LastSubmittedVersionId!.Value);
+        var fact = new PanelForge.Domain.Entities.Story.StoryFact(_series.Id, hero.Id, "Status", null, "Alive", 2, null, "Manual", _writerId);
+        _db.StoryFacts.Add(fact);
+        await _db.SaveChangesAsync();
+        SubmittedScriptManifestBuilder.Hash(await SubmittedScriptManifestBuilder.ResolveAsync(_db, ch2.Id, default))
+            .Should().Be(manifest.ManifestHash);
+        fact.Update(hero.Id, "Status", null, "Injured", 2, null, _writerId);
+        await _db.SaveChangesAsync();
         SubmittedScriptManifestBuilder.Read(manifest).Should()
             .ContainSingle(i => i.BibleEntryId == hero.Id && i.RevisionId == v1.Id && i.PanelId == null && i.EntryName == "Hero");
         SubmittedScriptManifestBuilder.Hash(await SubmittedScriptManifestBuilder.ResolveAsync(_db, ch2.Id, default))
