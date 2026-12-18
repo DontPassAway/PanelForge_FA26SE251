@@ -8,6 +8,7 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
 using PanelForge.UnitTests.Common;
+using PanelForge.Domain.Entities.Story;
 using Xunit;
 
 namespace PanelForge.UnitTests.Application.Consistency;
@@ -534,6 +535,101 @@ public class ConsistencyCheckTests
         var deathFinding = findings.FirstOrDefault(x => x.RuleCode == ConsistencyChecker.CharacterAfterDeath);
         deathFinding.Should().NotBeNull();
         deathFinding!.Severity.Should().Be(ConsistencyFindingSeverity.Warning);
+    }
+
+    [Theory]
+    [InlineData(25, NarrationMode.Present, true, false)]
+    [InlineData(30, NarrationMode.Present, false, true)]
+    [InlineData(25, NarrationMode.Flashback, false, false)]
+    [InlineData(30, NarrationMode.UnreliableNarrator, false, false)]
+    public void Story_windows_include_start_exclude_end_and_require_present(int tenths, NarrationMode mode, bool death, bool unavailable)
+    {
+        var hero = Guid.NewGuid();
+        var prop = Guid.NewGuid();
+        var entries = new Dictionary<Guid, CheckEntry>
+        {
+            [hero] = new(hero, "Hero", BibleEntryCategory.Character, 1, 1),
+            [prop] = new(prop, "Key", BibleEntryCategory.Prop, 1, 1)
+        };
+        StoryFact Fact(Guid subject, string predicate, Guid? target, string? value) =>
+            new(Guid.NewGuid(), subject, predicate, target, value, 2.5m, 3, "Manual", Guid.NewGuid());
+        var findings = ConsistencyChecker.Check(tenths / 10m,
+            [new(Guid.NewGuid(), 1, "Key", null, hero, [prop], NarrationMode: mode)], entries,
+            [Fact(hero, "Status", null, "Dead"), Fact(prop, "Status", null, "Available"), Fact(hero, "Knows", prop, null)]);
+        Assert.Equal(death, findings.Any(f => f.RuleCode == ConsistencyChecker.CharacterAfterDeath));
+        Assert.Equal(unavailable, findings.Any(f => f.RuleCode == ConsistencyChecker.PropNotBefore));
+        Assert.Equal(unavailable, findings.Any(f => f.RuleCode == ConsistencyChecker.KnowledgeBeforeReveal));
+        Assert.All(findings, f => Assert.Equal(ConsistencyFindingSeverity.Blocking, f.Severity));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Death_uses_story_order_only_when_both_chapters_have_it(bool hasOrder, bool expected)
+    {
+        var hero = Guid.NewGuid();
+        var entries = new Dictionary<Guid, CheckEntry> { [hero] = new(hero, "Hero", BibleEntryCategory.Character, 1, 1) };
+        var findings = ConsistencyChecker.Check(3, [new(Guid.NewGuid(), 1, null, null, hero, [])], entries,
+            [new(Guid.NewGuid(), hero, "Status", null, "Dead", 2.5m, null, "Manual", Guid.NewGuid())],
+            new Dictionary<decimal, int?> { [3] = 1, [2.5m] = hasOrder ? 2 : null });
+        Assert.Equal(expected, findings.Any(f => f.RuleCode == ConsistencyChecker.CharacterAfterDeath));
+    }
+
+    [Theory]
+    [InlineData(false, NarrationMode.Present, true)]
+    [InlineData(true, NarrationMode.Present, false)]
+    [InlineData(false, NarrationMode.Dream, false)]
+    public void Location_change_requires_a_linked_move(bool moved, NarrationMode mode, bool expected)
+    {
+        var hero = Guid.NewGuid();
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var entries = new Dictionary<Guid, CheckEntry>
+        {
+            [hero] = new(hero, "Hero", BibleEntryCategory.Character, 1, 1),
+            [a] = new(a, "Home", BibleEntryCategory.Location, 1, 1),
+            [b] = new(b, "Work", BibleEntryCategory.Location, 1, 1)
+        };
+        List<CheckLine> lines = [new(Guid.NewGuid(), 1, null, null, hero, [a])];
+        if (moved) lines.Add(new(Guid.NewGuid(), 2, null, "Walks to work", null, [hero, b]));
+        lines.Add(new(Guid.NewGuid(), 3, null, null, hero, [b], NarrationMode: mode));
+        var findings = ConsistencyChecker.Check(2.5m, lines, entries);
+        Assert.Equal(expected, findings.Any(f => f.RuleCode == ConsistencyChecker.CharacterTwoPlaces && f.Severity == ConsistencyFindingSeverity.Warning));
+    }
+
+    [Theory]
+    [InlineData(2, PlotThreadStatus.Open, true, true)]
+    [InlineData(4, PlotThreadStatus.Resolved, false, false)]
+    public void Thread_rules_use_reading_order(int payoffLine, PlotThreadStatus status, bool early, bool overdue)
+    {
+        var id = Guid.NewGuid();
+        var findings = ConsistencyChecker.Check(2.5m, [], new Dictionary<Guid, CheckEntry>(),
+            threads: [new(id, "Mystery", status, 2)],
+            beats: [new(Guid.NewGuid(), id, PlotBeatKind.Setup, 2.5m, 3, null),
+                    new(Guid.NewGuid(), id, PlotBeatKind.Payoff, 2.5m, payoffLine, null)]);
+        Assert.Equal(early, findings.Any(f => f.RuleCode == ConsistencyChecker.ThreadPayoffBeforeSetup));
+        Assert.Equal(overdue, findings.Any(f => f.RuleCode == ConsistencyChecker.ThreadOverdue));
+        Assert.All(findings, f => Assert.Equal(ConsistencyFindingSeverity.Warning, f.Severity));
+    }
+
+    [Fact]
+    public async Task Check_persists_distinct_overdue_threads_and_uses_series_facts()
+    {
+        var f = new Fixture();
+        var series = f.Chapter.SeriesId;
+        var earlier = Chapter.Create(series, 0.5m);
+        f.Db.Chapters.Add(earlier);
+        foreach (var title in new[] { "Promise", "Mystery" })
+            f.Db.PlotThreads.Add(PlotThread.Create(series, title, PlotThreadKind.Mystery, f.UserId, new(earlier), 0.5m));
+        f.Db.StoryFacts.Add(new(series, f.Mira.Id, "Status", null, "Dead", 1, null, "Manual", f.UserId));
+        f.Line(1, "Hello", f.Mira.Name);
+
+        var first = await f.Run();
+        var second = await f.Run();
+
+        Assert.Equal(2, first.Value!.Findings.Count(f => f.RuleCode == ConsistencyChecker.ThreadOverdue));
+        Assert.Contains(first.Value.Findings, f => f.RuleCode == ConsistencyChecker.CharacterAfterDeath);
+        Assert.Equal(0, second.Value!.NewCount);
     }
 }
 

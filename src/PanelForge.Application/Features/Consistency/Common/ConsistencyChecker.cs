@@ -1,3 +1,4 @@
+using PanelForge.Domain.Entities.Story;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -132,15 +133,18 @@ public sealed record CheckEntry
     }
 }
 
+public sealed record CheckBeat(Guid Id, Guid ThreadId, PlotBeatKind Kind, decimal Chapter, int? LineOrder, Guid? LineId);
+public sealed record CheckThread(Guid Id, string Title, PlotThreadStatus Status, decimal? PlannedPayoffChapter);
+
 public sealed record DetectedFinding(
     string RuleCode, ConsistencyFindingSeverity Severity, string Message, string? Evidence,
-    Guid? ScriptLineId, Guid? BibleEntryId)
+    Guid? ScriptLineId, Guid? BibleEntryId, Guid? StoryAnchorId = null)
 {
     /// <summary>
     /// Định danh "cùng một lỗi" qua các lần chạy = luật + dòng + mục Bible. KHÔNG băm câu chữ: sửa chữ trong dòng mà lỗi
     /// vẫn còn thì vẫn là lỗi cũ (giữ triage Ignored/Rejected, BR-21), không thành lỗi mới kèm "đã sửa" giả cho lỗi cũ.
     /// </summary>
-    public string Fingerprint => FingerprintOf(RuleCode, ScriptLineId, BibleEntryId);
+    public string Fingerprint => FingerprintOf(RuleCode, ScriptLineId, StoryAnchorId ?? BibleEntryId);
 
     // Ô giữa từng là mã luật tự tạo (đã bỏ, Q56); giữ ô trống để vân tay của lỗi cũ không đổi.
     public static string FingerprintOf(string ruleCode, Guid? scriptLineId, Guid? bibleEntryId) =>
@@ -164,6 +168,9 @@ public static class ConsistencyChecker
     public const string CharacterAfterDeath = "CHARACTER_AFTER_DEATH";
     public const string PropNotBefore = "PROP_NOT_BEFORE";
     public const string KnowledgeBeforeReveal = "KNOWLEDGE_BEFORE_REVEAL";
+    public const string CharacterTwoPlaces = "CHARACTER_TWO_PLACES";
+    public const string ThreadPayoffBeforeSetup = "THREAD_PAYOFF_BEFORE_SETUP";
+    public const string ThreadOverdue = "THREAD_OVERDUE";
     public const string ReadingOrderWrong = "READING_ORDER_WRONG";
     public const string VisualCharacterDeviation = "VISUAL_CHARACTER_DEVIATION";
     public const string ImageInconsistency = "IMAGE_INCONSISTENCY";
@@ -175,10 +182,29 @@ public static class ConsistencyChecker
         ruleCode.StartsWith(AiContinuityPrefix, StringComparison.Ordinal);
 
     public static List<DetectedFinding> Check(
-        decimal chapterNumber, IReadOnlyList<CheckLine> lines, IReadOnlyDictionary<Guid, CheckEntry> entries)
+        decimal chapterNumber, IReadOnlyList<CheckLine> lines, IReadOnlyDictionary<Guid, CheckEntry> entries,
+        IReadOnlyList<StoryFact>? facts = null, IReadOnlyDictionary<decimal, int?>? chapterOrders = null,
+        IReadOnlyList<CheckThread>? threads = null, IReadOnlyList<CheckBeat>? beats = null)
     {
         var found = new List<DetectedFinding>();
         var notLockedReported = new HashSet<Guid>();
+        var useFacts = facts is { Count: > 0 };
+        int CompareBoundary(decimal boundary)
+        {
+            if (chapterOrders?.GetValueOrDefault(chapterNumber) is int current &&
+                chapterOrders.GetValueOrDefault(boundary) is int other)
+                return current.CompareTo(other);
+            return chapterNumber.CompareTo(boundary);
+        }
+
+        facts ??= [];
+        var active = facts.Where(f => CompareBoundary(f.FromChapter) >= 0 &&
+            (f.ToChapter is not decimal end || CompareBoundary(end) < 0)).ToList();
+        var known = active.Where(f => f.Predicate == "Knows").Select(f => (f.SubjectEntryId, f.ObjectEntryId)).ToHashSet();
+        var status = active.Where(f => f.Predicate == "Status").Select(f => (f.SubjectEntryId, f.Value)).ToHashSet();
+        var props = facts.Where(f => f.Predicate == "Status" && f.Value == "Available").Select(f => f.SubjectEntryId).ToHashSet();
+        var places = new Dictionary<Guid, Guid>();
+        CheckThreads(chapterNumber, threads, beats, found);
         CheckLine? prevPanelLine = null;
 
         foreach (var line in lines.OrderBy(l => l.LineOrder))
@@ -212,7 +238,7 @@ public static class ConsistencyChecker
                 {
                     // CHARACTER_AFTER_DEATH: nhân vật đã chết từ chương X vẫn xuất hiện hay nói
                     // Ngoại lệ có chủ ý (Flashback / Dream / Imagination): không phạt vì là hồi tưởng quá khứ hoặc giấc mơ
-                    if (line.NarrationMode is not (NarrationMode.Flashback or NarrationMode.Dream or NarrationMode.Imagination))
+                    if (!useFacts && line.NarrationMode is not (NarrationMode.Flashback or NarrationMode.Dream or NarrationMode.Imagination))
                     {
                         if (speaker.DiesAtChapter is { } diesAt && chapterNumber > diesAt
                             && !(speaker.RevivesAtChapter is { } revives && chapterNumber >= revives))
@@ -231,6 +257,24 @@ public static class ConsistencyChecker
 
             // Mục Bible được dòng nhắc tới (người nói + liên kết): phải còn dùng và đã có hiệu lực ở chương này
             var mentioned = line.SpeakerId is { } s ? line.LinkedEntryIds.Append(s) : line.LinkedEntryIds;
+            if (line.NarrationMode == NarrationMode.Present)
+            {
+                var locations = line.LinkedEntryIds.Distinct().Where(id => entries.GetValueOrDefault(id)?.Category == BibleEntryCategory.Location).ToList();
+                foreach (var character in mentioned.Distinct().Where(id => entries.GetValueOrDefault(id)?.Category == BibleEntryCategory.Character))
+                {
+                    if (useFacts && status.Contains((character, "Dead")) && !status.Contains((character, "Alive")))
+                        found.Add(new(CharacterAfterDeath, ConsistencyFindingSeverity.Blocking,
+                            $"{where}: {entries[character].Name} đã chết ở chương này.", text, line.Id, character));
+                    // A stage direction explicitly linking character and destination records a move.
+                    if (locations.Count != 1) continue;
+                    var destination = locations[0];
+                    var moving = !string.IsNullOrWhiteSpace(line.StageDirection) && line.LinkedEntryIds.Contains(character);
+                    if (!moving && places.TryGetValue(character, out var previous) && previous != destination)
+                        found.Add(new(CharacterTwoPlaces, ConsistencyFindingSeverity.Warning,
+                            $"{entries[character].Name}: từ {entries[previous].Name} đến {entries[destination].Name} nhưng thiếu chỉ dẫn di chuyển.", text, line.Id, character));
+                    places[character] = destination;
+                }
+            }
             foreach (var entryId in mentioned.Distinct())
             {
                 if (!entries.TryGetValue(entryId, out var entry)) continue;
@@ -252,6 +296,19 @@ public static class ConsistencyChecker
             foreach (var entryId in line.LinkedEntryIds.Distinct())
             {
                 if (!entries.TryGetValue(entryId, out var entry)) continue;
+
+                if (useFacts)
+                {
+                    if (line.NarrationMode != NarrationMode.Present) continue;
+                    if (entry.Category == BibleEntryCategory.Prop && props.Contains(entryId) && !status.Contains((entryId, "Available")))
+                        found.Add(new(PropNotBefore, ConsistencyFindingSeverity.Blocking,
+                            $"{where}: đạo cụ {entry.Name} chưa có ở chương này.", text, line.Id, entryId));
+                    if (line.SpeakerId is Guid speaker && entries.GetValueOrDefault(speaker)?.Category == BibleEntryCategory.Character &&
+                        !known.Contains((speaker, entryId)))
+                        found.Add(new(KnowledgeBeforeReveal, ConsistencyFindingSeverity.Blocking,
+                            $"{where}: {entries[speaker].Name} chưa biết về {entry.Name}.", text, line.Id, entryId));
+                    continue;
+                }
 
                 // PROP_NOT_BEFORE: Đạo cụ/sự kiện không được xuất hiện trước chương X
                 // Ngoại lệ có chủ ý (Dream / Imagination): giấc mơ không làm đạo cụ thực sự xuất hiện trong mạch truyện
@@ -332,6 +389,25 @@ public static class ConsistencyChecker
             }
         }
         return found;
+    }
+
+    private static void CheckThreads(decimal chapterNumber, IReadOnlyList<CheckThread>? threads,
+        IReadOnlyList<CheckBeat>? beats, List<DetectedFinding> found)
+    {
+        var beatsByThread = (beats ?? []).ToLookup(b => b.ThreadId);
+        foreach (var thread in threads ?? [])
+        {
+            if (thread.Status == PlotThreadStatus.Open && thread.PlannedPayoffChapter < chapterNumber)
+                found.Add(new(ThreadOverdue, ConsistencyFindingSeverity.Warning,
+                    $"Tuyến truyện '{thread.Title}' đã quá hạn trả ở chương {thread.PlannedPayoffChapter}.", null, null, null, thread.Id));
+            var live = beatsByThread[thread.Id];
+            var setup = live.FirstOrDefault(b => b.Kind == PlotBeatKind.Setup);
+            if (setup is null) continue;
+            foreach (var payoff in live.Where(b => b.Kind == PlotBeatKind.Payoff && b.Chapter == chapterNumber))
+                if (new ReadingPosition(payoff.Chapter, payoff.LineOrder).CompareTo(new(setup.Chapter, setup.LineOrder)) < 0)
+                    found.Add(new(ThreadPayoffBeforeSetup, ConsistencyFindingSeverity.Warning,
+                        $"Tuyến truyện '{thread.Title}' có dấu mốc Payoff đứng trước Setup.", null, payoff.LineId, null, payoff.Id));
+        }
     }
 
     private static string Quote(CheckLine l) =>
