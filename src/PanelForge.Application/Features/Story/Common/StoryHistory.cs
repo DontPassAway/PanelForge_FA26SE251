@@ -69,8 +69,18 @@ internal static class StoryHistory
         Guid id, NotificationType kind, string summary, CancellationToken ct)
     {
         var ws = await db.Series.Where(s => s.Id == series).Select(s => s.WorkspaceId).SingleAsync(ct);
-        var title = $"{kind} · {type} {id}";
-        var message = $"{actor}: {summary} /workspaces/{ws}/series/{series}/story";
+        var name = await db.Users.Where(u => u.Id == actor).Select(u => u.FullName).SingleOrDefaultAsync(ct) ?? "?";
+        var target = type switch
+        {
+            StoryTargetType.Arc => "arc",
+            StoryTargetType.Thread => "tuyến truyện",
+            StoryTargetType.Fact => "dữ kiện nhân vật",
+            StoryTargetType.Summary => "tóm tắt chương",
+            _ => "chương",
+        };
+        // ponytail: groups per kind + target type per minute (Title is the group key), not per target id.
+        var title = kind == NotificationType.StoryCommentAdded ? $"Góp ý mới về {target}" : $"Cốt truyện: {target} được sửa";
+        var message = $"{name}: {summary}";
         var since = DateTime.UtcNow.AddMinutes(-1);
         foreach (var writer in await SeriesRoles.UserIdsWithRoleAsync(db, ws, series, WorkspaceRole.Writer, ct))
         {
