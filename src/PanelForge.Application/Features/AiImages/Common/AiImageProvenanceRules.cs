@@ -18,60 +18,151 @@ public static class AiImageProvenanceRules
     /// <summary>Cờ AI của một trang: <see cref="HasAiInFinal"/> = điểm ảnh AI có thể nằm trong bản cuối; <see cref="HasUneditedAi"/> = có ảnh AI dùng nguyên chưa sửa.</summary>
     public sealed record PageAiFlags(bool HasAiInFinal, bool HasUneditedAi);
 
-    /// <summary>
-    /// Luật 2: bản nộp ở bước có ảnh AI (bất kỳ version nào của bước đó trên các trang này lấy từ AI, kể cả đã vẽ đè lên) thì
-    /// (hoặc tải lên sau khi "Tải PNG gốc", TASK-425.27) không tự duyệt, để Editor xem. Thận trọng có chủ đích: không phân biệt được vẽ đè từ ảnh AI hay vẽ lại từ đầu.
-    /// </summary>
-    public static Task<bool> HasAiArtworkAsync(IPanelForgeDbContext db, Guid stageId, IReadOnlyCollection<Guid> pageIds, CancellationToken ct) =>
-        db.AssetReferences.AsNoTracking().Where(HasAiLineage)
-            .AnyAsync(r => r.PipelineStageId == stageId && pageIds.Contains(r.PageId), ct);
+    public enum ColorCheckResult { Monochrome, Colored, Unverifiable }
 
-    /// <summary>Ảnh trong kho có màu (vượt <see cref="AiImageDraftRules.MaxMonochromeColorFraction"/>)? Không đọc được thì coi như không.</summary>
-    public static async Task<bool> IsColoredAsync(IAssetStorage storage, IImageThumbnailer images, string storageKey, CancellationToken ct)
+    /// <summary>
+    /// Luật 2: lần nộp ở bước không cổng phải chờ Editor khi artwork đang nộp có nguồn AI, HOẶC (trang, công đoạn)
+    /// từng có nháp AI đã ra ảnh (Ready/Used/Discarded có Sha256), HOẶC từng có lượt tải nháp (kể cả khi Artist khai DeclineDownloadedAi),
+    /// HOẶC có khai báo giữ nền AI ở bước vẽ cuối.
+    /// </summary>
+    public static async Task<bool> RequiresAiReviewAsync(
+        IPanelForgeDbContext db,
+        Guid stageId,
+        IReadOnlyCollection<Guid> pageIds,
+        IReadOnlyCollection<Guid> submittedArtworkIds,
+        bool keptAiBackground = false,
+        CancellationToken ct = default)
     {
-        // ponytail: kho (R2) lỗi mạng thì cho qua thay vì làm lệnh nộp lỗi 500; thêm thử lại nếu cần chặn tuyệt đối
+        if (keptAiBackground) return true;
+        if (submittedArtworkIds.Count > 0 && await db.AssetReferences.AsNoTracking()
+                .Where(HasAiLineage)
+                .AnyAsync(r => submittedArtworkIds.Contains(r.Id), ct))
+            return true;
+        if (pageIds.Count == 0) return false;
+        if (await db.AiImageDrafts.AsNoTracking().AnyAsync(
+                d => d.PageId != null && pageIds.Contains(d.PageId.Value)
+                     && d.PipelineStageId == stageId
+                     && d.Kind != AiImageDraftKind.Bible
+                     && d.Sha256 != null && d.Sha256 != ""
+                     && (d.Status == AiImageDraftStatus.Ready
+                         || d.Status == AiImageDraftStatus.Used
+                         || d.Status == AiImageDraftStatus.Discarded), ct))
+            return true;
+        return await db.AiImageDraftDownloads.AsNoTracking().AnyAsync(
+            d => pageIds.Contains(d.PageId) && d.PipelineStageId == stageId, ct);
+    }
+
+    /// <summary>Kiểm tra ba trạng thái: đơn sắc, có màu (vượt ngưỡng), hoặc chưa kiểm được (lỗi kho / không giải mã được).</summary>
+    public static async Task<ColorCheckResult> CheckColorAsync(
+        IAssetStorage storage, IImageThumbnailer images, string storageKey, CancellationToken ct)
+    {
         try
         {
             var stream = await storage.OpenReadAsync(storageKey, ct);
-            if (stream is null) return false;
+            if (stream is null) return ColorCheckResult.Unverifiable;
             await using (stream)
-                return images.ColorFraction(stream) > AiImageDraftRules.MaxMonochromeColorFraction;
+            {
+                var fraction = images.ColorFraction(stream);
+                if (fraction is null) return ColorCheckResult.Unverifiable;
+                return fraction.Value > AiImageDraftRules.MaxMonochromeColorFraction
+                    ? ColorCheckResult.Colored
+                    : ColorCheckResult.Monochrome;
+            }
         }
-        catch (Exception ex) when (ex is IOException or HttpRequestException) { return false; }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TimeoutException)
+        {
+            return ColorCheckResult.Unverifiable;
+        }
     }
 
     /// <summary>
-    /// Ảnh AI phải theo chất liệu của bước (Pencil = phác chì, Ink = nét mực). Bản hiện hành của khung ở bước này mà là ảnh AI có màu
-    /// thì đã bỏ qua các bước sau: chặn nộp tới khi thay bản khác. Chỉ đọc ảnh của version lấy nguyên từ nháp AI (ít, rẻ).
+    /// Ảnh AI phải theo chất liệu của bước (Pencil = phác chì, Ink = nét mực). Xét các bản còn hiệu lực của trang (ảnh cả trang
+    /// thay thế các ảnh panel cũ ở cùng bước): nếu là ảnh AI có màu hoặc không kiểm tra được màu từ kho thì chặn nộp.
     /// </summary>
     public static async Task<string?> ColoredAiArtworkReasonAsync(IPanelForgeDbContext db, IAssetStorage storage, IImageThumbnailer images,
         Guid stageId, IReadOnlyCollection<Guid> pageIds, CancellationToken ct)
     {
-        var current = (await db.AssetReferences.AsNoTracking()
-                .Where(r => r.PipelineStageId == stageId && pageIds.Contains(r.PageId) && r.PanelId != null)
+        if (pageIds.Count == 0) return null;
+        var alivePanelIds = (await db.Panels.AsNoTracking()
+            .Where(p => pageIds.Contains(p.PageId))
+            .Select(p => p.Id)
+            .ToListAsync(ct)).ToHashSet();
+
+        var refs = (await db.AssetReferences.AsNoTracking()
+                .Where(r => r.PipelineStageId == stageId && pageIds.Contains(r.PageId))
                 .Select(r => new { r.PageId, r.PanelId, r.VersionNumber, r.SourceAiImageDraftId, r.AssetId })
                 .ToListAsync(ct))
-            .GroupBy(r => r.PanelId).Select(g => g.MaxBy(r => r.VersionNumber)!)
-            .Where(r => r.SourceAiImageDraftId != null).ToList();
+            .Where(r => r.PanelId is null || alivePanelIds.Contains(r.PanelId.Value));
+
+        var latestBySlot = refs
+            .GroupBy(r => (r.PageId, r.PanelId))
+            .Select(g => g.MaxBy(r => r.VersionNumber)!);
+
+        var current = latestBySlot
+            .GroupBy(r => r.PageId)
+            .SelectMany(pageGroup =>
+            {
+                var whole = pageGroup.FirstOrDefault(r => r.PanelId is null);
+                return whole is not null ? [whole] : pageGroup.AsEnumerable();
+            })
+            .Where(r => r.SourceAiImageDraftId != null)
+            .ToList();
         if (current.Count == 0) return null;
-        var draftIds = current.Select(r => r.SourceAiImageDraftId!.Value).ToList();
+
+        var draftIds = current.Select(r => r.SourceAiImageDraftId!.Value).Distinct().ToList();
         var mono = (await db.AiImageDrafts.AsNoTracking().Where(d => draftIds.Contains(d.Id))
-                .Select(d => new { d.Id, d.Tool, d.PromptTemplate }).ToListAsync(ct))
-            .Where(d => AiImageDraftRules.MustBeMonochrome(d.Tool, d.PromptTemplate)).Select(d => d.Id).ToHashSet();
-        var bad = new List<Guid>();
+                .Select(d => new { d.Id, d.Kind, d.Tool, d.PromptTemplate }).ToListAsync(ct))
+            .Where(d => AiImageDraftRules.MustBeMonochrome(d.Kind, d.Tool, d.PromptTemplate))
+            .Select(d => d.Id)
+            .ToHashSet();
+        if (mono.Count == 0) return null;
+
+        var colored = new List<(Guid PageId, Guid? PanelId)>();
+        var unverifiable = new List<(Guid PageId, Guid? PanelId)>();
         foreach (var r in current.Where(r => mono.Contains(r.SourceAiImageDraftId!.Value)))
         {
             var key = await db.Assets.AsNoTracking().Where(a => a.Id == r.AssetId).Select(a => a.StorageKey).FirstOrDefaultAsync(ct);
-            if (key is not null && await IsColoredAsync(storage, images, key, ct)) bad.Add(r.PanelId!.Value);
+            if (key is null)
+            {
+                unverifiable.Add((r.PageId, r.PanelId));
+                continue;
+            }
+            var check = await CheckColorAsync(storage, images, key, ct);
+            if (check == ColorCheckResult.Colored) colored.Add((r.PageId, r.PanelId));
+            else if (check == ColorCheckResult.Unverifiable) unverifiable.Add((r.PageId, r.PanelId));
         }
-        if (bad.Count == 0) return null;
-        var labels = await (from p in db.Panels.AsNoTracking()
-                            join pg in db.Pages.AsNoTracking() on p.PageId equals pg.Id
-                            where bad.Contains(p.Id)
-                            orderby pg.PageNumber, p.PanelNumber
-                            select "trang " + pg.PageNumber + " khung " + p.PanelNumber).ToListAsync(ct);
-        return $"Bản hiện hành của {string.Join(", ", labels)} là ảnh AI có màu, trong khi bước này chỉ nhận phác/nét không màu "
-               + "(ảnh màu đã bỏ qua các bước sản xuất). Thay bằng bản khác rồi nộp.";
+
+        if (colored.Count == 0 && unverifiable.Count == 0) return null;
+
+        async Task<List<string>> FormatLabelsAsync(List<(Guid PageId, Guid? PanelId)> items)
+        {
+            var itemPageIds = items.Select(x => x.PageId).Distinct().ToList();
+            var itemPanelIds = items.Where(x => x.PanelId.HasValue).Select(x => x.PanelId!.Value).Distinct().ToList();
+            var pageNumbers = await db.Pages.AsNoTracking().Where(p => itemPageIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.PageNumber, ct);
+            var panelNumbers = itemPanelIds.Count == 0
+                ? new Dictionary<Guid, int>()
+                : await db.Panels.AsNoTracking().Where(p => itemPanelIds.Contains(p.Id))
+                    .ToDictionaryAsync(p => p.Id, p => p.PanelNumber, ct);
+            return items
+                .OrderBy(x => pageNumbers.GetValueOrDefault(x.PageId))
+                .ThenBy(x => x.PanelId is null ? 0 : 1)
+                .ThenBy(x => x.PanelId is { } pid ? panelNumbers.GetValueOrDefault(pid) : 0)
+                .Select(x => x.PanelId is null
+                    ? $"trang {pageNumbers.GetValueOrDefault(x.PageId)} (cả trang)"
+                    : $"trang {pageNumbers.GetValueOrDefault(x.PageId)} khung {panelNumbers.GetValueOrDefault(x.PanelId.Value)}")
+                .ToList();
+        }
+
+        if (colored.Count > 0)
+        {
+            var labels = await FormatLabelsAsync(colored);
+            return $"Bản hiện hành của {string.Join(", ", labels)} là ảnh AI có màu, trong khi bước này chỉ nhận phác/nét không màu "
+                   + "(ảnh màu đã bỏ qua các bước sản xuất). Thay bằng bản khác rồi nộp.";
+        }
+
+        var unreadableLabels = await FormatLabelsAsync(unverifiable);
+        return $"Chưa kiểm tra được màu cho bản hiện hành của {string.Join(", ", unreadableLabels)} do lỗi đọc kho. Hãy thử lại sau.";
     }
 
     /// <summary>

@@ -100,9 +100,16 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
                 reason = await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, task.PipelineStageId, [task.PageId!.Value], ct);
             if (reason is not null) blocked.Add((pageNumber, reason));
         }
+        foreach (var task in tasks.Where(t => t.PageId == null))
+        {
+            var role = roleByLot.GetValueOrDefault(task.LotId!.Value);
+            if (role == WorkspaceRole.Artist && !await StageProgressRules.IsLetteringStageAsync(_db, task.PipelineStageId, ct)
+                && await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, task.PipelineStageId, chapterPageIds, ct) is { } reason)
+                blocked.Add((0, reason));
+        }
         // Tất cả hoặc không, nhưng báo đủ mọi trang chưa đạt để người làm sửa một lượt
         if (blocked.Count > 0)
-            return Fail(string.Join("\n", blocked.OrderBy(b => b.Page).Select(b => $"Trang {b.Page}: {b.Reason}")),
+            return Fail(string.Join("\n", blocked.OrderBy(b => b.Page).Select(b => b.Page > 0 ? $"Trang {b.Page}: {b.Reason}" : b.Reason)),
                 ResultErrorCodes.Conflict);
         // Quy tắc nhãn AI (KE_HOACH mục 4, TASK-425.29): panel từng dùng ảnh "chỉ nền" AI phải khai báo giữ nền AI ở bước vẽ cuối
         var background = await AiImageProvenanceRules.AiBackgroundCheckAsync(_db, tasks, stages, chapterPanels, ct);
@@ -144,27 +151,25 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
                 .ToDictionaryAsync(s => s.StageTaskId, ct);
 
         var autoApproved = new List<StageTask>();
-        AiReviewMode? aiMode = null;
         foreach (var task in tasks)
         {
             List<Guid> taskPages = task.PageId is { } pageId ? [pageId] : chapterPageIds;
-            // Luật 2 (KE_HOACH_AI_SINH_ANH): ô ở bước tự thông qua có ảnh AI → Editor phải thấy: giữ chờ duyệt (mặc định),
-            // hoặc Series để PassWithMark thì cho qua kèm dấu, Editor xác nhận gộp trước cổng kế tiếp (TASK-425.22)
-            var gate = gateByStage.GetValueOrDefault(task.PipelineStageId);
-            // Khai báo giữ nền AI ở bước vẽ cuối cũng là "bước có AI" (tính trong bộ nhớ: câu trả lời vừa ghi chưa lưu)
-            var ai = !gate && ((task.PipelineStageId == finalPixelStageId && taskPages.Any(keptPages.Contains))
-                               || await AiImageProvenanceRules.HasAiArtworkAsync(_db, task.PipelineStageId, taskPages, ct));
-            if (ai) aiMode ??= await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.AiReviewMode).FirstOrDefaultAsync(ct);
-            var aiMarked = ai && aiMode == AiReviewMode.PassWithMark && AiImageProvenanceRules.HasOpenGateAhead(task, stages, chapterTasks);
-            var gated = gate || (ai && !aiMarked);
             var artwork = await ChangeRequestRules.LatestArtworkIdsAsync(_db, task.PipelineStageId, taskPages, alivePanelIds, ct);
+            // Luật 2 (KE_HOACH_AI_SINH_ANH, quyết định 2026-12-17): ô ở bước tự thông qua giữ chờ Editor nếu artwork đang nộp
+            // có nguồn AI, (trang, công đoạn) từng có nháp AI ra ảnh hoặc lượt tải nháp (kể cả DeclineDownloadedAi), hoặc giữ nền AI;
+            // có AI thì bỏ qua PassWithMark, luôn chờ Editor.
+            var gate = gateByStage.GetValueOrDefault(task.PipelineStageId);
+            var keptAiBackground = task.PipelineStageId == finalPixelStageId && taskPages.Any(keptPages.Contains);
+            var ai = !gate && await AiImageProvenanceRules.RequiresAiReviewAsync(
+                _db, task.PipelineStageId, taskPages, artwork, keptAiBackground, ct);
+            var gated = gate || ai;
             foreach (var page in taskPages.Where(p => !canvasVersionByPage.ContainsKey(p)).ToList())
                 canvasVersionByPage[page] = await _pages.GetStreamVersionAsync(page, ct);
             var submission = StageTaskSubmission.Create(task.Id, chapter.Id, cmd.UserId,
                 attempts.GetValueOrDefault(task.Id) + 1, artwork, autoApproved: !gated,
                 panelLayoutJson: SubmissionPanelDto.Serialize(chapterPanels.Where(p => taskPages.Contains(p.PageId))),
                 canvasVersionsJson: JsonSerializer.Serialize(taskPages.ToDictionary(p => p, p => canvasVersionByPage[p])),
-                scriptVersionId: scriptVersionId, aiMarked: aiMarked);
+                scriptVersionId: scriptVersionId, aiMarked: false);
             var replaced = replacedByTask.GetValueOrDefault(task.Id);
             if (replaced is not null && IsSameWork(replaced, submission))
                 return Fail("Chưa có gì mới so với bản đang chờ duyệt; tải bản sửa lên rồi mới nộp bản mới.", ResultErrorCodes.Conflict);

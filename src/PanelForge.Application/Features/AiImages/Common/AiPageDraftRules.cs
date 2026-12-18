@@ -26,6 +26,8 @@ internal static class AiPageDraftRules
 {
     internal static readonly IReadOnlyList<StageTaskStatus> CreateStates =
         [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired];
+    internal static readonly IReadOnlyList<StageTaskStatus> UseStates =
+        [StageTaskStatus.InProgress, StageTaskStatus.ReworkRequired, StageTaskStatus.Submitted];
 
     public static async Task<PageTarget?> TargetAsync(IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid stageId, CancellationToken ct)
     {

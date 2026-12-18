@@ -162,10 +162,10 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         }
 
         // TASK-425.27: lượt "Tải PNG gốc" đang chờ của chính người này ở (trang, bước). Tải lên cả trang thì tính mọi khung của trang,
-        // để không lách được bằng cách đổi sang tải cả trang
+        // và tải lên theo từng khung sau khi tải nháp cả trang (PanelId null) cũng phải giữ dấu AI.
         var pendingDownloads = await _db.AiImageDraftDownloads
             .Where(d => d.UserId == cmd.UserId && d.PageId == cmd.PageId && d.PipelineStageId == stageId
-                        && d.ConsumedByAssetReferenceId == null && (cmd.PanelId == null || d.PanelId == cmd.PanelId))
+                        && d.ConsumedByAssetReferenceId == null && (cmd.PanelId == null || d.PanelId == null || d.PanelId == cmd.PanelId))
             .OrderBy(d => d.CreatedAt).ToListAsync(ct);
 
         // ── BR-13: dùng lại Asset nếu nội dung đã có; ngược lại giữ chỗ quota rồi lưu ──
