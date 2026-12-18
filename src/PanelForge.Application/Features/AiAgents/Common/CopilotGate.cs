@@ -103,7 +103,7 @@ internal static class CopilotGate
         IPanelForgeDbContext db, IAiUsageService usage, AiWorkflowRun run, AiAgentType agent, ResolvedAiCredential answered,
         string model, AiCapability capability, bool isFallback, long reservedWithoutRun, string feature, string task,
         CopilotResponse response, object parameters, object input, string? outputJson, Guid userId, CancellationToken ct,
-        int stepIndex = 1)
+        int stepIndex = 1, bool isFinalAttempt = true, bool chargeActualTokens = false)
     {
         var step = AiAgentStep.Create(run.Id, stepIndex, agent, 0, null,
             response.Succeeded ? AiStepStatus.Succeeded : AiStepStatus.Failed, answered.Provider, model,
@@ -116,13 +116,14 @@ internal static class CopilotGate
         if (AiAlerts.PrimaryRejected(response.ErrorCode, isFallback, response.PrimaryAuthFailed))
             await AiAlerts.PrimaryRejectedAsync(db, capability, ct);
 
-        var reserved = run.ReservedTokens > 0 ? run.TakeReservation() : reservedWithoutRun;
+        var reserved = !isFinalAttempt ? 0 : run.ReservedTokens > 0 ? run.TakeReservation() : reservedWithoutRun;
         var record = await usage.RecordAsync(new AiUsageEntry(run.WorkspaceId, feature,
             response.Succeeded ? AiUsageStatus.Succeeded
                 : response.ErrorCode == ResultErrorCodes.AiUnavailable ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
             Model: model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
             ErrorMessage: response.ErrorMessage, DurationMs: step.DurationMs, UserId: userId, Provider: answered.Provider,
-            ReservedTokens: reserved, CredentialId: answered.CredentialId, Capability: capability, IsFallback: isFallback), ct);
+            ReservedTokens: reserved, CredentialId: answered.CredentialId, Capability: capability, IsFallback: isFallback,
+            ChargeActualTokens: chargeActualTokens, ReservedAtUtc: run.CreatedAt), ct);
         step.LinkUsageRecord(record.Id);
         return step;
     }
