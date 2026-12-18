@@ -133,6 +133,9 @@ public sealed class SeriesController : ControllerBase
     [ProducesResponseType(typeof(SeriesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(409)]
     public async Task<IActionResult> UpdateSeries(
         [FromRoute] Guid seriesId,
         [FromBody] UpdateSeriesRequest body,
@@ -156,7 +159,8 @@ public sealed class SeriesController : ControllerBase
             ColorMode: body.ColorMode,
             ColorFirstPageCount: body.ColorFirstPageCount,
             ReaderLayout: body.ReaderLayout,
-            AiEnabled: body.AiEnabled
+            AiEnabled: body.AiEnabled,
+            AiTriesPerPageStage: body.AiTriesPerPageStage
         );
 
         var result = await _mediator.Send(command, cancellationToken);

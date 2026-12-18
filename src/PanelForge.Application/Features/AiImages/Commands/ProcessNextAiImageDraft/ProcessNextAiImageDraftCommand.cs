@@ -184,7 +184,12 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
                 ErrorMessage: started.Message, UserId: draft.RequestedByUserId), ct);
             return await FailSheetAsync(draft, entryName, ResultErrorCodes.AiQuotaExceeded, started.Message ?? "Đã chạm giới hạn lượt gọi AI.", ct);
         }
-        var references = await LoadDraftSheetsAsync(draft, AiImageModels.Capabilities(choice).BibleSheetLimit, ct);
+        // Chỉ bản thứ hai là nguồn ảnh. Bản đầu là đích đang chờ Artist nộp.
+        var ids = JsonSerializer.Deserialize<Guid[]>(draft.BibleRevisionIdsJson);
+        List<AiImageDraftRules.SheetSource> sources = ids is [_, var referenceId]
+            ? [new(draft.BibleEntryId!.Value, referenceId, [])] : [];
+        var references = (await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId, sources,
+            AiImageModels.Capabilities(choice).BibleSheetLimit, requireCanon: true, ct)).References;
 
         // Model Sheet không gắn khung panel: để model tự chọn tỉ lệ
         ImageGenResponse response = null!;

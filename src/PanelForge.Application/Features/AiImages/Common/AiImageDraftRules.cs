@@ -74,7 +74,8 @@ internal static class AiImageDraftRules
     public static bool MustBeMonochrome(AiImageTool tool, string promptTemplate) => tool switch
     {
         AiImageTool.LineArt => true,
-        AiImageTool.TextToImage => promptTemplate.StartsWith("text-to-image@1", StringComparison.Ordinal)
+        AiImageTool.TextToImage => promptTemplate == AiPageContent.TemplateFor(tool)
+                                   || promptTemplate.StartsWith("text-to-image@1", StringComparison.Ordinal)
                                    || promptTemplate.StartsWith("text-to-image@2-sketch", StringComparison.Ordinal)
                                    || promptTemplate.StartsWith("text-to-image@2-ink", StringComparison.Ordinal),
         _ => false
@@ -188,6 +189,9 @@ internal static class AiImageDraftRules
     }
 
     /// <summary>Template Model Sheet Bible (Plan 19 AIIMG-02); đổi nội dung <see cref="BuildModelSheet"/> / <see cref="ModelSheetConstraints"/> thì tăng số.</summary>
+    public static Guid? BibleTarget(AiImageDraft draft) =>
+        JsonSerializer.Deserialize<Guid[]>(draft.BibleRevisionIdsJson) is [var id, ..] ? id : null;
+
     public const string ModelSheetTemplate = "bible-model-sheet@1";
 
     /// <summary>Phần prompt Model Sheet: loại mục → tên + mô tả của Writer → yêu cầu thêm của Editor.</summary>
@@ -243,7 +247,8 @@ internal static class AiImageDraftRules
     private static string Clip(string s, int max) => (s = s.Trim()).Length <= max ? s : s[..max];
 
     /// <summary>Mô tả cảnh: prompt ảnh đã duyệt của Artist Agent (ImagePrompt mới nhất của chương); chưa có thì hướng dẫn của panel.</summary>
-    public static async Task<SceneContext> LoadSceneAsync(IPanelForgeDbContext db, Panel panel, CancellationToken ct)
+    public static async Task<SceneContext> LoadSceneAsync(IPanelForgeDbContext db, Panel panel, CancellationToken ct,
+        bool includePageScript = false)
     {
         var chapterId = await db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstAsync(ct);
         var revision = await db.ContentRevisions.AsNoTracking()
@@ -251,13 +256,14 @@ internal static class AiImageDraftRules
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
         var panelPrompt = revision is null ? null
             : AiContentValidator.TryParse<ArtistPromptSet>(revision.PayloadJson, out _)?.Panels.FirstOrDefault(p => p.PanelId == panel.Id);
-        if (panelPrompt is not null) return new SceneContext(panelPrompt.Prompt, panelPrompt.ReferenceIds, revision!.Id);
+        if (panelPrompt is not null && !includePageScript)
+            return new SceneContext(panelPrompt.Prompt, panelPrompt.ReferenceIds, revision!.Id);
 
         // Plan 19 §6.8: Series AI không chạy Artist Agent nên thường không có ImagePrompt. Đọc kịch bản đã chốt của panel và mục Bible
         // có mặt trong panel như bàn Artist (GetPanelBibleQuery): người nói + liên kết bôi đen, bỏ mục đám đông.
         var lines = await db.ScriptLines.AsNoTracking().Where(l => l.PanelId == panel.Id).OrderBy(l => l.LineOrder)
             .Select(l => new { l.Id, l.Kind, l.SpeakerLabel, l.Text }).ToListAsync(ct);
-        if (lines.Count == 0) return new SceneContext(panel.Direction, [], null);
+        if (lines.Count == 0 && panelPrompt is null) return new SceneContext(panel.Direction, [], null);
 
         var script = new StringBuilder();
         foreach (var l in lines.Where(l => l.Kind != ScriptLineKind.Sfx && !string.IsNullOrWhiteSpace(l.Text)))
@@ -279,6 +285,7 @@ internal static class AiImageDraftRules
             .Select(l => SpeakerResolver.NormalizeSpeaker(l.SpeakerLabel)).Where(s => s.Length > 0).Distinct().ToList();
         var linked = await db.ScriptLineBibleLinks.AsNoTracking().Where(k => lineIds.Contains(k.ScriptLineId))
             .Select(k => k.BibleEntryId).Distinct().ToListAsync(ct);
+        if (panelPrompt != null) linked.AddRange(panelPrompt.ReferenceIds);
         var candidates = await db.BibleEntries.AsNoTracking()
             .Where(e => e.SeriesBible.SeriesId == ids.SeriesId
                 && (e.Category == BibleEntryCategory.Character || e.Category == BibleEntryCategory.Location || e.Category == BibleEntryCategory.Prop)
@@ -291,7 +298,8 @@ internal static class AiImageDraftRules
         // Nhân vật trước (ảnh sheet bị giới hạn số lượng), rồi địa điểm, đạo cụ
         var entryIds = candidates.Where(e => crowdAtBind.TryGetValue(e.Id, out var crowd) ? !crowd : !e.IsCrowd)
             .OrderBy(e => e.Category).ThenBy(e => e.Name).Select(e => e.Id).ToList();
-        return new SceneContext(panel.Direction, entryIds, null, script.Length == 0 ? null : script.ToString().Trim());
+        return new SceneContext(panelPrompt?.Prompt ?? panel.Direction, entryIds, panelPrompt == null ? null : revision!.Id,
+            script.Length == 0 ? null : script.ToString().Trim());
     }
 
     /// <summary>
@@ -334,6 +342,8 @@ internal static class AiImageDraftRules
         var panels = await db.Panels.AsNoTracking().Where(p => panelIds.Contains(p.Id)).ToListAsync(ct);
         var currentInput = new Dictionary<(Guid? Panel, Guid Page, Guid Stage), Guid?>();
         var fingerprints = new Dictionary<(Guid Panel, bool Background), string>();
+        var pageFingerprints = new Dictionary<Guid, string>();
+        var pageInputs = new Dictionary<(Guid, Guid), ApprovedPriorPageInput>();
 
         foreach (var d in drafts)
         {
@@ -341,7 +351,14 @@ internal static class AiImageDraftRules
             var input = inputs.FirstOrDefault(i => i.Id == d.InputAssetReferenceId);
             bool? inputCurrent = null;
             if (d.ChapterId is not { } chapterId || d.PageId is not { } pageId) continue;
-            if (pending && d.PipelineStageId is { } stageId && d.InputAssetReferenceId is { } inputId
+            if (pending && d.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch
+                && d.PipelineStageId is { } pageStage && d.Tool is AiImageTool.LineArt or AiImageTool.FlatColor)
+            {
+                if (!pageInputs.TryGetValue((pageId, pageStage), out var prior))
+                    pageInputs[(pageId, pageStage)] = prior = await ResolveApprovedPriorPageInputAsync(db, chapterId, pageId, pageStage, ct);
+                inputCurrent = MatchesPageInput(d, prior);
+            }
+            else if (pending && d.PipelineStageId is { } stageId && d.InputAssetReferenceId is { } inputId
                 && (d.PanelId is null || input is not null))
             {
                 var key = (d.PanelId, pageId, stageId);
@@ -357,6 +374,15 @@ internal static class AiImageDraftRules
                 if (!fingerprints.TryGetValue((panel.Id, d.BackgroundOnly), out var now))
                     fingerprints[(panel.Id, d.BackgroundOnly)] = now =
                         await CurrentContentFingerprintAsync(db, panel, chapterId, d.BackgroundOnly, ct);
+                contentChanged = now != d.ContentFingerprint;
+            }
+            if (pending && d.Kind == AiImageDraftKind.Page && d.ContentFingerprint != null)
+            {
+                if (!pageFingerprints.TryGetValue(pageId, out var now))
+                {
+                    var pagePanels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).ToListAsync(ct);
+                    pageFingerprints[pageId] = now = (await AiPageContent.LoadAsync(db, d.SeriesId, chapterId, pagePanels, ct)).ContentFingerprint();
+                }
                 contentChanged = now != d.ContentFingerprint;
             }
             result[d.Id] = new AiImageDraftFreshness(input is null ? null : stageNames.GetValueOrDefault(input.PipelineStageId),
@@ -380,7 +406,7 @@ internal static class AiImageDraftRules
     }
 
     /// <summary>Mô tả của đúng bản Bible hiệu lực (biến thể "Lúc nhỏ" khác mô tả hiện tại của mục), như GetPanelBibleQuery.</summary>
-    private static string? SnapshotDescription(BibleEntryRevision? revision)
+    internal static string? SnapshotDescription(BibleEntryRevision? revision)
     {
         if (string.IsNullOrWhiteSpace(revision?.SnapshotJson)) return null;
         try
@@ -396,6 +422,10 @@ internal static class AiImageDraftRules
             return null; // snapshot cũ không phải JSON: dùng mô tả hiện tại của mục
         }
     }
+
+    public static bool MatchesPageInput(AiImageDraft draft, ApprovedPriorPageInput current) =>
+        current.Reason is null && current.ReferenceId == draft.InputAssetReferenceId
+        && current.SourceReferenceIds.SequenceEqual(JsonSerializer.Deserialize<Guid[]>(draft.InputSourceReferenceIdsJson) ?? []);
 
     internal sealed record SheetSource(Guid EntryId, Guid? RevisionId, IReadOnlyList<int> PanelNumbers);
     internal sealed record MissingSheet(SheetSource Source, string Reason);

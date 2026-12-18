@@ -28,7 +28,8 @@ public sealed record UpdateSeriesCommand(
     SeriesColorMode? ColorMode = null,
     int? ColorFirstPageCount = null,
     ReaderLayout? ReaderLayout = null,
-    bool? AiEnabled = null
+    bool? AiEnabled = null,
+    int? AiTriesPerPageStage = null
 ) : IRequest<Result<SeriesDto>>;
 
 public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCommand, Result<SeriesDto>>
@@ -57,6 +58,9 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             return Result<SeriesDto>.Failure(
                 "Series đã có chương nên không đổi được hướng đọc.", ResultErrorCodes.Conflict);
 
+        if (command.AiTriesPerPageStage is < 1 or > 50)
+            return Result<SeriesDto>.Failure("Giới hạn lượt AI phải từ 1 đến 50.", ResultErrorCodes.Validation);
+
         try
         {
             series.UpdateDetails(
@@ -72,6 +76,7 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             if (command.IsCompleted is { } completed) series.SetCompleted(completed);
             if (command.AllowSoloCreatorReview is { } allowSolo) series.SetAllowSoloCreatorReview(allowSolo);
             if (command.AiEnabled is { } aiEnabled) series.SetAiEnabled(aiEnabled);
+            if (command.AiTriesPerPageStage is { } tries) series.SetAiTriesPerPageStage(tries);
             if (command.AiImageLevel is { } aiLevel) series.SetAiImageLevel(aiLevel);
             if (command.AiReviewMode is { } aiReview) series.SetAiReviewMode(aiReview);
             if (command.ResetAiImageModelPin) series.ClearAiImageModelPin();
@@ -115,7 +120,8 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
             ReaderLayout: series.ReaderLayout,
-            AiEnabled: series.AiEnabled
+            AiEnabled: series.AiEnabled,
+            AiTriesPerPageStage: series.AiTriesPerPageStage
         ));
     }
 

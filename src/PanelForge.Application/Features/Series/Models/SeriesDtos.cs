@@ -30,7 +30,8 @@ public sealed record SeriesDto(
     SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
     int? ColorFirstPageCount = null,
     ReaderLayout ReaderLayout = ReaderLayout.Paged,
-    bool AiEnabled = true
+    bool AiEnabled = true,
+    int AiTriesPerPageStage = 5
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -86,7 +87,8 @@ public sealed record SeriesDetailDto(
     /// <summary>Cách trình đọc hiển thị (trang | cuộn dọc); tách khỏi hướng sản xuất ReadingDirection.</summary>
     ReaderLayout ReaderLayout = ReaderLayout.Paged,
     /// <summary>Plan 28 Q8: AI của Series đang bật.</summary>
-    bool AiEnabled = true
+    bool AiEnabled = true,
+    int AiTriesPerPageStage = 5
 );
 
 public sealed record CreateSeriesRequest(
@@ -124,5 +126,6 @@ public sealed record UpdateSeriesRequest(
     /// <summary>Kiểu hiển thị cho người đọc; null = giữ nguyên.</summary>
     ReaderLayout? ReaderLayout = null,
     /// <summary>Plan 28 Q8: bật/tắt AI cho Series; null = giữ nguyên.</summary>
-    bool? AiEnabled = null
+    bool? AiEnabled = null,
+    int? AiTriesPerPageStage = null
 );
