@@ -113,7 +113,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             references.AddRange(await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
                 JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
                 JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [],
-                Math.Max(0, Math.Min(AiImageDraftRules.MaxReferences, ImageGenRequest.MaxReferences - references.Count)), ct));
+                AiImageModels.Capabilities(choice).PanelSheetLimit(references.Count), ct));
 
         // Ảnh theo đúng hình khung panel (không truyền thì Gemini ra ảnh vuông); khung chưa đặt trên trang thì để model tự chọn
         var page = await _db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId)
@@ -187,7 +187,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
         }
         var references = await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
             JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
-            JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [], 1, ct);
+            JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [], AiImageModels.Capabilities(choice).BibleSheetLimit, ct);
 
         // Model Sheet không gắn khung panel: để model tự chọn tỉ lệ
         ImageGenResponse response = null!;
