@@ -77,6 +77,7 @@ public sealed class RestoreArtworkVersionCommandHandler
             latest.VersionNumber + 1, source.LayerType, source.FileName, cmd.UserId, source.PanelId, source.SourceAiSuggestionId,
             source.SourceAiImageDraftId, source.AiDownloadDraftIds, source.AiDownloadDeclined);
         reference.InheritAiDeclarations(source);
+        if (source.AiDraftHashChecked) reference.MarkAiDraftHashChecked();
         reference.CreatedBy = cmd.UserId.ToString();
         _db.AssetReferences.Add(reference);
 
