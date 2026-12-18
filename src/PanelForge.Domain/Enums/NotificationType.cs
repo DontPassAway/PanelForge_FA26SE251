@@ -111,7 +111,7 @@ public enum NotificationType
     CollaborationAccepted = 53,
     StoryEdited = 54,
     StoryCommentAdded = 55,
-    WalletTopupCredited,
-    WalletRefundCredited,
-    PaymentExceptionRecorded
+    WalletTopupCredited = 57,
+    WalletRefundCredited = 58,
+    PaymentExceptionRecorded = 59
 }
