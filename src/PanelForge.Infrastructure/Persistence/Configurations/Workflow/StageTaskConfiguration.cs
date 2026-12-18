@@ -21,6 +21,7 @@ internal sealed class StageTaskConfiguration : IEntityTypeConfiguration<StageTas
         builder.Property(t => t.PageId).HasColumnName("page_id").HasColumnType("uuid");
         builder.Property(t => t.LotId).HasColumnName("lot_id").HasColumnType("uuid");
         builder.Property(t => t.ReviewerUserId).HasColumnName("reviewer_user_id").HasColumnType("uuid");
+        builder.Property(t => t.ReviewClaimedAt).HasColumnName("review_claimed_at").HasColumnType("timestamptz");
         builder.Property(t => t.CurrentSubmissionId).HasColumnName("current_submission_id").HasColumnType("uuid");
 
         builder.Property(t => t.Status)

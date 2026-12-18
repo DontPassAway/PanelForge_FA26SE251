@@ -61,16 +61,38 @@ public class WalletDriftDetectorTests
             && i.ResolvedAt == null);
         db.Notifications.Should().ContainSingle(n => n.UserId == admin.Id);
 
-        // Fix the drift by recording the missing approved topup, then rescan next day.
+        // Ghi bổ sung đơn nạp còn thiếu: lượt quét sau tự đóng.
         var missingTopup = PaymentTransaction.Create(user.Id, "PF100002", PaymentTransactionType.Topup, 20_000m,
             "https://qr", "970422", "0123", "STUDIO");
         missingTopup.Approve(null, T0.AddHours(1));
         db.PaymentTransactions.Add(missingTopup);
         await db.SaveChangesAsync();
 
-        var sent2 = await handler.Handle(new(T0.AddHours(24)), default);
+        var sent2 = await handler.Handle(new(T0.AddHours(2)), default);
         sent2.Should().Be(0);
         db.AttentionItems.Should().ContainSingle(i =>
             i.SubjectId == wallet.Id && i.Resolution == "auto" && i.ResolvedAt != null);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(40_000)]
+    public async Task QrPaidOrders_DoNotCountAsWalletDebits_AndLegacyVipIsNotDrift(int balance)
+    {
+        using var db = InMemoryDb.Create();
+        var user = User.Create("reader@test.local", "Reader");
+        var vip = PaymentTransaction.Create(user.Id, "PF100003", PaymentTransactionType.VipSubscription, 40_000m,
+            "https://qr", "970422", "0123", "STUDIO");
+        vip.Approve(null, T0);
+        var unlock = PaymentTransaction.Create(user.Id, "PF100004", PaymentTransactionType.ChapterUnlock, 20_000m,
+            "https://qr", "970422", "0123", "STUDIO");
+        unlock.Approve(null, T0);
+        db.AddRange(user, ReaderWallet.Create(user.Id, balance), vip, unlock);
+        await db.SaveChangesAsync();
+
+        await new ScanAttentionItemsCommandHandler(db, [new WalletDriftDetector(db)], Options.Create(new AttentionOptions()))
+            .Handle(new(T0), default);
+
+        db.AttentionItems.Should().BeEmpty();
     }
 }

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Payments.Common;
 using PanelForge.Application.Features.Payments.Queries.GetSepayReconciliation;
@@ -10,6 +11,10 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Attention;
 
+/// <summary>
+/// Mỗi ngày một lần tải sao kê SePay và ghi ca "thiếu trong hệ thống". Mục cần xử lý bám theo ca còn mở,
+/// nên chỉ đóng khi Admin xử lý xong hoặc webhook tới sau, không phụ thuộc lần tải kế tiếp. Không bao giờ chuyển tiền.
+/// </summary>
 public sealed class SepayReconciliationDetector(
     IPanelForgeDbContext db,
     ISepayTransactionsClient sepayClient,
@@ -23,102 +28,79 @@ public sealed class SepayReconciliationDetector(
     {
         if (!ctx.IsPlatformScan) return [];
 
-        var cutoff = ctx.Now.AddHours(-24);
-        if (await db.AuditLogs.AsNoTracking().AnyAsync(a => a.Action == DailyScanAction && a.TimestampUtc > cutoff, ct))
-        {
-            ctx.SkipAutoClose(Kinds);
-            return [];
-        }
+        var lastRunAfter = ctx.Now.AddHours(-24);
+        if (sepayClient.IsConfigured && !await db.AuditLogs.AnyAsync(
+                a => a.Action == DailyScanAction && a.TimestampUtc > lastRunAfter, ct))
+            await RecordMissingAsync(ctx.Now, ct);
 
-        var today = DateOnly.FromDateTime(ctx.Now);
-        var byId = new Dictionary<long, SepayExternalTx>();
-        foreach (var day in new[] { today.AddDays(-1), today })
-        {
-            var res = await sepayClient.FetchIncomingAsync(day, ct);
-            if (!res.IsSuccess)
-            {
-                if (IsUnconfigured(res.ErrorMessage))
-                {
-                    logger.LogInformation("SePay API is not configured; skipping daily reconciliation.");
-                    db.AuditLogs.Add(AuditLog.Create(DailyScanAction, nameof(SepayReconciliationDay),
-                        details: "unconfigured", timestampUtc: ctx.Now));
-                    await db.SaveChangesAsync(ct);
-                }
-                else
-                {
-                    logger.LogWarning("SePay daily reconciliation fetch failed for {Date}: {Error}", day, res.ErrorMessage);
-                }
-                ctx.SkipAutoClose(Kinds);
-                return [];
-            }
-            foreach (var tx in res.Value!) byId.TryAdd(tx.Id, tx);
-        }
-
-        db.AuditLogs.Add(AuditLog.Create(DailyScanAction, nameof(SepayReconciliationDay), timestampUtc: ctx.Now));
-        if (byId.Count == 0)
-        {
-            await db.SaveChangesAsync(ct);
-            return [];
-        }
-
-        var refs = byId.Keys.Select(SepayReference.FromId).ToArray();
-        var recordedRefs = (await db.PaymentTransactions.AsNoTracking()
-                .Where(t => !t.IsDeleted && t.Status == PaymentTransactionStatus.Approved
-                    && t.ProviderReference != null && refs.Contains(t.ProviderReference))
-                .Select(t => t.ProviderReference!)
-                .ToListAsync(ct))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var missing = byId.Values.Where(s => !recordedRefs.Contains(SepayReference.FromId(s.Id))).ToList();
-        if (missing.Count == 0)
-        {
-            await db.SaveChangesAsync(ct);
-            return [];
-        }
-
-        var missingRefs = missing.Select(s => SepayReference.FromId(s.Id)).ToArray();
-        var existingExceptionRefs = (await db.PaymentExceptions.AsNoTracking()
-                .Where(e => missingRefs.Contains(e.ProviderReference))
-                .Select(e => e.ProviderReference)
-                .ToListAsync(ct))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var open = await db.PaymentExceptions.AsNoTracking()
+            .Where(e => !e.IsDeleted && e.Status == PaymentExceptionStatus.Open
+                && e.Reason == PaymentExceptionReason.SePayMissingInSystem
+                && !db.PaymentTransactions.Any(t => t.ProviderReference == e.ProviderReference))
+            .Select(e => new { e.Id, e.ProviderReference, e.AmountVnd })
+            .ToListAsync(ct);
+        if (open.Count == 0) return [];
 
         var admins = await ctx.AdminsAsync(ct);
-        var result = new List<AttentionCandidate>(missing.Count);
-        foreach (var s in missing)
-        {
-            var reference = SepayReference.FromId(s.Id);
-            if (!existingExceptionRefs.Contains(reference))
-            {
-                db.PaymentExceptions.Add(PaymentException.Create(
-                    orderCode: s.OrderCode,
-                    userId: null,
-                    amountVnd: s.AmountVnd,
-                    reason: PaymentExceptionReason.SePayMissingInSystem,
-                    providerReference: reference,
-                    bankReferenceCode: s.ReferenceCode,
-                    details: $"Giao dịch SePay {reference} ({s.AmountVnd:N0} VNĐ) chưa có trong hệ thống."));
-            }
-
-            var notes = admins.Select(id => Notification.Create(
-                id,
-                NotificationType.PaymentExceptionRecorded,
+        return open.Select(e => new AttentionCandidate(
+            new AttentionKey(AttentionKind.PaymentUnmatched, nameof(PaymentException), e.Id),
+            Guid.Empty, null, null, AttentionSeverity.Critical,
+            admins.Select(id => Notification.Create(id, NotificationType.PaymentExceptionRecorded,
                 "Giao dịch SePay chưa khớp",
-                $"Giao dịch SePay {reference} ({s.AmountVnd:N0} VNĐ) chưa có trong hệ thống.")).ToList();
-
-            result.Add(new AttentionCandidate(
-                new AttentionKey(AttentionKind.PaymentUnmatched, "SepayTransaction", SepayReference.SubjectGuid(s.Id)),
-                Guid.Empty,
-                null,
-                null,
-                AttentionSeverity.Warning,
-                notes));
-        }
-
-        await db.SaveChangesAsync(ct);
-        return result;
+                $"Giao dịch SePay {e.ProviderReference} ({e.AmountVnd:N0} VNĐ) chưa có trong hệ thống.")).ToList())).ToList();
     }
 
-    private static bool IsUnconfigured(string? error) =>
-        error is not null && error.Contains("Chưa cấu hình", StringComparison.OrdinalIgnoreCase);
+    private async Task RecordMissingAsync(DateTime now, CancellationToken ct)
+    {
+        // Hai ngày đã trọn: giao dịch hôm nay có thể còn webhook đang trên đường tới.
+        var today = DateOnly.FromDateTime(now);
+        var byReference = new Dictionary<string, SepayExternalTx>();
+        foreach (var day in new[] { today.AddDays(-2), today.AddDays(-1) })
+        {
+            var statement = await sepayClient.FetchIncomingAsync(day, ct);
+            if (!statement.IsSuccess)
+            {
+                logger.LogWarning("Không tải được sao kê SePay ngày {Date}: {Error}", day, statement.ErrorMessage);
+                return;
+            }
+            foreach (var tx in statement.Value!) byReference.TryAdd(SepayReference.FromId(tx.Id), tx);
+        }
+
+        var references = byReference.Keys.ToArray();
+        var credited = await db.PaymentTransactions.Where(t => references.Contains(t.ProviderReference!))
+            .Select(t => t.ProviderReference!).ToListAsync(ct);
+        var recorded = await db.PaymentExceptions.Where(e => references.Contains(e.ProviderReference))
+            .Select(e => e.ProviderReference).ToListAsync(ct);
+        foreach (var reference in credited.Concat(recorded)) byReference.Remove(reference);
+
+        // Đơn nạp được duyệt tay chưa gắn mã ngân hàng (webhook hỏng): coi lần chuyển đầu đúng số tiền là của đơn đó.
+        var orderCodes = byReference.Values.Select(s => s.OrderCode.ToUpperInvariant()).Distinct().ToArray();
+        var manual = await db.PaymentTransactions.AsNoTracking()
+            .Where(t => orderCodes.Contains(t.OrderCode) && t.Type == PaymentTransactionType.Topup
+                && t.Status == PaymentTransactionStatus.Approved && t.ProviderReference == null)
+            .ToDictionaryAsync(t => t.OrderCode, t => t.AmountVnd, ct);
+
+        var added = new List<PaymentException>();
+        foreach (var (reference, s) in byReference.OrderBy(x => x.Value.Id))
+        {
+            var orderCode = s.OrderCode.ToUpperInvariant();
+            if (manual.TryGetValue(orderCode, out var amount) && amount == s.AmountVnd && manual.Remove(orderCode)) continue;
+            added.Add(PaymentException.Create(s.OrderCode, null, s.AmountVnd, PaymentExceptionReason.SePayMissingInSystem,
+                reference, s.ReferenceCode,
+                details: "Có trong sao kê SePay nhưng hệ thống chưa ghi nhận. Kiểm tra đơn nạp đã duyệt tay trước khi hoàn vào Ví."));
+        }
+        db.PaymentExceptions.AddRange(added);
+        var run = AuditLog.Create(DailyScanAction, nameof(PaymentException), details: $"{added.Count} giao dịch thiếu");
+        db.AuditLogs.Add(run);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
+        {
+            // Webhook vừa ghi cùng mã giao dịch: bỏ lượt này, chu kỳ quét sau tải lại.
+            db.PaymentExceptions.RemoveRange(added);
+            db.AuditLogs.Remove(run);
+        }
+    }
 }

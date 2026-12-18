@@ -1,77 +1,48 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
-using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Attention;
 
+/// <summary>Báo Admin khi số dư Ví khác sổ giao dịch. Chỉ báo, không tự sửa số dư.</summary>
 public sealed class WalletDriftDetector(IPanelForgeDbContext db) : IAttentionDetector
 {
-    public const string DailyScanAction = "WALLET_DRIFT_SCAN";
-
     public IReadOnlyList<AttentionKind> Kinds => [AttentionKind.WalletDrift];
 
     public async Task<IReadOnlyList<AttentionCandidate>> DetectAsync(AttentionScanContext ctx, CancellationToken ct)
     {
         if (!ctx.IsPlatformScan) return [];
 
-        var cutoff = ctx.Now.AddHours(-24);
-        if (await db.AuditLogs.AsNoTracking().AnyAsync(a => a.Action == DailyScanAction && a.TimestampUtc > cutoff, ct))
-        {
-            ctx.SkipAutoClose(Kinds);
-            return [];
-        }
-
-        db.AuditLogs.Add(AuditLog.Create(DailyScanAction, nameof(ReaderWallet), timestampUtc: ctx.Now));
-        await db.SaveChangesAsync(ct);
-
-        var wallets = await db.ReaderWallets.AsNoTracking()
-            .Where(w => !w.IsDeleted)
+        // Sổ = nạp + hoàn − khoản trừ thẳng từ Ví (QrImageUrl rỗng), giống lịch sử Ví của GetMyWallet.
+        // Đọc số dư và sổ trong một câu lệnh để giao dịch lưu xen giữa không thành lệch giả.
+        // ponytail: cộng lại toàn bộ sổ mỗi lượt quét; khi số Ví lớn thì chuyển sang chạy mỗi ngày.
+        var approved = db.PaymentTransactions.Where(t => !t.IsDeleted && t.Status == PaymentTransactionStatus.Approved);
+        var wallets = await db.ReaderWallets.AsNoTracking().Where(w => !w.IsDeleted)
+            .Select(w => new
+            {
+                w.Id,
+                w.UserId,
+                w.BalanceVnd,
+                Ledger = approved.Where(t => t.UserId == w.UserId
+                        && (t.Type == PaymentTransactionType.Topup || t.Type == PaymentTransactionType.Refund || t.QrImageUrl == ""))
+                    .Sum(t => t.Type == PaymentTransactionType.Topup || t.Type == PaymentTransactionType.Refund ? t.AmountVnd : -t.AmountVnd),
+                LegacyVip = approved.Where(t => t.UserId == w.UserId
+                        && t.Type == PaymentTransactionType.VipSubscription && t.QrImageUrl != "")
+                    .Sum(t => t.AmountVnd)
+            })
+            // Đơn VIP cũ trả bằng QR: trước OPS-11 mở VIP, sau đó cộng vào Ví; dữ liệu không phân biệt được.
+            .Where(w => w.BalanceVnd != w.Ledger && w.BalanceVnd != w.Ledger + w.LegacyVip)
             .ToListAsync(ct);
         if (wallets.Count == 0) return [];
 
-        // Expected balance = sum(Approved Topup + Refund) - sum(Approved wallet debits where QrImageUrl == "").
-        var ledger = await db.PaymentTransactions.AsNoTracking()
-            .Where(t => !t.IsDeleted
-                && t.Status == PaymentTransactionStatus.Approved
-                && (t.Type == PaymentTransactionType.Topup
-                    || t.Type == PaymentTransactionType.Refund
-                    || t.QrImageUrl == ""))
-            .GroupBy(t => t.UserId)
-            .Select(g => new
-            {
-                UserId = g.Key,
-                Expected = g.Sum(t =>
-                    t.Type == PaymentTransactionType.Topup || t.Type == PaymentTransactionType.Refund
-                        ? t.AmountVnd
-                        : -t.AmountVnd)
-            })
-            .ToDictionaryAsync(x => x.UserId, x => x.Expected, ct);
-
         var admins = await ctx.AdminsAsync(ct);
-        var result = new List<AttentionCandidate>();
-        foreach (var wallet in wallets)
-        {
-            var expected = ledger.GetValueOrDefault(wallet.UserId, 0m);
-            if (wallet.BalanceVnd == expected) continue;
-
-            var notes = admins.Select(id => Notification.Create(
-                id,
-                NotificationType.PaymentExceptionRecorded,
+        return wallets.Select(w => new AttentionCandidate(
+            new AttentionKey(AttentionKind.WalletDrift, nameof(ReaderWallet), w.Id),
+            Guid.Empty, null, null, AttentionSeverity.Critical,
+            admins.Select(id => Notification.Create(id, NotificationType.PaymentExceptionRecorded,
                 "Lệch số dư Ví",
-                $"Ví {wallet.Id} của người dùng {wallet.UserId} có số dư {wallet.BalanceVnd:N0} VNĐ, lệch so với sổ giao dịch ({expected:N0} VNĐ).")).ToList();
-
-            result.Add(new AttentionCandidate(
-                new AttentionKey(AttentionKind.WalletDrift, "ReaderWallet", wallet.Id),
-                Guid.Empty,
-                null,
-                null,
-                AttentionSeverity.Critical,
-                notes));
-        }
-
-        return result;
+                $"Ví của người dùng {w.UserId} có {w.BalanceVnd:N0} VNĐ, sổ giao dịch là {w.Ledger:N0} VNĐ.")).ToList())).ToList();
     }
 }

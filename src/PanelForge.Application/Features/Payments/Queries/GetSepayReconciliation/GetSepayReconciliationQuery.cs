@@ -66,6 +66,7 @@ public sealed record SepayExternalTx(long Id, string? ReferenceCode, string Orde
 
 public interface ISepayTransactionsClient
 {
+    bool IsConfigured { get; }
     Task<Result<IReadOnlyList<SepayExternalTx>>> FetchIncomingAsync(DateOnly date, CancellationToken ct);
 }
 

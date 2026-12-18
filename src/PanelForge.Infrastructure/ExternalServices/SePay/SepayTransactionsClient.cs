@@ -11,6 +11,8 @@ namespace PanelForge.Infrastructure.ExternalServices.SePay;
 // The v1 statement endpoint uses the same numeric transaction IDs as the webhook.
 internal sealed class SepayTransactionsClient(HttpClient http, IConfiguration configuration) : ISepayTransactionsClient
 {
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(configuration["SePay:ApiKey"]);
+
     public async Task<Result<IReadOnlyList<SepayExternalTx>>> FetchIncomingAsync(DateOnly date, CancellationToken ct)
     {
         var key = configuration["SePay:ApiKey"];

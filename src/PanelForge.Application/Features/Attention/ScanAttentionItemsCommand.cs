@@ -41,7 +41,6 @@ public sealed class ScanAttentionItemsCommandHandler(IPanelForgeDbContext db, IE
         }
         foreach (var item in open.Values)
         {
-            if (ctx.ShouldSkipAutoClose(item.Kind)) continue;
             item.AutoClose(now);
             await db.TrySaveAttentionAsync(item, [], ct);
         }

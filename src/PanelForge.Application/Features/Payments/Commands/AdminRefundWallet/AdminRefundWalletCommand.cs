@@ -92,6 +92,10 @@ public sealed class AdminRefundWalletCommandHandler
                 return Fail("Ca ngoại lệ này không thuộc người dùng đang hoàn tiền.", ResultErrorCodes.Validation);
             if (exception.Status == PaymentExceptionStatus.Resolved || exception.RefundOrderCode is not null)
                 return Fail("Ngoại lệ này đã được hoàn tiền hoặc xử lý trước đó.", ResultErrorCodes.Conflict);
+            // Webhook có thể vừa cộng đúng giao dịch này vào Ví trong lúc đối soát ghi ca thiếu: hoàn nữa là cộng hai lần.
+            if (exception.AwaitsWebhook && await _db.PaymentTransactions.AsNoTracking()
+                    .AnyAsync(t => t.ProviderReference == exception.ProviderReference, ct))
+                return Fail("Giao dịch SePay này đã được cộng vào hệ thống, không cần hoàn.", ResultErrorCodes.Conflict);
             if (command.AmountVnd > exception.AmountVnd)
                 return Fail($"Số tiền hoàn vượt số tiền của ca ngoại lệ ({exception.AmountVnd:N0} VNĐ).", ResultErrorCodes.Validation);
 
