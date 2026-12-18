@@ -19,10 +19,14 @@ public sealed record GetStudioCollaborationInboxQuery(Guid WorkspaceId, Guid Use
 public sealed record GetCollaborationSampleQuery(Guid CollaborationId, Guid ChapterId, Guid UserId)
     : IRequest<Result<CollaborationSampleScriptDto>>;
 
+/// <summary>COL-18: chủ nguyên tác xem từng chương đã ở Studio, gửi được, hay chưa có kịch bản.</summary>
+public sealed record GetStudioChapterStatesQuery(Guid SourceSeriesId, Guid UserId) : IRequest<Result<IReadOnlyList<StudioChapterStateDto>>>;
+
 public sealed class SeriesCollaborationQueryHandlers(IPanelForgeDbContext db) :
     IRequestHandler<GetMySeriesCollaborationsQuery, Result<IReadOnlyList<SeriesCollaborationDto>>>,
     IRequestHandler<GetStudioCollaborationInboxQuery, Result<IReadOnlyList<SeriesCollaborationDto>>>,
-    IRequestHandler<GetCollaborationSampleQuery, Result<CollaborationSampleScriptDto>>
+    IRequestHandler<GetCollaborationSampleQuery, Result<CollaborationSampleScriptDto>>,
+    IRequestHandler<GetStudioChapterStatesQuery, Result<IReadOnlyList<StudioChapterStateDto>>>
 {
     public async Task<Result<IReadOnlyList<SeriesCollaborationDto>>> Handle(GetMySeriesCollaborationsQuery q, CancellationToken ct)
     {
@@ -44,6 +48,31 @@ public sealed class SeriesCollaborationQueryHandlers(IPanelForgeDbContext db) :
             .OrderByDescending(c => c.CreatedAt)
             .ToListAsync(ct);
         return Result<IReadOnlyList<SeriesCollaborationDto>>.Success(await SeriesCollaborationAccess.ToDtosAsync(db, items, ct));
+    }
+
+    public async Task<Result<IReadOnlyList<StudioChapterStateDto>>> Handle(GetStudioChapterStatesQuery q, CancellationToken ct)
+    {
+        var access = await SeriesCollaborationAccess.OwnedActiveStudioSeriesAsync(db, q.SourceSeriesId, q.UserId, ct);
+        if (!access.IsSuccess)
+            return Result<IReadOnlyList<StudioChapterStateDto>>.Failure(access.ErrorMessage!, access.ErrorCode);
+
+        var studioChapters = await db.Chapters.AsNoTracking()
+            .Where(c => c.SeriesId == access.Value && c.SourceChapterId != null)
+            .ToDictionaryAsync(c => c.SourceChapterId!.Value, c => c.Id, ct);
+        var ready = (await SeriesCollaborationAccess.ImportableChapters(db)
+            .Where(c => c.SeriesId == q.SourceSeriesId).Select(c => c.Id).ToListAsync(ct)).ToHashSet();
+        var chapters = await db.Chapters.AsNoTracking()
+            .Where(c => c.SeriesId == q.SourceSeriesId && c.Status != ChapterStatus.Archived)
+            .OrderBy(c => c.ChapterNumber)
+            .Select(c => new { c.Id, c.ChapterNumber, c.Title })
+            .ToListAsync(ct);
+
+        return Result<IReadOnlyList<StudioChapterStateDto>>.Success(chapters
+            .Select(c => studioChapters.TryGetValue(c.Id, out var studioChapterId)
+                ? new StudioChapterStateDto(c.Id, c.ChapterNumber, c.Title, StudioChapterState.InStudio, studioChapterId)
+                : new StudioChapterStateDto(c.Id, c.ChapterNumber, c.Title,
+                    ready.Contains(c.Id) ? StudioChapterState.Ready : StudioChapterState.NoScript, null))
+            .ToList());
     }
 
     public async Task<Result<CollaborationSampleScriptDto>> Handle(GetCollaborationSampleQuery q, CancellationToken ct)
