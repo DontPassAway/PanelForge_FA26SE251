@@ -113,9 +113,13 @@ public static class AiImageProvenanceRules
         if (current.Count == 0) return null;
 
         var draftIds = current.Select(r => r.SourceAiImageDraftId!.Value).Distinct().ToList();
+        // Bỏ qua nháp Patch khi kiểm màu cả trang lúc nộp vì bản nền vẽ tay (vd bút chì xanh/đỏ) ngoài vùng vá là hợp lệ;
+        // an toàn vì worker đã đo màu đúng ruột ô được vá (SLOT_HAS_COLOR chặn Dùng), ảnh trong kho bất biến theo SHA-256,
+        // còn bản nền AI đã qua kiểm màu khi được Dùng.
         var mono = (await db.AiImageDrafts.AsNoTracking().Where(d => draftIds.Contains(d.Id))
                 .Select(d => new { d.Id, d.Kind, d.Tool, d.PromptTemplate }).ToListAsync(ct))
-            .Where(d => AiImageDraftRules.MustBeMonochrome(d.Kind, d.Tool, d.PromptTemplate))
+            .Where(d => d.Kind != AiImageDraftKind.Patch
+                        && AiImageDraftRules.MustBeMonochrome(d.Kind, d.Tool, d.PromptTemplate))
             .Select(d => d.Id)
             .ToHashSet();
         if (mono.Count == 0) return null;

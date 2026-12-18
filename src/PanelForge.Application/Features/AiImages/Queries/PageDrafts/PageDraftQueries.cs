@@ -11,17 +11,28 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiImages.Queries.PageDrafts;
 
 public sealed record GetAiImageEstimateQuery(Guid ChapterId, Guid PageId, Guid StageId, Guid UserId,
-    AiImageDraftKind Kind = AiImageDraftKind.Page) : IRequest<Result<AiPageEstimateDto>>;
+    AiImageDraftKind Kind = AiImageDraftKind.Page, Guid? PanelId = null, Guid? ChangeRequestId = null) : IRequest<Result<AiPageEstimateDto>>;
 
 public sealed class GetAiImageEstimateQueryHandler(IPanelForgeDbContext db, IWorkspaceAuthorizationService auth,
     IAiKeyProtector keys, AiAgentSettings settings) : IRequestHandler<GetAiImageEstimateQuery, Result<AiPageEstimateDto>>
 {
     public async Task<Result<AiPageEstimateDto>> Handle(GetAiImageEstimateQuery q, CancellationToken ct)
     {
+        if (q.Kind == AiImageDraftKind.Patch)
+        {
+            if (q.PanelId is not { } panelId || panelId == Guid.Empty
+                || q.ChangeRequestId is not { } changeRequestId || changeRequestId == Guid.Empty)
+                return Result<AiPageEstimateDto>.Failure("Ước tính vá khung cần đủ panelId và changeRequestId.", ResultErrorCodes.Validation);
+            var patchResult = await AiPageDraftRules.EvaluatePatchAsync(db, auth, keys, settings, q.ChapterId, q.PageId,
+                changeRequestId, panelId, q.UserId, q.StageId == Guid.Empty ? null : q.StageId, null, null, null, ct);
+            return patchResult.IsSuccess ? Result<AiPageEstimateDto>.Success(patchResult.Value!.Estimate)
+                : Result<AiPageEstimateDto>.Failure(patchResult.ErrorMessage!, patchResult.ErrorCode, patchResult.ErrorDetails);
+        }
+
         var result = await AiPageDraftRules.EvaluateAsync(db, auth, keys, settings, q.ChapterId, q.PageId, q.StageId,
             q.UserId, q.Kind, null, null, null, ct);
         return result.IsSuccess ? Result<AiPageEstimateDto>.Success(result.Value!.Estimate)
-            : Result<AiPageEstimateDto>.Failure(result.ErrorMessage!, result.ErrorCode);
+            : Result<AiPageEstimateDto>.Failure(result.ErrorMessage!, result.ErrorCode, result.ErrorDetails);
     }
 }
 
@@ -48,11 +59,24 @@ public sealed class ListPageAiImageDraftsQueryHandler(IPanelForgeDbContext db, I
             .Select(d => d.CreatedAt).ToListAsync(ct);
         var freshness = await AiImageDraftRules.FreshnessAsync(db, drafts, ct);
         var tries = await AiPageDraftRules.CountTriesAsync(db, q.PageId, q.StageId, ct);
+        var reworkRound = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == q.ChapterId && t.PageId == q.PageId && t.PipelineStageId == q.StageId
+                        && t.Status != StageTaskStatus.Cancelled)
+            .Select(t => (int?)t.ReworkRound)
+            .FirstOrDefaultAsync(ct) ?? 0;
         var choice = await AiPageDraftRules.ChooseAsync(db, keys, series, ct);
-        long? estimate = choice.IsSuccess ? (await AiImageModels.EstimateAsync(db, series.WorkspaceId, choice.Value!,
+        long? pageEstimate = choice.IsSuccess ? (await AiImageModels.EstimateAsync(db, series.WorkspaceId, choice.Value!,
             AiImageModels.Feature(AiPageContent.TemplateFor(tool)), ct)).EstimatedTokens : null;
+        long? patchEstimate = choice.IsSuccess && drafts.Any(d => d.Kind == AiImageDraftKind.Patch)
+            ? (await AiImageModels.EstimateAsync(db, series.WorkspaceId, choice.Value!,
+                AiImageModels.Feature(AiPageContent.PatchTemplateFor(tool)), ct)).EstimatedTokens
+            : null;
         return Result<IReadOnlyList<AiImageDraftDto>>.Success(drafts.Select(d => AiImageDraftDto.From(d,
             queued.Count(t => t <= d.CreatedAt), freshness.GetValueOrDefault(d.Id)) with
-            { TriesUsed = tries, TriesLimit = series.AiTriesPerPageStage, EstimatedTokens = estimate }).ToList());
+            {
+                TriesUsed = tries,
+                TriesLimit = AiPageDraftRules.TriesLimit(d.Kind, series.AiTriesPerPageStage, reworkRound),
+                EstimatedTokens = d.Kind == AiImageDraftKind.Patch ? patchEstimate : pageEstimate
+            }).ToList());
     }
 }

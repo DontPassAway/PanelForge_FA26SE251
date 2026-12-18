@@ -4,9 +4,26 @@ using static PanelForge.Application.Features.AiImages.Common.AiImageDraftRules;
 
 namespace PanelForge.Application.Features.AiImages.Common;
 
-internal sealed record PageDraftSnapshot(PageGeometry Geometry, IReadOnlyList<SheetSource> Sheets)
+internal sealed record PageDraftSnapshot(PageGeometry Geometry, IReadOnlyList<SheetSource> Sheets, Guid? ChangeRequestId = null)
 {
     public string Write() => JsonSerializer.Serialize(this);
+
+    public static Guid? ReadChangeRequestId(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && (doc.RootElement.TryGetProperty(nameof(ChangeRequestId), out var prop)
+                    || doc.RootElement.TryGetProperty("changeRequestId", out prop))
+                && prop.ValueKind == JsonValueKind.String
+                && prop.TryGetGuid(out var id) && id != Guid.Empty)
+                return id;
+        }
+        catch (JsonException) { }
+        return null;
+    }
 
     public static Result<PageDraftSnapshot> Read(string? json)
     {

@@ -57,7 +57,10 @@ public sealed record AiImageDraftDto(
     int? TriesUsed = null,
     int? TriesLimit = null,
     long? EstimatedTokens = null,
-    bool CountsTowardTryLimit = false)
+    bool CountsTowardTryLimit = false,
+    Guid? BaseReferenceId = null,
+    Guid? PatchPanelId = null,
+    Guid? ChangeRequestId = null)
 {
     public static AiImageDraftDto From(AiImageDraft d, int? queuePosition = null,
         AiImageDraftFreshness? freshness = null) => new(
@@ -68,7 +71,11 @@ public sealed record AiImageDraftDto(
         d.Status == AiImageDraftStatus.Queued ? queuePosition : null, d.PreviousPanelAssetReferenceId,
         Split(d.Prompt).Editable, Split(d.Prompt).Locked,
         freshness?.InputStageName, freshness?.InputVersionNumber, freshness?.InputIsCurrent, freshness?.ContentChanged, d.Seed,
-        d.BibleEntryId, d.UsedBibleRevisionId, d.Kind, d.CheckResult, CountsTowardTryLimit: d.CountsTowardTryLimit);
+        d.BibleEntryId, d.UsedBibleRevisionId, d.Kind, d.CheckResult, CountsTowardTryLimit: d.CountsTowardTryLimit,
+        BaseReferenceId: d.BaseReferenceId, PatchPanelId: d.PatchPanelId,
+        ChangeRequestId: d.Kind == AiImageDraftKind.Patch
+            ? PanelForge.Application.Features.AiImages.Common.PageDraftSnapshot.ReadChangeRequestId(d.GeometrySnapshotJson)
+            : null);
 
     private static (string Editable, string Locked) Split(string prompt)
     {
@@ -122,6 +129,7 @@ public sealed record CreateBibleAiImageDraftRequest(string? Instruction = null, 
 public sealed record UseBibleAiImageDraftRequest(int? ExpectedVersionNumber = null, string? Note = null, Guid? TargetRevisionId = null);
 
 public sealed record CreateAiPageDraftRequest(Guid StageId, string? Instruction = null);
+public sealed record CreateAiPatchDraftRequest(Guid ChangeRequestId, Guid PanelId);
 public sealed record AiPageBlock(string Code, string Message, IReadOnlyList<Guid>? PanelIds = null,
     Guid? EntryId = null, Guid? RevisionId = null, string? EntryName = null, string? VariantName = null,
     IReadOnlyList<string>? Terms = null);

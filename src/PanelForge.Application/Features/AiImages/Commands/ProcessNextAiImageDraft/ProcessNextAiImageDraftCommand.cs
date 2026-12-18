@@ -53,6 +53,9 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
         public Dictionary<string, string> Metadata { get; } = [];
         public List<ImageReference> References { get; } = [];
         public PageGeometry? Geometry { get; set; }
+        public PageSlot? PatchSlot { get; set; }
+        public IReadOnlyList<PageCanvas>? PatchCanvases { get; set; }
+        public byte[]? BaseImage { get; set; }
         public ApprovedPriorPageInput? Prior { get; set; }
         public CanvasTransform? Transform { get; set; }
         public double? Aspect { get; set; }
@@ -189,12 +192,10 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
     private async Task PrepareAsync(Job job, CancellationToken ct)
     {
         var d = job.Draft;
-        if (d.Kind == AiImageDraftKind.Patch)
-            throw new DraftFailure("PATCH_UNSUPPORTED", "Chưa hỗ trợ sinh nháp vá khung.");
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == d.SeriesId && s.WorkspaceId == d.WorkspaceId, ct)
             ?? throw new DraftFailure(ResultErrorCodes.NotFound, "Không tìm thấy bộ truyện của nháp.");
         if (!series.AiEnabled || series.AiImageLevel == AiImageLevel.Off ||
-            (d.Kind == AiImageDraftKind.Page && series.AiImageLevel != AiImageLevel.DraftPerStep))
+            (d.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch && series.AiImageLevel != AiImageLevel.DraftPerStep))
             throw new DraftFailure(ResultErrorCodes.AiDisabled, "Bộ truyện không bật chế độ sinh ảnh phù hợp.");
         if (d.Kind != AiImageDraftKind.Bible && !_settings.IsImageToolEnabled(d.Tool))
             throw new DraftFailure("IMAGE_TOOL_DISABLED", "Công cụ sinh ảnh đang tắt.");
@@ -236,6 +237,8 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
 
         if (d.Kind == AiImageDraftKind.Page)
             await PreparePageAsync(job, target, caps, ct);
+        else if (d.Kind == AiImageDraftKind.Patch)
+            await PreparePatchAsync(job, target, caps, ct);
         else
         {
             var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == d.PanelId && p.PageId == page.Id, ct)
@@ -295,6 +298,61 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
         await RequireSheetsAsync(job, snapshot.Value.Sheets, caps.PageSheetLimit(d.Tool), ct);
     }
 
+    private async Task PreparePatchAsync(Job job, PageTarget target, AiImageChainCapabilities caps, CancellationToken ct)
+    {
+        var d = job.Draft;
+        var (chapter, _, page, stage) = target;
+        if (AiImageStageRules.ToolForStage(stage.Slug) != d.Tool)
+            throw new DraftFailure("IMAGE_STAGE_CHANGED", "Công đoạn không còn dùng công cụ của nháp.");
+        var snapshot = PageDraftSnapshot.Read(d.GeometrySnapshotJson);
+        if (!snapshot.IsSuccess || snapshot.Value!.ChangeRequestId is not { } changeRequestId
+            || d.PatchPanelId is not { } patchPanelId || d.BaseReferenceId is not { } baseRefId)
+            throw new DraftFailure("IMAGE_SNAPSHOT_INVALID",
+                snapshot.IsSuccess ? "Nháp vá khung thiếu thông tin yêu cầu sửa hoặc bản nền." : snapshot.ErrorMessage!);
+
+        var crOpen = await (from cr in _db.ChangeRequests.AsNoTracking()
+                            join t in _db.StageTasks.AsNoTracking() on cr.StageTaskId equals t.Id
+                            where cr.Id == changeRequestId
+                                  && cr.ChapterId == chapter.Id
+                                  && cr.Status == ChangeRequestStatus.Open
+                                  && cr.Layer == ChangeRequestLayer.Artwork
+                                  && cr.PanelId == patchPanelId
+                                  && t.ChapterId == chapter.Id
+                                  && t.PageId == page.Id
+                                  && t.PipelineStageId == stage.Id
+                                  && t.Status != StageTaskStatus.Cancelled
+                            select cr.Id).AnyAsync(ct);
+        if (!crOpen)
+            throw new DraftFailure(ResultErrorCodes.PatchChangeRequestClosed, "Yêu cầu sửa không còn mở hoặc không khớp khung cần vá.");
+
+        var geometry = snapshot.Value.Geometry;
+        if (!caps.Canvases.Contains(geometry.Canvas))
+            throw new DraftFailure("IMAGE_CANVAS_UNSUPPORTED", "Chuỗi model hiện tại không hỗ trợ khổ ảnh đã chọn.");
+        var panels = await _db.Panels.AsNoTracking().Where(p => p.PageId == page.Id).ToListAsync(ct);
+        var live = PageGeometry.Read(page.WidthPx, page.HeightPx, panels, caps.Canvases);
+        var slot = geometry.Slots.FirstOrDefault(s => s.PanelId == patchPanelId);
+        if (!live.IsSuccess || PageGeometry.Hash(live.Value!) != d.LayoutHash || PageGeometry.Hash(geometry) != d.LayoutHash || slot is null)
+            throw new DraftFailure("IMAGE_LAYOUT_CHANGED", "Khung trang đã thay đổi. Hãy sinh lại.");
+
+        if (d.Tool is AiImageTool.LineArt or AiImageTool.FlatColor)
+        {
+            var input = await AiImageDraftRules.ResolveApprovedPriorPageInputAsync(_db, chapter.Id, page.Id, stage.Id, ct);
+            if (!AiImageDraftRules.MatchesPageInput(d, input))
+                throw new DraftFailure("IMAGE_INPUT_CHANGED", "Bản đã duyệt của bước trước không còn khớp với nháp.");
+            job.Prior = input;
+        }
+
+        var (baseRef, baseReason) = await AiPageDraftRules.ResolvePatchBaseAsync(_db, page.Id, stage.Id, panels.Select(p => p.Id).ToList(), ct);
+        if (baseReason is not null || baseRef?.Id != baseRefId)
+            throw new DraftFailure("PATCH_BASE_CHANGED", "Bản cả trang nền đã thay đổi.");
+
+        await RequireSheetsAsync(job, snapshot.Value.Sheets, caps.PatchSheetLimit, ct);
+        job.Geometry = geometry;
+        job.PatchSlot = slot;
+        job.PatchCanvases = caps.Canvases;
+        job.Metadata["panel"] = slot.ReadingOrder.ToString();
+    }
+
     private async Task RequireSheetsAsync(Job job, IReadOnlyList<AiImageDraftRules.SheetSource> sources, int limit, CancellationToken ct)
     {
         if (sources.Count > limit) throw new DraftFailure(ResultErrorCodes.AiSheetLimit, "Không đủ chỗ cho ảnh tham chiếu.");
@@ -308,6 +366,26 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
     {
         var draft = job.Draft;
         var references = job.References;
+        if (draft.Kind == AiImageDraftKind.Patch)
+        {
+            var baseImage = await ReadBaseReferenceAsync(draft.BaseReferenceId!.Value, ct);
+            job.BaseImage = baseImage;
+            try
+            {
+                var (crop, transform) = frames.CropForPatch(baseImage, job.PatchSlot!, job.Geometry!, job.PatchCanvases!);
+                if (crop.Length > MaxInputBytes)
+                    crop = frames.AlignInput(crop, new(transform.Canvas, 0, 0, 1, 1), MaxInputBytes);
+                job.Transform = transform;
+                job.Aspect = (double)transform.Canvas.Width / transform.Canvas.Height;
+                references.Insert(0, new(ImageReference.InputLabel, "image/png", Convert.ToBase64String(crop)));
+            }
+            catch (Exception ex) when (ex is InvalidImageException or InvalidOperationException)
+            {
+                logger.LogWarning(ex, "Không cắt được bản nền nháp vá {DraftId}", draft.Id);
+                throw new DraftFailure("IMAGE_INPUT_UNREADABLE", "Không đọc hoặc cắt được bản cả trang nền.");
+            }
+            return;
+        }
         if (job.Geometry is { } geometry)
         {
             var (guide, transform) = frames.RenderGuide(geometry, geometry.Canvas);
@@ -393,7 +471,13 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
 
             AiImageCheckResult? checks = null;
             CanvasTransform? enforcedTransform = null;
-            if (job.Geometry is not null)
+            if (d.Kind == AiImageDraftKind.Patch)
+            {
+                if (!await IsPatchBaseCurrentAsync(d, ct))
+                    throw new DraftFailure("PATCH_BASE_CHANGED", "Bản cả trang nền đã thay đổi trong lúc sinh nháp vá.");
+                (bytes, mime, checks, enforcedTransform) = CheckPatch(job, bytes!, mime!);
+            }
+            else if (job.Geometry is not null)
                 (bytes, mime, checks, enforcedTransform) = CheckPage(job, bytes!, mime!);
             job.Metadata["source"] = (job.EntryName is null ? $"ai-image-draft {d.Tool}" : "ai-model-sheet") + $" {model.Provider}/{model.Model}";
             job.Output = await StoreAsync(job, bytes!, mime!, checks, enforcedTransform, ct);
@@ -409,9 +493,28 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
         var (png, stats) = frames.Enforce(image, job.Geometry!, transform);
         if (png.Length > AssetRules.MaxArtworkBytes)
             throw new DraftFailure("IMAGE_TOO_LARGE", "Ảnh sau khi ép khung vượt dung lượng artwork cho phép.");
+        return (png, "image/png", EvaluateSlots(job, stats), transform);
+    }
+
+    private (byte[] Bytes, string Mime, AiImageCheckResult Checks, CanvasTransform? Transform) CheckPatch(Job job, byte[] image, string mime)
+    {
+        var transform = job.Transform!;
+        if (!frames.MatchesAspect(image, transform))
+            return (image, mime, new([new("IMAGE_ASPECT_MISMATCH", "Ảnh trả về sai tỉ lệ. Hãy sinh lại.")], []), null);
+        var (png, outsideDiff) = frames.Patch(job.BaseImage!, image, transform, job.PatchSlot!, job.Geometry!);
+        if (outsideDiff != 0)
+            throw new DraftFailure("PATCH_OUTSIDE_CHANGED", "Ảnh sau khi vá làm thay đổi điểm ảnh ngoài vùng khung.");
+        if (png.Length > AssetRules.MaxArtworkBytes)
+            throw new DraftFailure("IMAGE_TOO_LARGE", "Ảnh sau khi vá vượt dung lượng artwork cho phép.");
+        var stat = frames.MeasureSlot(png, job.PatchSlot!, job.Geometry!);
+        return (png, "image/png", EvaluateSlots(job, [stat]), transform);
+    }
+
+    private static AiImageCheckResult EvaluateSlots(Job job, IEnumerable<SlotStats> stats)
+    {
         var errors = new List<AiImageCheckIssue>();
         var warnings = new List<AiImageCheckIssue>();
-        var monochrome = AiImageDraftRules.MustBeMonochrome(job.Draft.Tool, job.Draft.PromptTemplate);
+        var monochrome = AiImageDraftRules.MustBeMonochrome(job.Draft.Kind, job.Draft.Tool, job.Draft.PromptTemplate);
         foreach (var slot in stats)
         {
             if (slot.DetailRatio < MinDetailRatio)
@@ -421,7 +524,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
             if (slot.HasDividerLine)
                 warnings.Add(new("SLOT_DIVIDER_LINE", "Có thể có đường chia trong khung.", slot.PanelId));
         }
-        return (png, "image/png", new(errors, warnings), transform);
+        return new(errors, warnings);
     }
 
     private static DraftFailure StorageQuota() => new("STORAGE_QUOTA", "Vượt quota dung lượng của Workspace, không lưu được ảnh.");
@@ -474,6 +577,11 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
             var held = d.TakeReservation();
             if (job.ReceivedAny) d.CountReturnedImage();
             else d.ExcludeFromTryLimit();
+            if (failure is null && d.Kind == AiImageDraftKind.Patch && !await IsPatchBaseCurrentAsync(d, ct))
+            {
+                failure = new DraftFailure("PATCH_BASE_CHANGED", "Bản cả trang nền đã thay đổi trong lúc sinh nháp vá.");
+                output = null;
+            }
             if (output is { IsNew: true } pendingOutput)
             {
                 // Trong lúc đợi AI, job khác có thể đã ghi cùng hash hoặc dùng hết dung lượng.
@@ -612,6 +720,42 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
                            select new { a.StorageKey, a.ContentType }).FirstOrDefaultAsync(ct);
         return asset is null ? null : (await ReadAsync(asset.StorageKey, asset.ContentType, ct)) is { } image
             ? image with { Label = ImageReference.ParentDraftLabel } : null;
+    }
+
+    private async Task<bool> IsPatchBaseCurrentAsync(AiImageDraft d, CancellationToken ct)
+    {
+        if (d.PageId is not { } pageId || d.PipelineStageId is not { } stageId || d.BaseReferenceId is not { } baseRefId)
+            return false;
+        var livePanelIds = await _db.Panels.AsNoTracking()
+            .Where(p => p.PageId == pageId)
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+        var (baseRef, reason) = await AiPageDraftRules.ResolvePatchBaseAsync(_db, pageId, stageId, livePanelIds, ct);
+        return reason is null && baseRef?.Id == baseRefId;
+    }
+
+    private async Task<byte[]> ReadBaseReferenceAsync(Guid baseReferenceId, CancellationToken ct)
+    {
+        var key = await (from r in _db.AssetReferences.AsNoTracking()
+                         join a in _db.Assets.AsNoTracking() on r.AssetId equals a.Id
+                         where r.Id == baseReferenceId
+                         select a.StorageKey).FirstOrDefaultAsync(ct)
+            ?? throw new DraftFailure("IMAGE_INPUT_UNREADABLE", "Không tìm thấy bản cả trang nền trong kho.");
+        try
+        {
+            await using var stream = await _storage.OpenReadAsync(key, ct)
+                ?? throw new DraftFailure("IMAGE_INPUT_UNREADABLE", "Không đọc được bản cả trang nền từ kho.");
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms, ct);
+            if (ms.Length == 0) throw new DraftFailure("IMAGE_INPUT_UNREADABLE", "Tệp bản cả trang nền bị rỗng.");
+            return ms.ToArray();
+        }
+        catch (DraftFailure) { throw; }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TimeoutException)
+        {
+            logger.LogWarning(ex, "Không đọc được bản nền {BaseReferenceId}", baseReferenceId);
+            throw new DraftFailure("IMAGE_INPUT_UNREADABLE", "Không đọc được bản cả trang nền từ kho.");
+        }
     }
 
     private async Task<ImageReference?> ReadArtworkAsync(Guid assetReferenceId, CancellationToken ct)

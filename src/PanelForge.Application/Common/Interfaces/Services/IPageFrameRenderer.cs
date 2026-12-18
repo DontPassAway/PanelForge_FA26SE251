@@ -28,4 +28,6 @@ public interface IPageFrameRenderer
     /// <summary>Vùng cắt tính lại từ cùng bản nền và ô. Chỉ phần bên trong viền được thay đổi.</summary>
     (byte[] Png, int OutsideDiffPixels) Patch(byte[] baseImage, byte[] patchImage, CanvasTransform transform,
         PageSlot slot, PageGeometry geometry);
+
+    SlotStats MeasureSlot(byte[] image, PageSlot slot, PageGeometry geometry);
 }

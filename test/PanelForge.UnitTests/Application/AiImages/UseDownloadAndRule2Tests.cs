@@ -330,14 +330,14 @@ public sealed class UseDownloadAndRule2Tests
             "[]", "[]", null, null, "Gemini", "m", snap, hash);
         var patchAsset1 = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 2));
         patch1.Start(Guid.NewGuid());
-        patch1.MarkReady(patchAsset1.Id, patchAsset1.Sha256, "Gemini", "m");
+        patch1.MarkReady(patchAsset1.Id, patchAsset1.Sha256, "Gemini", "m", new AiImageCheckResult([], []));
 
         var patch2 = AiImageDraft.CreateForPatch(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id, s.Stage.Id,
             v1.Id, s.Panel.Id, AiImageTool.TextToImage, s.Artist, null, "patch", "patch-text-to-image@1",
             "[]", "[]", null, null, "Gemini", "m", snap, hash);
         var patchAsset2 = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 3));
         patch2.Start(Guid.NewGuid());
-        patch2.MarkReady(patchAsset2.Id, patchAsset2.Sha256, "Gemini", "m");
+        patch2.MarkReady(patchAsset2.Id, patchAsset2.Sha256, "Gemini", "m", new AiImageCheckResult([], []));
         _db.AiImageDrafts.AddRange(patch1, patch2);
         await _db.SaveChangesAsync();
 
@@ -349,6 +349,53 @@ public sealed class UseDownloadAndRule2Tests
         // Bản vá thứ 2 vẫn trỏ BaseReferenceId = v1 trong khi bản mới nhất đã là v2 -> 409
         var stale = await UseAsync(s.Series.Id, patch2.Id, s.Artist);
         Assert.Equal(ResultErrorCodes.Conflict, stale.ErrorCode);
+    }
+
+    [Fact]
+    public async Task UsePatchDraft_NewerPanelArtworkOrMissingCheckResult_Returns409_DraftStaysReady()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var asset1 = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 1));
+        var v1 = AssetReference.Create(asset1.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id, s.Stage.Id, 1, null, "v1.png", s.Artist);
+        _db.AssetReferences.Add(v1);
+        await _db.SaveChangesAsync();
+
+        var geom = PageGeometry.Read(s.Page.WidthPx, s.Page.HeightPx, [s.Panel], [new PageCanvas(800, 1200)]).Value!;
+        var hash = PageGeometry.Hash(geom);
+        var snap = new PageDraftSnapshot(geom, []).Write();
+
+        var patchNoCheck = AiImageDraft.CreateForPatch(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id, s.Stage.Id,
+            v1.Id, s.Panel.Id, AiImageTool.TextToImage, s.Artist, null, "patch", "patch-text-to-image@1",
+            "[]", "[]", null, null, "Gemini", "m", snap, hash);
+        var noCheckAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 4));
+        patchNoCheck.Start(Guid.NewGuid());
+        patchNoCheck.MarkReady(noCheckAsset.Id, noCheckAsset.Sha256, "Gemini", "m");
+
+        var patchValid = AiImageDraft.CreateForPatch(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id, s.Stage.Id,
+            v1.Id, s.Panel.Id, AiImageTool.TextToImage, s.Artist, null, "patch", "patch-text-to-image@1",
+            "[]", "[]", null, null, "Gemini", "m", snap, hash);
+        var validAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 5));
+        patchValid.Start(Guid.NewGuid());
+        patchValid.MarkReady(validAsset.Id, validAsset.Sha256, "Gemini", "m", new AiImageCheckResult([], []));
+        _db.AiImageDrafts.AddRange(patchNoCheck, patchValid);
+        await _db.SaveChangesAsync();
+
+        // Patch không có CheckResult -> 409, nháp vẫn Ready
+        var missingCheck = await UseAsync(s.Series.Id, patchNoCheck.Id, s.Artist);
+        Assert.Equal(ResultErrorCodes.Conflict, missingCheck.ErrorCode);
+        Assert.Equal(AiImageDraftStatus.Ready, (await _db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == patchNoCheck.Id)).Status);
+
+        // Ảnh khung tải lên mới hơn bản nền v1 -> 409, nháp vẫn Ready và không tạo bản cả trang mới
+        await Task.Delay(25);
+        var newerPanelAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 6));
+        _db.AssetReferences.Add(AssetReference.Create(newerPanelAsset.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id,
+            s.Stage.Id, 1, null, "panel.png", s.Artist, s.Panel.Id));
+        await _db.SaveChangesAsync();
+
+        var newerPanel = await UseAsync(s.Series.Id, patchValid.Id, s.Artist);
+        Assert.Equal(ResultErrorCodes.Conflict, newerPanel.ErrorCode);
+        Assert.Equal(AiImageDraftStatus.Ready, (await _db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == patchValid.Id)).Status);
+        Assert.Equal(1, await _db.AssetReferences.CountAsync(r => r.PanelId == null));
     }
 
     // ── Download & Upload ──
