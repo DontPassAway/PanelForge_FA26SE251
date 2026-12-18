@@ -391,17 +391,17 @@ public sealed class ProcessAiPageDraftTests
     }
 
     [Fact]
-    public async Task Patch_not_yet_supported_releases_existing_hold()
+    public async Task Patch_invalid_snapshot_fails_before_provider_and_releases_existing_hold()
     {
         var seed = await Seed();
         var patch = AiImageDraft.CreateForPatch(seed.Series.WorkspaceId, seed.Series.Id, seed.Chapter.Id, seed.Page.Id,
-            seed.Stage.Id, Guid.NewGuid(), seed.Panel.Id, AiImageTool.LineArt, seed.Artist, null, "test", "patch", "[]", "[]",
-            null, null, "Gemini", "model", "{}", "hash");
+            seed.Stage.Id, Guid.NewGuid(), seed.Panel.Id, AiImageTool.TextToImage, seed.Artist, null, "test", "patch-text-to-image@1",
+            "[]", "[]", null, null, "Gemini", "model", "{}", "hash");
         _db.Add(patch);
         await Hold(patch);
         await Run();
         Assert.Empty(_sent);
-        Assert.Equal("PATCH_UNSUPPORTED", patch.ErrorCode);
+        Assert.Equal("IMAGE_SNAPSHOT_INVALID", patch.ErrorCode);
         await Balance(0, AiImageDraftStatus.Failed, false);
     }
 

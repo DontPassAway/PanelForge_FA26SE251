@@ -386,6 +386,39 @@ public class PageCommentTests
         fx.ChangeRequests.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(StageTaskStatus.Approved)]
+    [InlineData(StageTaskStatus.Submitted)]
+    [InlineData(StageTaskStatus.UnderReview)]
+    [InlineData(StageTaskStatus.ReworkRequired)]
+    public async Task ReworkHandler_PanelWithoutCoordinates_CreatesChangeRequestWithoutRegion(StageTaskStatus status)
+    {
+        var fx = new Fixture(ChapterStatus.InProduction);
+        var pencilTask = fx.AddTask(fx.Pencil, fx.Page1.Id, status == StageTaskStatus.ReworkRequired ? StageTaskStatus.Approved : status, fx.Artist.Id);
+        if (status == StageTaskStatus.ReworkRequired)
+        {
+            pencilTask.Reopen("Lý do trước", [fx.PanelOnPage1.Id]);
+            pencilTask.FlaggedPanelIds.Should().Equal(fx.PanelOnPage1.Id);
+        }
+        var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Sửa biểu cảm", fx.Page1.Id, fx.PanelOnPage1.Id);
+        fx.Comments.Add(comment);
+
+        var result = await new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>()).Handle(
+            new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Làm rõ ánh mắt"), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        pencilTask.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        pencilTask.FlaggedPanelIds.Should().Equal(fx.PanelOnPage1.Id);
+        var cr = fx.ChangeRequests.Should().ContainSingle().Subject;
+        cr.StageTaskId.Should().Be(pencilTask.Id);
+        cr.PanelId.Should().Be(fx.PanelOnPage1.Id);
+        cr.RegionJson.Should().BeNull();
+        cr.Status.Should().Be(ChangeRequestStatus.Open);
+        cr.Layer.Should().Be(ChangeRequestLayer.Artwork);
+        cr.ResponsibleUserId.Should().Be(fx.Artist.Id);
+        comment.Status.Should().Be(PageCommentStatus.ConvertedToRework);
+    }
+
     [Fact]
     public async Task ReworkHandler_WhenCommentAlreadyConverted_ReturnsConflict()
     {

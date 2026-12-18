@@ -23,6 +23,8 @@ public sealed record AiImageChainCapabilities(int MaxReferences, IReadOnlyList<P
     public int PageSheetLimit(AiImageTool tool) =>
         Math.Max(0, MaxReferences - 1 - (tool is AiImageTool.LineArt or AiImageTool.FlatColor ? 1 : 0));
 
+    public int PatchSheetLimit => Math.Max(0, MaxReferences - 1);
+
     public int BibleSheetLimit => Math.Min(1, MaxReferences);
 }
 

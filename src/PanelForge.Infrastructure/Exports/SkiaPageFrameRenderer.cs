@@ -131,6 +131,13 @@ public sealed class SkiaPageFrameRenderer : IPageFrameRenderer
         return (png, changed);
     }
 
+    public SlotStats MeasureSlot(byte[] image, PageSlot slot, PageGeometry geometry)
+    {
+        using var page = Decode(image);
+        var (_, inner) = PatchBounds(page, slot, geometry);
+        return Measure(page, slot.PanelId, inner);
+    }
+
     private static (SKRectI Crop, SKRectI Inner) PatchBounds(SKBitmap original, PageSlot slot, PageGeometry geometry)
     {
         var outer = Bounds(slot, original.Width, original.Height);

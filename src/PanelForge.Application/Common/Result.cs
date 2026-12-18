@@ -97,6 +97,10 @@ public static class ResultErrorCodes
     public const string AiDraftOutdated = "AI_DRAFT_OUTDATED";
     /// <summary>Yêu cầu / prompt sửa tay có từ cấm phía mình (TASK-425.32) → HTTP 400; không xếp hàng, không trừ quota.</summary>
     public const string AiPromptBlocked = "AI_PROMPT_BLOCKED";
+    /// <summary>Vá panel cần bản ảnh cả trang mới nhất (không có hoặc có ảnh từng khung mới hơn) → HTTP 409.</summary>
+    public const string PatchBaseRequired = "PATCH_BASE_REQUIRED";
+    /// <summary>Yêu cầu sửa nguồn của nháp vá không còn mở (Open) → HTTP 409.</summary>
+    public const string PatchChangeRequestClosed = "PATCH_CHANGE_REQUEST_CLOSED";
     /// <summary>File rỗng hoặc vượt giới hạn kích thước Admin đặt (<c>upload_limit_policies</c>) → HTTP 413.</summary>
     public const string FileTooLarge = "FILE_TOO_LARGE";
     /// <summary>D12: kho tài nguyên của Producer không đủ để chia cho Studio (tạo mới / tăng hạn mức) → HTTP 409.</summary>

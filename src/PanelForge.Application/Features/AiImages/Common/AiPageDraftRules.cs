@@ -20,7 +20,8 @@ namespace PanelForge.Application.Features.AiImages.Common;
 
 internal sealed record PageTarget(Chapter Chapter, SeriesEntity Series, Page Page, PipelineStage Stage);
 internal sealed record PageEvaluation(PageTarget Target, AiImageTool Tool, PageGeometry? Geometry, ApprovedPriorPageInput? Input,
-    AiPageContent Content, AiImageModelChoice? Model, AiPageEstimateDto Estimate, string? Instruction);
+    AiPageContent Content, AiImageModelChoice? Model, AiPageEstimateDto Estimate, string? Instruction,
+    AiPageContent? PromptContent = null, Guid? BaseReferenceId = null, Guid? PatchPanelId = null, ChangeRequest? ChangeRequest = null);
 
 internal static class AiPageDraftRules
 {
@@ -63,9 +64,32 @@ internal static class AiPageDraftRules
             ? new(ResultErrorCodes.Forbidden, reason) : null;
     }
 
+    public const int PatchExtraTriesPerReworkRound = 2;
+
+    public static int TriesLimit(AiImageDraftKind kind, int baseTriesLimit, int reworkRound) =>
+        kind == AiImageDraftKind.Patch
+            ? baseTriesLimit + PatchExtraTriesPerReworkRound * Math.Max(0, reworkRound)
+            : baseTriesLimit;
+
     public static Task<int> CountTriesAsync(IPanelForgeDbContext db, Guid pageId, Guid stageId, CancellationToken ct) =>
         db.AiImageDrafts.CountAsync(d => d.PageId == pageId && d.PipelineStageId == stageId && d.CountsTowardTryLimit
             && (d.Kind == AiImageDraftKind.Page || d.Kind == AiImageDraftKind.Patch), ct);
+
+    public static async Task<(Domain.Entities.Assets.AssetReference? Base, string? Reason)> ResolvePatchBaseAsync(
+        IPanelForgeDbContext db, Guid pageId, Guid stageId, IReadOnlyCollection<Guid> livePanelIds, CancellationToken ct)
+    {
+        var whole = await db.AssetReferences.AsNoTracking()
+            .Where(r => r.PageId == pageId && r.PipelineStageId == stageId && r.PanelId == null)
+            .OrderByDescending(r => r.VersionNumber)
+            .FirstOrDefaultAsync(ct);
+        if (whole is null)
+            return (null, "Chưa có bản ảnh cả trang ở công đoạn này. Cần bản cả trang mới nhất để vá khung bằng AI.");
+        if (livePanelIds.Count > 0 && await db.AssetReferences.AsNoTracking().AnyAsync(
+                r => r.PageId == pageId && r.PipelineStageId == stageId && r.PanelId != null
+                     && livePanelIds.Contains(r.PanelId.Value) && r.CreatedAt > whole.CreatedAt, ct))
+            return (null, "Trang đang có ảnh từng khung mới hơn bản cả trang. Cần bản cả trang mới nhất để vá khung bằng AI.");
+        return (whole, null);
+    }
 
     public static string[] BlockedTerms(IEnumerable<string> terms, params string?[] fields)
     {
@@ -89,8 +113,7 @@ internal static class AiPageDraftRules
     {
         var target = await TargetAsync(db, chapterId, pageId, stageId, ct);
         if (target == null) return Result<PageEvaluation>.Failure("Không tìm thấy trang hoặc công đoạn.", ResultErrorCodes.NotFound);
-        var (chapter, series, page, stage) = target;
-        var workspaceId = series.WorkspaceId;
+        var (chapter, series, _, stage) = target;
         var errors = new List<AiPageBlock>();
         if (parentId.HasValue)
         {
@@ -100,38 +123,129 @@ internal static class AiPageDraftRules
             if (!parent.IsFinished) errors.Add(new(ResultErrorCodes.Conflict, "Nháp gốc còn đang chạy."));
             if (instruction is null) instruction = parent.Instruction;
         }
-        var denied = await AssignmentAsync(db, auth, chapter, workspaceId, stageId, pageId, userId, CreateStates, ct);
+        var denied = await AssignmentAsync(db, auth, chapter, series.WorkspaceId, stageId, pageId, userId, CreateStates, ct);
         if (denied?.Code == ResultErrorCodes.Forbidden) return Result<PageEvaluation>.Failure(denied.Message, denied.Code);
         if (denied != null) errors.Insert(0, denied);
         var tool = AiImageStageRules.ToolForStage(stage.Slug);
         if (tool == AiImageTool.None || kind != AiImageDraftKind.Page)
             return Result<PageEvaluation>.Failure(kind != AiImageDraftKind.Page ? "Chưa hỗ trợ loại nháp này."
                 : "Chỉ hỗ trợ Pencil, Ink và Color.", ResultErrorCodes.Validation);
+
+        return await EvaluateCoreAsync(db, keys, settings, target, tool, AiImageDraftKind.Page, 0,
+            userId, instruction, storage, errors, null, null, ct);
+    }
+
+    public static async Task<Result<PageEvaluation>> EvaluatePatchAsync(IPanelForgeDbContext db, IWorkspaceAuthorizationService auth,
+        IAiKeyProtector keys, AiAgentSettings settings, Guid chapterId, Guid pageId, Guid changeRequestId, Guid panelId,
+        Guid userId, Guid? expectedStageId, string? instruction, Guid? parentId, IAssetStorage? storage, CancellationToken ct)
+    {
+        var page = await db.Pages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == pageId && p.ChapterId == chapterId, ct);
+        if (page == null) return Result<PageEvaluation>.Failure("Không tìm thấy trang.", ResultErrorCodes.NotFound);
+        var chapter = await db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == chapterId, ct);
+        if (chapter == null) return Result<PageEvaluation>.Failure("Không tìm thấy chương.", ResultErrorCodes.NotFound);
+        var series = await db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == chapter.SeriesId, ct);
+        if (series == null) return Result<PageEvaluation>.Failure("Không tìm thấy bộ truyện.", ResultErrorCodes.NotFound);
+        if (!await db.Panels.AsNoTracking().AnyAsync(p => p.Id == panelId && p.PageId == pageId, ct))
+            return Result<PageEvaluation>.Failure("Không tìm thấy khung tranh trong trang.", ResultErrorCodes.NotFound);
+
+        var cr = await db.ChangeRequests.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == changeRequestId && c.ChapterId == chapterId, ct);
+        if (cr?.StageTaskId is not { } taskId)
+            return Result<PageEvaluation>.Failure("Không tìm thấy yêu cầu sửa trong chương này.", ResultErrorCodes.NotFound);
+
+        var cell = await db.StageTasks.AsNoTracking().FirstOrDefaultAsync(t =>
+            t.Id == taskId && t.ChapterId == chapterId && t.PageId == pageId
+            && t.SeriesId == series.Id && t.Status != StageTaskStatus.Cancelled, ct);
+        if (cell == null)
+            return Result<PageEvaluation>.Failure("Yêu cầu sửa không thuộc trang này.", ResultErrorCodes.NotFound);
+        if (expectedStageId is { } sid && sid != Guid.Empty && cell.PipelineStageId != sid)
+            return Result<PageEvaluation>.Failure("Yêu cầu sửa không thuộc công đoạn đã chọn.", ResultErrorCodes.NotFound);
+
+        var stage = (await TaskGridRules.LoadStagesAsync(db, series.Id, ct)).FirstOrDefault(s => s.Id == cell.PipelineStageId && s.IsEnabled
+            && (series.PipelineDefinitionId == null || s.PipelineDefinitionId == series.PipelineDefinitionId));
+        if (stage == null)
+            return Result<PageEvaluation>.Failure("Không tìm thấy công đoạn hợp lệ của bộ truyện.", ResultErrorCodes.NotFound);
+
+        var errors = new List<AiPageBlock>();
+        if (parentId.HasValue)
+        {
+            var parent = await db.AiImageDrafts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == parentId && d.Kind == AiImageDraftKind.Patch
+                && d.SeriesId == series.Id && d.ChapterId == chapterId && d.PageId == pageId
+                && d.PipelineStageId == stage.Id && d.PatchPanelId == panelId, ct);
+            if (parent == null) return Result<PageEvaluation>.Failure("Không tìm thấy nháp gốc.", ResultErrorCodes.NotFound);
+            if (!parent.IsFinished) errors.Add(new(ResultErrorCodes.Conflict, "Nháp gốc còn đang chạy."));
+            if (instruction is null) instruction = parent.Instruction;
+        }
+
+        var denied = await AssignmentAsync(db, auth, chapter, series.WorkspaceId, stage.Id, pageId, userId, CreateStates, ct);
+        if (denied?.Code == ResultErrorCodes.Forbidden) return Result<PageEvaluation>.Failure(denied.Message, denied.Code);
+        if (denied != null) errors.Insert(0, denied);
+
+        var tool = AiImageStageRules.ToolForStage(stage.Slug);
+        if (tool == AiImageTool.None)
+            return Result<PageEvaluation>.Failure("Chỉ hỗ trợ Pencil, Ink và Color.", ResultErrorCodes.Validation);
+        if (cr.Layer != ChangeRequestLayer.Artwork)
+            return Result<PageEvaluation>.Failure("Chỉ vá ảnh cho yêu cầu sửa lớp Artwork.", ResultErrorCodes.Validation);
+        if (cr.PanelId != panelId)
+            return Result<PageEvaluation>.Failure("Yêu cầu sửa không thuộc khung tranh này.", ResultErrorCodes.Validation);
+
+        if (cr.Status != ChangeRequestStatus.Open)
+            errors.Add(new(ResultErrorCodes.PatchChangeRequestClosed, "Yêu cầu sửa không còn mở.", [panelId]));
+
+        return await EvaluateCoreAsync(db, keys, settings, new(chapter, series, page, stage), tool, AiImageDraftKind.Patch,
+            cell.ReworkRound, userId, instruction, storage, errors, panelId, cr, ct);
+    }
+
+    private static async Task<Result<PageEvaluation>> EvaluateCoreAsync(
+        IPanelForgeDbContext db, IAiKeyProtector keys, AiAgentSettings settings,
+        PageTarget target, AiImageTool tool, AiImageDraftKind kind, int reworkRound,
+        Guid userId, string? instruction, IAssetStorage? storage, List<AiPageBlock> errors,
+        Guid? patchPanelId, ChangeRequest? changeRequest, CancellationToken ct)
+    {
+        var (chapter, series, page, stage) = target;
+        var workspaceId = series.WorkspaceId;
         if (!chapter.IsContentEditable || chapter.Status == ChapterStatus.PreProduction)
             errors.Add(new(ResultErrorCodes.Conflict, "Chương chưa sản xuất hoặc đã khoá."));
 
         var model = await ChooseAsync(db, keys, series, ct);
         var caps = model.IsSuccess ? AiImageModels.Capabilities(model.Value!) : null;
-        var panels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).ToListAsync(ct);
+        var panels = await db.Panels.AsNoTracking().Where(p => p.PageId == page.Id).ToListAsync(ct);
         var geometry = PageGeometry.Read(page.WidthPx, page.HeightPx, panels, caps?.Canvases ?? []);
         if (!geometry.IsSuccess && (caps != null || geometry.ErrorCode != "PAGE_ASPECT_UNSUPPORTED"))
             errors.Add(new(geometry.ErrorCode!, geometry.ErrorMessage!, geometry.ErrorDetails as Guid[]));
 
-        var tries = await CountTriesAsync(db, pageId, stageId, ct);
-        if (tries >= series.AiTriesPerPageStage)
-            errors.Add(new(ResultErrorCodes.AiTriesExhausted, "Đã hết lượt sinh nháp cho trang ở công đoạn này."));
+        Guid? baseReferenceId = null;
+        if (kind == AiImageDraftKind.Patch)
+        {
+            var (baseRef, baseReason) = await ResolvePatchBaseAsync(db, page.Id, stage.Id, panels.Select(p => p.Id).ToList(), ct);
+            if (baseReason is not null)
+                errors.Add(new(ResultErrorCodes.PatchBaseRequired, baseReason, [patchPanelId!.Value]));
+            else
+                baseReferenceId = baseRef!.Id;
+        }
+
+        var tries = await CountTriesAsync(db, page.Id, stage.Id, ct);
+        var triesLimit = TriesLimit(kind, series.AiTriesPerPageStage, reworkRound);
+        if (tries >= triesLimit)
+            errors.Add(new(ResultErrorCodes.AiTriesExhausted,
+                kind == AiImageDraftKind.Patch ? "Đã hết lượt vá khung cho trang ở công đoạn này." : "Đã hết lượt sinh nháp cho trang ở công đoạn này."));
         var pending = db.AiImageDrafts.AsNoTracking().Where(d => d.Status == AiImageDraftStatus.Queued || d.Status == AiImageDraftStatus.Running);
-        if (await pending.AnyAsync(d => d.PageId == pageId && d.PipelineStageId == stageId && d.Kind == AiImageDraftKind.Page, ct))
-            errors.Add(new(ResultErrorCodes.Conflict, "Trang đang có nháp chờ hoặc đang sinh ở công đoạn này."));
+        if (await pending.AnyAsync(d => d.PageId == page.Id && d.PipelineStageId == stage.Id && d.Kind == kind, ct))
+            errors.Add(new(ResultErrorCodes.Conflict,
+                kind == AiImageDraftKind.Patch ? "Trang đang có nháp vá chờ hoặc đang sinh ở công đoạn này." : "Trang đang có nháp chờ hoặc đang sinh ở công đoạn này."));
 
         ApprovedPriorPageInput? prior = null;
         if (tool is AiImageTool.LineArt or AiImageTool.FlatColor)
         {
-            prior = await AiImageDraftRules.ResolveApprovedPriorPageInputAsync(db, chapterId, pageId, stageId, ct);
+            prior = await AiImageDraftRules.ResolveApprovedPriorPageInputAsync(db, chapter.Id, page.Id, stage.Id, ct);
             if (prior.Reason != null) errors.Add(new(ResultErrorCodes.Conflict, prior.Reason));
         }
-        var content = await AiPageContent.LoadAsync(db, series.Id, chapterId, panels, ct);
-        await CheckSheetsAsync(db, storage, series.Id, content.Sheets, caps?.PageSheetLimit(tool), errors, ct);
+        var content = await AiPageContent.LoadAsync(db, series.Id, chapter.Id, panels, ct);
+        var promptContent = kind == AiImageDraftKind.Patch && patchPanelId is { } pid && content.Scenes.Any(s => s.PanelId == pid)
+            ? content.ForPanel(pid)
+            : content;
+        var sheetLimit = kind == AiImageDraftKind.Patch ? caps?.PatchSheetLimit : caps?.PageSheetLimit(tool);
+        await CheckSheetsAsync(db, storage, series.Id, promptContent.Sheets, sheetLimit, errors, ct);
 
         if (!series.AiEnabled) errors.Add(new(ResultErrorCodes.AiDisabled, "AI đang tắt cho bộ truyện."));
         if (series.AiImageLevel != AiImageLevel.DraftPerStep)
@@ -146,10 +260,15 @@ internal static class AiPageDraftRules
         var config = await db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, ct);
         if (instruction?.Length > CopilotRules.MaxInstructionLength)
             errors.Add(new(ResultErrorCodes.Validation, $"Yêu cầu tối đa {CopilotRules.MaxInstructionLength} ký tự."));
-        var terms = BlockedTerms(config?.ImageBlockedTerms ?? [], instruction);
-        if (terms.Length > 0) errors.Add(new(ResultErrorCodes.AiBlockedTerms, "Lời dặn chứa từ bị cấm.", Terms: terms));
+        var terms = kind == AiImageDraftKind.Patch
+            ? BlockedTerms(config?.ImageBlockedTerms ?? [], changeRequest?.Description,
+                AiPageContent.CleanPatchFeedback(changeRequest?.Description), instruction)
+            : BlockedTerms(config?.ImageBlockedTerms ?? [], instruction);
+        if (terms.Length > 0) errors.Add(new(ResultErrorCodes.AiBlockedTerms,
+            kind == AiImageDraftKind.Patch ? "Góp ý hoặc lời dặn chứa từ bị cấm." : "Lời dặn chứa từ bị cấm.", Terms: terms));
+        var template = kind == AiImageDraftKind.Patch ? AiPageContent.PatchTemplateFor(tool) : AiPageContent.TemplateFor(tool);
         var (estimated, reserved) = model.IsSuccess
-            ? await AiImageModels.EstimateAsync(db, workspaceId, model.Value!, AiImageModels.Feature(AiPageContent.TemplateFor(tool)), ct)
+            ? await AiImageModels.EstimateAsync(db, workspaceId, model.Value!, AiImageModels.Feature(template), ct)
             : (0L, 0L);
         var remaining = config?.RemainingTokens(DateTime.UtcNow);
         if (config == null) errors.Add(new(ResultErrorCodes.AiDisabled, "Studio chưa có cấu hình AI."));
@@ -160,8 +279,9 @@ internal static class AiPageDraftRules
             if (remaining <= 0 || remaining < reserved) errors.Add(new(ResultErrorCodes.AiQuotaExceeded, "Không đủ token để giữ chỗ."));
         }
         return Result<PageEvaluation>.Success(new(target, tool, geometry.Value, prior, content, model.Value,
-            new(estimated, reserved, remaining, tries, series.AiTriesPerPageStage, errors),
-            string.IsNullOrWhiteSpace(instruction) ? null : instruction.Trim()));
+            new(estimated, reserved, remaining, tries, triesLimit, errors),
+            string.IsNullOrWhiteSpace(instruction) ? null : instruction.Trim(),
+            promptContent, baseReferenceId, patchPanelId, changeRequest));
     }
 
     private static async Task CheckSheetsAsync(IPanelForgeDbContext db, IAssetStorage? storage, Guid seriesId,

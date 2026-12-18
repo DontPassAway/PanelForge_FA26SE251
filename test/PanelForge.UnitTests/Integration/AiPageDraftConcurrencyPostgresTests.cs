@@ -9,7 +9,9 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiPageDraft;
+using PanelForge.Application.Features.AiImages.Commands.CreateAiPatchDraft;
 using PanelForge.Domain.Entities.Ai;
+using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workflow;
@@ -118,6 +120,61 @@ public sealed class AiPageDraftConcurrencyPostgresTests
                 b.ServiceProvider.GetRequiredService<ISender>().Send(seed.Command));
             Assert.Equal(1, results.Count(r => r.IsSuccess));
             Assert.Equal(ResultErrorCodes.AiTriesExhausted, results.Single(r => !r.IsSuccess).ErrorCode);
+            Assert.Equal(1, await seedDb.AiImageDrafts.CountAsync());
+        }
+        finally
+        {
+            await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)", admin);
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Patch_ConcurrentCommands_OnlyOneEnqueued()
+    {
+        var name = $"pf_patch_{Guid.NewGuid():N}";
+        await using var admin = new NpgsqlConnection(PostgresTestConnection.Admin);
+        await admin.OpenAsync();
+        await using var create = new NpgsqlCommand($"CREATE DATABASE {name}", admin);
+        await create.ExecuteNonQueryAsync();
+        try
+        {
+            var connection = new NpgsqlConnectionStringBuilder(PostgresTestConnection.ForDatabase(name)) { Pooling = false }.ConnectionString;
+            await using var seedDb = new PanelForgeDbContext(new DbContextOptionsBuilder<PanelForgeDbContext>().UseNpgsql(connection).Options);
+            await seedDb.Database.EnsureCreatedAsync();
+            var seed = await PageSeed.CreateAsync(seedDb);
+            var asset = Asset.Create(seed.Series.WorkspaceId, new string('b', 64), 120, "image/png");
+            var baseRef = AssetReference.Create(asset.Id, seed.Series.WorkspaceId, seed.Chapter.Id, seed.Page.Id,
+                seed.Stage.Id, 1, null, "base.png", seed.Artist);
+            var cr = ChangeRequest.CreateForStageTask(seed.Cell.Id, seed.Chapter.Id, seed.Artist, seed.Producer,
+                "Sửa tay nhân vật", null, seed.Panel.Id);
+            seedDb.AddRange(asset, baseRef, cr);
+            await seedDb.SaveChangesAsync();
+
+            var services = new ServiceCollection();
+            var barrier = new SaveBarrier();
+            services.AddDbContext<PanelForgeDbContext>(o => o.UseNpgsql(connection).AddInterceptors(barrier));
+            services.AddScoped<IPanelForgeDbContext>(s => s.GetRequiredService<PanelForgeDbContext>());
+            services.AddScoped<IUnitOfWork, UnitOfWork>();
+            services.AddScoped<IWorkspaceAuthorizationService, WorkspaceAuthorizationService>();
+            services.AddSingleton(PageSeed.Keys());
+            services.AddSingleton(new AiAgentSettings());
+            services.AddSingleton(Mock.Of<IAssetStorage>());
+            services.AddLogging();
+            services.AddMediatR(cfg =>
+            {
+                cfg.RegisterServicesFromAssemblyContaining<CreateAiPatchDraftCommand>();
+                cfg.AddOpenBehavior(typeof(TransactionBehavior<,>));
+            });
+            await using var provider = services.BuildServiceProvider();
+            await using var a = provider.CreateAsyncScope();
+            await using var b = provider.CreateAsyncScope();
+            var cmd = new CreateAiPatchDraftCommand(seed.Chapter.Id, seed.Page.Id, cr.Id, seed.Panel.Id, seed.Artist);
+            var results = await Task.WhenAll(a.ServiceProvider.GetRequiredService<ISender>().Send(cmd),
+                b.ServiceProvider.GetRequiredService<ISender>().Send(cmd));
+
+            Assert.Equal(1, results.Count(r => r.IsSuccess));
+            Assert.Equal(ResultErrorCodes.Conflict, results.Single(r => !r.IsSuccess).ErrorCode);
             Assert.Equal(1, await seedDb.AiImageDrafts.CountAsync());
         }
         finally

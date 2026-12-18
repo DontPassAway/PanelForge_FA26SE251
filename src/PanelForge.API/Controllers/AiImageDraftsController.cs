@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiPageDraft;
+using PanelForge.Application.Features.AiImages.Commands.CreateAiPatchDraft;
 using PanelForge.Application.Features.AiImages.Queries.PageDrafts;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -51,10 +52,12 @@ public sealed class AiImageDraftsController : ControllerBase
     [ProducesResponseType(401)]
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
-    public async Task<IActionResult> Estimate(Guid chapterId, Guid pageId, [FromQuery] Guid stageId,
-        CancellationToken ct, [FromQuery] AiImageDraftKind kind = AiImageDraftKind.Page)
+    public async Task<IActionResult> Estimate(Guid chapterId, Guid pageId, [FromQuery] Guid? stageId,
+        CancellationToken ct, [FromQuery] AiImageDraftKind kind = AiImageDraftKind.Page,
+        [FromQuery] Guid? panelId = null, [FromQuery] Guid? changeRequestId = null)
     {
-        var result = await _mediator.Send(new GetAiImageEstimateQuery(chapterId, pageId, stageId, CurrentUserId, kind), ct);
+        var result = await _mediator.Send(
+            new GetAiImageEstimateQuery(chapterId, pageId, stageId ?? Guid.Empty, CurrentUserId, kind, panelId, changeRequestId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -71,6 +74,23 @@ public sealed class AiImageDraftsController : ControllerBase
     public async Task<IActionResult> CreatePage(Guid chapterId, Guid pageId, [FromBody] CreateAiPageDraftRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(new CreateAiPageDraftCommand(chapterId, pageId, body.StageId, CurrentUserId, body.Instruction), ct);
+        return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    [HttpPost("api/chapters/{chapterId:guid}/pages/{pageId:guid}/ai-image-drafts/patch")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), 202)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    [ProducesResponseType(429)]
+    [ProducesResponseType(503)]
+    public async Task<IActionResult> CreatePatch(Guid chapterId, Guid pageId, [FromBody] CreateAiPatchDraftRequest body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(
+            new CreateAiPatchDraftCommand(chapterId, pageId, body.ChangeRequestId, body.PanelId, CurrentUserId), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
     }
 
@@ -446,6 +466,17 @@ public sealed class AiImageDraftsController : ControllerBase
                 body?.Instruction, draftId), ct);
             return page.IsSuccess ? Accepted(page.Value) : ToError(page);
         }
+        if (parent.Value.Kind == AiImageDraftKind.Patch)
+        {
+            if (body?.EditedPrompt != null || body?.UseParentAsReference == true)
+                return ToError(Result<AiImageDraftDto>.Failure("Nháp vá khung chỉ cho sửa lời dặn.", ResultErrorCodes.Validation));
+            if (parent.Value is not { ChapterId: { } patchChapterId, PageId: { } patchPageId,
+                PatchPanelId: { } patchPanelId, ChangeRequestId: { } changeRequestId })
+                return ToError(Result<AiImageDraftDto>.Failure("Nháp vá thiếu thông tin yêu cầu sửa hoặc khung tranh để sinh lại.", ResultErrorCodes.Conflict));
+            var patch = await _mediator.Send(new CreateAiPatchDraftCommand(patchChapterId, patchPageId, changeRequestId,
+                patchPanelId, CurrentUserId, body?.Instruction, draftId), ct);
+            return patch.IsSuccess ? Accepted(patch.Value) : ToError(patch);
+        }
         if (parent.Value.PanelId is not { } panelId)
             return ToError(Result<AiImageDraftDto>.Failure("Chưa hỗ trợ sinh lại nháp ảnh cả trang.", ResultErrorCodes.Validation));
         var result = await _mediator.Send(new CreateAiImageDraftCommand(seriesId, panelId, CurrentUserId,
@@ -476,7 +507,8 @@ public sealed class AiImageDraftsController : ControllerBase
             ResultErrorCodes.NotFound => NotFound(body),
             ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved or ResultErrorCodes.AiSheetMissing or ResultErrorCodes.AiSheetLimit or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
                 or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted
-                or ResultErrorCodes.AiChapterNotStarted => Conflict(body),
+                or ResultErrorCodes.AiChapterNotStarted or ResultErrorCodes.PatchBaseRequired
+                or ResultErrorCodes.PatchChangeRequestClosed => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTriesExhausted => StatusCode(StatusCodes.Status429TooManyRequests, body),
