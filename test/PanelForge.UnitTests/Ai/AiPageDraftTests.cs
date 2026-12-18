@@ -1,8 +1,12 @@
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Entities.Ai;
+using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
+using PanelForge.Infrastructure.Persistence;
 
 namespace PanelForge.UnitTests.Ai;
 
@@ -78,6 +82,95 @@ public class AiPageDraftTests
             draft.ReservationSettled.Should().BeTrue();
             draft.TakeReservation().Should().Be(0);
         }
+    }
+
+    [Fact]
+    public void Downloads_KeepTargetAndRequirePageAndStage()
+    {
+        foreach (var draft in new[] { PageDraft(), Patch(reference, panel) })
+        {
+            var download = AiImageDraftDownload.Create(draft, user);
+            download.DraftId.Should().Be(draft.Id);
+            download.PanelId.Should().BeNull();
+            download.PageId.Should().Be(page);
+            download.PipelineStageId.Should().Be(stage);
+        }
+
+        var bible = AiImageDraft.CreateForBibleEntry(workspace, series, Guid.NewGuid(), user, null, "prompt",
+            "template", "[]", "[]", null, "provider", "model");
+        Assert.Throws<InvalidOperationException>(() => AiImageDraftDownload.Create(bible, user))
+            .Message.Should().Contain("không gắn với trang");
+        var noStage = AiImageDraft.Create(workspace, series, chapter, page, panel, null, AiImageTool.TextToImage,
+            AiImageDraftPurpose.Reference, false, user, null, "prompt", "template", "[]", "[]", null, null, "provider", "model");
+        Assert.Throws<InvalidOperationException>(() => AiImageDraftDownload.Create(noStage, user))
+            .Message.Should().Contain("không có bước");
+    }
+
+    [Fact]
+    public void AssetReference_StartsUncheckedUntilHashCompared()
+    {
+        var artwork = AssetReference.Create(Guid.NewGuid(), workspace, chapter, page, stage, 1, null, "page.png", user);
+        artwork.AiDraftHashChecked.Should().BeFalse();
+        artwork.MarkAiDraftHashChecked();
+        artwork.AiDraftHashChecked.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PanelReview_IgnoresUsedAndQueuedWholePageDrafts()
+    {
+        var options = new DbContextOptionsBuilder<PanelForgeDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var db = new PanelForgeDbContext(options);
+        var ch = Chapter.Create(series, 1m, "Chapter");
+        var sheet = Page.CreateNew(ch.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
+        db.AddRange(ch, sheet);
+        void Choose(AiImageDraft draft)
+        {
+            draft.Start(null);
+            draft.MarkReady(Guid.NewGuid(), "hash", "provider", "model");
+            draft.MarkUsed(Guid.NewGuid(), user);
+            db.Add(draft);
+        }
+        for (var i = 1; i <= 3; i++)
+        {
+            var cell = Panel.Create(sheet.Id, i, i);
+            db.Add(cell);
+            if (i <= 2)
+                Choose(AiImageDraft.Create(workspace, series, ch.Id, sheet.Id, cell.Id, stage, AiImageTool.TextToImage,
+                    AiImageDraftPurpose.Draft, false, user, null, "prompt", "template", "[]", "[]", null, null, "provider", "model"));
+        }
+        Choose(PageDraft(ch.Id, sheet.Id));
+        await db.SaveChangesAsync();
+        var status = (await AiPageReviewRules.EvaluateAsync(db, series, ch.Id, default)).Single();
+        status.PanelsTotal.Should().Be(3);
+        status.PanelsChosen.Should().Be(2);
+        status.State.Should().Be(AiPageState.InProgress);
+
+        db.Add(PageDraft(ch.Id, sheet.Id));
+        await db.SaveChangesAsync();
+        (await AiPageReviewRules.EvaluateAsync(db, series, ch.Id, default)).Single().Running.Should().Be(0);
+    }
+
+    [Fact]
+    public void Reservation_AcceptsRunningAndRejectsFinishedDrafts()
+    {
+        var running = PageDraft();
+        running.Start(null);
+        running.HoldReservation(500);
+        running.TakeReservation().Should().Be(500);
+        var failed = PageDraft();
+        failed.MarkFailed("error", null);
+        var discarded = PageDraft();
+        discarded.Discard(user);
+        var ready = PageDraft();
+        ready.Start(null);
+        ready.MarkReady(Guid.NewGuid(), "hash", "provider", "model");
+        foreach (var draft in new[] { ready, failed, discarded })
+        {
+            Assert.Throws<InvalidOperationException>(() => draft.HoldReservation(500));
+            draft.ReservedTokens.Should().Be(0);
+        }
+        ready.MarkUsed(reference, user);
+        Assert.Throws<InvalidOperationException>(() => ready.HoldReservation(500));
     }
 
     [Fact]

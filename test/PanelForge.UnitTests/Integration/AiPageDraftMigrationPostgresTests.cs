@@ -47,8 +47,30 @@ public class AiPageDraftMigrationPostgresTests
                      'TextToImage', 'Draft', false, 'Queued', gen_random_uuid(),
                      'bible', 'template', '[]', '[]', 'provider', 'model', now())
                 """);
+            var oldDownloadId = Guid.NewGuid();
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO ai_image_draft_downloads (id, workspace_id, draft_id, page_id, panel_id,
+                    pipeline_stage_id, user_id, created_at)
+                SELECT {oldDownloadId}, workspace_id, id, page_id, panel_id, gen_random_uuid(), requested_by_user_id, now()
+                FROM ai_image_drafts WHERE id = {panelDraftId}
+                """);
+            var oldAsset = Asset.Create(Guid.NewGuid(), new string('b', 64), 50, "image/png");
+            db.Add(oldAsset);
+            await db.SaveChangesAsync();
+            var oldReferenceId = Guid.NewGuid();
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO asset_references (id, asset_id, workspace_id, chapter_id, page_id, pipeline_stage_id,
+                    version_number, file_name, uploaded_by_user_id, created_at, is_deleted)
+                VALUES ({oldReferenceId}, {oldAsset.Id}, {oldAsset.WorkspaceId}, gen_random_uuid(), gen_random_uuid(),
+                    gen_random_uuid(), 1, 'previous.png', gen_random_uuid(), now(), false)
+                """);
             await migrator.MigrateAsync(Current);
+            (await db.AssetReferences.AsNoTracking().SingleAsync(a => a.Id == oldReferenceId)).AiDraftHashChecked.Should().BeFalse();
             var legacy = await db.AiImageDrafts.AsNoTracking().ToDictionaryAsync(d => d.Id);
+            var oldDownload = await db.AiImageDraftDownloads.AsNoTracking().SingleAsync(d => d.Id == oldDownloadId);
+            oldDownload.DraftId.Should().Be(panelDraftId);
+            oldDownload.PanelId.Should().Be(legacy[panelDraftId].PanelId);
+            oldDownload.PanelId.Should().NotBeNull();
             legacy[panelDraftId].Kind.Should().Be(AiImageDraftKind.Panel);
             legacy[bibleDraftId].Kind.Should().Be(AiImageDraftKind.Bible);
             foreach (var draft in legacy.Values)
@@ -68,6 +90,7 @@ public class AiPageDraftMigrationPostgresTests
             var asset = Asset.Create(studio.Id, new string('a', 64), 50, "image/png");
             var stage = Guid.NewGuid();
             var basis = AssetReference.Create(asset.Id, studio.Id, chapter.Id, page.Id, stage, 1, null, "base.png", user.Id);
+            basis.MarkAiDraftHashChecked();
             var full = AiImageDraft.CreateForPage(studio.Id, series.Id, chapter.Id, page.Id, stage, AiImageTool.TextToImage,
                 user.Id, null, "page", "template", "[]", "[]", null, null, "provider", "model", "{}", "hash");
             full.HoldReservation(500);
@@ -77,7 +100,8 @@ public class AiPageDraftMigrationPostgresTests
             patch.Start(null);
             patch.MarkReady(asset.Id, asset.Sha256, "provider", "model",
                 new([new("FRAME", "outside", panel.Id)], []), "{}");
-            db.AddRange(user, studio, series, chapter, page, panel, asset, basis, full, patch);
+            var pageDownload = AiImageDraftDownload.Create(patch, user.Id);
+            db.AddRange(user, studio, series, chapter, page, panel, asset, basis, full, patch, pageDownload);
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
             (await db.Series.AsNoTracking().SingleAsync(s => s.Id == series.Id)).AiTriesPerPageStage.Should().Be(5);
@@ -108,6 +132,11 @@ public class AiPageDraftMigrationPostgresTests
             await Reject($"UPDATE ai_image_drafts SET panel_id = NULL WHERE id = {panelDraftId}", target);
             await migrator.MigrateAsync(Current);
             var restored = await db.AiImageDrafts.AsNoTracking().ToDictionaryAsync(d => d.Id);
+            var downloads = await db.AiImageDraftDownloads.AsNoTracking().ToDictionaryAsync(d => d.Id);
+            downloads[oldDownloadId].PanelId.Should().Be(oldDownload.PanelId);
+            downloads[pageDownload.Id].PanelId.Should().BeNull();
+            downloads[pageDownload.Id].DraftId.Should().Be(patch.Id);
+            (await db.AssetReferences.AsNoTracking().SingleAsync(a => a.Id == basis.Id)).AiDraftHashChecked.Should().BeTrue();
             restored.Keys.Should().Contain([panelDraftId, bibleDraftId, full.Id, patch.Id]);
             restored[full.Id].Kind.Should().Be(AiImageDraftKind.Page);
             restored[full.Id].CountsTowardTryLimit.Should().BeTrue();

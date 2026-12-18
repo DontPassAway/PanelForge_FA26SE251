@@ -17,6 +17,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
             // Down giữ các cột để không mất dữ liệu. Up lại chỉ bổ sung cột còn thiếu.
             migrationBuilder.Sql("""
                 ALTER TABLE series ADD COLUMN IF NOT EXISTS ai_tries_per_page_stage integer NOT NULL DEFAULT 5;
+                ALTER TABLE ai_image_draft_downloads ALTER COLUMN panel_id DROP NOT NULL;
+                ALTER TABLE asset_references ADD COLUMN IF NOT EXISTS ai_draft_hash_checked boolean NOT NULL DEFAULT false;
                 ALTER TABLE ai_image_drafts
                     ADD COLUMN IF NOT EXISTS kind integer NOT NULL DEFAULT 0,
                     ADD COLUMN IF NOT EXISTS geometry_snapshot jsonb,
@@ -115,7 +117,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                 name: "ck_ai_image_drafts_target",
                 table: "ai_image_drafts");
 
-            // Giữ cả nháp Page/Patch và dữ liệu quyết toán. Chỉ kiểm đích cũ khi ghi mới hoặc cập nhật.
+            // Giữ panel_id nullable vì lượt tải Page/Patch không có panel. Giữ cả ai_draft_hash_checked
+            // và các cột nháp để không mất lịch sử đối chiếu hoặc quyết toán khi nâng cấp lại.
             migrationBuilder.Sql("""
                 ALTER TABLE ai_image_drafts ADD CONSTRAINT ck_ai_image_drafts_target CHECK (
                     (chapter_id IS NOT NULL AND page_id IS NOT NULL AND panel_id IS NOT NULL AND bible_entry_id IS NULL)

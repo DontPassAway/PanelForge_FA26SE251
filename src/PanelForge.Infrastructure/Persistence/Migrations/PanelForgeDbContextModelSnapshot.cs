@@ -490,7 +490,7 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("page_id");
 
-                    b.Property<Guid>("PanelId")
+                    b.Property<Guid?>("PanelId")
                         .HasColumnType("uuid")
                         .HasColumnName("panel_id");
 
@@ -1276,6 +1276,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid[]")
                         .HasColumnName("ai_download_draft_ids")
                         .HasDefaultValueSql("'{}'::uuid[]");
+
+                    b.Property<bool>("AiDraftHashChecked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("ai_draft_hash_checked");
 
                     b.Property<DateTime?>("AiMarkClearedAt")
                         .HasColumnType("timestamptz")

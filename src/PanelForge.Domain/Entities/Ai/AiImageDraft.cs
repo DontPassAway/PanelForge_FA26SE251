@@ -224,6 +224,8 @@ public class AiImageDraft : BaseEntity
 
     public void HoldReservation(long tokens)
     {
+        if (Status is not (AiImageDraftStatus.Queued or AiImageDraftStatus.Running))
+            throw new InvalidOperationException($"Nháp đang ở {Status}, không giữ chỗ token được.");
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tokens);
         if (ReservedTokens != 0) throw new InvalidOperationException("Nháp đã giữ chỗ token.");
         ReservedTokens = tokens;

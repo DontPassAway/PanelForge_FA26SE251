@@ -68,6 +68,7 @@ internal sealed class AssetReferenceConfiguration : IEntityTypeConfiguration<Ass
                .HasDefaultValueSql("'{}'::uuid[]").IsRequired();
         builder.Property(r => r.AiDownloadDeclined).HasColumnName("ai_download_declined").HasColumnType("boolean")
                .HasDefaultValue(false).IsRequired();
+        builder.Property(r => r.AiDraftHashChecked).HasColumnName("ai_draft_hash_checked").HasDefaultValue(false);
         builder.Property(r => r.AiMarkClearedByUserId).HasColumnName("ai_mark_cleared_by_user_id").HasColumnType("uuid");
         builder.Property(r => r.AiMarkClearedAt).HasColumnName("ai_mark_cleared_at").HasColumnType("timestamptz");
         builder.Property(r => r.AiBackgroundKept).HasColumnName("ai_background_kept").HasColumnType("boolean");
