@@ -137,14 +137,29 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         // TASK-425.19: file tải về có nhãn AI của PanelForge thì gỡ nhãn rồi so, ra đúng hash của ảnh nháp trong kho
         var unlabeled = AiContentLabel.Strip(cmd.Content);
         var unlabeledHash = unlabeled.Length == cmd.Content.Length ? hash : AssetRules.ComputeSha256(unlabeled);
-        var aiPurpose = await _db.AiImageDrafts.AsNoTracking()
+        var matches = await _db.AiImageDrafts.AsNoTracking()
             .Where(d => d.WorkspaceId == workspaceId && (d.Sha256 == hash || d.Sha256 == unlabeledHash))
-            .Select(d => (AiImageDraftPurpose?)d.Purpose).FirstOrDefaultAsync(ct);
-        if (aiPurpose == AiImageDraftPurpose.Reference)
-            return Fail("Đây là ảnh tham khảo do AI tạo, chỉ để xem, không nộp làm artwork được.", ResultErrorCodes.Validation);
-        if (aiPurpose is not null)
-            return Fail("File này trùng nguyên ảnh nháp AI. Dùng nút \"Dùng ảnh này\" trên nháp để gắn ảnh AI làm version (có ghi nguồn AI).",
-                ResultErrorCodes.Validation);
+            .ToListAsync(ct);
+        if (matches.Count > 0)
+        {
+            // Một ảnh có thể thuộc nhiều nháp. Chỉ trả id của nháp dùng được ngay tại đích tải lên.
+            if (matches.Any(d => d.Purpose == AiImageDraftPurpose.Reference))
+                return Fail("Đây là ảnh tham khảo do AI tạo, chỉ để xem, không nộp làm artwork được.");
+
+            var sameStage = matches.Where(d => d.PageId == cmd.PageId && d.PipelineStageId == stageId).ToList();
+            var sameTarget = sameStage.Where(d => d.PanelId == cmd.PanelId).ToList();
+            var usable = sameTarget.Where(d => d.Status == AiImageDraftStatus.Ready && d.CheckResult?.BlockingErrors.Count is null or 0)
+                .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id).FirstOrDefault();
+            if (usable is not null)
+                return Result<AssetReferenceDto>.Failure(
+                    "File này trùng ảnh nháp AI. Hãy bấm “Dùng” trên nháp để ghi nhận nguồn AI.",
+                    ResultErrorCodes.Validation, new { draftId = usable.Id });
+            if (sameTarget.Count > 0)
+                return Fail("File này trùng ảnh nháp AI không còn dùng được. Hãy sinh nháp mới hoặc vẽ tiếp rồi tải bản đã sửa lên.");
+            return Fail(sameStage.Count > 0
+                ? "File này trùng ảnh nháp AI ở khung khác."
+                : "File này trùng ảnh nháp AI ở trang hoặc công đoạn khác.");
+        }
 
         // TASK-425.27: lượt "Tải PNG gốc" đang chờ của chính người này ở (trang, bước). Tải lên cả trang thì tính mọi khung của trang,
         // để không lách được bằng cách đổi sang tải cả trang
@@ -177,6 +192,7 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
             await ArtworkWriteRules.NextVersionAsync(_db, cmd.PageId, cmd.PanelId, stageId, ct),
             layerType, AssetRules.SanitizeFileName(cmd.FileName), cmd.UserId, cmd.PanelId,
             aiDownloadDraftIds: pendingDownloads.Select(d => d.DraftId).ToList(), aiDownloadDeclined: cmd.DeclineDownloadedAi);
+        reference.MarkAiDraftHashChecked();
         reference.CreatedBy = cmd.UserId.ToString();
 
         _db.AssetReferences.Add(reference);
