@@ -17,6 +17,10 @@ public static class DependencyInjection
             cfg.AddOpenBehavior(typeof(Common.TransactionBehavior<,>));
         });
 
+        services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.ChangeRequestDetector>();
+        services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.LotDetector>();
+        services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.CellsStaleDetector>();
+        services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.ThreadOverdueDetector>();
         services.AddScoped<Common.ChapterChangeBatch>();
 
         services.AddScoped<Features.Chapters.Services.IChapterCastService, Features.Chapters.Services.ChapterCastService>();
