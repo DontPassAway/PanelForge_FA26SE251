@@ -9,6 +9,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiPageDraft;
 using PanelForge.Application.Features.AiImages.Commands.ProcessNextAiImageDraft;
+using PanelForge.Application.Features.StudioResources.Common;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Workspaces;
@@ -52,12 +53,13 @@ public sealed class AiImageSettlementPostgresTests
         }
     }
 
-    private static ProcessNextAiImageDraftCommandHandler Worker(PanelForgeDbContext db, IAiClient client) =>
-        new(db, new AiUsageService(db, Mock.Of<ICurrentUserService>()), PageSeed.Keys(), client, Mock.Of<IAssetStorage>(),
+    private static ProcessNextAiImageDraftCommandHandler Worker(PanelForgeDbContext db, IAiClient client, IAiKeyProtector? keys = null) =>
+        new(db, new AiUsageService(db, Mock.Of<ICurrentUserService>()), keys ?? PageSeed.Keys(), client, Mock.Of<IAssetStorage>(),
             new AiAgentSettings(), new UnitOfWork(db), new WorkspaceAuthorizationService(db),
             new SkiaPageFrameRenderer(), new SkiaPageLetteringCompositor(), NullLogger<ProcessNextAiImageDraftCommandHandler>.Instance);
 
-    private static async Task WithDatabaseAsync(Func<string, PanelForgeDbContext, PageSeed, Task> body, bool fallback = false)
+    private static async Task WithDatabaseAsync(Func<string, PanelForgeDbContext, PageSeed, Task> body,
+        bool fallback = false, bool createPool = true, long poolTokens = 100_000)
     {
         var name = $"pf_settle_{Guid.NewGuid():N}";
         await using var admin = new NpgsqlConnection(PostgresTestConnection.Admin);
@@ -71,11 +73,14 @@ public sealed class AiImageSettlementPostgresTests
             await using var seedDb = new PanelForgeDbContext(options);
             await seedDb.Database.EnsureCreatedAsync();
             var seed = await PageSeed.CreateAsync(seedDb);
-            seed.Config.UseSharedTokenPool();
-            seed.Config.RecordUsage(6000);
-            var pool = StudioResourcePool.Create(seed.Producer, 0, 100_000);
-            pool.TryReserveTokens(6000);
-            seedDb.Add(pool);
+            if (createPool)
+            {
+                seed.Config.UseSharedTokenPool();
+                seed.Config.RecordUsage(6000);
+                var pool = StudioResourcePool.Create(seed.Producer, 0, poolTokens);
+                pool.TryReserveTokens(6000);
+                seedDb.Add(pool);
+            }
             if (fallback)
             {
                 var cred = await seedDb.AiProviderCredentials.SingleAsync();
@@ -334,4 +339,116 @@ public sealed class AiImageSettlementPostgresTests
         await tx2.CommitAsync();
         await tx1.RollbackAsync();
     });
+
+    [Fact]
+    public Task RecordAsync_WhenStudioMigratesToSharedPoolMidFlight_SettlesBothConfigAndPool() => WithDatabaseAsync(async (connection, seedDb, seed) =>
+    {
+        seed.Config.TryReserveTokens(4500);
+        await seedDb.SaveChangesAsync();
+
+        var options = new DbContextOptionsBuilder<PanelForgeDbContext>().UseNpgsql(connection).Options;
+        await using var db1 = new PanelForgeDbContext(options);
+        await db1.WorkspaceAiConfigs.SingleAsync();
+
+        await using var db2 = new PanelForgeDbContext(options);
+        var createdPool = await StudioResourceLedger.EnsurePoolAsync(db2, seed.Producer, default);
+        createdPool.Add(0, 100_000);
+        await db2.SaveChangesAsync();
+
+        await new AiUsageService(db1, Mock.Of<ICurrentUserService>()).RecordAsync(new AiUsageEntry(
+            seed.Series.WorkspaceId, "AiImage", AiUsageStatus.Succeeded, PromptTokens: 20, CompletionTokens: 30,
+            ReservedTokens: 4500, ChargeActualTokens: true));
+
+        Assert.Equal(50, (await seedDb.WorkspaceAiConfigs.AsNoTracking().SingleAsync()).UsedTokensCurrentMonth);
+        Assert.Equal(50, (await seedDb.StudioResourcePools.AsNoTracking().SingleAsync()).UsedTokens);
+    }, createPool: false);
+
+    [Fact]
+    public Task StartAsync_WhenBalanceIncreasedAfterPrepare_ReloadsAndSucceeds() => WithDatabaseAsync(async (connection, seedDb, seed) =>
+    {
+        await QueuePageAsync(seedDb, seed);
+        seed.Config.TryReserveTokens(92_000);
+        (await seedDb.StudioResourcePools.SingleAsync()).TryReserveTokens(92_000);
+        await seedDb.SaveChangesAsync();
+
+        var released = 0;
+        var keys = new Mock<IAiKeyProtector>();
+        keys.Setup(k => k.Unprotect(It.IsAny<string>())).Returns(() =>
+        {
+            if (Interlocked.CompareExchange(ref released, 1, 0) == 0)
+            {
+                using var otherDb = new PanelForgeDbContext(
+                    new DbContextOptionsBuilder<PanelForgeDbContext>().UseNpgsql(connection).Options);
+                otherDb.WorkspaceAiConfigs.Single(c => c.WorkspaceId == seed.Series.WorkspaceId).SettleReservedTokens(5000, 0);
+                otherDb.StudioResourcePools.Single(p => p.OwnerId == seed.Producer).SettleTokens(5000, 0);
+                otherDb.SaveChanges();
+            }
+            return "mock";
+        });
+
+        await using var workerDb = new PanelForgeDbContext(new DbContextOptionsBuilder<PanelForgeDbContext>()
+            .UseNpgsql(connection, o => o.EnableRetryOnFailure(maxRetryCount: 5)).Options);
+        var client = new Mock<IAiClient>();
+        var png = ValidPagePng();
+        client.Setup(c => c.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ImageGenResponse(true, Convert.ToBase64String(png), "image/png", false,
+                20, 30, DateTime.UtcNow, DateTime.UtcNow, null, null));
+
+        Assert.True(await Worker(workerDb, client.Object, keys.Object).Handle(new(), default));
+        Assert.Equal(1, released);
+
+        var draft = await seedDb.AiImageDrafts.AsNoTracking().SingleAsync();
+        Assert.Equal(AiImageDraftStatus.Ready, draft.Status);
+        Assert.True(draft.CountsTowardTryLimit);
+        Assert.Equal(93_050, (await seedDb.WorkspaceAiConfigs.AsNoTracking().SingleAsync()).UsedTokensCurrentMonth);
+        Assert.Equal(93_050, (await seedDb.StudioResourcePools.AsNoTracking().SingleAsync()).UsedTokens);
+    });
+
+    [Theory]
+    [InlineData("start")]
+    [InlineData("finish")]
+    public Task DeadlockAfterBalanceSave_WithRetryEnabled_HoldsAndSettlesOnce(string phase) => WithDatabaseAsync(async (connection, seedDb, seed) =>
+    {
+        await QueuePageAsync(seedDb, seed);
+        var thrown = 0;
+        var hook = new HookSaveChanges((ctx, _) =>
+        {
+            var match = phase == "start"
+                ? ctx.ChangeTracker.Entries<AiImageDraft>().Any(e => e.State == EntityState.Modified
+                    && e.Entity.ReservedTokens == 4500 && e.Property(d => d.ReservedTokens).IsModified)
+                : ctx.ChangeTracker.Entries<AiImageDraft>().Any(e => e.State == EntityState.Modified
+                    && e.Entity.Status == AiImageDraftStatus.Ready && e.Property(d => d.Status).IsModified);
+            if (match && Interlocked.CompareExchange(ref thrown, 1, 0) == 0)
+            {
+                var ex = new PostgresException("deadlock detected", "ERROR", "ERROR", PostgresErrorCodes.DeadlockDetected);
+                Assert.True(ex.IsTransient);
+                throw ex;
+            }
+            return ValueTask.CompletedTask;
+        });
+
+        await using var workerDb = new PanelForgeDbContext(new DbContextOptionsBuilder<PanelForgeDbContext>()
+            .UseNpgsql(connection, o => o.EnableRetryOnFailure(maxRetryCount: 5)).AddInterceptors(hook).Options);
+        var client = new Mock<IAiClient>();
+        var png = ValidPagePng();
+        client.Setup(c => c.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ImageGenResponse(true, Convert.ToBase64String(png), "image/png", false,
+                20, 30, DateTime.UtcNow, DateTime.UtcNow, null, null));
+
+        Assert.True(await Worker(workerDb, client.Object).Handle(new(), default));
+        Assert.Equal(1, thrown);
+
+        var draft = await seedDb.AiImageDrafts.AsNoTracking().SingleAsync();
+        Assert.Equal(AiImageDraftStatus.Ready, draft.Status);
+        Assert.True(draft.CountsTowardTryLimit);
+        Assert.Equal(4500, draft.ReservedTokens);
+        Assert.True(draft.ReservationSettled);
+        Assert.Equal(6050, (await seedDb.WorkspaceAiConfigs.AsNoTracking().SingleAsync()).UsedTokensCurrentMonth);
+        Assert.Equal(6050, (await seedDb.StudioResourcePools.AsNoTracking().SingleAsync()).UsedTokens);
+        Assert.Equal(50, (await seedDb.AiUsageRecords.AsNoTracking().SingleAsync()).TotalTokens);
+        Assert.Equal(AiRunStatus.Completed, (await seedDb.AiWorkflowRuns.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(1, await seedDb.AiAgentSteps.AsNoTracking().CountAsync());
+        Assert.Equal(1, await seedDb.Assets.AsNoTracking().CountAsync());
+        Assert.Equal(1, await seedDb.Notifications.AsNoTracking().CountAsync(n => n.UserId == seed.Artist));
+    }, poolTokens: phase == "start" ? 12_000 : 100_000);
 }

@@ -146,16 +146,17 @@ public sealed class AiUsageService : IAiUsageService
             isFallback: entry.IsFallback);
 
         _dbContext.AiUsageRecords.Add(record);
-        var pool = config is { IsPrepaidTokenBudget: true }
-            ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, entry.WorkspaceId, cancellationToken)
-            : null;
 
         // OPS-03: hai lượt AI xong cùng lúc không làm mất token của nhau (xmin): đụng nhau thì đọc lại rồi cộng lại
+        StudioResourcePool? pool = null;
         var reset = false;
         for (var attempt = 0; ; attempt++)
         {
             if (config is not null)
             {
+                pool ??= config.IsPrepaidTokenBudget
+                    ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, entry.WorkspaceId, cancellationToken)
+                    : null;
                 var now = DateTime.UtcNow;
                 reset |= ResetIfNewMonth(config, now);
                 var used = entry.Status == AiUsageStatus.Succeeded || entry.ChargeActualTokens ? record.TotalTokens : 0;

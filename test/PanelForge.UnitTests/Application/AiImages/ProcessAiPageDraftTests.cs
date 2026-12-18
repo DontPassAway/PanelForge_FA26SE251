@@ -565,4 +565,41 @@ public sealed class ProcessAiPageDraftTests
         Assert.Equal(50, (await db.StudioResourcePools.AsNoTracking().SingleAsync()).UsedTokens);
         Assert.NotNull((await db.Series.AsNoTracking().SingleAsync()).AiImageModel);
     }
+
+    [Fact]
+    public async Task IntermediateStep_CanceledRightAfterRecord_PersistsUsageLinkAndRecordsOnce()
+    {
+        var seed = await Seed(fallback: true);
+        var draft = await Queue(seed);
+        using var cancellation = new CancellationTokenSource();
+        var realUsage = new AiUsageService(_db, Mock.Of<ICurrentUserService>());
+        var mockUsage = new Mock<IAiUsageService>();
+        mockUsage.Setup(u => u.CheckAvailabilityAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid ws, CancellationToken ct) => realUsage.CheckAvailabilityAsync(ws, ct));
+        mockUsage.Setup(u => u.TryStartRequestAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid ws, long tokens, CancellationToken ct) => realUsage.TryStartRequestAsync(ws, tokens, ct));
+        mockUsage.Setup(u => u.ReleaseReservedTokensAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<CancellationToken>(), It.IsAny<DateTime?>()))
+            .Returns((Guid ws, long tokens, CancellationToken ct, DateTime? r) => realUsage.ReleaseReservedTokensAsync(ws, tokens, ct, r));
+        mockUsage.Setup(u => u.RecordAsync(It.IsAny<AiUsageEntry>(), It.IsAny<CancellationToken>()))
+            .Returns(async (AiUsageEntry entry, CancellationToken ct) =>
+            {
+                var record = await realUsage.RecordAsync(entry, ct);
+                if (!cancellation.IsCancellationRequested) cancellation.Cancel();
+                return record;
+            });
+        _generate = _ =>
+        {
+            cancellation.Token.ThrowIfCancellationRequested();
+            return Response(null);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(cancellation.Token, usage: mockUsage.Object));
+        await Balance(0, AiImageDraftStatus.Failed, false);
+        var steps = await _db.AiAgentSteps.AsNoTracking().OrderBy(s => s.StepIndex).ToListAsync();
+        var step1 = Assert.Single(steps, s => s.StepIndex == 1);
+        Assert.NotNull(step1.UsageRecordId);
+        var records = await _db.AiUsageRecords.AsNoTracking().ToListAsync();
+        Assert.Equal(steps.Count, records.Count);
+        Assert.Single(records, r => r.Id == step1.UsageRecordId);
+    }
 }

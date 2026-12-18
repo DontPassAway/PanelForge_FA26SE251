@@ -107,14 +107,12 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
 
     private static DraftFailure Interrupted() => new("AI_INTERRUPTED", "Job sinh ảnh bị gián đoạn. Hãy sinh lại.");
 
-    private async Task ReloadUnchangedBalancesAsync(CancellationToken ct)
+    private async Task ReloadBalancesAsync(CancellationToken ct)
     {
         foreach (var config in _db.WorkspaceAiConfigs.Local.ToList())
-            if (_db.WorkspaceAiConfigs.Entry(config).State == EntityState.Unchanged)
-                await _db.WorkspaceAiConfigs.Entry(config).ReloadAsync(ct);
+            await _db.WorkspaceAiConfigs.Entry(config).ReloadAsync(ct);
         foreach (var pool in _db.StudioResourcePools.Local.ToList())
-            if (_db.StudioResourcePools.Entry(pool).State == EntityState.Unchanged)
-                await _db.StudioResourcePools.Entry(pool).ReloadAsync(ct);
+            await _db.StudioResourcePools.Entry(pool).ReloadAsync(ct);
     }
 
     private async Task SweepAsync(CancellationToken ct)
@@ -125,12 +123,10 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
         {
             try
             {
-                var retrying = false;
                 await transactions.ExecuteInTransactionAsync(async token =>
                 {
                     _db.DiscardChanges();
-                    if (retrying) await ReloadUnchangedBalancesAsync(token);
-                    retrying = true;
+                    await ReloadBalancesAsync(token);
                     await _db.LockAiImageDraftAsync(draft, token);
                     if (draft.Status != AiImageDraftStatus.Running || draft.StartedAt >= cutoff) return false;
                     var held = draft.TakeReservation();
@@ -154,12 +150,10 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
     {
         var d = job.Draft;
         var (_, reserved) = await AiImageModels.EstimateAsync(_db, d.WorkspaceId, job.Choice, job.Feature, ct);
-        var retrying = false;
         var decision = await transactions.ExecuteInTransactionAsync<AiAvailability?>(async token =>
         {
             _db.DiscardChanges();
-            if (retrying) await ReloadUnchangedBalancesAsync(token);
-            retrying = true;
+            await ReloadBalancesAsync(token);
             await _db.LockAiImageDraftAsync(d, token);
             if (d.Status != AiImageDraftStatus.Queued) return null;
             if (job.Run is { } run)
@@ -390,6 +384,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
             {
                 await RecordAsync(job, job.Pending, 0, final: false);
                 job.Pending = null;
+                await _db.SaveChangesAsync(CancellationToken.None);
                 continue;
             }
             if (!response.Succeeded)
@@ -455,14 +450,11 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
     }
 
     // Không giữ khoá trong lúc gọi AI hay kho ảnh. Khoá và nạp lại nháp trước mọi thao tác trên số dư.
-    private Task<bool> FinishAsync(Job job)
-    {
-        var retrying = false;
-        return transactions.ExecuteInTransactionAsync(async ct =>
+    private Task<bool> FinishAsync(Job job) =>
+        transactions.ExecuteInTransactionAsync(async ct =>
         {
             _db.DiscardChanges();
-            if (retrying) await ReloadUnchangedBalancesAsync(ct);
-            retrying = true;
+            await ReloadBalancesAsync(ct);
             var d = job.Draft;
             await _db.LockAiImageDraftAsync(d, ct);
             if (job.Started && job.Run is not null)
@@ -525,7 +517,6 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
             await _db.SaveChangesAsync(ct);
             return true;
         }, CancellationToken.None);
-    }
 
     private static Attempt Failed(Attempt attempt, DraftFailure failure) => attempt with
     {
