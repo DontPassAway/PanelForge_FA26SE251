@@ -9,6 +9,7 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Bible.Common;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Application.Features.TaskGrid.Common;
@@ -20,6 +21,8 @@ using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Common;
+
+internal sealed record ApprovedPriorPageInput(Guid? ReferenceId, IReadOnlyList<Guid> SourceReferenceIds, string? Reason);
 
 /// <summary>
 /// Luật dùng chung của nháp ảnh AI (KE_HOACH_AI_SINH_ANH mục 4, 7, 10, 11, 12): giới hạn hàng đợi, ghép prompt theo template
@@ -417,27 +420,117 @@ internal static class AiImageDraftRules
         return result;
     }
 
-    /// <summary>
-    /// Luật 3 (mục 4): công cụ biến đổi chỉ lấy bản ĐÃ DUYỆT của bước đang bật ngay trước, cho đúng panel (hoặc cả trang nếu
-    /// bước trước làm theo trang). null = bước trước chưa duyệt hoặc chưa có ảnh.
-    /// </summary>
+    private const string MissingPrior = "Không xác định được bản đã duyệt của bước trước";
+
+    // Chỉ đọc metadata. Không dùng trạng thái của lần nộp cũ sau khi ô bị mở lại.
+    private static async Task<(List<AssetReference> References, string? Reason)> ApprovedPriorReferencesAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid stageId, CancellationToken ct)
+    {
+        var stage = await db.PipelineStages.AsNoTracking().FirstOrDefaultAsync(s => s.Id == stageId, ct);
+        if (stage is null) return ([], $"{MissingPrior}: không tìm thấy công đoạn.");
+        var pipeline = await db.PipelineStages.AsNoTracking()
+            .Where(s => s.PipelineDefinitionId == stage.PipelineDefinitionId).ToListAsync(ct);
+        var artists = StageDependencies.DirectPrerequisites(stage, pipeline)
+            .Where(s => s.AllowedRole == WorkspaceRole.Artist).ToList();
+        if (artists is not [var prior])
+            return ([], $"{MissingPrior}: cần đúng một công đoạn Artist liền trước.");
+
+        // Ô riêng của trang, kể cả khi đã mở lại, được xét trước ô chung cả chương.
+        var cell = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapterId && t.PipelineStageId == prior.Id && (t.PageId == pageId || t.PageId == null))
+            .OrderBy(t => t.PageId == null)
+            .Select(t => new { t.Id, t.Status, t.IsInputOutdated, t.CurrentSubmissionId }).FirstOrDefaultAsync(ct);
+        if (cell is not { Status: StageTaskStatus.Approved, IsInputOutdated: false, CurrentSubmissionId: { } submissionId })
+            return ([], $"{MissingPrior}: ô chưa được duyệt hoặc đầu vào đã cũ.");
+
+        var ids = await db.StageTaskSubmissions.AsNoTracking()
+            .Where(s => s.Id == submissionId && s.StageTaskId == cell.Id && s.ChapterId == chapterId
+                        && s.Status == SubmissionStatus.Approved)
+            .Select(s => s.ArtworkReferenceIds).FirstOrDefaultAsync(ct);
+        if (ids is not { Count: > 0 }) return ([], $"{MissingPrior}: lần nộp hiện tại chưa được duyệt hoặc không có ảnh.");
+
+        var refs = await db.AssetReferences.AsNoTracking()
+            .Where(r => ids.Contains(r.Id) && r.ChapterId == chapterId && r.PageId == pageId && r.PipelineStageId == prior.Id)
+            .ToListAsync(ct);
+        var whole = refs.Where(r => r.PanelId == null).ToList();
+        if (whole.Count > 1) return ([], $"{MissingPrior}: có nhiều ảnh cả trang.");
+        if (whole.Count == 1) return (whole, null);
+        return (refs.GroupBy(r => r.PanelId).Select(g => g.MaxBy(r => r.VersionNumber)!).ToList(), null);
+    }
+
+    /// <summary>Nháp panel chỉ cần bản cả trang hoặc ảnh của chính panel đó.</summary>
     public static async Task<AssetReference?> ApprovedPriorInputAsync(
         IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid panelId, Guid stageId, CancellationToken ct)
     {
-        var stage = await db.PipelineStages.AsNoTracking().FirstOrDefaultAsync(s => s.Id == stageId, ct);
-        if (stage is null) return null;
-        var prior = await db.PipelineStages.AsNoTracking()
-            .Where(s => s.PipelineDefinitionId == stage.PipelineDefinitionId && s.StageOrder < stage.StageOrder && s.IsEnabled)
-            .OrderByDescending(s => s.StageOrder).FirstOrDefaultAsync(ct);
-        if (prior is null) return null;
+        var (refs, _) = await ApprovedPriorReferencesAsync(db, chapterId, pageId, stageId, ct);
+        if (refs is [{ PanelId: null } whole]) return whole;
+        var part = refs.Find(r => r.PanelId == panelId);
+        return part is not null && await db.Panels.AsNoTracking()
+            .AnyAsync(p => p.Id == panelId && p.PageId == pageId && !p.IsDeleted, ct) ? part : null;
+    }
 
-        var approved = await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
-            && t.PipelineStageId == prior.Id && t.Status == StageTaskStatus.Approved, ct);
-        if (!approved) return null;
+    public static async Task<ApprovedPriorPageInput> ResolveApprovedPriorPageInputAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid stageId, CancellationToken ct)
+    {
+        var (refs, reason) = await ApprovedPriorReferencesAsync(db, chapterId, pageId, stageId, ct);
+        if (reason is not null) return new(null, [], reason);
+        if (refs is [{ PanelId: null } whole]) return new(whole.Id, [whole.Id], null);
 
-        return await db.AssetReferences.AsNoTracking()
-            .Where(r => r.PageId == pageId && r.PipelineStageId == prior.Id && (r.PanelId == panelId || r.PanelId == null))
-            .OrderBy(r => r.PanelId == null ? 1 : 0).ThenByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
+        var panels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId && !p.IsDeleted)
+            .OrderBy(p => p.ReadingOrder).Select(p => p.Id).ToListAsync(ct);
+        var byPanel = refs.ToDictionary(r => r.PanelId!.Value, r => r.Id);
+        if (panels.Count == 0 || !panels.All(byPanel.ContainsKey))
+            return new(null, [], $"{MissingPrior}: chưa có đủ ảnh cho mọi panel của trang.");
+        return new(null, panels.Select(id => byPanel[id]).ToList(), null);
+    }
+
+    /// <summary>Worker đọc đúng các ảnh đã chọn. Không gửi trang ghép thiếu khung cho AI.</summary>
+    public static async Task<ExportPageImage> BuildApprovedPriorPageInputAsync(
+        IPanelForgeDbContext db, IAssetStorage storage, IPageLetteringCompositor compositor,
+        Guid pageId, ApprovedPriorPageInput input, CancellationToken ct)
+    {
+        if (input.Reason is not null || input.SourceReferenceIds.Count == 0)
+            throw new InvalidOperationException(input.Reason ?? MissingPrior);
+        var page = await db.Pages.AsNoTracking().Where(p => p.Id == pageId)
+            .Select(p => new { p.PageNumber, p.WidthPx, p.HeightPx }).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException(MissingPrior);
+        var sources = await (
+            from r in db.AssetReferences.AsNoTracking()
+            where r.PageId == pageId && input.SourceReferenceIds.Contains(r.Id)
+            join a in db.Assets.AsNoTracking() on r.AssetId equals a.Id
+            select new { r.Id, r.PanelId, a.StorageKey, a.ContentType }).ToDictionaryAsync(r => r.Id, ct);
+        if (sources.Count != input.SourceReferenceIds.Count) throw new InvalidOperationException(MissingPrior);
+
+        async Task<byte[]> ReadAsync(string key)
+        {
+            await using var stream = await storage.OpenReadAsync(key, ct)
+                ?? throw new FileNotFoundException("Không tìm thấy tệp ảnh đã duyệt của bước trước.");
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer, ct);
+            if (buffer.Length == 0) throw new InvalidDataException("Tệp ảnh đã duyệt của bước trước bị rỗng.");
+            return buffer.ToArray();
+        }
+
+        if (input.ReferenceId is { } id)
+        {
+            var whole = sources[id];
+            return new(page.PageNumber, await ReadAsync(whole.StorageKey), whole.ContentType);
+        }
+
+        var panels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId && !p.IsDeleted)
+            .OrderBy(p => p.PanelNumber).Select(p => new { p.Id, p.BoundingBox }).ToListAsync(ct);
+        var parts = sources.Values.ToDictionary(r => r.PanelId!.Value);
+        if (panels.Count != parts.Count || panels.Any(p => !parts.ContainsKey(p.Id)))
+            throw new InvalidOperationException(MissingPrior);
+        int width = page.WidthPx > 0 ? page.WidthPx : 1200, height = page.HeightPx > 0 ? page.HeightPx : 1800;
+        var layers = new List<PagePanelLayer>();
+        foreach (var panel in panels)
+        {
+            var box = PanelBox.Parse(panel.BoundingBox, width, height);
+            layers.Add(new PagePanelLayer(await ReadAsync(parts[panel.Id].StorageKey),
+                box.X, box.Y, box.Width, box.Height, box.Corners, box.Borderless));
+        }
+        return compositor.ComposePanels(page.PageNumber, width, height, layers);
     }
 
     /// <summary>
