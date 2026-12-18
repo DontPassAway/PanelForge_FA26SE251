@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Story.Common;
 using FluentAssertions;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Story.Commands.AssignChapterToArcs;
@@ -64,6 +65,26 @@ public class PlotThreadHandlerTests
             new BeatAnchorInput(_ch1.Id, _line.Id, "chiếc chìa khoá"), planned), default)).Value!.Thread;
 
     [Fact]
+    public async Task ThreadUndoRestoresContentAndPreservesPayoffBeatAndStatus()
+    {
+        var original = await CreateThread(planned: 2m);
+        await Handlers.Handle(new UpdatePlotThreadCommand(_series.Id, original.Id, _editorId, "Edited",
+            PlotThreadKind.Promise, original.RowVersion), default);
+        var edit = _db.StoryRevisions.Single(r => r.ChangedBy == _editorId);
+        var closed = (await Handlers.Handle(new AddThreadBeatCommand(_series.Id, original.Id, _writerId,
+            PlotBeatKind.Payoff, new(_ch2.Id), original.RowVersion), default)).Value!.Thread;
+        var handler = new RevertStoryRevisionHandler(_db, new WorkspaceAuthorizationService(_db));
+        (await handler.Handle(new(_series.Id, _writerId, edit.Id, closed.RowVersion), default)).IsSuccess.Should().BeTrue();
+        var thread = _db.PlotThreads.Single();
+        thread.Title.Should().Be(original.Title);
+        thread.Kind.Should().Be(original.Kind);
+        thread.Status.Should().Be(PlotThreadStatus.Resolved);
+        thread.Beats.Count.Should().Be(2);
+        (await Handlers.Handle(new RetractThreadBeatCommand(_series.Id, thread.Id, thread.ResolvedByBeatId!.Value,
+            _editorId, "Undo", thread.RowVersion), default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+    }
+
+    [Fact]
     public async Task Create_AnchorsSetupToSavedLine_AndGetListsIt()
     {
         var thread = await CreateThread();
@@ -96,7 +117,7 @@ public class PlotThreadHandlerTests
     [Theory]
     [InlineData("producer")]
     [InlineData("editor")]
-    public async Task ThreadWrites_ByNonWriter_AreForbidden(string who)
+    public async Task ThreadEditorsCanEditContentButOnlyWriterChangesStatus(string who)
     {
         var userId = who == "producer" ? _producerId : _editorId;
         var thread = await CreateThread();
@@ -105,19 +126,22 @@ public class PlotThreadHandlerTests
         (await h.Handle(new CreatePlotThreadCommand(_series.Id, userId, "X", PlotThreadKind.Promise, new(_ch1.Id), null), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await h.Handle(new UpdatePlotThreadCommand(_series.Id, thread.Id, userId, "X", PlotThreadKind.Promise, thread.RowVersion), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            .IsSuccess.Should().BeTrue();
         (await h.Handle(new AddThreadBeatCommand(_series.Id, thread.Id, userId, PlotBeatKind.Hint, new(_ch2.Id), thread.RowVersion), default))
+            .IsSuccess.Should().BeTrue();
+        (await h.Handle(new AddThreadBeatCommand(_series.Id, thread.Id, userId, PlotBeatKind.Payoff, new(_ch2.Id), thread.RowVersion), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await h.Handle(new RetractThreadBeatCommand(_series.Id, thread.Id, thread.Beats[0].Id, userId, "x", thread.RowVersion), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            .IsSuccess.Should().BeTrue();
         (await h.Handle(new AbandonPlotThreadCommand(_series.Id, thread.Id, userId, "x", thread.RowVersion), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await h.Handle(new ReopenPlotThreadCommand(_series.Id, thread.Id, userId, "x", thread.RowVersion), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await h.Handle(new MovePlannedPayoffCommand(_series.Id, thread.Id, userId, 5m, thread.RowVersion), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            .IsSuccess.Should().BeTrue();
         (await h.Handle(new SetPlotThreadEntryCommand(_series.Id, thread.Id, _entry.Id, userId, true), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+            .IsSuccess.Should().BeTrue();
+        _db.StoryRevisions.Count(r => r.TargetId == thread.Id).Should().Be(6);
     }
 
     [Fact]
@@ -190,6 +214,7 @@ public class PlotThreadHandlerTests
 
         result.Value!.Status.Should().Be(StoryArcStatus.Closed);
         (await _db.PlotThreads.FindAsync(due.Id))!.Status.Should().Be(PlotThreadStatus.Resolved);
+        _db.StoryRevisions.Count(r => r.TargetId == due.Id).Should().Be(2);
     }
 
     [Fact]

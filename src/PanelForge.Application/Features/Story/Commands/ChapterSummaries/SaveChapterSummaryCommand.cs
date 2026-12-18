@@ -19,8 +19,8 @@ public sealed class SaveChapterSummaryCommandHandler(IPanelForgeDbContext db, IW
 {
     public async Task<Result<ChapterSummaryDto>> Handle(SaveChapterSummaryCommand cmd, CancellationToken ct)
     {
-        if (!await StoryAccess.CanWriteAsync(auth, cmd.UserId, cmd.SeriesId, ct))
-            return StoryAccess.Forbidden<ChapterSummaryDto>("Only the series Writer may save a summary.");
+        if (!await StoryAccess.CanEditContentAsync(auth, cmd.UserId, cmd.SeriesId, ct))
+            return StoryAccess.Forbidden<ChapterSummaryDto>("Series Writer, Editor or Producer required.");
         var chapter = await StoryAccess.FindChapterAsync(db, cmd.SeriesId, cmd.ChapterId, ct);
         if (chapter == null) return Result<ChapterSummaryDto>.Failure("Chapter not found.", ResultErrorCodes.NotFound);
         if (chapter.ScriptStatus != ScriptStatus.Frozen || chapter.FrozenScriptVersionId is not Guid version)
@@ -40,6 +40,7 @@ public sealed class SaveChapterSummaryCommandHandler(IPanelForgeDbContext db, IW
             else summary.Update(version, cmd.Text, cmd.Source, cmd.SuggestionId, cmd.UserId);
         });
         if (error != null) return error;
+        await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, summary!, ct);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return StoryAccess.Stale<ChapterSummaryDto>("Summary"); }
         catch (DbUpdateException) when (cmd.RowVersion == null)

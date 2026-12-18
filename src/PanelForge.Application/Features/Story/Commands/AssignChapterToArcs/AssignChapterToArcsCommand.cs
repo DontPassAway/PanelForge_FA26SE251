@@ -21,8 +21,8 @@ public sealed class AssignChapterToArcsCommandHandler(IPanelForgeDbContext db, I
 {
     public async Task<Result<StoryChapterDto>> Handle(AssignChapterToArcsCommand cmd, CancellationToken ct)
     {
-        if (!await StoryAccess.CanArrangeChaptersAsync(auth, cmd.UserId, cmd.SeriesId, ct))
-            return StoryAccess.Forbidden<StoryChapterDto>("Chỉ Producer hoặc Writer của Series được gắn chương vào arc.");
+        if (!await StoryAccess.CanEditContentAsync(auth, cmd.UserId, cmd.SeriesId, ct))
+            return StoryAccess.Forbidden<StoryChapterDto>("Series Writer, Editor or Producer required.");
 
         var chapter = await StoryAccess.FindChapterAsync(db, cmd.SeriesId, cmd.ChapterId, ct);
         if (chapter is null) return Result<StoryChapterDto>.Failure("Không tìm thấy chương.", ResultErrorCodes.NotFound);
@@ -53,6 +53,7 @@ public sealed class AssignChapterToArcsCommandHandler(IPanelForgeDbContext db, I
         // Đổi xmin của chương để token chương bắt được hai lần gắn arc chồng nhau
         chapter.UpdatedBy = cmd.UserId.ToString();
         chapter.UpdatedAt = DateTime.UtcNow;
+        await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, chapter, ct, links: wanted);
         await db.SaveChangesAsync(ct);
         return Result<StoryChapterDto>.Success(await StoryAccess.ChapterDtoAsync(db, chapter, ct));
     }

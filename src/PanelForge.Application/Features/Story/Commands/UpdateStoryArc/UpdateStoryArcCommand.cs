@@ -16,14 +16,15 @@ public sealed class UpdateStoryArcCommandHandler(IPanelForgeDbContext db, IWorks
 {
     public async Task<Result<StoryArcDto>> Handle(UpdateStoryArcCommand cmd, CancellationToken ct)
     {
-        if (!await StoryAccess.CanWriteAsync(auth, cmd.UserId, cmd.SeriesId, ct))
-            return StoryAccess.Forbidden<StoryArcDto>("Chỉ Writer của Series được sửa arc.");
+        if (!await StoryAccess.CanEditContentAsync(auth, cmd.UserId, cmd.SeriesId, ct))
+            return StoryAccess.Forbidden<StoryArcDto>("Series Writer, Editor or Producer required.");
 
         var arc = await StoryAccess.FindArcAsync(db, cmd.SeriesId, cmd.ArcId, ct);
         if (arc is null) return Result<StoryArcDto>.Failure("Không tìm thấy arc.", ResultErrorCodes.NotFound);
         if (arc.RowVersion != cmd.RowVersion) return StoryAccess.Stale<StoryArcDto>("Arc");
         if (StoryAccess.Apply<StoryArcDto>(() => arc.UpdateDetails(cmd.Title, cmd.Goal)) is { } invalid) return invalid;
 
+        await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, arc, ct);
         await db.SaveChangesAsync(ct);
         return Result<StoryArcDto>.Success(await StoryAccess.ArcDtoAsync(db, arc, ct));
     }

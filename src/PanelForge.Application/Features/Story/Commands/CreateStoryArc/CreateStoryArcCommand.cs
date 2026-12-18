@@ -17,7 +17,7 @@ public sealed class CreateStoryArcCommandHandler(IPanelForgeDbContext db, IWorks
 {
     public async Task<Result<StoryArcDto>> Handle(CreateStoryArcCommand cmd, CancellationToken ct)
     {
-        if (!await StoryAccess.CanWriteAsync(auth, cmd.UserId, cmd.SeriesId, ct))
+        if (!await StoryAccess.IsSeriesWriterAsync(auth, cmd.UserId, cmd.SeriesId, ct))
             return StoryAccess.Forbidden<StoryArcDto>("Chỉ Writer của Series được tạo arc.");
 
         var lastOrder = await db.StoryArcs.Where(a => a.SeriesId == cmd.SeriesId).MaxAsync(a => (int?)a.Order, ct) ?? 0;
@@ -26,6 +26,7 @@ public sealed class CreateStoryArcCommandHandler(IPanelForgeDbContext db, IWorks
             return invalid;
 
         db.StoryArcs.Add(arc);
+        await StoryHistory.RecordAsync(db, auth, cmd.SeriesId, cmd.UserId, arc, ct);
         await db.SaveChangesAsync(ct);
         return Result<StoryArcDto>.Success(StoryArcDto.From(arc, []));
     }

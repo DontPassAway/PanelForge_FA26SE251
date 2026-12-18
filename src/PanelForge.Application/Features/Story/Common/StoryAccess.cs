@@ -9,23 +9,19 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Story.Common;
 
-/// <summary>
-/// Quyền lớp cốt truyện, phần P0 (spec V3 §3, Q61, A5): Writer của Series tạo, sửa, sắp, đóng, mở lại arc và đặt thời gian
-/// truyện; Producer và Writer gắn chương vào arc; mọi vai trong Series, Producer và Publisher của Studio được đọc.
-/// Editor/Producer sửa nội dung kèm StoryRevision là P1.
-/// </summary>
+/// <summary>Series-scoped story permissions (Q61 and STY-Q2).</summary>
 internal static class StoryAccess
 {
     private static readonly WorkspaceRole[] WriterOnly = [WorkspaceRole.Writer];
-    private static readonly WorkspaceRole[] ChapterArrangers = [WorkspaceRole.Producer, WorkspaceRole.Writer];
+    private static readonly WorkspaceRole[] ContentEditors = [WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer];
     private static readonly WorkspaceRole[] Readers =
         [WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, WorkspaceRole.Letterer, WorkspaceRole.Editor, WorkspaceRole.Publisher];
 
-    public static Task<bool> CanWriteAsync(IWorkspaceAuthorizationService auth, Guid userId, Guid seriesId, CancellationToken ct) =>
+    public static Task<bool> IsSeriesWriterAsync(IWorkspaceAuthorizationService auth, Guid userId, Guid seriesId, CancellationToken ct) =>
         auth.HasSeriesRoleAsync(userId, seriesId, WriterOnly, ct);
 
-    public static Task<bool> CanArrangeChaptersAsync(IWorkspaceAuthorizationService auth, Guid userId, Guid seriesId, CancellationToken ct) =>
-        auth.HasSeriesRoleAsync(userId, seriesId, ChapterArrangers, ct);
+    public static Task<bool> CanEditContentAsync(IWorkspaceAuthorizationService auth, Guid userId, Guid seriesId, CancellationToken ct) =>
+        auth.HasSeriesRoleAsync(userId, seriesId, ContentEditors, ct);
 
     public static async Task<bool> CanReadAsync(IWorkspaceAuthorizationService auth, Guid userId, Guid seriesId, CancellationToken ct) =>
         await auth.HasSeriesRoleAsync(userId, seriesId, Readers, ct)
