@@ -108,7 +108,11 @@ public class ImageAspectTests
             ? Json("""{"error":{"code":400,"status":"INVALID_ARGUMENT"}}""", HttpStatusCode.BadRequest)
             : GeminiImage());
 
-        (await GeminiAsync(handler, 0.5)).Succeeded.Should().BeTrue();
+        var result = await GeminiAsync(handler, 0.5);
+        result.Succeeded.Should().BeTrue();
+        result.WasDowngraded.Should().BeTrue();
+        result.ActualWidth.Should().BeNull();
+        result.ActualHeight.Should().BeNull();
 
         handler.Bodies.Should().HaveCount(2);
         handler.Bodies[1].Should().NotContain("imageConfig");
@@ -134,7 +138,9 @@ public class ImageAspectTests
             ? Json("""{"error":{"code":"invalid_value","param":"size"}}""", HttpStatusCode.BadRequest)
             : OpenAiImage());
 
-        (await OpenAiAsync(handler, 1.5)).Succeeded.Should().BeTrue();
+        var result = await OpenAiAsync(handler, 1.5);
+        result.Succeeded.Should().BeTrue();
+        result.WasDowngraded.Should().BeTrue();
 
         handler.Bodies.Should().HaveCount(2);
         handler.Bodies[1].Should().NotContain("\"size\"");
@@ -149,5 +155,71 @@ public class ImageAspectTests
 
         res.SafetyBlocked.Should().BeTrue();
         handler.Bodies.Should().ContainSingle("prompt bị chặn không gửi lại");
+    }
+
+    private static IImageGenerator Generator(string provider, Handler handler) =>
+        provider == ImageProviders.Gemini
+            ? new GeminiImageGenerator(new HttpClient(handler), new())
+            : new OpenAiImageGenerator(new HttpClient(handler), new());
+
+    [Theory]
+    [InlineData(ImageProviders.Gemini, "aspectRatio")]
+    [InlineData(ImageProviders.Gemini, "ASPECT_RATIO")]
+    [InlineData(ImageProviders.Gemini, "IMAGECONFIG")]
+    [InlineData(ImageProviders.Gemini, "image_config")]
+    [InlineData(ImageProviders.OpenAi, "size")]
+    public async Task StrictAspect_RejectsUnsupportedSizeWithoutRetry(string provider, string field)
+    {
+        var handler = new Handler(_ => Json($$$"""{"error":{"param":"{{{field}}}"}}""", HttpStatusCode.BadRequest));
+        var result = await Generator(provider, handler).GenerateAsync(
+            new(provider, "model", "k", "a fox", [], AspectRatio: 1.5, StrictAspect: true), default);
+
+        handler.Bodies.Should().ContainSingle();
+        result.Succeeded.Should().BeFalse();
+        result.ErrorCode.Should().Be("PROVIDER_ERROR");
+        result.ErrorMessage.Should().Contain("tỉ lệ");
+        result.WasDowngraded.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("API_KEY_INVALID")]
+    [InlineData("Invalid contents")]
+    public async Task Gemini_StrictAspect_UnrelatedBadRequestReturnsGenericError(string message)
+    {
+        var handler = new Handler(_ => Json($$$"""{"error":{"message":"{{{message}}}"}}""", HttpStatusCode.BadRequest));
+        var result = await Generator(ImageProviders.Gemini, handler).GenerateAsync(
+            new(ImageProviders.Gemini, "model", "k", "a fox", [], AspectRatio: 1.5, StrictAspect: true), default);
+
+        handler.Bodies.Should().ContainSingle();
+        result.ErrorCode.Should().Be("PROVIDER_ERROR");
+        result.ErrorMessage.Should().Contain("HTTP 400").And.NotContain("tỉ lệ").And.NotContain(message);
+        result.WasDowngraded.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(ImageProviders.Gemini)]
+    [InlineData(ImageProviders.OpenAi)]
+    public async Task GuideFrame_DescribesCellsAndReportsActualImageDimensions(string provider)
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(31, 19);
+        bitmap.Erase(SkiaSharp.SKColors.White);
+        using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        var b64 = Convert.ToBase64String(png.ToArray());
+        var handler = new Handler(_ => provider == ImageProviders.Gemini
+            ? Json($$$"""{"candidates":[{"content":{"parts":[{"inlineData":{"data":"{{{b64}}}"}}]}}]}""")
+            : Json($$$"""{"data":[{"b64_json":"{{{b64}}}"}]}"""));
+        var result = await Generator(provider, handler).GenerateAsync(
+            new(provider, "model", "k", "a fox", [new(ImageReference.GuideFrameLabel, "image/png", b64)],
+                AspectRatio: 1, Tool: "LineArt"), default);
+
+        var body = handler.Bodies.Single()!;
+        body.Should().NotContain("LineArt");
+        var prompt = provider == ImageProviders.Gemini
+            ? JsonNode.Parse(body)!["contents"]![0]!["parts"]![0]!["text"]!.GetValue<string>()
+            : body;
+        prompt.Should().Contain("ảnh bố cục khung của trang, vẽ mỗi cảnh đúng trong ô tương ứng").And.NotContain("nhân vật");
+        result.ActualWidth.Should().Be(31);
+        result.ActualHeight.Should().Be(19);
+        result.WasDowngraded.Should().BeFalse();
     }
 }
