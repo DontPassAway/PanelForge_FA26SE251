@@ -90,7 +90,16 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
         if (aspect is null || res.StatusCode != HttpStatusCode.BadRequest)
             return await ReadAsync(started, res, ct);
 
-        if (req.StrictAspect) return ImageGen.AspectRejected(started);
+        if (req.StrictAspect)
+        {
+            var error = await res.Content.ReadAsStringAsync(ct);
+            return error.Contains("aspectRatio", StringComparison.OrdinalIgnoreCase)
+                || error.Contains("aspect_ratio", StringComparison.OrdinalIgnoreCase)
+                || error.Contains("imageConfig", StringComparison.OrdinalIgnoreCase)
+                || error.Contains("image_config", StringComparison.OrdinalIgnoreCase)
+                ? ImageGen.AspectRejected(started)
+                : await ReadAsync(started, res, ct);
+        }
         using var retry = Message(req, null);
         using var fallback = await http.SendAsync(retry, ct);
         return (await ReadAsync(started, fallback, ct)) with { WasDowngraded = true };

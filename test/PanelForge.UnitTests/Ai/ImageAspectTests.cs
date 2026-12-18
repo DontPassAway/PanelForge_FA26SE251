@@ -163,11 +163,14 @@ public class ImageAspectTests
             : new OpenAiImageGenerator(new HttpClient(handler), new());
 
     [Theory]
-    [InlineData(ImageProviders.Gemini)]
-    [InlineData(ImageProviders.OpenAi)]
-    public async Task StrictAspect_RejectsUnsupportedSizeWithoutRetry(string provider)
+    [InlineData(ImageProviders.Gemini, "aspectRatio")]
+    [InlineData(ImageProviders.Gemini, "ASPECT_RATIO")]
+    [InlineData(ImageProviders.Gemini, "IMAGECONFIG")]
+    [InlineData(ImageProviders.Gemini, "image_config")]
+    [InlineData(ImageProviders.OpenAi, "size")]
+    public async Task StrictAspect_RejectsUnsupportedSizeWithoutRetry(string provider, string field)
     {
-        var handler = new Handler(_ => Json("""{"error":{"param":"size"}}""", HttpStatusCode.BadRequest));
+        var handler = new Handler(_ => Json($$$"""{"error":{"param":"{{{field}}}"}}""", HttpStatusCode.BadRequest));
         var result = await Generator(provider, handler).GenerateAsync(
             new(provider, "model", "k", "a fox", [], AspectRatio: 1.5, StrictAspect: true), default);
 
@@ -175,6 +178,21 @@ public class ImageAspectTests
         result.Succeeded.Should().BeFalse();
         result.ErrorCode.Should().Be("PROVIDER_ERROR");
         result.ErrorMessage.Should().Contain("tỉ lệ");
+        result.WasDowngraded.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("API_KEY_INVALID")]
+    [InlineData("Invalid contents")]
+    public async Task Gemini_StrictAspect_UnrelatedBadRequestReturnsGenericError(string message)
+    {
+        var handler = new Handler(_ => Json($$$"""{"error":{"message":"{{{message}}}"}}""", HttpStatusCode.BadRequest));
+        var result = await Generator(ImageProviders.Gemini, handler).GenerateAsync(
+            new(ImageProviders.Gemini, "model", "k", "a fox", [], AspectRatio: 1.5, StrictAspect: true), default);
+
+        handler.Bodies.Should().ContainSingle();
+        result.ErrorCode.Should().Be("PROVIDER_ERROR");
+        result.ErrorMessage.Should().Contain("HTTP 400").And.NotContain("tỉ lệ").And.NotContain(message);
         result.WasDowngraded.Should().BeFalse();
     }
 

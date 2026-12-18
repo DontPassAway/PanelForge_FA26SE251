@@ -53,18 +53,25 @@ public class FakeImageGeneratorTests
         result.WasDowngraded.Should().BeFalse();
         using var bitmap = SKBitmap.Decode(Convert.FromBase64String(result.ImageBase64!));
         (bitmap.Width, bitmap.Height).Should().Be((width, height));
-        bitmap.GetPixel(20, 10).Red.Should().Be((byte)skyRed);
-        bitmap.Pixels.Any(p => p.Red != p.Green || p.Green != p.Blue).Should().Be(tool == "FlatColor");
-        bitmap.GetPixel(width - 20, 10).Should().NotBe(bitmap.GetPixel(width - 20, 250));
+        var pixels = bitmap.Pixels;
+        pixels.Count(p => p.Red == skyRed).Should().BeGreaterThan(pixels.Length / 10);
+        pixels.Any(p => p.Red != p.Green || p.Green != p.Blue).Should().Be(tool == "FlatColor");
     }
 
     [Fact]
-    public async Task Demo_RepeatedPromptCreatesDifferentBytes()
+    public async Task Demo_RepeatedPromptChangesCentralPanel()
     {
         var generator = new FakeImageGenerator();
         var request = new ImageGenRequest(ImageProviders.Gemini, "model", null, "fox", []);
         var first = await generator.GenerateAsync(request, default);
         var second = await generator.GenerateAsync(request, default);
-        second.ImageBase64.Should().NotBe(first.ImageBase64);
+        using var a = SKBitmap.Decode(Convert.FromBase64String(first.ImageBase64!));
+        using var b = SKBitmap.Decode(Convert.FromBase64String(second.ImageBase64!));
+        var center = SKRectI.Create((a.Width - 256) / 2, (a.Height - 256) / 2, 256, 256);
+        using var panelA = new SKBitmap();
+        using var panelB = new SKBitmap();
+        a.ExtractSubset(panelA, center).Should().BeTrue();
+        b.ExtractSubset(panelB, center).Should().BeTrue();
+        panelA.Pixels.SequenceEqual(panelB.Pixels).Should().BeFalse();
     }
 }

@@ -6,6 +6,8 @@ namespace PanelForge.AI.Gateway;
 /// <summary>Gateway demo Development. Chỉ dùng dữ liệu mẫu nhúng, không gọi nhà cung cấp.</summary>
 public sealed class FakeImageGenerator : IImageGenerator
 {
+    private static int lastOffset = -1;
+
     public Task<ImageGenResponse> GenerateAsync(ImageGenRequest req, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -29,14 +31,16 @@ public sealed class FakeImageGenerator : IImageGenerator
         var height = (int)Math.Round(edge / Math.Max(1, ratio));
         using var bitmap = new SKBitmap(width, height);
         using var canvas = new SKCanvas(bitmap);
-        using var shader = SKShader.CreateBitmap(tile, SKShaderTileMode.Repeat, SKShaderTileMode.Repeat);
+        // Dịch cả lát mẫu để phần trong ô vẫn khác sau khi ép khung hoặc vá panel.
+        int offset;
+        do
+        {
+            offset = Random.Shared.Next(tile.Width * tile.Height);
+        } while (Interlocked.Exchange(ref lastOffset, offset) == offset);
+        var matrix = SKMatrix.CreateTranslation(offset % tile.Width, offset / tile.Width);
+        using var shader = SKShader.CreateBitmap(tile, SKShaderTileMode.Repeat, SKShaderTileMode.Repeat, matrix);
         using var paint = new SKPaint { Shader = shader };
         canvas.DrawPaint(paint);
-
-        // Dấu riêng cho mỗi lượt để kho tài sản không gộp hai ảnh demo theo SHA-256.
-        var stamp = Guid.NewGuid().ToByteArray();
-        for (var i = 0; i < stamp.Length; i++)
-            bitmap.SetPixel(i, 0, new SKColor(stamp[i], stamp[i], stamp[i]));
 
         using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
         return Task.FromResult(ImageGen.Ok(started, png.ToArray(), "image/png", 100, 200));
