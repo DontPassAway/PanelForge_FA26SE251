@@ -92,7 +92,8 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
             ReaderLayout: series.ReaderLayout,
-            AiEnabled: series.AiEnabled
+            AiEnabled: series.AiEnabled,
+            AiTriesPerPageStage: series.AiTriesPerPageStage
         );
 
         return Result<SeriesDetailDto>.Success(detail);

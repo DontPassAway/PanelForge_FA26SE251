@@ -20,6 +20,9 @@ public sealed record AiImageChainCapabilities(int MaxReferences, IReadOnlyList<P
     public int PanelSheetLimit(int existingReferences) =>
         Math.Clamp(MaxReferences - existingReferences, 0, AiImageDraftRules.MaxReferences);
 
+    public int PageSheetLimit(AiImageTool tool) =>
+        Math.Max(0, MaxReferences - 1 - (tool is AiImageTool.LineArt or AiImageTool.FlatColor ? 1 : 0));
+
     public int BibleSheetLimit => Math.Min(1, MaxReferences);
 }
 
@@ -41,6 +44,8 @@ public sealed record AiImageModelChoice(IReadOnlyList<AiImageAttempt> Attempts, 
 /// </summary>
 public static class AiImageModels
 {
+    public static string Feature(string template) => $"AiAgents.Copilot.{template}";
+
     private const int HistorySize = 10;
 
     /// <summary>Chỉ giữ khổ dùng được ở mọi lần thử, với diện tích nhỏ nhất của từng tỉ lệ.</summary>

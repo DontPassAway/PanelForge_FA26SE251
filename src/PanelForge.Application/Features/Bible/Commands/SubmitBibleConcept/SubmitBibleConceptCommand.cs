@@ -43,7 +43,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
 
     public async Task<Result<BibleEntryRevisionDto>> Handle(SubmitBibleConceptCommand cmd, CancellationToken ct)
     {
-        if (_auth is not null && !await _auth.HasSeriesRoleAsync(cmd.ArtistUserId, cmd.SeriesId, [WorkspaceRole.Artist], ct))
+        if (_auth is not null && !await BibleConceptAccess.IsArtistAsync(_auth, cmd.ArtistUserId, cmd.SeriesId, ct))
             return Result<BibleEntryRevisionDto>.Failure("Chỉ Artist của Series được nộp concept.", ResultErrorCodes.Forbidden);
 
         var body = cmd.Body;
@@ -104,7 +104,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
                 ResultErrorCodes.Conflict);
 
         // Chốt 2026-12-05: đã có người được giao (thời kỳ trước, rồi tới cả mục) thì chỉ người đó được nộp; chưa giao thì Artist nào cũng được.
-        if (entry.AssignedArtistFor(target) is { } assignee && assignee != cmd.ArtistUserId)
+        if (!BibleConceptAccess.CanSubmit(entry, target, cmd.ArtistUserId))
             return Result<BibleEntryRevisionDto>.Failure(
                 "Thiết kế này đã giao cho Artist khác; chỉ người được giao được nộp bản vẽ.", ResultErrorCodes.Forbidden);
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PanelForge.Application.Features.Bible.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.AI.Contracts;
@@ -16,12 +17,11 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
 
 /// <summary>
-/// Plan 19 AIIMG-02 (Q45): Editor của Series xếp một job sinh ảnh Model Sheet cho mục Bible có thiết kế hình (Nhân vật, Địa điểm,
-/// Đạo cụ). Mô tả lấy từ định nghĩa của Writer, Editor thêm yêu cầu; ảnh Concept / reference hiện hành của mục gửi kèm để giữ thiết kế.
+/// Artist tạo Model Sheet cho biến thể được giao. Chỉ dùng concept đã khoá Canon làm ảnh tham chiếu.
 /// Kiểm quyền, mức AI, quota và giới hạn hàng đợi trước khi lưu; worker nền sinh ảnh. Prompt và bản Bible tham chiếu chốt lúc tạo (BR-10).
 /// </summary>
 public sealed record CreateBibleAiImageDraftCommand(
-    Guid SeriesId, Guid BibleEntryId, Guid UserId, string? Instruction, Guid? ParentDraftId = null)
+    Guid SeriesId, Guid BibleEntryId, Guid UserId, string? Instruction, Guid? ParentDraftId = null, Guid? TargetRevisionId = null)
     : IRequest<Result<AiImageDraftDto>>;
 
 public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<CreateBibleAiImageDraftCommand, Result<AiImageDraftDto>>
@@ -51,8 +51,8 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
         if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
         if (series.AiImageLevel == AiImageLevel.Off)
             return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
-        if (await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct) != WorkspaceRole.Editor)
-            return Fail("Chỉ Editor của Series sinh được ảnh AI (Q45).", ResultErrorCodes.Forbidden);
+        if (!await BibleConceptAccess.IsArtistAsync(_auth, cmd.UserId, series.Id, ct))
+            return Fail("Chỉ Artist của Series được tạo Model Sheet.", ResultErrorCodes.Forbidden);
 
         // BR-03: mục phải thuộc Bible của Series trên route
         var bibleId = await _db.SeriesBibles.AsNoTracking().Where(b => b.SeriesId == series.Id)
@@ -72,18 +72,23 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
             if (parent is null || parent.BibleEntryId != entry.Id) return Fail("Nháp gốc không thuộc mục Bible này.", ResultErrorCodes.NotFound);
             if (!parent.IsFinished) return Fail("Nháp gốc còn đang chạy, chờ xong rồi sinh lại.", ResultErrorCodes.Conflict);
         }
+        var parentTarget = parent == null ? null : AiImageDraftRules.BibleTarget(parent);
+        if (cmd.TargetRevisionId.HasValue && parentTarget.HasValue && cmd.TargetRevisionId != parentTarget)
+            return Fail("Biến thể không khớp nháp gốc.", ResultErrorCodes.Conflict);
+        var targetId = cmd.TargetRevisionId ?? parentTarget;
+        var target = targetId == null ? entry.GetDisplayRevision() : entry.Revisions.FirstOrDefault(r => r.Id == targetId);
+        if (targetId.HasValue && target == null) return Fail("Không tìm thấy biến thể.", ResultErrorCodes.NotFound);
+        if (!BibleConceptAccess.CanSubmit(entry, target, cmd.UserId))
+            return Fail("Thiết kế đã giao cho Artist khác.", ResultErrorCodes.Forbidden);
+        if (target is { IsLocked: true }) return Fail("Biến thể đã khoá Canon.", ResultErrorCodes.Conflict);
+        if (target != null && !entry.LatestRevisionPerStage().Contains(target))
+            return Fail("Hãy tạo Model Sheet cho bản mới nhất của biến thể.", ResultErrorCodes.Conflict);
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();
 
         var config = await _db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, ct);
-        // Key ảnh nằm ở Admin (tuyến Ảnh của nền tảng); Studio chưa có cấu hình AI = chưa giới hạn quota ảnh.
-        var pendingInWorkspace = await _db.AiImageDrafts.AsNoTracking().CountAsync(d => d.WorkspaceId == series.WorkspaceId
-            && (d.Status == AiImageDraftStatus.Queued || d.Status == AiImageDraftStatus.Running), ct);
-        if (config is not null && !config.HasImageQuotaFor(pendingInWorkspace + 1))
-            return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}, đang chờ {pendingInWorkspace}).",
-                ResultErrorCodes.AiQuotaExceeded);
-        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
-        if (!route.IsSuccess) return Fail(route.ErrorMessage!, route.ErrorCode!);
-        var chosen = AiImageModels.Choose(route.Value!, series);
+        var terms = AiPageDraftRules.BlockedTerms(config?.ImageBlockedTerms ?? [], instruction);
+        if (terms.Length > 0) return Result<AiImageDraftDto>.Failure("Lời dặn chứa từ bị cấm.", ResultErrorCodes.AiBlockedTerms, terms);
+        var chosen = await AiPageDraftRules.ChooseAsync(_db, _keyProtector, series, ct);
         if (!chosen.IsSuccess) return Fail(chosen.ErrorMessage!, chosen.ErrorCode!);
         var (provider, model) = (chosen.Value!.Provider, chosen.Value.Model);
 
@@ -101,14 +106,17 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
             return Fail($"Mục này đang có {pendingForEntry} Model Sheet chờ (tối đa {AiImageDraftRules.MaxPendingPerPanel}). Dùng hoặc bỏ bớt rồi sinh tiếp.",
                 ResultErrorCodes.Conflict);
 
-        // Ảnh hiện hành của mục (Concept của bản đang hiển thị, hoặc reference của mục) làm tham chiếu để giữ thiết kế
-        var display = entry.GetDisplayRevision();
-        var hasReference = !string.IsNullOrWhiteSpace(display?.ConceptImageUrl) || !string.IsNullOrWhiteSpace(entry.ReferenceImageUrl);
-        var editable = AiImageDraftRules.BuildModelSheet(entry.Category, entry.Name, entry.Description, instruction);
+        // Mảng truy vết Model Sheet: bản đích trước, sau đó là bản Canon tham chiếu (nếu có).
+        var reference = entry.Revisions.Where(r => r.IsLocked && !string.IsNullOrWhiteSpace(r.ConceptImageUrl))
+            .OrderByDescending(r => r.LockedAt).ThenBy(r => r.Id).FirstOrDefault();
+        var hasReference = reference != null;
+        var revisionIds = new[] { target?.Id, reference?.Id }.OfType<Guid>();
+        var editable = AiImageDraftRules.BuildModelSheet(entry.Category, entry.Name, AiImageDraftRules.SnapshotDescription(target) ?? entry.Description, instruction);
+        if (target != null) editable += $"\nVariant: {target.StageName}";
         var prompt = AiImageDraftRules.Compose(editable, AiImageDraftRules.ModelSheetConstraints(hasReference));
 
         var draft = AiImageDraft.CreateForBibleEntry(series.WorkspaceId, series.Id, entry.Id, cmd.UserId, instruction, prompt,
-            AiImageDraftRules.ModelSheetTemplate, JsonSerializer.Serialize(display is null ? [] : new[] { display.Id }),
+            AiImageDraftRules.ModelSheetTemplate, JsonSerializer.Serialize(revisionIds),
             JsonSerializer.Serialize(hasReference ? new[] { entry.Id } : []), parent?.Id, provider, model);
         draft.CreatedBy = cmd.UserId.ToString();
         _db.AiImageDrafts.Add(draft);

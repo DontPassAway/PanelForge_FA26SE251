@@ -83,6 +83,10 @@ public static class ResultErrorCodes
     /// ErrorDetails có <c>chapterStatus</c>, <c>scriptStatus</c> (Plan 19 §6.8).
     /// </summary>
     public const string AiChapterNotStarted = "AI_CHAPTER_NOT_STARTED";
+    public const string AiTriesExhausted = "AI_TRIES_EXHAUSTED";
+    public const string AiBlockedTerms = "AI_BLOCKED_TERMS";
+    public const string AiSheetMissing = "AI_SHEET_MISSING";
+    public const string AiSheetLimit = "AI_SHEET_LIMIT";
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
     /// <summary>
     /// Panel đã đủ nháp AI chờ duyệt ở bước này (TASK-425.30) → HTTP 409; ErrorDetails có <c>discardDraftIds</c> = (các) bản cũ nhất sẽ bị bỏ

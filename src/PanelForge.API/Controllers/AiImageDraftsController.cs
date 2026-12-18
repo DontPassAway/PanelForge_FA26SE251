@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using PanelForge.Application.Features.AiImages.Commands.CreateAiPageDraft;
+using PanelForge.Application.Features.AiImages.Queries.PageDrafts;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -42,6 +44,50 @@ public sealed class AiImageDraftsController : ControllerBase
 
     public AiImageDraftsController(IMediator mediator) => _mediator = mediator;
 
+    [HttpGet("api/chapters/{chapterId:guid}/pages/{pageId:guid}/ai-image-estimate")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiPageEstimateDto), 200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    public async Task<IActionResult> Estimate(Guid chapterId, Guid pageId, [FromQuery] Guid stageId,
+        CancellationToken ct, [FromQuery] AiImageDraftKind kind = AiImageDraftKind.Page)
+    {
+        var result = await _mediator.Send(new GetAiImageEstimateQuery(chapterId, pageId, stageId, CurrentUserId, kind), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("api/chapters/{chapterId:guid}/pages/{pageId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(AiImageDraftDto), 202)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    [ProducesResponseType(429)]
+    [ProducesResponseType(503)]
+    public async Task<IActionResult> CreatePage(Guid chapterId, Guid pageId, [FromBody] CreateAiPageDraftRequest body, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new CreateAiPageDraftCommand(chapterId, pageId, body.StageId, CurrentUserId, body.Instruction), ct);
+        return result.IsSuccess ? Accepted(result.Value) : ToError(result);
+    }
+
+    [HttpGet("api/chapters/{chapterId:guid}/pages/{pageId:guid}/ai-image-drafts")]
+    [RequireWorkspaceRole]
+    [ProducesResponseType(typeof(IReadOnlyList<AiImageDraftDto>), 200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    public async Task<IActionResult> ListPage(Guid chapterId, Guid pageId, [FromQuery] Guid stageId,
+        [FromQuery] bool includeDiscarded, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ListPageAiImageDraftsQuery(chapterId, pageId, stageId, CurrentUserId, includeDiscarded), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
     private Guid CurrentUserId =>
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value, out var id) ? id : Guid.Empty;
 
@@ -54,6 +100,11 @@ public sealed class AiImageDraftsController : ControllerBase
     [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    [ProducesResponseType(503)]
     public async Task<IActionResult> Create(
         [FromRoute] Guid seriesId, [FromRoute] Guid panelId, [FromBody] CreateAiImageDraftRequest? body, CancellationToken ct)
     {
@@ -71,6 +122,11 @@ public sealed class AiImageDraftsController : ControllerBase
     [HttpPost("api/series/{seriesId:guid}/panels/{panelId:guid}/ai-image-drafts/preview")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
     public async Task<IActionResult> Preview(
         [FromRoute] Guid seriesId, [FromRoute] Guid panelId, [FromBody] CreateAiImageDraftRequest? body, CancellationToken ct)
     {
@@ -88,6 +144,10 @@ public sealed class AiImageDraftsController : ControllerBase
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/batch")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(IReadOnlyList<AiImageDraftBatchItemDto>), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
     public async Task<IActionResult> CreateBatch([FromRoute] Guid seriesId, [FromBody] CreateAiImageDraftBatchRequest body, CancellationToken ct)
     {
         var panelIds = body.PanelIds?.Distinct().ToList() ?? [];
@@ -292,18 +352,24 @@ public sealed class AiImageDraftsController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/series/{seriesId}/bible/entries/{entryId}/ai-image-drafts — Editor xếp job sinh Model Sheet cho mục Bible
+    /// POST /api/series/{seriesId}/bible/entries/{entryId}/ai-image-drafts — Artist xếp job sinh Model Sheet cho mục Bible
     /// (Plan 19 AIIMG-02). 202 + AiImageDraftDto (bibleEntryId).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/ai-image-drafts")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    [ProducesResponseType(429)]
+    [ProducesResponseType(503)]
     public async Task<IActionResult> CreateForBibleEntry(
         [FromRoute] Guid seriesId, [FromRoute] Guid entryId, [FromBody] CreateBibleAiImageDraftRequest? body, CancellationToken ct)
     {
         var result = await _mediator.Send(new CreateBibleAiImageDraftCommand(seriesId, entryId, CurrentUserId, body?.Instruction,
-            body?.ParentDraftId), ct);
+            body?.ParentDraftId, body?.TargetRevisionId), ct);
         return result.IsSuccess ? Accepted(result.Value) : ToError(result);
     }
 
@@ -319,18 +385,22 @@ public sealed class AiImageDraftsController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/use-in-bible — Editor nộp Model Sheet làm Concept cho bản hiện hành của mục;
-    /// Canon do một Editor khác khoá (BR-06). 200 + BibleEntryRevisionDto.
+    /// POST /api/series/{seriesId}/ai-image-drafts/{draftId}/use-in-bible — Artist nộp Model Sheet làm Concept cho bản hiện hành của mục;
+    /// Canon do Editor khoá (BR-06). 200 + BibleEntryRevisionDto.
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/use-in-bible")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(BibleEntryRevisionDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
     public async Task<IActionResult> UseInBible(
         [FromRoute] Guid seriesId, [FromRoute] Guid draftId, [FromBody] UseBibleAiImageDraftRequest? body, CancellationToken ct)
     {
         var result = await _mediator.Send(new UseBibleAiImageDraftCommand(seriesId, draftId, CurrentUserId,
-            body?.ExpectedVersionNumber, body?.Note), ct);
+            body?.ExpectedVersionNumber, body?.Note, body?.TargetRevisionId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
@@ -351,6 +421,13 @@ public sealed class AiImageDraftsController : ControllerBase
     [HttpPost("api/series/{seriesId:guid}/ai-image-drafts/{draftId:guid}/regenerate")]
     [RequireWorkspaceRole]
     [ProducesResponseType(typeof(AiImageDraftDto), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    [ProducesResponseType(429)]
+    [ProducesResponseType(503)]
     public async Task<IActionResult> Regenerate(
         [FromRoute] Guid seriesId, [FromRoute] Guid draftId, [FromBody] RegenerateAiImageDraftRequest? body, CancellationToken ct)
     {
@@ -360,6 +437,14 @@ public sealed class AiImageDraftsController : ControllerBase
         {
             var sheet = await _mediator.Send(new CreateBibleAiImageDraftCommand(seriesId, entryId, CurrentUserId, body?.Instruction, draftId), ct);
             return sheet.IsSuccess ? Accepted(sheet.Value) : ToError(sheet);
+        }
+        if (parent.Value is { Kind: AiImageDraftKind.Page, ChapterId: { } chapterId, PageId: { } pageId, PipelineStageId: { } stageId })
+        {
+            if (body?.EditedPrompt != null || body?.UseParentAsReference == true)
+                return ToError(Result<AiImageDraftDto>.Failure("Nháp trang chỉ cho sửa lời dặn.", ResultErrorCodes.Validation));
+            var page = await _mediator.Send(new CreateAiPageDraftCommand(chapterId, pageId, stageId, CurrentUserId,
+                body?.Instruction, draftId), ct);
+            return page.IsSuccess ? Accepted(page.Value) : ToError(page);
         }
         if (parent.Value.PanelId is not { } panelId)
             return ToError(Result<AiImageDraftDto>.Failure("Chưa hỗ trợ sinh lại nháp ảnh cả trang.", ResultErrorCodes.Validation));
@@ -389,12 +474,12 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
+            ResultErrorCodes.Conflict or ResultErrorCodes.AiSheetMissing or ResultErrorCodes.AiSheetLimit or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
                 or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted
                 or ResultErrorCodes.AiChapterNotStarted => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
-            ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),
+            ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTriesExhausted => StatusCode(StatusCodes.Status429TooManyRequests, body),
             ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
             _ => BadRequest(body)
         };

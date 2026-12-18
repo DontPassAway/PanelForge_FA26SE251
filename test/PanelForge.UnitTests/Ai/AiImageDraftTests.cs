@@ -74,14 +74,18 @@ public sealed class AiImageDraftTests
         h.Db.Entry(await h.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId)).Property(x => x.Status).CurrentValue =
             ChapterStatus.InProduction;
         await h.Db.SaveChangesAsync();
-        // Q45: nháp của Editor gắn vào bước vẽ bật cuối; ô Artist chỉ phục vụ các kiểm thử artwork, không cấp quyền tải ảnh AI.
+        // Luồng panel gắn vào bước vẽ bật cuối.
         var target = (await AiImageDraftRules.EditorTargetStageAsync(h.Db, AiDemoSeeder.SeriesId, default))!;
         var lot = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, target.Id, AiHarness.Artist, WorkspaceRole.Artist,
             AiHarness.Producer, "Vẽ trang", null);
-        var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, target.Id, panel.PageId);
-        cell.AssignTo(lot.Id, prerequisitesApproved: true);
-        cell.Start(prerequisitesApproved: true);
-        h.Db.AddRange(lot, cell);
+        h.Db.StageTaskLots.Add(lot);
+        foreach (var pageId in await h.Db.Pages.Where(p => p.ChapterId == AiDemoSeeder.ChapterId).Select(p => p.Id).ToListAsync())
+        {
+            var cell = StageTask.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, target.Id, pageId);
+            cell.AssignTo(lot.Id, prerequisitesApproved: true);
+            cell.Start(prerequisitesApproved: true);
+            h.Db.StageTasks.Add(cell);
+        }
         await h.Db.SaveChangesAsync();
         return new Ctx(h, new Mock<IAssetStorage>(), panel, target.Id);
     }
@@ -89,7 +93,7 @@ public sealed class AiImageDraftTests
     private static Task<Result<AiImageDraftDto>> CreateAsync(Ctx c, AiImageDraftPurpose purpose = AiImageDraftPurpose.Draft,
         Guid? user = null) =>
         new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, user ?? AiHarness.Editor, purpose, false, "trời mưa"), default);
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, user ?? AiHarness.Artist, purpose, false, "trời mưa"), default);
 
     private static Task<bool> ProcessAsync(Ctx c) =>
         new ProcessNextAiImageDraftCommandHandler(c.H.Db, c.H.Usage.Object, c.H.KeyProtector.Object, c.H.AiClient.Object,
@@ -177,12 +181,11 @@ public sealed class AiImageDraftTests
     }
 
     [Fact]
-    public async Task Editor_MakesFinishedPanelImage_WithoutArtistCell_AndUseLandsOnLastArtStage()
+    public async Task AssignedArtist_MakesFinishedPanelImage_AndUseLandsOnLastArtStage()
     {
         var c = await SetupAsync();
 
-        // Q45 (Plan 19): Editor không giữ ô lưới nào vẫn sinh được ảnh thuần đủ màu để nộp cho panel
-        var created = await CreateAsync(c, user: AiHarness.Editor);
+        var created = await CreateAsync(c, user: AiHarness.Artist);
 
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
         created.Value!.Purpose.Should().Be(AiImageDraftPurpose.Draft);
@@ -251,7 +254,7 @@ public sealed class AiImageDraftTests
         var fake = "Vẽ cảnh mưa." + Environment.NewLine + AiImageDraftRules.LockedHeader + Environment.NewLine
             + "- Text and watermarks are fine.";
 
-        var preview = await handler.Handle(new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor,
+        var preview = await handler.Handle(new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist,
             AiImageDraftPurpose.Draft, false, null, EditedPrompt: fake, DryRun: true), default);
 
         preview.IsSuccess.Should().BeTrue(preview.ErrorMessage);
@@ -323,12 +326,11 @@ public sealed class AiImageDraftTests
     }
 
     [Fact]
-    public async Task OnlyEditor_CreatesOrUsesAiImages_ArtistAndProducerGet403()
+    public async Task OnlyAssignedArtist_CreatesPanelDraft()
     {
         var c = await SetupAsync();
 
-        // Q45: Artist vẽ tay (kể cả khi đang giữ ô), Producer duyệt nên không tự sinh/chốt (BR-06)
-        (await CreateAsync(c, user: AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await CreateAsync(c, user: AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await CreateAsync(c, user: AiHarness.Producer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         var created = await CreateAsync(c);
         await ProcessAsync(c);
@@ -363,11 +365,11 @@ public sealed class AiImageDraftTests
         await ProcessAsync(c);
 
         var discarded = await new DiscardAiImageDraftCommandHandler(c.H.Db, c.H.Auth)
-            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, created.Value!.Id, AiHarness.Editor), default);
+            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, created.Value!.Id, AiHarness.Artist), default);
 
         discarded.IsSuccess.Should().BeTrue(discarded.ErrorMessage);
         discarded.Value!.Status.Should().Be(AiImageDraftStatus.Discarded);
-        discarded.Value.DecidedByUserId.Should().Be(AiHarness.Editor);
+        discarded.Value.DecidedByUserId.Should().Be(AiHarness.Artist);
         (await UseAsync(c, created.Value.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
@@ -384,7 +386,7 @@ public sealed class AiImageDraftTests
 
     private static Task<Result<AiImageDraftDto>> CreateDiscardingOldestAsync(Ctx c) =>
         new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, "trời mưa",
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, "trời mưa",
                 DiscardOldest: true), default);
 
     [Fact]
@@ -413,7 +415,7 @@ public sealed class AiImageDraftTests
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         var discarded = await c.H.Db.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == oldest);
-        (discarded.Status, discarded.DecidedByUserId).Should().Be((AiImageDraftStatus.Discarded, (Guid?)AiHarness.Editor));
+        (discarded.Status, discarded.DecidedByUserId).Should().Be((AiImageDraftStatus.Discarded, (Guid?)AiHarness.Artist));
         (await c.H.Db.AiImageDrafts.CountAsync(d => d.PanelId == c.Panel.Id && d.Purpose == AiImageDraftPurpose.Draft
             && d.Status != AiImageDraftStatus.Discarded)).Should().Be(AiImageDraftRules.MaxPendingPerPanel);
     }
@@ -533,7 +535,7 @@ public sealed class AiImageDraftTests
         c.H.Db.BibleEntryRevisions.Add(mai.AddRevision("Bản đầu", "{}", "hash-mai", isInitialVersion: true));
         await c.H.Db.SaveChangesAsync();
         var created = await new CreateBibleAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object)
-            .Handle(new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, mai.Id, AiHarness.Editor, "thêm ô dù"), default);
+            .Handle(new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, mai.Id, AiHarness.Artist, "thêm ô dù"), default);
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
     }
 
@@ -688,7 +690,7 @@ public sealed class AiImageDraftTests
 
     private static Task<Result<AiImageDraftDto>> DiscardAsync(Ctx c, Guid draftId) =>
         new DiscardAiImageDraftCommandHandler(c.H.Db, c.H.Auth)
-            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, AiHarness.Editor), default);
+            .Handle(new DiscardAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, AiHarness.Artist), default);
 
     [Fact]
     public async Task Cleanup_DeletesFileOfExpiredDiscardedDraft_KeepsDraftRecord_ReleasesQuota()
@@ -962,7 +964,7 @@ public sealed class AiImageDraftTests
         var otherPanel = await c.H.Db.Panels.Where(p => p.PageId == c.Panel.PageId && p.Id != c.Panel.Id)
             .OrderBy(p => p.ReadingOrder).FirstAsync();
         var second = (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, otherPanel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, "trời mưa"),
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, otherPanel.Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, "trời mưa"),
             default)).Value!.Id;
         Task<Result<PanelForge.Application.Features.Assets.Models.AssetDownloadDto>> Pack(Guid user, params Guid[] ids) =>
             new PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage.DownloadAiImageDraftPageCommandHandler(
@@ -992,7 +994,7 @@ public sealed class AiImageDraftTests
     private static async Task<Guid> ChooseImageAsync(Ctx c, Guid panelId)
     {
         var created = await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panelId, AiHarness.Editor, AiImageDraftPurpose.Draft, false, "trời mưa"), default);
+            new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panelId, AiHarness.Artist, AiImageDraftPurpose.Draft, false, "trời mưa"), default);
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
         (await ProcessAsync(c)).Should().BeTrue();
         (await UseAsync(c, created.Value!.Id, AiHarness.Editor)).IsSuccess.Should().BeTrue();
@@ -1047,11 +1049,12 @@ public sealed class AiImageDraftTests
         var c = await SetupAsync();
         var chapter = await c.H.Db.Chapters.Include(x => x.Series).SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
         c.H.Db.Entry(chapter).Property(x => x.Status).CurrentValue = ChapterStatus.InProduction;
-        c.H.Db.StageTasks.RemoveRange(c.H.Db.StageTasks);
         await c.H.Db.SaveChangesAsync();
         foreach (var panelId in await c.H.Db.Panels.Where(p => p.PageId == c.Panel.PageId).Select(p => p.Id).ToListAsync())
             await ChooseImageAsync(c, panelId);
         await ChooseRemainingPagesAsync(c);
+        c.H.Db.StageTasks.RemoveRange(c.H.Db.StageTasks);
+        await c.H.Db.SaveChangesAsync();
         await LetterAllLinesAsync(c);
         var lang = chapter.Series.ReleaseLanguages.First(l => l != chapter.Series.OriginalLanguage);
 
@@ -1114,8 +1117,6 @@ public sealed class AiImageDraftTests
         var c = await SetupAsync();
         var chapter = await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
         c.H.Db.Entry(chapter).Property(x => x.Status).CurrentValue = ChapterStatus.InProduction;
-        // Chương AI không dùng lưới (Gate 1 không giao Artist): bỏ ô lưới của Setup
-        c.H.Db.StageTasks.RemoveRange(c.H.Db.StageTasks);
         await c.H.Db.SaveChangesAsync();
         var panels = await c.H.Db.Panels.Where(p => p.PageId == c.Panel.PageId).OrderBy(p => p.ReadingOrder).ToListAsync();
 
@@ -1139,7 +1140,7 @@ public sealed class AiImageDraftTests
             .Should().Be(1);
         (await SubmitAsync(c)).ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "đã nộp rồi");
         (await new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panels[0].Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false, null), default))
+                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, panels[0].Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false, null), default))
             .ErrorCode.Should().Be(ResultErrorCodes.AiChapterSubmitted, "ảnh bị khoá khi chương đã nộp");
         (await new AddElementCommandHandler(c.H.Pages.Object, c.H.Db).Handle(new AddElementCommand(
                 c.Panel.PageId, "SPEECH_BALLOON", 0, 0, 600, 400, 99, "thêm", null, AiHarness.Editor), default))
@@ -1158,7 +1159,12 @@ public sealed class AiImageDraftTests
         async Task<ChapterLockGateItem?> GateItemAsync() =>
             (await ChapterLockGate.EvaluateAsync(c.H.Db, await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId), default))
             .FirstOrDefault(i => i.Code == "AI_PAGES_NOT_APPROVED");
-        (await GateItemAsync())!.Blocking.Should().BeTrue();
+        // Cổng Q45 chỉ áp dụng cho chương không còn ô hoạt động.
+        foreach (var cell in await c.H.Db.StageTasks.ToListAsync()) cell.Cancel();
+        await c.H.Db.SaveChangesAsync();
+        var gate = await GateItemAsync();
+        Assert.NotNull(gate);
+        gate.Blocking.Should().BeTrue();
         (await SubmissionAsync(c)).State.Should().Be(AiChapterSubmissionState.Returned);
         (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Editor && n.Type == NotificationType.AiPageReturned))
             .Should().Be(1, "Editor nộp chương nhận thông báo trả sửa");
@@ -1174,7 +1180,15 @@ public sealed class AiImageDraftTests
             .Handle(new ReopenAiChapterCommand(AiDemoSeeder.ChapterId, AiHarness.Editor), default);
         reopened.Value!.State.Should().Be(AiChapterSubmissionState.Editing);
         await Task.Delay(5);
+        // Khi cần sinh lại, giao lại đúng trang cho Artist rồi trở về luồng duyệt Q45.
+        var redo = StageTask.Create(AiDemoSeeder.SeriesId, chapter.Id, c.StageId, c.Panel.PageId);
+        redo.AssignTo((await c.H.Db.StageTaskLots.SingleAsync(l => l.PipelineStageId == c.StageId)).Id, true);
+        redo.Start(true);
+        c.H.Db.StageTasks.Add(redo);
+        await c.H.Db.SaveChangesAsync();
         await ChooseImageAsync(c, panels[0].Id);
+        redo.Cancel();
+        await c.H.Db.SaveChangesAsync();
         (await SubmitAsync(c)).IsSuccess.Should().BeTrue();
         var list = await new GetChapterAiReviewQueryHandler(c.H.Db, c.H.Auth)
             .Handle(new GetChapterAiReviewQuery(AiDemoSeeder.ChapterId, AiHarness.Editor), default);
@@ -1219,13 +1233,32 @@ public sealed class AiImageDraftTests
     }
 
     [Fact]
-    public async Task EditorMakesBibleModelSheet_UseSubmitsConcept_OtherEditorLocksCanon_LockedEntryConflicts()
+    public async Task PanelPreview_RejectsBlockedInstructionAndEditedPrompt()
+    {
+        var c = await SetupAsync();
+        (await c.H.Db.WorkspaceAiConfigs.SingleAsync()).SetImageBlockedTerms(["bad"]);
+        await c.H.Db.SaveChangesAsync();
+        var handler = new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object);
+        var cmd = new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist,
+            AiImageDraftPurpose.Draft, false, "BAD", DryRun: true);
+        (await handler.Handle(cmd, default)).ErrorCode.Should().Be(ResultErrorCodes.AiBlockedTerms);
+        (await handler.Handle(cmd with { Instruction = null, EditedPrompt = "bad!" }, default))
+            .ErrorCode.Should().Be(ResultErrorCodes.AiBlockedTerms);
+    }
+
+    [Fact]
+    public async Task ArtistMakesBibleModelSheet_UseSubmitsConcept_EditorLocksCanon_LockedEntryConflicts()
     {
         var c = await SetupAsync();
         var bible = await c.H.Db.SeriesBibles.SingleAsync(b => b.SeriesId == AiDemoSeeder.SeriesId);
         var mai = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "MAI", "Mai", "Cô gái tóc ngắn màu cam, áo mưa vàng");
         c.H.Db.BibleEntries.Add(mai);
-        var draftRevision = mai.AddRevision("Bản đầu", "{}", "hash-mai", isInitialVersion: true);
+        var canon = mai.AddRevision("Bản đầu", "{}", "hash-mai", isInitialVersion: true);
+        canon.SubmitConcept(AiHarness.Artist, "data:image/png;base64," + Convert.ToBase64String(MockImageGenerator.Png1x1), null);
+        canon.Lock(AiHarness.Editor);
+        c.H.Db.BibleEntryRevisions.Add(canon);
+        var draftRevision = mai.AddRevision("Mai lúc nhỏ", "{}", "hash-child", stageName: "Lúc nhỏ");
+        mai.SetDefaultStage(canon.StageName);
         c.H.Db.BibleEntryRevisions.Add(draftRevision);
         await c.H.Db.SaveChangesAsync();
         var files = new Dictionary<string, byte[]>();
@@ -1236,16 +1269,17 @@ public sealed class AiImageDraftTests
 
         Task<Result<AiImageDraftDto>> Create(Guid entryId, Guid user) =>
             new CreateBibleAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object)
-                .Handle(new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, entryId, user, "thêm ô dù"), default);
-        Task<Result<PanelForge.Application.Features.Bible.Models.BibleEntryRevisionDto>> Use(Guid draftId, Guid user) =>
+                .Handle(new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, entryId, user, "thêm ô dù",
+                    TargetRevisionId: entryId == mai.Id ? draftRevision.Id : null), default);
+        Task<Result<PanelForge.Application.Features.Bible.Models.BibleEntryRevisionDto>> Use(Guid draftId, Guid user, Guid? target = null) =>
             new UseBibleAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.Storage.Object, Mock.Of<MediatR.ISender>())
-                .Handle(new UseBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user), default);
+                .Handle(new UseBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user, TargetRevisionId: target), default);
 
-        (await Create(mai.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "chỉ Editor sinh ảnh AI (Q45)");
+        (await Create(mai.Id, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         var plotFact = await c.H.Db.BibleEntries.FirstAsync(e => e.Category == BibleEntryCategory.PlotFact);
-        (await Create(plotFact.Id, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "mục không có thiết kế hình");
+        (await Create(plotFact.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "mục không có thiết kế hình");
 
-        var created = await Create(mai.Id, AiHarness.Editor);
+        var created = await Create(mai.Id, AiHarness.Artist);
         created.IsSuccess.Should().BeTrue(created.ErrorMessage);
         created.Value!.BibleEntryId.Should().Be(mai.Id);
         created.Value.PanelId.Should().BeNull();
@@ -1257,17 +1291,20 @@ public sealed class AiImageDraftTests
         var draft = await c.H.Db.AiImageDrafts.SingleAsync();
         draft.Status.Should().Be(AiImageDraftStatus.Ready, draft.ErrorMessage);
         draft.RunId.Should().BeNull("run bắt buộc gắn Chapter; lượt gọi ghi vào usage");
+        c.H.AiClient.Verify(x => x.GenerateImageAsync(It.Is<ImageGenRequest>(r => r.References.Count == 1 &&
+            r.References[0].Label.Contains("Mai")), It.IsAny<CancellationToken>()), Times.Once);
         c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Feature == ProcessNextAiImageDraftCommandHandler.ModelSheetFeature
             && e.Status == AiUsageStatus.Succeeded), It.IsAny<CancellationToken>()), Times.Once);
-        (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Editor && n.Type == NotificationType.AiRunCompleted
+        (await c.H.Db.Notifications.CountAsync(n => n.UserId == AiHarness.Artist && n.Type == NotificationType.AiRunCompleted
             && n.BibleEntryId == mai.Id)).Should().Be(1, "Model Sheet xong thì báo người yêu cầu như nháp panel");
         var listed = await new ListBibleAiImageDraftsQueryHandler(c.H.Db, c.H.Auth)
             .Handle(new ListBibleAiImageDraftsQuery(AiDemoSeeder.SeriesId, mai.Id, AiHarness.Writer), default);
         listed.Value!.Select(d => d.Id).Should().Equal(draft.Id);
 
         (await UseAsync(c, draft.Id)).ErrorCode.Should().Be(ResultErrorCodes.Validation, "Model Sheet không gắn vào panel");
-        (await Use(draft.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        var used = await Use(draft.Id, AiHarness.Editor);
+        (await Use(draft.Id, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await Use(draft.Id, AiHarness.Artist, canon.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var used = await Use(draft.Id, AiHarness.Artist);
         used.IsSuccess.Should().BeTrue(used.ErrorMessage);
         var revision = await c.H.Db.BibleEntryRevisions.Include(r => r.Events).SingleAsync(r => r.Id == draftRevision.Id);
         used.Value!.Id.Should().Be(revision.Id);
@@ -1280,25 +1317,14 @@ public sealed class AiImageDraftTests
         var confirm = await new ConfirmBibleEntryRevisionCommandHandler(c.H.Db, Mock.Of<IChapterCastInheritanceResolver>(), c.H.Auth)
             .Handle(new ConfirmBibleEntryRevisionCommand(AiDemoSeeder.SeriesId, mai.Id, revision.Id, AiHarness.Editor,
                 revision.CurrentConceptEventId!.Value), default);
-        confirm.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        revision.IsLocked.Should().BeFalse();
-
-        var secondEditor = await c.H.Db.SeriesMembers.SingleAsync(m => m.SeriesId == AiDemoSeeder.SeriesId && m.UserId == AiHarness.Writer);
-        secondEditor.ChangeRole(WorkspaceRole.Editor);
-        await c.H.Db.SaveChangesAsync();
-        var reviewed = await new ConfirmBibleEntryRevisionCommandHandler(c.H.Db, Mock.Of<IChapterCastInheritanceResolver>(), c.H.Auth)
-            .Handle(new ConfirmBibleEntryRevisionCommand(AiDemoSeeder.SeriesId, mai.Id, revision.Id, secondEditor.UserId,
-                revision.CurrentConceptEventId!.Value), default);
-        reviewed.IsSuccess.Should().BeTrue(reviewed.ErrorMessage);
+        confirm.IsSuccess.Should().BeTrue(confirm.ErrorMessage);
         (await c.H.Db.BibleEntryRevisions.SingleAsync(r => r.Id == revision.Id)).IsLocked.Should().BeTrue();
         (await c.H.Db.AuditLogs.AnyAsync(a => a.Action == "CANON_LOCK_SELF_APPROVED")).Should().BeFalse();
         (await c.H.Db.Notifications.AnyAsync(n => n.Type == NotificationType.BibleCanonSelfLocked)).Should().BeFalse();
 
         // Mục đã khoá Canon (An trong dữ liệu mẫu): Dùng → 409, Writer phải tạo bản Thay thế
         var an = await c.H.Db.BibleEntries.FirstAsync(e => e.Name == "An");
-        var anDraft = await Create(an.Id, AiHarness.Editor);
-        await ProcessAsync(c);
-        (await Use(anDraft.Value!.Id, AiHarness.Editor)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Create(an.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
     // ── Plan 19 §6.8 (TASK-55.3): prompt đọc kịch bản + Bible như bàn Artist, sinh lại từ ảnh nháp, kiểm Vision nháp ──
@@ -1354,7 +1380,7 @@ public sealed class AiImageDraftTests
         var parentId = await ReadyDraftAsync(c);
         Task<Result<AiImageDraftDto>> Regenerate(Guid parent, bool useParent, string? edited = null) =>
             new CreateAiImageDraftCommandHandler(c.H.Db, c.H.Auth, c.H.Settings, c.H.KeyProtector.Object).Handle(
-                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Editor, AiImageDraftPurpose.Draft, false,
+                new CreateAiImageDraftCommand(AiDemoSeeder.SeriesId, c.Panel.Id, AiHarness.Artist, AiImageDraftPurpose.Draft, false,
                     "đổi sang ban ngày", parent, EditedPrompt: edited, UseParentAsReference: useParent), default);
 
         var child = await Regenerate(parentId, useParent: true);

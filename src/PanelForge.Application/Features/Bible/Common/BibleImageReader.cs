@@ -22,7 +22,7 @@ public static class BibleImageReader
     /// AI vẽ theo đúng ảnh mà Vision sẽ dùng để chấm. <paramref name="entries"/> phải đã Include(Revisions).
     /// </summary>
     public static async Task<Dictionary<Guid, (BibleEntryRevision? Revision, string? Url)>> PickSheetsAsync(
-        IPanelForgeDbContext db, Guid panelId, Guid chapterId, IReadOnlyCollection<BibleEntry> entries, CancellationToken ct)
+        IPanelForgeDbContext db, Guid panelId, Guid chapterId, IReadOnlyCollection<BibleEntry> entries, CancellationToken ct, bool requireCanon = false)
     {
         var ids = entries.Select(e => e.Id).ToList();
         var panelVariants = await db.PanelBibleVariants.AsNoTracking()
@@ -36,6 +36,13 @@ public static class BibleImageReader
         {
             var effectiveId = panelVariants.TryGetValue(e.Id, out var variantId) ? variantId
                 : chapterBindings.TryGetValue(e.Id, out var boundId) ? boundId : (Guid?)null;
+            if (requireCanon)
+            {
+                var selected = effectiveId.HasValue ? e.Revisions.FirstOrDefault(r => r.Id == effectiveId)
+                    : e.GetDefaultVariantRevision(canonOnly: true) ?? e.GetDefaultVariantRevision();
+                return (selected, selected is { IsLocked: true } && !string.IsNullOrWhiteSpace(selected.ConceptImageUrl)
+                    ? selected.ConceptImageUrl : null);
+            }
             // Chưa gắn bản: dùng Canon của biến thể mặc định như AiSnapshotBuilder / ChapterCastInheritanceResolver (Q23),
             // không lấy bản khoá số lớn nhất của biến thể bất kỳ (vd "Lúc nhỏ") làm ảnh tham chiếu
             var revision = e.Revisions.FirstOrDefault(r => r.Id == effectiveId)

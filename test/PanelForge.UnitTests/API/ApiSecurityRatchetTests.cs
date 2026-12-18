@@ -115,6 +115,9 @@ public class ApiSecurityRatchetTests
         "AiImageDraftsController.CheckConsistency",           // lọc d.Id == draftId && d.SeriesId == seriesId
         "AiImageDraftsController.Create",                     // panel -> page -> chương có SeriesId == seriesId, không thì 404
         "AiImageDraftsController.CreateForBibleEntry",        // entry lọc theo bible của seriesId
+        "AiImageDraftsController.CreatePage",                 // TargetAsync: page.ChapterId và pipeline của series, AssignmentAsync kiểm Artist
+        "AiImageDraftsController.Estimate",                   // cùng TargetAsync và AssignmentAsync với CreatePage
+        "AiImageDraftsController.ListPage",                   // TargetAsync rồi lọc theo series, chapter, page, stage
         "AiImageDraftsController.Discard",                    // lọc d.Id == draftId && d.SeriesId == seriesId
         "AiImageDraftsController.Download",                   // lọc d.Id == draftId && d.SeriesId == seriesId
         "AiImageDraftsController.DownloadPage",               // mỗi draft lọc SeriesId == seriesId và PageId == pageId
