@@ -119,10 +119,12 @@ public class VietQrPaymentFlowTests
         var topupTx = await _db.PaymentTransactions.SingleAsync(t => t.OrderCode == topupOrder.Value!.OrderId);
         var manual = await new ApprovePaymentCommandHandler(_db)
             .Handle(new ApprovePaymentCommand(null, topupTx.Id, _producerId), default);
-        manual.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        topupTx.Approve(null, DateTime.UtcNow);
-        await PanelForge.Application.Features.Payments.Common.PaymentFulfillment.GrantAsync(_db, topupTx, Guid.Empty, default);
-        await _db.SaveChangesAsync();
+        manual.IsSuccess.Should().BeTrue();
+        var replay = await new ApprovePaymentCommandHandler(_db)
+            .Handle(new ApprovePaymentCommand(null, topupTx.Id, _producerId), default);
+        replay.IsSuccess.Should().BeFalse();
+        (await _db.ReaderWallets.SingleAsync(w => w.UserId == reader.Id)).BalanceVnd.Should().Be(100000m);
+        (await _db.Notifications.CountAsync(n => n.UserId == reader.Id)).Should().Be(1);
 
         var queryHandler = new PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments.GetWorkspacePaymentsQueryHandler(_db);
         var afterTopup = (await queryHandler.Handle(new(_studio.Id), default)).Value!;
@@ -135,7 +137,7 @@ public class VietQrPaymentFlowTests
 
         // Độc giả dùng ví mở khóa chương 15.000đ → doanh thu mở khóa tăng 15.000đ, tổng nạp ví giữ nguyên 100.000đ
         var unlock = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new UnlockChapterCommand(reader.Id, new UnlockChapterRequest(_paidChapter.Id)), default);
+            .Handle(new UnlockChapterCommand(reader.Id, new UnlockChapterRequest(_paidChapter.Id, ExpectedPriceVnd: 15000)), default);
         unlock.IsSuccess.Should().BeTrue();
 
         var afterUnlock = (await queryHandler.Handle(new(_studio.Id), default)).Value!;
@@ -163,16 +165,27 @@ public class VietQrPaymentFlowTests
     }
 
     [Fact]
-    public async Task UnlockChapter_WithMismatchedExpectedPriceVnd_ReturnsPriceChanged_AndDoesNotDeduct()
+    public async Task FreeEdition_UnlocksWithoutExpectedPrice()
+    {
+        var unlock = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
+            .Handle(new(_readerId, new UnlockChapterRequest(_freeChapter.Id)), default);
+        unlock.IsSuccess.Should().BeTrue();
+        (await _db.ChapterEntitlements.SingleAsync()).PricePaidVnd.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(null, ResultErrorCodes.Validation)]
+    [InlineData(10000, ResultErrorCodes.PriceChanged)]
+    public async Task PaidUnlock_RequiresCurrentExpectedPrice(int? price, string error)
     {
         _db.ReaderWallets.Add(ReaderWallet.Create(_readerId, 50000m));
         await _db.SaveChangesAsync();
 
         var result = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new UnlockChapterCommand(_readerId, new UnlockChapterRequest(_paidChapter.Id, ExpectedPriceVnd: 10000)), default);
+            .Handle(new UnlockChapterCommand(_readerId, new UnlockChapterRequest(_paidChapter.Id, ExpectedPriceVnd: price)), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.PriceChanged);
+        result.ErrorCode.Should().Be(error);
         (await _db.ReaderWallets.SingleAsync(w => w.UserId == _readerId)).BalanceVnd.Should().Be(50000m);
         (await _db.ChapterEntitlements.CountAsync()).Should().Be(0);
     }

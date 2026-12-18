@@ -1,3 +1,5 @@
+using PanelForge.Application.Features.Payments.Commands.AdminRefundWallet;
+using PanelForge.Application.Features.Payments.Queries.GetPaymentExceptions;
 using PanelForge.Application.Features.Payments.Queries.GetWorkspacePayments;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -124,7 +126,8 @@ public class SePayWebhookTests
 
         (await Webhook(order, 20000)).Should().Be(SePayWebhookOutcome.IgnoredAlreadyProcessed);
 
-        (await _db.PaymentTransactions.SingleAsync()).ProviderReference.Should().BeNull();
+        (await _db.PaymentTransactions.SingleAsync()).ProviderReference.Should().Be("sepay:92704");
+        (await _db.ReaderWallets.AnyAsync()).Should().BeFalse();
     }
 
     [Fact]
@@ -156,6 +159,51 @@ public class SePayWebhookTests
         (await Webhook(order, 20000, content: "chuyen tien an trua")).Should().Be(SePayWebhookOutcome.IgnoredNoOrderCode);
         (await Webhook(order, 20000, content: "PF000001")).Should().Be(SePayWebhookOutcome.IgnoredOrderNotFound);
         (await _db.PaymentTransactions.SingleAsync()).Status.Should().Be(PaymentTransactionStatus.Pending);
+    }
+
+    [Theory]
+    [InlineData("ăn trưa")]
+    [InlineData("PF000000")]
+    public async Task UnmatchedIncoming_IsRecordedOnce(string content)
+    {
+        var order = await CreateOrder(new TopupRequest(AmountVnd: 20000));
+        await Webhook(order, 21000, content, transferType: "out");
+        (await _db.PaymentExceptions.AnyAsync()).Should().BeFalse();
+        await Webhook(order, 21000, content);
+        await Webhook(order, 21000, content);
+        var issue = await _db.PaymentExceptions.SingleAsync();
+        issue.Reason.Should().Be(PaymentExceptionReason.Unmatched);
+        issue.ProviderReference.Should().Be("sepay:92704");
+        issue.AmountVnd.Should().Be(21000);
+        issue.UserId.Should().BeNull();
+        using var payload = System.Text.Json.JsonDocument.Parse(issue.Details!);
+        payload.RootElement.GetProperty("content").GetString().Should().Be(content);
+        (await _db.Notifications.AnyAsync()).Should().BeFalse();
+
+        var listed = await new GetPaymentExceptionsQueryHandler(_db).Handle(new("Open"), default);
+        listed.Value!.Single().Id.Should().Be(issue.Id);
+        var owner = PanelForge.Domain.Entities.Identity.User.Create("owner@test.local", "Owner");
+        _db.Users.Add(owner);
+        await _db.SaveChangesAsync();
+        var refund = await new AdminRefundWalletCommandHandler(_db).Handle(
+            new(Guid.NewGuid(), owner.Id, 21000, "Đã xác minh người chuyển", PaymentExceptionId: issue.Id), default);
+        refund.Value!.NewBalanceVnd.Should().Be(21000);
+        issue.Status.Should().Be(PaymentExceptionStatus.Resolved);
+    }
+
+    [Theory]
+    [InlineData(20000, 0)]
+    [InlineData(23000, 1)]
+    public async Task Topup_RecordsOnlyTheExcess(long amount, int expectedExceptions)
+    {
+        var order = await CreateOrder(new TopupRequest(AmountVnd: 20000));
+        await Webhook(order, amount);
+        await Webhook(order, amount);
+        (await _db.ReaderWallets.SingleAsync()).BalanceVnd.Should().Be(20000);
+        (await _db.PaymentExceptions.CountAsync(e => e.Reason == PaymentExceptionReason.Overpaid
+            && e.AmountVnd == 3000 && e.UserId == _readerId)).Should().Be(expectedExceptions);
+        (await _db.Notifications.CountAsync(n => n.UserId == _readerId && n.Type == NotificationType.WalletTopupCredited)).Should().Be(1);
+        (await _db.Notifications.CountAsync(n => n.UserId == _readerId && n.Type == NotificationType.PaymentExceptionRecorded)).Should().Be(expectedExceptions);
     }
 
     [Fact]

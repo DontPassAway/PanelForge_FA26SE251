@@ -26,6 +26,11 @@ public sealed class UnlockChapterCommandHandler : IRequestHandler<UnlockChapterC
         _defaultBank = defaultBank;
     }
 
+    private static Result<UnlockChapterResponse> PriceChanged(int expected, int current) =>
+        Result<UnlockChapterResponse>.Failure(
+            $"Giá ấn bản đã thay đổi (kỳ vọng {expected:N0}đ, hiện tại {current:N0}đ). Vui lòng tải lại.",
+            ResultErrorCodes.PriceChanged);
+
     private const int MaxAttempts = 3;
 
     /// <summary>
@@ -82,6 +87,16 @@ public sealed class UnlockChapterCommandHandler : IRequestHandler<UnlockChapterC
             _db.ReaderWallets.Add(wallet);
         }
 
+        var terms = await ChapterReadAccess.EditionTermsAsync(_db, chapter.Id, language, ct);
+        int currentPriceVnd = terms.IsPaid ? (int)terms.PriceVnd : 0;
+        if (terms.IsConfigured && terms.IsPaid)
+        {
+            if (req.ExpectedPriceVnd is null)
+                return Result<UnlockChapterResponse>.Failure("Vui lòng gửi giá ấn bản đã hiển thị (expectedPriceVnd) để xác nhận mở khóa.", ResultErrorCodes.Validation);
+            if (req.ExpectedPriceVnd != currentPriceVnd)
+                return PriceChanged(req.ExpectedPriceVnd.Value, currentPriceVnd);
+        }
+
         // Đã mở khóa trước đó
         var alreadyUnlocked = await _db.ChapterEntitlements
             .AnyAsync(e => e.UserId == command.UserId && e.ChapterId == chapter.Id && e.Language == language && !e.IsDeleted, ct);
@@ -101,20 +116,13 @@ public sealed class UnlockChapterCommandHandler : IRequestHandler<UnlockChapterC
 
         // Ấn bản miễn phí: cấp quyền đọc 0đ. Không còn gói VIP (spec Q4, OPS-11): trả phí là phải mua đúng ấn bản.
         // BR-33: loại & giá theo ấn bản ngôn ngữ đang mở khóa; ấn bản chưa cấu hình (D4) không mở khóa được.
-        var terms = await ChapterReadAccess.EditionTermsAsync(_db, chapter.Id, language, ct);
         if (!terms.IsConfigured)
             return Result<UnlockChapterResponse>.Failure("Ấn bản này chưa được Publisher đặt giá.", ResultErrorCodes.Validation);
 
-        int currentPriceVnd = terms.IsPaid ? (int)terms.PriceVnd : 0;
-        if (req.ExpectedPriceVnd.HasValue && req.ExpectedPriceVnd.Value != currentPriceVnd)
-        {
-            return Result<UnlockChapterResponse>.Failure(
-                $"Giá ấn bản đã thay đổi (kỳ vọng {req.ExpectedPriceVnd.Value:N0}đ, hiện tại {currentPriceVnd:N0}đ). Vui lòng tải lại.",
-                ResultErrorCodes.PriceChanged);
-        }
-
         if (!terms.IsPaid)
         {
+            if (req.ExpectedPriceVnd is { } expected && expected != 0)
+                return PriceChanged(expected, 0);
             var freeEntitlement = ChapterEntitlement.Create(
                 userId: command.UserId,
                 chapterId: chapter.Id,

@@ -23,6 +23,18 @@ public class Notification : BaseEntity
 
     private Notification() { }
 
+    public static Notification TopupCredited(Guid userId, string orderCode, decimal amount) =>
+        Create(userId, NotificationType.WalletTopupCredited, "Nạp Ví thành công",
+            $"Đã cộng {amount:N0} VNĐ vào Ví cho đơn {orderCode}.");
+
+    public static Notification RefundCredited(Guid userId, string orderCode, decimal amount) =>
+        Create(userId, NotificationType.WalletRefundCredited, "Đã hoàn tiền vào Ví",
+            $"Đã hoàn {amount:N0} VNĐ vào Ví (mã {orderCode}).");
+
+    public static Notification PaymentUnderReview(Guid userId, string orderCode, decimal amount) =>
+        Create(userId, NotificationType.PaymentExceptionRecorded, "Giao dịch cần đối soát",
+            $"Đã ghi nhận ngoại lệ {amount:N0} VNĐ cho đơn {orderCode} để quản trị viên kiểm tra.");
+
     public static Notification Create(
         Guid userId,
         NotificationType type,

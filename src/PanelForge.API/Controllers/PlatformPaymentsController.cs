@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using PanelForge.Application.Features.Payments.Commands.ApprovePayment;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -90,6 +91,11 @@ public class PlatformPaymentsController : ControllerBase
         => ToActionResult(await _mediator.Send(new UpdatePlatformBankAccountCommand(
             GetCurrentUserId(), request.BankBin, request.BankName, request.AccountNo, request.AccountName, request.TwoFactorCode),
             cancellationToken));
+
+    [HttpPost("{id:guid}/approve")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> ApproveTopup(Guid id, CancellationToken cancellationToken)
+        => ToActionResult(await _mediator.Send(new ApprovePaymentCommand(null, id, GetCurrentUserId()), cancellationToken));
 
     private IActionResult ToActionResult<T>(Result<T> result) => result.IsSuccess ? Ok(result.Value) : ToError(result);
 

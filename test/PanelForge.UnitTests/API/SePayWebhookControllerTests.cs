@@ -20,6 +20,8 @@ public class SePayWebhookControllerTests
     private static readonly SePayWebhookPayload Payload = new(1, "MBBank", null, "0123456789", null, "PF123456",
         "in", 2000, 0, null, null, null);
 
+    private static System.Text.Json.JsonElement Body => System.Text.Json.JsonSerializer.SerializeToElement(Payload);
+
     private SePayWebhookController Controller(string? configuredKey, string? authorization)
     {
         var config = new ConfigurationBuilder()
@@ -33,7 +35,7 @@ public class SePayWebhookControllerTests
     [Fact]
     public async Task NoKeyConfigured_Returns503_WithoutProcessing()
     {
-        var result = await Controller(null, $"Apikey {Key}").Receive(Payload, default);
+        var result = await Controller(null, $"Apikey {Key}").Receive(Body, default);
 
         result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         _mediator.VerifyNoOtherCalls();
@@ -46,7 +48,7 @@ public class SePayWebhookControllerTests
     [InlineData(Key)]
     public async Task MissingOrWrongKey_Returns401_WithoutProcessing(string? authorization)
     {
-        var result = await Controller(Key, authorization).Receive(Payload, default);
+        var result = await Controller(Key, authorization).Receive(Body, default);
 
         result.Should().BeOfType<UnauthorizedObjectResult>();
         _mediator.VerifyNoOtherCalls();
@@ -60,9 +62,9 @@ public class SePayWebhookControllerTests
         _mediator.Setup(m => m.Send(It.IsAny<ProcessSePayWebhookCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<SePayWebhookOutcome>.Success(SePayWebhookOutcome.IgnoredOrderNotFound));
 
-        var result = await Controller(Key, authorization).Receive(Payload, default);
+        var result = await Controller(Key, authorization).Receive(Body, default);
 
         result.Should().BeOfType<OkObjectResult>();
-        _mediator.Verify(m => m.Send(It.Is<ProcessSePayWebhookCommand>(c => c.Payload == Payload), It.IsAny<CancellationToken>()), Times.Once);
+        _mediator.Verify(m => m.Send(It.Is<ProcessSePayWebhookCommand>(c => c.Payload == Payload && c.RawPayload == Body.GetRawText()), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

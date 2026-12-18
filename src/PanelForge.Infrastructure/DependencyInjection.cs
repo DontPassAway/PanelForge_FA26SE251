@@ -1,3 +1,5 @@
+using PanelForge.Application.Features.Payments.Queries.GetSepayReconciliation;
+using PanelForge.Infrastructure.ExternalServices.SePay;
 using Microsoft.AspNetCore.DataProtection;
 
 using JasperFx;
@@ -105,6 +107,7 @@ public static class DependencyInjection
         services.AddSingleton<IExternalIdentityVerifier, FirebaseIdentityVerifier>();
 
         // Google Play Billing: xác thực purchaseToken với Google Play Developer API trước khi cộng Ví.
+        services.AddHttpClient<ISepayTransactionsClient, SepayTransactionsClient>();
         services.AddHttpClient(GooglePlayPurchaseVerifier.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
         services.AddSingleton<IGooglePlayPurchaseVerifier, GooglePlayPurchaseVerifier>();
 

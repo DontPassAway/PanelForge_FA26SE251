@@ -125,16 +125,21 @@ public class AdminConsoleNewApisTests
         db.Users.Add(reader);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var tx = PaymentTransaction.Create(reader.Id, "PF4000000001", PaymentTransactionType.Topup, 30_000m, "", "970422", "0123", "TEST");
-        tx.Approve(null, DateTime.UtcNow, "sepay:FT401");
+        tx.Approve(null, DateTime.UtcNow, "sepay:401");
         db.PaymentTransactions.Add(tx);
         await db.SaveChangesAsync();
 
         var client = new Mock<ISepayTransactionsClient>();
         client.Setup(c => c.FetchIncomingAsync(today, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result<IReadOnlyList<SepayExternalTx>>.Success([new SepayExternalTx("FT401", "PF4000000001", 30_000m)]));
+            .ReturnsAsync(Result<IReadOnlyList<SepayExternalTx>>.Success([new SepayExternalTx(401, "FT401", "PF4000000001", 30_000m)]));
 
         var matched = await new RunSepayReconciliationCommandHandler(db, client.Object).Handle(new RunSepayReconciliationCommand(today), default);
         matched.Value!.Status.Should().Be("Matched");
+
+        client.Setup(c => c.FetchIncomingAsync(today, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result<IReadOnlyList<SepayExternalTx>>.Success([new SepayExternalTx(402, "401", tx.OrderCode, tx.AmountVnd)]));
+        var mismatch = await new RunSepayReconciliationCommandHandler(db, client.Object).Handle(new(today), default);
+        mismatch.Value!.Discrepancies.Should().HaveCount(2);
 
         client.Setup(c => c.FetchIncomingAsync(today, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result<IReadOnlyList<SepayExternalTx>>.Failure("SePay 401"));

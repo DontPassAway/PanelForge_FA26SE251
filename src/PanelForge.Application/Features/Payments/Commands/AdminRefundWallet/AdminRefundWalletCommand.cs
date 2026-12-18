@@ -1,3 +1,4 @@
+using PanelForge.Domain.Entities.Workflow;
 using System.Security.Cryptography;
 using System.Text;
 using MediatR;
@@ -142,6 +143,7 @@ public sealed class AdminRefundWalletCommandHandler
         _db.PaymentTransactions.Add(tx);
 
         wallet.AddBalance(command.AmountVnd);
+        _db.Notifications.Add(Notification.RefundCredited(command.TargetUserId, refundCode, command.AmountVnd));
         exception?.Resolve(command.AdminUserId, reason, refundCode);
 
         _db.AuditLogs.Add(AuditLog.Create(
