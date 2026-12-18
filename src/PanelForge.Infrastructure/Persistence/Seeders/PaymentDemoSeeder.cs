@@ -86,6 +86,13 @@ public static class PaymentDemoSeeder
             var wallet = ReaderWallet.Create(ReaderUser, balanceVnd: 50000m, isVip: false);
             SetId(wallet, WalletId);
             db.ReaderWallets.Add(wallet);
+
+            // Số dư mẫu phải có đơn nạp tương ứng, nếu không quét lệch Ví sẽ báo Admin.
+            var txOpening = PaymentTransaction.Create(ReaderUser, "PF771204", PaymentTransactionType.Topup, 50000m,
+                "https://img.vietqr.io/image/970422-0123456789-compact2.png?amount=50000&addInfo=PF771204&accountName=PANELFORGE",
+                "970422", "0123456789", "PANELFORGE", workspaceId: KomaWorkspaceId);
+            txOpening.Approve(ProducerUser, DateTime.UtcNow.AddDays(-2));
+            db.PaymentTransactions.Add(txOpening);
         }
 
         // 5. Giao dịch thanh toán VietQR mẫu

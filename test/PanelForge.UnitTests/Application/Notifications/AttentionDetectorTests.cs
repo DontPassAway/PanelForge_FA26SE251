@@ -218,7 +218,10 @@ public class AttentionDetectorTests
         using var db = new PanelForgeDbContext(new DbContextOptionsBuilder<PanelForgeDbContext>()
             .UseNpgsql("Host=127.0.0.1;Port=1;Database=x;Username=x;Timeout=1").Options);
         IAttentionDetector[] detectors = [new ChangeRequestDetector(db), new ReviewLockDetector(db), new ReviewQueueDetector(db),
-            new ReleaseRiskDetector(db), new EditionDueDetector(db), new BibleDesignDueDetector(db), new PreProductionIdleDetector(db)];
+            new ReleaseRiskDetector(db), new EditionDueDetector(db), new BibleDesignDueDetector(db), new PreProductionIdleDetector(db),
+            new WalletDriftDetector(db), new SepayReconciliationDetector(db,
+                Moq.Mock.Of<PanelForge.Application.Features.Payments.Queries.GetSepayReconciliation.ISepayTransactionsClient>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<SepayReconciliationDetector>.Instance)];
         foreach (var detector in detectors)
         {
             var run = () => detector.DetectAsync(new AttentionScanContext(db, null, DateTime.UtcNow, new AttentionOptions()), default);
