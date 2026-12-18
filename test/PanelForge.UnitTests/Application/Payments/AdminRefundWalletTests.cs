@@ -105,6 +105,7 @@ public class AdminRefundWalletTests
         first.IsSuccess.Should().BeTrue();
         second.IsSuccess.Should().BeTrue();
         second.Value!.RefundOrderCode.Should().Be(first.Value!.RefundOrderCode);
+        (await db.Notifications.CountAsync(n => n.UserId == reader.Id && n.Type == NotificationType.WalletRefundCredited)).Should().Be(2);
         fourth.Value!.RefundOrderCode.Should().Be(third.Value!.RefundOrderCode);
         (await BalanceAsync(db, reader.Id)).Should().Be(15_000m);
         (await db.PaymentTransactions.CountAsync(t => t.Type == PaymentTransactionType.Refund)).Should().Be(2);

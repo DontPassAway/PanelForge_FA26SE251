@@ -110,5 +110,8 @@ public enum NotificationType
     /// <summary>COL-04: Producer chấp nhận đề nghị hợp tác, Series đã nhập vào Studio; gửi Writer đề nghị.</summary>
     CollaborationAccepted = 53,
     StoryEdited = 54,
-    StoryCommentAdded = 55
+    StoryCommentAdded = 55,
+    WalletTopupCredited,
+    WalletRefundCredited,
+    PaymentExceptionRecorded
 }

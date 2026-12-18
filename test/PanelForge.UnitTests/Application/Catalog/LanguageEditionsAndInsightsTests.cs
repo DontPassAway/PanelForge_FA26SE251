@@ -112,7 +112,7 @@ public class LanguageEditionsAndInsightsTests
         var reader = AddUser(balance: 20000m);
 
         var unlock = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings()).Handle(
-            new UnlockChapterCommand(reader, new UnlockChapterRequest(_chapter.Id, Language: "en")), default);
+            new UnlockChapterCommand(reader, new UnlockChapterRequest(_chapter.Id, Language: "en", ExpectedPriceVnd: 15000)), default);
 
         unlock.Value!.RemainingBalanceVnd.Should().Be(5000);
         (await Read(reader, "en")).Value!.IsUnlocked.Should().BeTrue();
@@ -130,7 +130,7 @@ public class LanguageEditionsAndInsightsTests
         var reader = AddUser(balance: 20000m);
 
         var unlock = await new UnlockChapterCommandHandler(_db, new DefaultBankSettings()).Handle(
-            new UnlockChapterCommand(reader, new UnlockChapterRequest(_chapter.Id, Language: "ja")), default);
+            new UnlockChapterCommand(reader, new UnlockChapterRequest(_chapter.Id, Language: "ja", ExpectedPriceVnd: 12000)), default);
 
         unlock.IsSuccess.Should().BeTrue(unlock.ErrorMessage);
         unlock.Value!.RemainingBalanceVnd.Should().Be(8000);
@@ -269,7 +269,7 @@ public class LanguageEditionsAndInsightsTests
             .Handle(new PanelForge.Application.Features.Payments.Commands.CreateTopup.CreateTopupCommand(
                 reader, new TopupRequest(ChapterId: draft.Id, Purpose: "ChapterUnlock")), default);
         topup.IsSuccess.Should().BeFalse();
-        topup.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        topup.ErrorCode.Should().Be(ResultErrorCodes.Validation, "Q58: VietQR chỉ dùng để nạp Ví");
     }
 
     [Fact]
@@ -295,7 +295,7 @@ public class LanguageEditionsAndInsightsTests
             .Handle(new PanelForge.Application.Features.Payments.Commands.CreateTopup.CreateTopupCommand(
                 reader, new TopupRequest(ChapterId: _chapter.Id, Purpose: "ChapterUnlock", Language: "en")), default);
         topup.IsSuccess.Should().BeFalse();
-        topup.ErrorCode.Should().Be(ResultErrorCodes.EditionNotPublished);
+        topup.ErrorCode.Should().Be(ResultErrorCodes.Validation, "Q58: VietQR chỉ dùng để nạp Ví");
     }
 
     [Fact]
@@ -325,14 +325,14 @@ public class LanguageEditionsAndInsightsTests
         await _db.SaveChangesAsync();
 
         (await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new UnlockChapterCommand(reader, new UnlockChapterRequest(scheduled.Id)), default))
+            .Handle(new UnlockChapterCommand(reader, new UnlockChapterRequest(scheduled.Id, ExpectedPriceVnd: 10000)), default))
             .ErrorCode.Should().Be(ResultErrorCodes.NotFound);
 
         typeof(Chapter).GetProperty(nameof(Chapter.PublishedAt))!.SetValue(scheduled, DateTime.UtcNow);
         await _db.SaveChangesAsync();
 
         (await new UnlockChapterCommandHandler(_db, new DefaultBankSettings())
-            .Handle(new UnlockChapterCommand(reader, new UnlockChapterRequest(scheduled.Id)), default))
+            .Handle(new UnlockChapterCommand(reader, new UnlockChapterRequest(scheduled.Id, ExpectedPriceVnd: 10000)), default))
             .IsSuccess.Should().BeTrue();
     }
 }

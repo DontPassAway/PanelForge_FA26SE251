@@ -8,7 +8,10 @@ public enum PaymentExceptionReason
     AccountMismatch = 2,
     AmountTooLow = 3,
     ReaderDispute = 4,
-    SePayMissingInSystem = 5
+    SePayMissingInSystem = 5,
+    Unmatched,
+    Overpaid,
+    PlayVoided
 }
 
 public enum PaymentExceptionStatus

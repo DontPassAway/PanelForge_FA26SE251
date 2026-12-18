@@ -1,3 +1,4 @@
+using PanelForge.Domain.Entities.Workflow;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Payments.Models;
@@ -18,6 +19,7 @@ public static class PaymentFulfillment
         {
             var wallet = await GetOrCreateWalletAsync(db, tx.UserId, ct);
             wallet.AddBalance(tx.AmountVnd);
+            db.Notifications.Add(Notification.TopupCredited(tx.UserId, tx.OrderCode, tx.AmountVnd));
         }
         else if (tx.Type == PaymentTransactionType.ChapterUnlock && tx.ChapterId.HasValue)
         {

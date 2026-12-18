@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -28,7 +29,7 @@ public class SePayWebhookController : ControllerBase
 
     /// <summary>POST /api/payments/sepay/webhook — SePay coi 200 + <c>{"success": true}</c> là đã nhận, ngược lại sẽ gửi lại.</summary>
     [HttpPost("webhook")]
-    public async Task<IActionResult> Receive([FromBody] SePayWebhookPayload payload, CancellationToken ct)
+    public async Task<IActionResult> Receive([FromBody] JsonElement body, CancellationToken ct)
     {
         var expectedKey = _configuration["SePay:WebhookApiKey"];
         if (string.IsNullOrWhiteSpace(expectedKey))
@@ -37,7 +38,19 @@ public class SePayWebhookController : ControllerBase
         if (!IsAuthorized(Request.Headers.Authorization.ToString(), expectedKey))
             return Unauthorized(new { success = false });
 
-        var result = await _mediator.Send(new ProcessSePayWebhookCommand(payload), ct);
+        SePayWebhookPayload? payload;
+        try
+        {
+            payload = body.Deserialize<SePayWebhookPayload>(JsonSerializerOptions.Web);
+        }
+        catch (JsonException)
+        {
+            return BadRequest(new { success = false });
+        }
+        if (payload is null || payload.Id <= 0)
+            return BadRequest(new { success = false });
+
+        var result = await _mediator.Send(new ProcessSePayWebhookCommand(payload, body.GetRawText()), ct);
         return result.IsSuccess
             ? Ok(new { success = true, outcome = result.Value.ToString() })
             : StatusCode(StatusCodes.Status500InternalServerError, new { success = false });

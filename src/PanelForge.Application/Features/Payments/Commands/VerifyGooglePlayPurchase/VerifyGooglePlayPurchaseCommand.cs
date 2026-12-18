@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using PanelForge.Domain.Entities.Workflow;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -104,13 +105,29 @@ public sealed class VerifyGooglePlayPurchaseCommandHandler
         var wallet = await _db.ReaderWallets
             .FirstOrDefaultAsync(w => w.UserId == command.UserId && !w.IsDeleted, ct);
 
+        if (existing is not null && existing.UserId != command.UserId)
+            return Result<VerifyGooglePlayPurchaseResponse>.Failure(
+                "Giao dịch Google Play này đã được sử dụng cho tài khoản khác.",
+                ResultErrorCodes.Conflict);
+
+        var check = await _verifier.VerifyProductPurchaseAsync(
+            ExpectedPackageName, command.ProductId.Trim(), token, ct);
+        if (check.Status == GooglePlayPurchaseStatus.Canceled)
+        {
+            var reference = $"google-void:{orderCode}";
+            if (!await _db.PaymentExceptions.AnyAsync(e => e.ProviderReference == reference, ct))
+            {
+                var amount = existing?.AmountVnd ?? amountVnd;
+                _db.PaymentExceptions.Add(PaymentException.Create(orderCode, command.UserId, amount,
+                    PaymentExceptionReason.PlayVoided, reference, details: check.GoogleOrderId));
+                _db.Notifications.Add(Notification.PaymentUnderReview(command.UserId, orderCode, amount));
+                await _db.SaveChangesAsync(ct);
+            }
+            return Result<VerifyGooglePlayPurchaseResponse>.Failure("Giao dịch Google Play đã bị hủy hoặc hoàn tiền.", ResultErrorCodes.Validation);
+        }
+
         if (existing is not null)
         {
-            if (existing.UserId != command.UserId)
-                return Result<VerifyGooglePlayPurchaseResponse>.Failure(
-                    "Giao dịch Google Play này đã được sử dụng cho tài khoản khác.",
-                    ResultErrorCodes.Conflict);
-
             return Result<VerifyGooglePlayPurchaseResponse>.Success(
                 new VerifyGooglePlayPurchaseResponse(
                     Success: true,
@@ -121,9 +138,6 @@ public sealed class VerifyGooglePlayPurchaseCommandHandler
                     Message: "Giao dịch Google Play này đã được ghi nhận trước đó."));
         }
 
-        // Bắt buộc hỏi Google Play Developer API: chỉ cộng Ví khi Google xác nhận đã thanh toán đúng gói.
-        var check = await _verifier.VerifyProductPurchaseAsync(
-            ExpectedPackageName, command.ProductId.Trim(), token, ct);
         if (check.Status != GooglePlayPurchaseStatus.Purchased)
         {
             var code = check.Status is GooglePlayPurchaseStatus.Unavailable or GooglePlayPurchaseStatus.NotConfigured
@@ -152,6 +166,7 @@ public sealed class VerifyGooglePlayPurchaseCommandHandler
         _db.PaymentTransactions.Add(tx);
 
         wallet.AddBalance(amountVnd);
+        _db.Notifications.Add(Notification.TopupCredited(command.UserId, orderCode, amountVnd));
 
         _db.AuditLogs.Add(AuditLog.Create(
             action: "GOOGLE_PLAY_TOPUP",
