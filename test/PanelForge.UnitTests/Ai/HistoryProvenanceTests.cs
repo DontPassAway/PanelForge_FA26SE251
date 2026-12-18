@@ -8,6 +8,7 @@ using PanelForge.Application.Features.AiAgents.Queries.CompareRevisions;
 using PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 using PanelForge.Application.Features.AiAgents.Queries.GetRunHistory;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence.Seeders;
 using Xunit;
@@ -71,13 +72,20 @@ public class HistoryProvenanceTests
     }
 
     [Fact]
-    public async Task Report_ForEditorAndWriter_IsAllowed_ButArtistIsForbidden()
+    public async Task Report_ForEditorAndWriterAndPublisher_IsAllowed_ButArtistAndLettererAreForbidden()
     {
         var h = await AiHarness.CreateAsync();
+        var workspaceId = (await h.Db.Series.AsNoTracking().SingleAsync(s => s.Id == AiDemoSeeder.SeriesId)).WorkspaceId;
+        var publisherId = Guid.NewGuid();
+        h.Db.WorkspaceMembers.Add(WorkspaceMember.Create(workspaceId, publisherId, WorkspaceRole.Publisher));
+        await h.Db.SaveChangesAsync();
 
         (await Report(h, AiHarness.Editor)).IsSuccess.Should().BeTrue();
         (await Report(h, AiHarness.Writer)).IsSuccess.Should().BeTrue();
+        (await Report(h, publisherId)).IsSuccess.Should().BeTrue();
         (await Report(h, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await Report(h, AiHarness.Letterer)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        (await Report(h, Guid.NewGuid())).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
     [Fact]
@@ -254,8 +262,11 @@ public class HistoryProvenanceTests
         var redrawn = PanelForge.Domain.Entities.Assets.AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, pencil.Id, 2,
             null, "ve-lai.png", AiHarness.Artist, panel.Id, aiDownloadDraftIds: [regenerated.Id]);
         redrawn.ClearAiMark(AiHarness.Editor);
+        var checkedManual = PanelForge.Domain.Entities.Assets.AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, pencil.Id, 3,
+            null, "ve-tay.png", AiHarness.Artist, panel.Id);
+        checkedManual.MarkAiDraftHashChecked();
         h.Db.AiImageDrafts.AddRange(first, regenerated, failed);
-        h.Db.AssetReferences.AddRange(used, redrawn);
+        h.Db.AssetReferences.AddRange(used, redrawn, checkedManual);
         await h.Db.SaveChangesAsync();
 
         var report = (await Report(h, AiHarness.Producer)).Value!;
@@ -277,14 +288,17 @@ public class HistoryProvenanceTests
         report.Edges.Should().Contain(new ProvenanceEdge(regenerated.Id, used.Id, "originatedFrom"));
         report.Edges.Should().Contain(new ProvenanceEdge(regenerated.Id, redrawn.Id, "aiDownload"));
 
-        // Artwork dùng nguyên là AI; bản vẽ lại đã được Editor gỡ dấu thì là người làm, vẫn giữ người gỡ
+        // Artwork dùng nguyên là AI; bản vẽ lại chưa kiểm hash là Unassessed, bản đã kiểm hash là NoAiDetected (giữ người gỡ)
         string Origin(Guid id) => JsonSerializer.SerializeToElement(report.Nodes.Single(n => n.Id == id).Details)
             .GetProperty("origin").GetString()!;
         Origin(used.Id).Should().Be("AI");
-        Origin(redrawn.Id).Should().Be("Human");
+        Origin(redrawn.Id).Should().Be("Unassessed");
+        Origin(checkedManual.Id).Should().Be("NoAiDetected");
         var production = JsonSerializer.SerializeToElement(report.Nodes.Single(n => n.Id == redrawn.Id).Details).GetProperty("production");
-        production.GetProperty("aiSource").GetString().Should().Be("Manual");
+        production.GetProperty("aiSource").GetString().Should().Be("Unassessed");
         production.GetProperty("AiMarkClearedByUserId").GetGuid().Should().Be(AiHarness.Editor);
+        var checkedProduction = JsonSerializer.SerializeToElement(report.Nodes.Single(n => n.Id == checkedManual.Id).Details).GetProperty("production");
+        checkedProduction.GetProperty("aiSource").GetString().Should().Be("NoAiDetected");
 
         report.Timeline.Should().Contain(t => t.EventType == "DecisionMade" && t.EntityId == regenerated.Id);
         report.Timeline.Should().Contain(t => t.EventType == "DecisionMade" && t.EntityId == first.Id && t.Summary.Contains("bỏ"));

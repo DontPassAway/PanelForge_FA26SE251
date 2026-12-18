@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.AiAgents.Common;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
@@ -14,8 +15,10 @@ namespace PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 /// của Letterer (event stream của Page) và các lần nộp / duyệt / trả về (Submissions, Editor). Chỉ đọc dữ liệu
 /// append-only có sẵn, không tạo bảng. Mỗi mục là node <c>Revision</c> với <c>kind</c> = Artwork | Lettering | Review
 /// để màn truy vết dùng chung bộ chọn và dòng thời gian với revision kịch bản.
-/// Nháp ảnh AI (TASK-431) là node <c>Suggestion</c> với <c>Kind</c> = AiImage, nối vào version artwork bằng cùng từ vựng với
-/// kịch bản (originatedFrom, dependsOn, basedOn) cộng <c>aiDownload</c> (nháp đã "Tải PNG gốc" → version tải lên sau đó).
+/// Artwork không còn dấu AI dùng <c>origin</c> &amp; <c>aiSource</c> = <c>Unassessed</c> (AiDraftHashChecked = false) hoặc
+/// <c>NoAiDetected</c> (AiDraftHashChecked = true); Lettering và Review vẫn là <c>Human</c>.
+/// Nháp ảnh AI (TASK-431) là node <c>Suggestion</c> với <c>Kind</c> = AiImage (nhận biết đã ra ảnh bằng <c>Sha256 != null</c>),
+/// nối vào version artwork bằng cùng từ vựng với kịch bản (originatedFrom, dependsOn, basedOn) cộng <c>aiDownload</c>.
 /// </summary>
 internal sealed class ProductionHistory
 {
@@ -28,7 +31,9 @@ internal sealed class ProductionHistory
 
     private sealed record LetteringDetails(Guid PageId, int PageNumber, Guid ElementId, string Action, int Count);
 
-    private sealed record Draft(AiImageDraft D, int PageNumber, int? PanelNumber, string? Stage);
+    private sealed record Draft(
+        AiImageDraft D, int PageNumber, int? PanelNumber, int? PatchPanelNumber, string? Stage,
+        IReadOnlyList<Guid> InputSourceReferenceIds);
 
     private readonly List<Item> _items = [];
     private readonly List<Draft> _drafts = [];
@@ -71,9 +76,28 @@ internal sealed class ProductionHistory
                            where t.ChapterId == chapterId
                            select new { t.Id, t.PipelineStageId, t.PageId, Role = l == null ? (WorkspaceRole?)null : l.AssignedRole })
                           .ToListAsync(ct);
-        // Nháp ảnh AI đã ra ảnh (chờ duyệt, đã dùng, đã bỏ); nháp lỗi hoặc huỷ khi còn trong hàng đợi không có gì để truy
+        // Nháp ảnh AI đã ra ảnh (nhận biết bằng Sha256 != null, vì Asset có thể đã bị dọn sau phát hành);
+        // nháp lỗi hoặc huỷ khi còn trong hàng đợi không có gì để truy.
         var drafts = await db.AiImageDrafts.AsNoTracking()
-            .Where(d => d.ChapterId == chapterId && d.AssetId != null).OrderBy(d => d.CreatedAt).ToListAsync(ct);
+            .Where(d => d.ChapterId == chapterId && d.Sha256 != null && d.Sha256 != "")
+            .OrderBy(d => d.CreatedAt)
+            .ToListAsync(ct);
+        var draftById = drafts.ToDictionary(d => d.Id);
+        var missingSourceDraftIds = artworks
+            .Where(a => a.SourceAiImageDraftId.HasValue && !draftById.ContainsKey(a.SourceAiImageDraftId.Value))
+            .Select(a => a.SourceAiImageDraftId!.Value)
+            .Distinct()
+            .ToList();
+        if (missingSourceDraftIds.Count > 0)
+        {
+            foreach (var extra in await db.AiImageDrafts.AsNoTracking()
+                         .Where(d => missingSourceDraftIds.Contains(d.Id))
+                         .ToListAsync(ct))
+            {
+                draftById[extra.Id] = extra;
+            }
+        }
+
         var stageIds = artworks.Select(a => a.PipelineStageId).Concat(cells.Select(c => c.PipelineStageId))
             .Concat(drafts.Where(d => d.PipelineStageId != null).Select(d => d.PipelineStageId!.Value))
             .Distinct().ToList();
@@ -87,14 +111,24 @@ internal sealed class ProductionHistory
             ? $"{PageLabel(pageId)} · khung {(panelNumbers.TryGetValue(p, out var n) ? n.ToString() : "?")}"
             : PageLabel(pageId);
 
+        var selectedStageArtworks = await AiImageProvenanceRules.SelectStageArtworksAsync(
+            db, pageIds, AiImageProvenanceRules.StageArtworkScope.Current, ct);
+        var selectedArtworkIds = selectedStageArtworks.SelectMany(x => x.Artworks).Select(x => x.Id).ToHashSet();
+        var inputFreshnessByArtwork = await AiImageProvenanceRules.ComputeInputFreshnessAsync(db, artworks, ct);
+
         // ── Artist: mỗi bản artwork tải lên là một phiên bản (theo trang/khung/stage) ──
         var lastArtwork = new Dictionary<(Guid Page, Guid? Panel, Guid Stage), Guid>();
         foreach (var a in artworks)
         {
             var key = (a.PageId, a.PanelId, a.PipelineStageId);
-            // Cùng cách gọi nguồn với đồ thị version AI (GetPanelAiVersionGraph)
-            var aiSource = a.SourceAiImageDraftId is not null ? "AiDraft" : a.SourceAiSuggestionId is not null ? "AiThumbnail"
-                : a.HasAiLineage ? "AiDownload" : "Manual";
+            var aiSource = a.SourceAiImageDraftId is not null ? "AiDraft"
+                : a.SourceAiSuggestionId is not null ? "AiThumbnail"
+                : a.HasAiLineage ? "AiDownload"
+                : a.AiDraftHashChecked ? "NoAiDetected"
+                : "Unassessed";
+            var origin = a.HasAiLineage ? "AI"
+                : a.AiDraftHashChecked ? "NoAiDetected"
+                : "Unassessed";
             var aiNote = aiSource switch
             {
                 "AiDraft" => " (dùng nguyên nháp ảnh AI)",
@@ -102,22 +136,34 @@ internal sealed class ProductionHistory
                 "AiDownload" => " (tải lên sau khi tải ảnh AI gốc)",
                 _ => ""
             };
+            var sourceDraft = a.SourceAiImageDraftId is { } sdId ? draftById.GetValueOrDefault(sdId) : null;
+            var sourceInputIds = sourceDraft is null ? null : AiRunHelpers.ReadGuidList(sourceDraft.InputSourceReferenceIdsJson);
+            int? artworkPanelNumber = a.PanelId is { } ap && panelNumbers.TryGetValue(ap, out var apn) ? apn : null;
+            int? sourcePatchPanelNumber = sourceDraft?.PatchPanelId is { } spp && panelNumbers.TryGetValue(spp, out var spn) ? spn : null;
+            var inputFreshness = inputFreshnessByArtwork.GetValueOrDefault(a.Id);
+            var isSelected = selectedArtworkIds.Contains(a.Id);
+
             if (a.AiMarkClearedByUserId is { } cleared) history._otherUserIds.Add(cleared);
             if (a.AiBackgroundAnsweredByUserId is { } answered) history._otherUserIds.Add(answered);
             history._items.Add(new Item(a.Id, a.CreatedAt, "Artwork", "Artist", a.VersionNumber,
                 $"Artwork {Stage(a.PipelineStageId)} — {Target(a.PageId, a.PanelId)}: {a.FileName}{aiNote}", a.UploadedByUserId,
                 (Func<Func<Guid, string>, object>)(name => new
                 {
-                    a.PageId, pageNumber = pageNumbers.GetValueOrDefault(a.PageId), a.PanelId,
-                    stage = Stage(a.PipelineStageId), a.FileName, a.LayerType,
-                    aiSource, a.SourceAiImageDraftId, a.SourceAiSuggestionId, a.AiDownloadDraftIds, a.AiDownloadDeclined,
+                    a.PageId, pageNumber = pageNumbers.GetValueOrDefault(a.PageId), a.PanelId, panelNumber = artworkPanelNumber,
+                    a.PipelineStageId, stage = Stage(a.PipelineStageId), a.FileName, a.LayerType,
+                    aiSource, a.AiDraftHashChecked, isSelected, inputFreshness,
+                    a.SourceAiImageDraftId, a.SourceAiSuggestionId, a.AiDownloadDraftIds, a.AiDownloadDeclined,
+                    inputAssetReferenceId = sourceDraft?.InputAssetReferenceId,
+                    inputSourceReferenceIds = sourceInputIds,
+                    baseReferenceId = sourceDraft?.BaseReferenceId,
+                    patchPanelId = sourceDraft?.PatchPanelId,
+                    patchPanelNumber = sourcePatchPanelNumber,
                     a.AiMarkClearedAt, a.AiMarkClearedByUserId,
                     aiMarkClearedBy = a.AiMarkClearedByUserId is { } c ? name(c) : null,
                     a.AiBackgroundKept, a.AiBackgroundAnsweredByUserId,
                     aiBackgroundAnsweredBy = a.AiBackgroundAnsweredByUserId is { } b ? name(b) : null
                 }),
-                lastArtwork.TryGetValue(key, out var prev) ? prev : null, "ArtworkUploaded",
-                a.HasAiLineage ? "AI" : "Human"));
+                lastArtwork.TryGetValue(key, out var prev) ? prev : null, "ArtworkUploaded", origin));
             lastArtwork[key] = a.Id;
 
             // Nguồn AI của version (khôi phục bản cũ chép nguồn theo, nên bản khôi phục cũng nối về nháp gốc)
@@ -126,16 +172,31 @@ internal sealed class ProductionHistory
             foreach (var downloaded in a.AiDownloadDraftIds) history._edges.Add(new ProvenanceEdge(downloaded, a.Id, "aiDownload"));
         }
 
-        // ── Nháp ảnh AI: đầu vào (ảnh bước trước, khung liền trước), sinh lại từ nháp cũ ──
+        // ── Nháp ảnh AI: đầu vào (ảnh bước trước, InputSourceReferenceIds, BaseReferenceId, khung liền trước), sinh lại từ nháp cũ ──
         foreach (var d in drafts)
         {
+            var inputSourceIds = AiRunHelpers.ReadGuidList(d.InputSourceReferenceIdsJson);
             // Nháp Model Sheet Bible không có trang/khung (PageId/PanelId null) nhưng đã bị lọc theo ChapterId ở trên.
-            history._drafts.Add(new Draft(d, d.PageId is { } pg ? pageNumbers.GetValueOrDefault(pg) : 0,
+            history._drafts.Add(new Draft(
+                d,
+                d.PageId is { } pg ? pageNumbers.GetValueOrDefault(pg) : 0,
                 d.PanelId is { } pn && panelNumbers.TryGetValue(pn, out var n) ? n : null,
-                d.PipelineStageId is { } s ? Stage(s) : null));
+                d.PatchPanelId is { } pp && panelNumbers.TryGetValue(pp, out var ppn) ? ppn : null,
+                d.PipelineStageId is { } s ? Stage(s) : null,
+                inputSourceIds));
             if (d.ParentDraftId is { } parent) history._edges.Add(new ProvenanceEdge(parent, d.Id, "dependsOn"));
-            if (d.InputAssetReferenceId is { } input) history._edges.Add(new ProvenanceEdge(input, d.Id, "basedOn"));
-            if (d.PreviousPanelAssetReferenceId is { } previous) history._edges.Add(new ProvenanceEdge(previous, d.Id, "basedOn"));
+            var basedOnSeen = new HashSet<Guid>();
+            if (d.InputAssetReferenceId is { } input && basedOnSeen.Add(input))
+                history._edges.Add(new ProvenanceEdge(input, d.Id, "basedOn"));
+            if (d.PreviousPanelAssetReferenceId is { } previous && basedOnSeen.Add(previous))
+                history._edges.Add(new ProvenanceEdge(previous, d.Id, "basedOn"));
+            if (d.BaseReferenceId is { } baseRef && basedOnSeen.Add(baseRef))
+                history._edges.Add(new ProvenanceEdge(baseRef, d.Id, "basedOn"));
+            foreach (var srcId in inputSourceIds)
+            {
+                if (basedOnSeen.Add(srcId))
+                    history._edges.Add(new ProvenanceEdge(srcId, d.Id, "basedOn"));
+            }
         }
 
         // ── Letterer: event chữ trên từng trang; chuỗi kéo/đổi cỡ liên tiếp của cùng bóng gộp thành một mục ──
@@ -245,19 +306,27 @@ internal sealed class ProductionHistory
             timeline.Add(new ProvenanceTimelineEntry(i.At, i.TimelineType, $"{name(i.ByUserId)} ({i.Role}): {i.Summary}", i.Id, null));
         }
 
-        foreach (var (d, pageNumber, panelNumber, stage) in _drafts)
+        foreach (var (d, pageNumber, panelNumber, patchPanelNumber, stage, inputSourceReferenceIds) in _drafts)
         {
-            var target = $"Trang {pageNumber} · khung {panelNumber?.ToString() ?? "?"}";
+            var target = d.Kind switch
+            {
+                AiImageDraftKind.Page => $"Trang {pageNumber} · cả trang",
+                AiImageDraftKind.Patch => $"Trang {pageNumber} · khung {patchPanelNumber?.ToString() ?? "?"}",
+                _ => $"Trang {pageNumber} · khung {panelNumber?.ToString() ?? "?"}"
+            };
             var what = $"{AiImageToolLabel(d.Tool)}{(d.BackgroundOnly ? " (chỉ nền)" : "")}"
                        + $"{(d.Purpose == AiImageDraftPurpose.Reference ? " — ảnh tham khảo" : stage is null ? "" : $" — bước {stage}")}";
             var at = d.CompletedAt ?? d.CreatedAt;
             nodes.Add(new ProvenanceNode("Suggestion", d.Id, at, $"[AiImage] {what} — {target}", new
             {
-                Kind = "AiImage", d.Status, d.Tool, d.Purpose, d.BackgroundOnly, d.PageId, pageNumber, d.PanelId, panelNumber, stage,
+                Kind = "AiImage", DraftKind = d.Kind, d.Status, d.Tool, d.Purpose, d.BackgroundOnly, d.PageId, pageNumber,
+                d.PanelId, panelNumber = d.Kind == AiImageDraftKind.Patch ? patchPanelNumber : panelNumber,
+                d.PatchPanelId, patchPanelNumber, stage,
                 d.Provider, d.Model, d.Seed, d.Instruction, d.Prompt, d.PromptTemplate, d.Sha256, d.ContentFingerprint,
                 bibleRevisionIds = AiRunHelpers.ReadGuidList(d.BibleRevisionIdsJson),
                 referenceEntryIds = AiRunHelpers.ReadGuidList(d.ReferenceEntryIdsJson),
-                d.InputAssetReferenceId, d.PreviousPanelAssetReferenceId, d.ParentDraftId, d.UsedAssetReferenceId,
+                d.InputAssetReferenceId, inputSourceReferenceIds, d.BaseReferenceId, d.PreviousPanelAssetReferenceId,
+                d.ParentDraftId, d.UsedAssetReferenceId,
                 requestedByUserId = d.RequestedByUserId, requestedBy = name(d.RequestedByUserId),
                 decidedByUserId = d.DecidedByUserId, decidedBy = d.DecidedByUserId is { } u ? name(u) : null, d.DecidedAt
             }));

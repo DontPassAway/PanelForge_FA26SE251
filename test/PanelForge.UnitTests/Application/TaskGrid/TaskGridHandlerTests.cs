@@ -516,6 +516,7 @@ public class TaskGridHandlerTests
         f.Ink.SetAiImage(AiImageTool.LineArt, true);
         var page = f.Pages[0];
         var panel = f.Panels.Single(p => p.PageId == page.Id);
+        f.Artwork.RemoveAll(r => r.PageId == page.Id && r.PipelineStageId == f.Ink.Id);
         await f.AssignPageOne();
         (await f.Start(f.Cell(f.Pencil, 0), f.ArtistId)).IsSuccess.Should().BeTrue();
         (await f.Submit(f.ArtistId, f.Cell(f.Pencil, 0))).IsSuccess.Should().BeTrue();
@@ -562,10 +563,12 @@ public class TaskGridHandlerTests
         (await AiInFinal()).Should().BeTrue();
         (await Questions()).Value.Should().BeEmpty("version đã khai báo thì không hỏi lại");
 
-        // Version mới vẽ lại nền bằng tay, khai báo không giữ → cờ tính theo version hiện hành nên tắt
+        // Version mới vẽ lại nền bằng tay, rút bài và nộp lại với khai báo không giữ → cờ tính theo lần nộp hiện hành nên tắt
         var inkV2 = Add(f.Ink, 2);
         (await Questions()).Value.Should().ContainSingle().Which.AssetReferenceId.Should().Be(inkV2.Id);
-        inkV2.AnswerAiBackground(false, f.ArtistId);
+        (await new WithdrawStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, ink.Id, f.ArtistId), default))
+            .IsSuccess.Should().BeTrue();
+        (await Submit(new AiBackgroundAnswerDto(panel.Id, false))).IsSuccess.Should().BeTrue();
         (await AiInFinal()).Should().BeFalse();
     }
 
@@ -578,6 +581,7 @@ public class TaskGridHandlerTests
         f.Ink.SetAiImage(AiImageTool.LineArt, true);
         var page = f.Pages[0];
         var panel = f.Panels.Single(p => p.PageId == page.Id);
+        f.Artwork.RemoveAll(r => r.PageId == page.Id && r.PipelineStageId == f.Ink.Id);
         AssetReference Version(int n, Guid[]? downloads = null, Guid? draft = null)
         {
             var r = AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), f.Chapter.Id, page.Id, f.Ink.Id, n, null, $"v{n}.png",
@@ -587,14 +591,17 @@ public class TaskGridHandlerTests
             return r;
         }
         var v1 = Version(1, [Guid.NewGuid()]);
-        var v2 = Version(2);
         Task<bool> InkHasAi() => AiImageProvenanceRules.RequiresAiReviewAsync(
             f.Db.Object, f.Ink.Id, [page.Id],
             f.Artwork.Where(r => r.PipelineStageId == f.Ink.Id && r.PageId == page.Id).Select(r => r.Id).ToList(),
             ct: default);
         async Task<bool> AiInFinal() => (await AiImageProvenanceRules.PageFlagsAsync(f.Db.Object, [page.Id], default))[page.Id].HasAiInFinal;
         (await InkHasAi()).Should().BeTrue();
-        (await AiInFinal()).Should().BeTrue();
+        (await AiInFinal()).Should().BeTrue("v1 mang dấu tải AI đang là bản hiện hành");
+
+        var v2 = Version(2);
+        (await AiInFinal()).Should().BeFalse("bản hiện hành v2 là bản vẽ tay thay thế v1 (TASK-455 mục 1)");
+        (await InkHasAi()).Should().BeTrue("Luật 2 vẫn giữ cờ vì v1 từng tải AI chưa gỡ");
 
         (await ClearAi(f, f.ArtistId, v2.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden, "BR-06: người tải lên không tự gỡ");
         v1.AiMarkClearedAt.Should().BeNull("tất cả hoặc không");

@@ -2,6 +2,9 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Common;
+using PanelForge.Application.Features.Chapters.Common;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -17,6 +20,29 @@ public static class AiImageProvenanceRules
 {
     /// <summary>Cờ AI của một trang: <see cref="HasAiInFinal"/> = điểm ảnh AI có thể nằm trong bản cuối; <see cref="HasUneditedAi"/> = có ảnh AI dùng nguyên chưa sửa.</summary>
     public sealed record PageAiFlags(bool HasAiInFinal, bool HasUneditedAi);
+
+    public enum StageArtworkScope { Current, ApprovedOnly }
+
+    /// <summary>Kết quả chọn artwork và dấu AI theo từng (trang, công đoạn vẽ) từ một nguồn duy nhất.</summary>
+    public sealed record SelectedStageArtwork(
+        Guid PageId,
+        Guid PipelineStageId,
+        string StageSlug,
+        string StageName,
+        int StageOrder,
+        bool AiPixelsInFinal,
+        IReadOnlyList<AssetReference> Artworks,
+        bool HasAi,
+        bool HasUneditedAi,
+        bool HasAiInFinal);
+
+    /// <summary>Trạng thái so sánh đầu vào bước trước của artwork sinh từ nháp AI với bản đã duyệt hiện hành.</summary>
+    public static class ArtworkInputFreshness
+    {
+        public const string Current = "Current";
+        public const string Outdated = "Outdated";
+        public const string Unknown = "Unknown";
+    }
 
     public enum ColorCheckResult { Monochrome, Colored, Unverifiable }
 
@@ -283,38 +309,477 @@ public static class AiImageProvenanceRules
     }
 
     /// <summary>
-    /// Luật 4: <c>HasAiInFinal</c> chỉ tính các bước Producer đánh dấu "điểm ảnh vào bản cuối" (AiPixelsInFinal, vd Ink/Color),
-    /// nên nháp bố cục AI ở Pencil mà Artist vẽ lại không gắn cờ; cộng khai báo "giữ nền AI" trên version hiện hành (TASK-425.29). <c>HasUneditedAi</c>: version hiện hành của một (khung, bước)
-    /// là ảnh AI dùng nguyên, ở bất kỳ bước nào.
+    /// Nguồn duy nhất chọn artwork và dấu AI cho từng (trang, công đoạn vẽ) theo cùng quy tắc với <see cref="FinalArtwork"/>:
+    /// bản cả trang thắng ảnh panel, không thì bản mới nhất của từng panel còn sống.
+    /// Tập ứng viên theo <paramref name="scope"/>: <see cref="StageArtworkScope.Current"/> ưu tiên lần nộp đang chờ/đã duyệt của ô
+    /// (chưa nộp lần nào thì lấy bản mới nhất); <see cref="StageArtworkScope.ApprovedOnly"/> chỉ xét lần nộp đã duyệt.
+    /// </summary>
+    public static async Task<List<SelectedStageArtwork>> SelectStageArtworksAsync(
+        IPanelForgeDbContext db,
+        IReadOnlyCollection<Guid> pageIds,
+        StageArtworkScope scope,
+        CancellationToken ct,
+        DateTime? approvedAsOfUtc = null)
+    {
+        var ids = pageIds.Distinct().ToList();
+        if (ids.Count == 0) return [];
+
+        var refs = await db.AssetReferences.AsNoTracking()
+            .Where(r => ids.Contains(r.PageId))
+            .ToListAsync(ct);
+        if (refs.Count == 0) return [];
+
+        var stageIds = refs.Select(r => r.PipelineStageId).Distinct().ToList();
+        var stages = db.PipelineStages is null
+            ? new Dictionary<Guid, PipelineStage>()
+            : await db.PipelineStages.AsNoTracking()
+                .Where(s => stageIds.Contains(s.Id))
+                .ToDictionaryAsync(s => s.Id, ct);
+
+        var chapterIds = refs.Select(r => r.ChapterId).Distinct().ToList();
+        var tasks = db.StageTasks is null
+            ? []
+            : await db.StageTasks.AsNoTracking()
+                .Where(t => chapterIds.Contains(t.ChapterId) && (t.PageId == null || ids.Contains(t.PageId.Value)))
+                .ToListAsync(ct);
+
+        var taskIds = tasks.Select(t => t.Id).ToList();
+        var submissionsByTask = taskIds.Count == 0 || db.StageTaskSubmissions is null
+            ? new Dictionary<Guid, List<StageTaskSubmission>>()
+            : (await db.StageTaskSubmissions.AsNoTracking()
+                .Where(s => taskIds.Contains(s.StageTaskId))
+                .ToListAsync(ct))
+            .GroupBy(s => s.StageTaskId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        HashSet<Guid>? livePanels = approvedAsOfUtc is not null || db.Panels is null
+            ? null
+            : (await db.Panels.AsNoTracking()
+                .Where(p => ids.Contains(p.PageId))
+                .Select(p => p.Id)
+                .ToListAsync(ct)).ToHashSet();
+
+        var result = new List<SelectedStageArtwork>();
+        foreach (var group in refs.GroupBy(r => (r.ChapterId, r.PageId, r.PipelineStageId)))
+        {
+            var (chapterId, pageId, stageId) = group.Key;
+            var groupRefs = group.ToList();
+            var cell = tasks
+                .Where(t => t.ChapterId == chapterId && t.PipelineStageId == stageId && (t.PageId == pageId || t.PageId == null))
+                .OrderBy(t => t.Status == StageTaskStatus.Cancelled ? 1 : 0)
+                .ThenBy(t => t.PageId == null ? 1 : 0)
+                .FirstOrDefault();
+            var cellSubs = cell is not null && submissionsByTask.TryGetValue(cell.Id, out var subList) ? subList : [];
+
+            List<AssetReference> candidates;
+            if (approvedAsOfUtc is { } asOf)
+            {
+                var sub = cellSubs
+                    .Where(s => s.Status == SubmissionStatus.Approved && (s.DecidedAt ?? s.SubmittedAt) <= asOf)
+                    .OrderByDescending(s => s.AttemptNumber)
+                    .FirstOrDefault();
+                candidates = sub is null ? [] : groupRefs.Where(r => sub.ArtworkReferenceIds.Contains(r.Id)).ToList();
+            }
+            else if (scope == StageArtworkScope.ApprovedOnly)
+            {
+                if (cell is null)
+                {
+                    candidates = groupRefs;
+                }
+                else if (cellSubs.Count == 0)
+                {
+                    candidates = cell.Status == StageTaskStatus.Approved ? groupRefs : [];
+                }
+                else
+                {
+                    var sub = (cell.Status == StageTaskStatus.Approved && cell.CurrentSubmissionId is { } cur
+                            ? cellSubs.FirstOrDefault(s => s.Id == cur && s.Status == SubmissionStatus.Approved)
+                            : null)
+                        ?? cellSubs.Where(s => s.Status == SubmissionStatus.Approved)
+                            .OrderByDescending(s => s.AttemptNumber)
+                            .FirstOrDefault();
+                    candidates = sub is null ? [] : groupRefs.Where(r => sub.ArtworkReferenceIds.Contains(r.Id)).ToList();
+                }
+            }
+            else
+            {
+                if (cellSubs.Count == 0)
+                {
+                    candidates = groupRefs;
+                }
+                else
+                {
+                    StageTaskSubmission? sub;
+                    if (cell!.Status is StageTaskStatus.Submitted or StageTaskStatus.UnderReview)
+                    {
+                        sub = (cell.CurrentSubmissionId is { } cur
+                                ? cellSubs.FirstOrDefault(s => s.Id == cur && s.Status == SubmissionStatus.Pending)
+                                : null)
+                            ?? cellSubs.Where(s => s.Status == SubmissionStatus.Pending)
+                                .OrderByDescending(s => s.AttemptNumber)
+                                .FirstOrDefault()
+                            ?? cellSubs.Where(s => s.Status == SubmissionStatus.Approved)
+                                .OrderByDescending(s => s.AttemptNumber)
+                                .FirstOrDefault();
+                    }
+                    else if (cell.Status == StageTaskStatus.Approved)
+                    {
+                        sub = (cell.CurrentSubmissionId is { } cur
+                                ? cellSubs.FirstOrDefault(s => s.Id == cur && s.Status == SubmissionStatus.Approved)
+                                : null)
+                            ?? cellSubs.Where(s => s.Status == SubmissionStatus.Approved)
+                                .OrderByDescending(s => s.AttemptNumber)
+                                .FirstOrDefault();
+                    }
+                    else
+                    {
+                        sub = cellSubs.Where(s => s.Status == SubmissionStatus.Approved)
+                                .OrderByDescending(s => s.AttemptNumber)
+                                .FirstOrDefault()
+                            ?? cellSubs.Where(s => s.Status == SubmissionStatus.Pending)
+                                .OrderByDescending(s => s.AttemptNumber)
+                                .FirstOrDefault();
+                    }
+                    candidates = sub is null ? groupRefs : groupRefs.Where(r => sub.ArtworkReferenceIds.Contains(r.Id)).ToList();
+                }
+            }
+
+            if (candidates.Count == 0) continue;
+
+            var whole = candidates
+                .Where(r => r.PanelId == null)
+                .OrderByDescending(r => r.VersionNumber)
+                .ThenByDescending(r => r.CreatedAt)
+                .FirstOrDefault();
+            var perPanel = candidates
+                .Where(r => r.PanelId is { } pid && (livePanels is null || livePanels.Contains(pid)))
+                .GroupBy(r => r.PanelId!.Value)
+                .Select(g => g.OrderByDescending(r => r.VersionNumber).ThenByDescending(r => r.CreatedAt).First())
+                .ToList();
+            IReadOnlyList<AssetReference> chosen = whole is not null ? [whole] : perPanel;
+            if (chosen.Count == 0) continue;
+
+            stages.TryGetValue(stageId, out var stage);
+            var aiPixelsInFinal = stage?.AiPixelsInFinal == true;
+            var hasUneditedAi = chosen.Any(r => r.IsAiSourced);
+            var hasAi = chosen.Any(r => r.HasAiLineage || (aiPixelsInFinal && r.AiBackgroundKept == true));
+            var hasAiInFinal = aiPixelsInFinal && hasAi;
+
+            result.Add(new SelectedStageArtwork(
+                pageId,
+                stageId,
+                stage?.Slug ?? "",
+                stage?.Name ?? "?",
+                stage?.StageOrder ?? int.MaxValue,
+                aiPixelsInFinal,
+                chosen,
+                hasAi,
+                hasUneditedAi,
+                hasAiInFinal));
+        }
+
+        return result.OrderBy(x => x.StageOrder).ThenBy(x => x.PageId).ToList();
+    }
+
+    /// <summary>
+    /// Luật 4: <c>HasAiInFinal</c> chỉ xét artwork được chọn ở công đoạn có "điểm ảnh vào bản cuối" (<c>AiPixelsInFinal</c>),
+    /// cộng khai báo "giữ nền AI" trên bản được chọn. <c>HasUneditedAi</c>: artwork được chọn ở một công đoạn là ảnh AI dùng nguyên.
     /// </summary>
     public static async Task<Dictionary<Guid, PageAiFlags>> PageFlagsAsync(
         IPanelForgeDbContext db, IReadOnlyCollection<Guid> pageIds, CancellationToken ct)
     {
-        var refs = await db.AssetReferences.AsNoTracking().Where(r => pageIds.Contains(r.PageId))
-            .Select(r => new
-            {
-                r.PageId, r.PanelId, r.PipelineStageId, r.VersionNumber,
-                // Dùng nguyên ảnh AI ("AI chưa sửa" nếu là version hiện hành)
-                Unedited = r.SourceAiSuggestionId != null || r.SourceAiImageDraftId != null,
-                // Dòng AI: thêm bản tải lên sau khi "Tải PNG gốc" mà không khai báo không dùng (TASK-425.27), Editor chưa gỡ dấu (TASK-425.28)
-                Ai = r.SourceAiSuggestionId != null || r.SourceAiImageDraftId != null
-                     || (r.AiDownloadDraftIds.Count > 0 && !r.AiDownloadDeclined && r.AiMarkClearedAt == null),
-                // Khai báo "giữ nền AI" (TASK-425.29): chỉ tính khi là version hiện hành
-                Kept = r.AiBackgroundKept == true
-            }).ToListAsync(ct);
-        var aiStageIds = refs.Where(r => r.Ai || r.Kept).Select(r => r.PipelineStageId).Distinct().ToList();
-        var finalStages = aiStageIds.Count == 0 ? []
-            : await db.PipelineStages.AsNoTracking().Where(s => aiStageIds.Contains(s.Id) && s.AiPixelsInFinal)
-                .Select(s => s.Id).ToListAsync(ct);
+        var distinctIds = pageIds.Distinct().ToList();
+        if (distinctIds.Count == 0) return new Dictionary<Guid, PageAiFlags>();
 
-        return pageIds.Distinct().ToDictionary(id => id, id =>
+        var selected = await SelectStageArtworksAsync(db, distinctIds, StageArtworkScope.Current, ct);
+        var byPage = selected.GroupBy(x => x.PageId).ToDictionary(g => g.Key, g => g.ToList());
+        return distinctIds.ToDictionary(id => id, id =>
         {
-            var mine = refs.Where(r => r.PageId == id).ToList();
-            var current = mine.GroupBy(r => (r.PanelId, r.PipelineStageId)).Select(g => g.OrderByDescending(r => r.VersionNumber).First()).ToList();
-            var aiInFinal = mine.Any(r => r.Ai && finalStages.Contains(r.PipelineStageId))
-                            || current.Any(r => r.Kept && finalStages.Contains(r.PipelineStageId));
-            var unedited = current.Any(r => r.Unedited);
-            return new PageAiFlags(aiInFinal, unedited);
+            if (!byPage.TryGetValue(id, out var items)) return new PageAiFlags(false, false);
+            return new PageAiFlags(items.Any(x => x.HasAiInFinal), items.Any(x => x.HasUneditedAi));
         });
+    }
+
+    /// <summary>
+    /// Tính theo lô (không N+1) trạng thái đầu vào của artwork lấy từ nháp AI có đầu vào bước trước:
+    /// so <c>InputAssetReferenceId</c> và <c>InputSourceReferenceIds</c> của nháp nguồn với bản đang duyệt của bước trước.
+    /// Artwork vẽ tay hoặc nháp không có đầu vào bước trước không có mặt trong kết quả (caller trả null).
+    /// </summary>
+    public static async Task<Dictionary<Guid, string>> ComputeInputFreshnessAsync(
+        IPanelForgeDbContext db,
+        IReadOnlyCollection<AssetReference> artworks,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, string>();
+        var aiArtworks = artworks.Where(a => a.SourceAiImageDraftId.HasValue).ToList();
+        if (aiArtworks.Count == 0 || db.AiImageDrafts is null) return result;
+
+        var draftIds = aiArtworks.Select(a => a.SourceAiImageDraftId!.Value).Distinct().ToList();
+        var drafts = await db.AiImageDrafts.AsNoTracking()
+            .Where(d => draftIds.Contains(d.Id))
+            .ToDictionaryAsync(d => d.Id, ct);
+
+        var eligible = new List<(AssetReference Artwork, AiImageDraft Draft, IReadOnlyList<Guid> InputSourceIds)>();
+        foreach (var artwork in aiArtworks)
+        {
+            if (!drafts.TryGetValue(artwork.SourceAiImageDraftId!.Value, out var draft)) continue;
+            if (draft.PipelineStageId is null) continue;
+            if (draft.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch)
+            {
+                var inputSources = AiRunHelpers.ReadGuidList(draft.InputSourceReferenceIdsJson);
+                if (draft.InputAssetReferenceId is not null || inputSources.Count > 0
+                    || draft.Tool is AiImageTool.LineArt or AiImageTool.FlatColor)
+                {
+                    eligible.Add((artwork, draft, inputSources));
+                }
+            }
+            else if (draft.Kind == AiImageDraftKind.Panel && draft.InputAssetReferenceId is not null)
+            {
+                eligible.Add((artwork, draft, []));
+            }
+        }
+        if (eligible.Count == 0) return result;
+
+        if (db.PipelineStages is null || db.StageTasks is null || db.StageTaskSubmissions is null || db.Panels is null)
+        {
+            foreach (var item in eligible) result[item.Artwork.Id] = ArtworkInputFreshness.Unknown;
+            return result;
+        }
+
+        var draftStageIds = eligible.Select(x => x.Draft.PipelineStageId!.Value).Distinct().ToList();
+        var defIds = await db.PipelineStages.AsNoTracking()
+            .Where(s => draftStageIds.Contains(s.Id))
+            .Select(s => s.PipelineDefinitionId)
+            .Distinct()
+            .ToListAsync(ct);
+        var pipelineStages = defIds.Count == 0
+            ? []
+            : await db.PipelineStages.AsNoTracking()
+                .Where(s => defIds.Contains(s.PipelineDefinitionId))
+                .ToListAsync(ct);
+        var stagesByDef = pipelineStages.GroupBy(s => s.PipelineDefinitionId).ToDictionary(g => g.Key, g => g.ToList());
+        var stageById = pipelineStages.ToDictionary(s => s.Id);
+
+        var priorStageByStage = new Dictionary<Guid, Guid?>();
+        foreach (var stageId in draftStageIds)
+        {
+            if (!stageById.TryGetValue(stageId, out var stage)
+                || !stagesByDef.TryGetValue(stage.PipelineDefinitionId, out var pipeline))
+            {
+                priorStageByStage[stageId] = null;
+                continue;
+            }
+            var priors = StageDependencies.DirectPrerequisites(stage, pipeline)
+                .Where(s => s.AllowedRole == WorkspaceRole.Artist)
+                .ToList();
+            priorStageByStage[stageId] = priors is [var prior] ? prior.Id : null;
+        }
+
+        var priorStageIds = priorStageByStage.Values.Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToList();
+        var chapterIds = eligible.Select(x => x.Artwork.ChapterId).Distinct().ToList();
+        var pageIds = eligible.Select(x => x.Artwork.PageId).Distinct().ToList();
+
+        var priorCells = priorStageIds.Count == 0
+            ? []
+            : await db.StageTasks.AsNoTracking()
+                .Where(t => chapterIds.Contains(t.ChapterId)
+                            && priorStageIds.Contains(t.PipelineStageId)
+                            && (t.PageId == null || pageIds.Contains(t.PageId.Value)))
+                .Select(t => new { t.Id, t.ChapterId, t.PipelineStageId, t.PageId, t.Status, t.IsInputOutdated, t.CurrentSubmissionId })
+                .ToListAsync(ct);
+
+        var approvedSubIds = priorCells
+            .Where(t => t.Status == StageTaskStatus.Approved && !t.IsInputOutdated && t.CurrentSubmissionId.HasValue)
+            .Select(t => t.CurrentSubmissionId!.Value)
+            .Distinct()
+            .ToList();
+
+        var approvedSubmissions = approvedSubIds.Count == 0
+            ? new Dictionary<Guid, StageTaskSubmission>()
+            : await db.StageTaskSubmissions.AsNoTracking()
+                .Where(s => approvedSubIds.Contains(s.Id) && s.Status == SubmissionStatus.Approved)
+                .ToDictionaryAsync(s => s.Id, ct);
+
+        var priorRefIds = approvedSubmissions.Values.SelectMany(s => s.ArtworkReferenceIds).Distinct().ToList();
+        var priorRefs = priorRefIds.Count == 0 || priorStageIds.Count == 0
+            ? []
+            : await db.AssetReferences.AsNoTracking()
+                .Where(r => priorRefIds.Contains(r.Id)
+                            && chapterIds.Contains(r.ChapterId)
+                            && pageIds.Contains(r.PageId)
+                            && priorStageIds.Contains(r.PipelineStageId))
+                .ToListAsync(ct);
+        var priorRefsById = priorRefs.ToDictionary(r => r.Id);
+
+        var orderedPanelsByPage = (await db.Panels.AsNoTracking()
+                .Where(p => pageIds.Contains(p.PageId) && !p.IsDeleted)
+                .OrderBy(p => p.ReadingOrder)
+                .Select(p => new { p.Id, p.PageId })
+                .ToListAsync(ct))
+            .GroupBy(p => p.PageId)
+            .ToDictionary(g => g.Key, g => g.Select(p => p.Id).ToList());
+
+        foreach (var (artwork, draft, inputSourceIds) in eligible)
+        {
+            if (!priorStageByStage.TryGetValue(draft.PipelineStageId!.Value, out var priorStageIdOrNull)
+                || priorStageIdOrNull is not { } priorStageId)
+            {
+                result[artwork.Id] = ArtworkInputFreshness.Unknown;
+                continue;
+            }
+
+            var cell = priorCells
+                .Where(t => t.ChapterId == artwork.ChapterId
+                            && t.PipelineStageId == priorStageId
+                            && (t.PageId == artwork.PageId || t.PageId == null))
+                .OrderBy(t => t.PageId == null ? 1 : 0)
+                .FirstOrDefault();
+
+            if (cell is not { Status: StageTaskStatus.Approved, IsInputOutdated: false, CurrentSubmissionId: { } subId }
+                || !approvedSubmissions.TryGetValue(subId, out var submission)
+                || submission.StageTaskId != cell.Id
+                || submission.ChapterId != artwork.ChapterId
+                || submission.ArtworkReferenceIds.Count == 0)
+            {
+                result[artwork.Id] = ArtworkInputFreshness.Unknown;
+                continue;
+            }
+
+            var pageStageRefs = submission.ArtworkReferenceIds
+                .Select(id => priorRefsById.GetValueOrDefault(id))
+                .Where(r => r is not null && r.ChapterId == artwork.ChapterId && r.PageId == artwork.PageId && r.PipelineStageId == priorStageId)
+                .Cast<AssetReference>()
+                .ToList();
+
+            var wholes = pageStageRefs.Where(r => r.PanelId == null).ToList();
+            if (wholes.Count > 1)
+            {
+                result[artwork.Id] = ArtworkInputFreshness.Unknown;
+                continue;
+            }
+
+            if (draft.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch)
+            {
+                ApprovedPriorPageInput priorInput;
+                if (wholes.Count == 1)
+                {
+                    priorInput = new ApprovedPriorPageInput(wholes[0].Id, [wholes[0].Id], null);
+                }
+                else
+                {
+                    var livePanels = orderedPanelsByPage.GetValueOrDefault(artwork.PageId) ?? [];
+                    var byPanel = pageStageRefs
+                        .Where(r => r.PanelId.HasValue)
+                        .GroupBy(r => r.PanelId!.Value)
+                        .ToDictionary(g => g.Key, g => g.MaxBy(r => r.VersionNumber)!.Id);
+                    if (livePanels.Count == 0 || !livePanels.All(byPanel.ContainsKey))
+                    {
+                        result[artwork.Id] = ArtworkInputFreshness.Unknown;
+                        continue;
+                    }
+                    priorInput = new ApprovedPriorPageInput(null, livePanels.Select(id => byPanel[id]).ToList(), null);
+                }
+
+                var matches = priorInput.ReferenceId == draft.InputAssetReferenceId
+                    && priorInput.SourceReferenceIds.SequenceEqual(inputSourceIds);
+                result[artwork.Id] = matches ? ArtworkInputFreshness.Current : ArtworkInputFreshness.Outdated;
+            }
+            else
+            {
+                var panelId = draft.PanelId ?? artwork.PanelId;
+                if (panelId is null)
+                {
+                    result[artwork.Id] = ArtworkInputFreshness.Unknown;
+                    continue;
+                }
+
+                Guid? priorRefId;
+                if (wholes.Count == 1)
+                {
+                    priorRefId = wholes[0].Id;
+                }
+                else
+                {
+                    var livePanels = orderedPanelsByPage.GetValueOrDefault(artwork.PageId) ?? [];
+                    if (!livePanels.Contains(panelId.Value))
+                    {
+                        result[artwork.Id] = ArtworkInputFreshness.Unknown;
+                        continue;
+                    }
+                    priorRefId = pageStageRefs
+                        .Where(r => r.PanelId == panelId.Value)
+                        .MaxBy(r => r.VersionNumber)?.Id;
+                }
+
+                result[artwork.Id] = priorRefId is null
+                    ? ArtworkInputFreshness.Unknown
+                    : priorRefId == draft.InputAssetReferenceId
+                        ? ArtworkInputFreshness.Current
+                        : ArtworkInputFreshness.Outdated;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Suy các công đoạn có AI cho snapshot cũ chưa lưu <see cref="SnapshotManifest.AiStages"/>:
+    /// lấy lần nộp Approved mới nhất có thời điểm quyết định (hoặc nộp) ≤ <paramref name="snapshotCreatedAtUtc"/>,
+    /// gộp thêm dấu AI của chính artwork ghi trong manifest. Trả null nếu chưa có dữ liệu lần nộp lẫn dấu AI (không rõ).
+    /// </summary>
+    public static async Task<List<SnapshotAiStage>?> ResolveLegacySnapshotAiStagesAsync(
+        IPanelForgeDbContext db,
+        SnapshotManifest manifest,
+        DateTime snapshotCreatedAtUtc,
+        CancellationToken ct)
+    {
+        var manifestPageIds = manifest.Pages.Select(p => p.PageId).Distinct().ToList();
+        var fromSubs = manifestPageIds.Count == 0
+            ? []
+            : await SelectStageArtworksAsync(db, manifestPageIds, StageArtworkScope.ApprovedOnly, ct,
+                approvedAsOfUtc: snapshotCreatedAtUtc);
+
+        var aiByStage = fromSubs
+            .Where(x => x.HasAi)
+            .GroupBy(x => x.PipelineStageId)
+            .ToDictionary(g => g.Key, g => (g.First().StageSlug, g.First().StageName, g.First().StageOrder));
+
+        var manifestRefIds = manifest.Pages
+            .SelectMany(p => p.ArtworkReferenceId is { } whole
+                ? [whole]
+                : p.PanelArtworks?.Select(a => a.ArtworkReferenceId) ?? [])
+            .Distinct()
+            .ToList();
+
+        if (manifestRefIds.Count > 0)
+        {
+            var manifestRefs = await db.AssetReferences.AsNoTracking()
+                .Where(r => manifestRefIds.Contains(r.Id))
+                .ToListAsync(ct);
+            var stageIds = manifestRefs.Select(r => r.PipelineStageId).Distinct().ToList();
+            var stages = stageIds.Count == 0 || db.PipelineStages is null
+                ? new Dictionary<Guid, PipelineStage>()
+                : await db.PipelineStages.AsNoTracking()
+                    .Where(s => stageIds.Contains(s.Id))
+                    .ToDictionaryAsync(s => s.Id, ct);
+
+            foreach (var r in manifestRefs)
+            {
+                if (!stages.TryGetValue(r.PipelineStageId, out var stage)) continue;
+                var hasAi = r.HasAiLineage || (stage.AiPixelsInFinal && r.AiBackgroundKept == true);
+                if (hasAi && !aiByStage.ContainsKey(stage.Id))
+                    aiByStage[stage.Id] = (stage.Slug, stage.Name, stage.StageOrder);
+            }
+        }
+
+        if (aiByStage.Count > 0)
+        {
+            return aiByStage.Values
+                .OrderBy(x => x.StageOrder)
+                .Select(x => new SnapshotAiStage(x.StageSlug, x.StageName))
+                .ToList();
+        }
+
+        return fromSubs.Count > 0 ? [] : null;
     }
 }
