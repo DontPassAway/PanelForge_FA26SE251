@@ -1,8 +1,10 @@
+using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assets.Models;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Chapters.Commands.SetChapterCover;
@@ -33,6 +35,11 @@ public sealed record PublicPageDto(
 /// <summary>Một bản ngôn ngữ đã phát hành của chương: giá mở khóa (chương trả phí) và người xem đã có quyền đọc chưa.</summary>
 public sealed record PublicChapterLanguageDto(string Language, decimal PriceVnd, bool IsUnlocked);
 
+/// <summary>Công đoạn có AI của bản đã phát hành hiển thị cho độc giả (chỉ mã và tên công đoạn, không lộ model/prompt/người).</summary>
+public sealed record PublicAiStageDto(string Slug, string Name);
+
+/// <param name="AiStages">Danh sách công đoạn có AI của bản đã phát hành; <c>null</c> = không rõ (FE ẩn nhãn), rỗng = đã xét và không có AI.</summary>
+/// <param name="TranslationAiAssisted"><c>true</c> khi bản ngôn ngữ đang đọc dùng gợi ý dịch AI đã chấp nhận; <c>null</c> = không rõ.</summary>
 public sealed record PublicChapterReadDto(
     Guid Id,
     Guid SeriesId,
@@ -49,7 +56,9 @@ public sealed record PublicChapterReadDto(
     bool IsFree = true,
     string Language = ContentLanguages.Original,
     IReadOnlyList<PublicChapterLanguageDto>? Languages = null,
-    ReaderLayout ReaderLayout = ReaderLayout.Paged);
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    IReadOnlyList<PublicAiStageDto>? AiStages = null,
+    bool? TranslationAiAssisted = null);
 
 // ─── Chapter + danh sách trang ────────────────────────────────────────────────
 
@@ -116,6 +125,51 @@ public sealed class GetPublicChapterQueryHandler : IRequestHandler<GetPublicChap
         // Trang ngoài N trang đầu của ấn bản (chưa mua): không trả đường dẫn ảnh (ảnh cũng 403).
         var previews = await ChapterReadAccess.ResolvePreviewPagesAsync(_db, chapter.Id, language, ct);
 
+        // Nhãn AI đọc theo đúng snapshot gắn trên ChapterEditions.CurrentSnapshotId (không đọc Marten trên API công khai).
+        var snapshot = _db.ChapterEditions is null || _db.ChapterSnapshots is null
+            ? null
+            : await (
+                from e in _db.ChapterEditions.AsNoTracking()
+                where e.ChapterId == chapter.Id && e.LanguageCode == language && e.CurrentSnapshotId != null
+                join s in _db.ChapterSnapshots.AsNoTracking() on e.CurrentSnapshotId equals s.Id
+                select new { s.ManifestJson, s.CreatedAt }).FirstOrDefaultAsync(ct);
+
+        IReadOnlyList<PublicAiStageDto>? aiStages = null;
+        bool? translationAiAssisted = null;
+        if (snapshot is not null)
+        {
+            SnapshotManifest? manifest = null;
+            try { manifest = PanelForge.AI.Contracts.AiJson.Deserialize<SnapshotManifest>(snapshot.ManifestJson); }
+            catch (JsonException) { }
+
+            if (manifest?.AiStages is not null)
+            {
+                aiStages = manifest.AiStages.Select(s => new PublicAiStageDto(s.Slug, s.Name)).ToList();
+                translationAiAssisted = manifest.TranslationAiAssisted;
+            }
+            else if (manifest is not null)
+            {
+                var legacy = await AiImageProvenanceRules.ResolveLegacySnapshotAiStagesAsync(
+                    _db, manifest, snapshot.CreatedAt, ct);
+                aiStages = legacy?.Select(s => new PublicAiStageDto(s.Slug, s.Name)).ToList();
+                translationAiAssisted = null;
+            }
+        }
+        else
+        {
+            var pageIds = previews.Select(p => p.PageId).ToList();
+            var selected = await AiImageProvenanceRules.SelectStageArtworksAsync(
+                _db, pageIds, AiImageProvenanceRules.StageArtworkScope.ApprovedOnly, ct);
+            aiStages = selected
+                .Where(x => x.HasAi)
+                .GroupBy(x => x.PipelineStageId)
+                .Select(g => g.First())
+                .OrderBy(x => x.StageOrder)
+                .Select(x => new PublicAiStageDto(x.StageSlug, x.StageName))
+                .ToList();
+            translationAiAssisted = null;
+        }
+
         var dto = new PublicChapterReadDto(
             chapter.Id, chapter.SeriesId, chapter.SeriesTitle, chapter.ReadingDirection, chapter.ChapterNumber,
             chapter.Title, chapter.PublishedAt,
@@ -138,7 +192,9 @@ public sealed class GetPublicChapterQueryHandler : IRequestHandler<GetPublicChap
             IsFree: !terms.IsLocked,
             Language: language,
             Languages: languages,
-            ReaderLayout: chapter.ReaderLayout);
+            ReaderLayout: chapter.ReaderLayout,
+            AiStages: aiStages,
+            TranslationAiAssisted: translationAiAssisted);
         return Result<PublicChapterReadDto>.Success(dto);
     }
 
@@ -321,10 +377,13 @@ public sealed class GetPublicPageImageQueryHandler : IRequestHandler<GetPublicPa
             where e.ChapterId == chapterId && e.LanguageCode == language && e.CurrentSnapshotId != null
             join s in db.ChapterSnapshots.AsNoTracking() on e.CurrentSnapshotId equals s.Id
             select s.ManifestJson).FirstOrDefaultAsync(ct);
-        var snapPage = snapshotJson is null
-            ? null
-            : PanelForge.AI.Contracts.AiJson.Deserialize<SnapshotManifest>(snapshotJson)?.Pages
-                .FirstOrDefault(p => p.PageId == pageId);
+        SnapshotManifest? manifest = null;
+        if (snapshotJson is not null)
+        {
+            try { manifest = PanelForge.AI.Contracts.AiJson.Deserialize<SnapshotManifest>(snapshotJson); }
+            catch (JsonException) { }
+        }
+        var snapPage = manifest?.Pages.FirstOrDefault(p => p.PageId == pageId);
 
         List<Guid> refIds;
         long? canvasVersion = null;
@@ -344,7 +403,7 @@ public sealed class GetPublicPageImageQueryHandler : IRequestHandler<GetPublicPa
         if (refIds.Count == 0) return null;
 
         var image = await PageImageBuilder.BuildAsync(
-            db, storage, pages, compositor, pageId, refIds, ct, language, canvasVersion, pinned: snapPage);
+            db, storage, pages, compositor, pageId, refIds, ct, language, canvasVersion, pinned: snapPage, pinnedManifest: manifest);
         return image is null
             ? null
             : new AssetDownloadDto(new MemoryStream(image.Content), image.ContentType, $"trang-{image.PageNumber}-{language}.png");

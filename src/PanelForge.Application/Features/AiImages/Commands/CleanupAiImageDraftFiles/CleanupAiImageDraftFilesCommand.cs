@@ -39,12 +39,19 @@ public sealed class CleanupAiImageDraftFilesCommandHandler : IRequestHandler<Cle
     public async Task<int> Handle(CleanupAiImageDraftFilesCommand cmd, CancellationToken ct)
     {
         if (_settings.ImageDraftRetentionDays <= 0) return 0;
-        var cutoff = (cmd.NowUtc ?? DateTime.UtcNow).AddDays(-_settings.ImageDraftRetentionDays);
+        var now = cmd.NowUtc ?? DateTime.UtcNow;
+        var cutoff = now.AddDays(-_settings.ImageDraftRetentionDays);
 
-        // Nháp "hết hạn": đã bỏ / lỗi trước mốc cắt. Mọi nháp khác cùng hash (còn sống, hoặc mới bỏ) giữ file lại
+        // Nháp "hết hạn": đã bỏ / lỗi trước mốc cắt; nháp gắn chương chỉ dọn sau khi chương đã phát hành
+        // (và đã qua thời điểm hẹn phát hành nếu có). Nháp Model Sheet (ChapterId == null) giữ luật cũ.
         var expiredAssetIds = await _db.AiImageDrafts.AsNoTracking()
-            .Where(d => d.AssetId != null && (d.Status == AiImageDraftStatus.Discarded || d.Status == AiImageDraftStatus.Failed)
-                        && (d.DecidedAt ?? d.CompletedAt ?? d.CreatedAt) < cutoff)
+            .Where(d => d.AssetId != null
+                        && (d.Status == AiImageDraftStatus.Discarded || d.Status == AiImageDraftStatus.Failed)
+                        && (d.DecidedAt ?? d.CompletedAt ?? d.CreatedAt) < cutoff
+                        && (d.ChapterId == null || _db.Chapters.Any(c =>
+                            c.Id == d.ChapterId
+                            && c.Status == ChapterStatus.HandedOffAndPublished
+                            && (c.PublishedAt == null || c.PublishedAt <= now))))
             .Select(d => d.AssetId!.Value).Distinct().Take(CleanupAiImageDraftFilesCommand.BatchSize).ToListAsync(ct);
         if (expiredAssetIds.Count == 0) return 0;
 
@@ -53,9 +60,15 @@ public sealed class CleanupAiImageDraftFilesCommandHandler : IRequestHandler<Cle
         foreach (var asset in assets)
         {
             if (await _db.AssetReferences.AsNoTracking().AnyAsync(r => r.AssetId == asset.Id, ct)) continue;
-            if (await _db.AiImageDrafts.AsNoTracking().AnyAsync(d => d.WorkspaceId == asset.WorkspaceId && d.Sha256 == asset.Sha256
+            // Mọi nháp khác cùng hash còn sống, mới bỏ, hoặc thuộc chương chưa phát hành giữ file lại
+            if (await _db.AiImageDrafts.AsNoTracking().AnyAsync(d =>
+                    d.WorkspaceId == asset.WorkspaceId && d.Sha256 == asset.Sha256
                     && !((d.Status == AiImageDraftStatus.Discarded || d.Status == AiImageDraftStatus.Failed)
-                         && (d.DecidedAt ?? d.CompletedAt ?? d.CreatedAt) < cutoff), ct)) continue;
+                         && (d.DecidedAt ?? d.CompletedAt ?? d.CreatedAt) < cutoff
+                         && (d.ChapterId == null || _db.Chapters.Any(c =>
+                             c.Id == d.ChapterId
+                             && c.Status == ChapterStatus.HandedOffAndPublished
+                             && (c.PublishedAt == null || c.PublishedAt <= now)))), ct)) continue;
             // Thumbnail AI (RunThumbnail) ghi asset trong payload JSON của đề xuất, không có cột riêng.
             // ponytail: so chuỗi trên PayloadJson; thêm cột AssetId cho AiSuggestion nếu bảng lớn
             if (await _db.AiSuggestions.AsNoTracking().AnyAsync(s => s.PayloadJson.Contains(asset.Sha256), ct)) continue;

@@ -727,6 +727,14 @@ public sealed class AiImageDraftTests
         var usedBefore = (await c.H.Db.StudioWorkspaces.SingleAsync(w => w.Id == asset.WorkspaceId)).UsedStorageBytes;
         (await DiscardAsync(c, created.Value!.Id)).IsSuccess.Should().BeTrue();
 
+        (await CleanupAsync(c, daysLater: c.H.Settings.ImageDraftRetentionDays + 1)).Should().Be(0, "chưa phát hành chương");
+
+        var chapter = await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
+        chapter.Approve();
+        chapter.HandOff(AiHarness.Producer);
+        chapter.Publish(DateTime.UtcNow.AddMinutes(-1));
+        await c.H.Db.SaveChangesAsync();
+
         (await CleanupAsync(c, daysLater: c.H.Settings.ImageDraftRetentionDays - 1)).Should().Be(0, "chưa hết hạn giữ");
         (await CleanupAsync(c, daysLater: c.H.Settings.ImageDraftRetentionDays + 1)).Should().Be(1);
 
@@ -751,6 +759,13 @@ public sealed class AiImageDraftTests
         (await CleanupAsync(c, daysLater: 365)).Should().Be(0, "nháp kia cùng hash còn chờ duyệt");
 
         (await UseAsync(c, second.Value!.Id)).IsSuccess.Should().BeTrue();
+
+        var chapter = await c.H.Db.Chapters.SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
+        chapter.Approve();
+        chapter.HandOff(AiHarness.Producer);
+        chapter.Publish(DateTime.UtcNow.AddMinutes(-1));
+        await c.H.Db.SaveChangesAsync();
+
         (await CleanupAsync(c, daysLater: 365)).Should().Be(0, "ảnh đã thành version artwork");
         (await c.H.Db.Assets.CountAsync()).Should().BeGreaterThan(0);
         c.Storage.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);

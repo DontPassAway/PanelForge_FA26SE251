@@ -19,7 +19,8 @@ internal static class PageImageBuilder
     public static async Task<ExportPageImage?> BuildAsync(
         IPanelForgeDbContext db, IAssetStorage storage, IPageRepository pageRepository, IPageLetteringCompositor compositor,
         Guid pageId, IReadOnlyCollection<Guid> assetReferenceIds, CancellationToken ct, string? languageCode = null,
-        long? canvasStreamVersion = null, SnapshotPage? pinned = null, bool lettering = true)
+        long? canvasStreamVersion = null, SnapshotPage? pinned = null, bool lettering = true,
+        SnapshotManifest? pinnedManifest = null)
     {
         // Snapshot có thể trỏ tới trang/Panel đã xoá sau khi duyệt: bỏ bộ lọc xoá mềm để dựng lại đúng bản đã duyệt
         var page = await db.Pages.IgnoreQueryFilters().AsNoTracking().Where(p => p.Id == pageId)
@@ -30,16 +31,26 @@ internal static class PageImageBuilder
             from r in db.AssetReferences.IgnoreQueryFilters().AsNoTracking()
             where assetReferenceIds.Contains(r.Id) && r.PageId == pageId
             join a in db.Assets.AsNoTracking() on r.AssetId equals a.Id
-            select new { r.Id, r.PanelId, a.StorageKey, a.ContentType }).ToListAsync(ct);
+            select new { Ref = r, r.Id, r.PanelId, a.StorageKey, a.ContentType }).ToListAsync(ct);
         if (refs.Count == 0) return null;
 
         // BR-01/BR-12/BR-17: dựng đúng bản đã duyệt. ChapterSnapshot nào chứa đúng bộ artwork này của trang thì lấy khổ trang,
         // toạ độ khung và version canvas đã ghim trong đó — mở lại chương rồi sửa bố cục / lớp chữ không lọt vào link xem
         // thử, job xuất hay Reader của bản cũ. Không có snapshot (dữ liệu cũ / chương chưa duyệt) thì dùng dữ liệu sống.
         // REL-08: người gọi đã có trang trong snapshot của đúng ấn bản (Reader) thì ghim theo nó; còn lại tìm trong snapshot bản gốc
-        var pin = pinned is { WidthPx: not null, HeightPx: not null }
-            ? pinned
-            : await FindPinAsync(db, page.ChapterId, pageId, refs.Select(r => r.Id).ToHashSet(), ct);
+        SnapshotPage? pin;
+        SnapshotManifest? manifest;
+        if (pinned is { WidthPx: not null, HeightPx: not null })
+        {
+            pin = pinned;
+            manifest = pinnedManifest;
+        }
+        else
+        {
+            (pin, var foundManifest) = await FindPinWithManifestAsync(
+                db, page.ChapterId, pageId, refs.Select(r => r.Id).ToHashSet(), ct);
+            manifest = pinnedManifest ?? foundManifest;
+        }
         int width = pin?.WidthPx ?? (page.WidthPx > 0 ? page.WidthPx : 1200);
         int height = pin?.HeightPx ?? (page.HeightPx > 0 ? page.HeightPx : 1800);
 
@@ -84,11 +95,34 @@ internal static class PageImageBuilder
         var result = !lettering ? image // BR-34: màn dịch tự vẽ lớp bóng lên tranh trần
             : await WithLetteringAsync(pageRepository, compositor, image, pageId, ct, languageCode,
                 canvasStreamVersion, pin?.CanvasStreamVersion);
-        // TASK-425.19 (mục 14, luật 4): trang có điểm ảnh AI trong bản cuối mang nhãn IPTC "ảnh ghép có AI" trong file,
-        // khớp cờ HasAiInFinal Producer thấy khi duyệt phát hành. Dùng chung cho Reader, xuất CBZ/ZIP, xem thử, ảnh ấn bản.
-        // PDF / Webtoon dựng lại ảnh nên không giữ nhãn trong file
-        var flags = await AiImageProvenanceRules.PageFlagsAsync(db, [pageId], ct);
-        return flags.GetValueOrDefault(pageId)?.HasAiInFinal == true
+        // TASK-456.13 / TASK-425.19: trang có điểm ảnh AI trong bản cuối mang nhãn IPTC "ảnh ghép có AI" trong file.
+        // Snapshot mới lấy theo AiFinalPageIds đã đóng băng; snapshot cũ lấy theo dấu AI trên artwork của snapshot;
+        // chưa có snapshot thì dùng hàm nguồn duy nhất với phạm vi lần nộp đã duyệt.
+        bool hasAiInFinal;
+        if (manifest?.AiFinalPageIds is not null)
+        {
+            hasAiInFinal = manifest.AiFinalPageIds.Contains(pageId);
+        }
+        else if (manifest is not null)
+        {
+            var stageIds = refs.Select(x => x.Ref.PipelineStageId).Distinct().ToList();
+            var finalStageIds = stageIds.Count == 0 || db.PipelineStages is null
+                ? new HashSet<Guid>()
+                : (await db.PipelineStages.AsNoTracking()
+                    .Where(s => stageIds.Contains(s.Id) && s.AiPixelsInFinal)
+                    .Select(s => s.Id)
+                    .ToListAsync(ct)).ToHashSet();
+            hasAiInFinal = refs.Any(x => finalStageIds.Contains(x.Ref.PipelineStageId)
+                                         && (x.Ref.HasAiLineage || x.Ref.AiBackgroundKept == true));
+        }
+        else
+        {
+            var selected = await AiImageProvenanceRules.SelectStageArtworksAsync(
+                db, [pageId], AiImageProvenanceRules.StageArtworkScope.ApprovedOnly, ct);
+            hasAiInFinal = selected.Any(x => x.HasAiInFinal);
+        }
+
+        return hasAiInFinal
             ? result with { Content = AiContentLabel.Embed(result.Content, AiContentLabel.CompositeWithTrainedAlgorithmicMedia) }
             : result;
     }
@@ -101,6 +135,10 @@ internal static class PageImageBuilder
     /// </summary>
     // ponytail: đọc và giải mã manifest của mọi snapshot chương cho mỗi trang; chương có nhiều lần duyệt lại thì cache theo chapterId.
     internal static async Task<SnapshotPage?> FindPinAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid pageId, IReadOnlySet<Guid> pageRefIds, CancellationToken ct) =>
+        (await FindPinWithManifestAsync(db, chapterId, pageId, pageRefIds, ct)).Page;
+
+    internal static async Task<(SnapshotPage? Page, SnapshotManifest? Manifest)> FindPinWithManifestAsync(
         IPanelForgeDbContext db, Guid chapterId, Guid pageId, IReadOnlySet<Guid> pageRefIds, CancellationToken ct)
     {
         var manifests = await db.ChapterSnapshots.AsNoTracking()
@@ -116,9 +154,9 @@ internal static class PageImageBuilder
             var ids = sp.ArtworkReferenceId is { } w
                 ? new HashSet<Guid> { w }
                 : (sp.PanelArtworks ?? []).Select(a => a.ArtworkReferenceId).ToHashSet();
-            if (ids.Count > 0 && ids.SetEquals(pageRefIds)) return sp;
+            if (ids.Count > 0 && ids.SetEquals(pageRefIds)) return (sp, manifest);
         }
-        return null;
+        return (null, null);
     }
 
     /// <summary>

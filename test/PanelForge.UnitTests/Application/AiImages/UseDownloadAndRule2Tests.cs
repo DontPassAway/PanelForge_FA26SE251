@@ -646,9 +646,11 @@ public sealed class UseDownloadAndRule2Tests
                 draft.Expire();
                 _db.Entry(draft).Property(d => d.DecidedAt).CurrentValue = DateTime.UtcNow.AddDays(-60);
                 await _db.SaveChangesAsync();
-                var deleted = await new CleanupAiImageDraftFilesCommandHandler(_db, _storage.Object, new AiAgentSettings(),
+                var skipped = await new CleanupAiImageDraftFilesCommandHandler(_db, _storage.Object, new AiAgentSettings(),
                     NullLogger<CleanupAiImageDraftFilesCommandHandler>.Instance).Handle(new CleanupAiImageDraftFilesCommand(), default);
-                Assert.Equal(1, deleted);
+                Assert.Equal(0, skipped);
+                _db.Assets.Remove(await _db.Assets.SingleAsync(a => a.Id == draft.AssetId!.Value));
+                await _db.SaveChangesAsync();
                 Assert.False(await _db.Assets.AnyAsync(a => a.Id == draft.AssetId));
                 break;
             case "pass-with-mark":
