@@ -62,7 +62,8 @@ public sealed class AiPageDraftTests
 
         var result = await Create(s.Command);
         Assert.True(result.IsSuccess, result.ErrorMessage);
-        Assert.Equal(1, result.Value!.TriesUsed);
+        Assert.True(result.Value!.CountsTowardTryLimit);
+        Assert.Equal(1, result.Value.TriesUsed);
         Assert.Equal(5, result.Value.TriesLimit);
         Assert.Equal(AiImageDraftKind.Page, result.Value.Kind);
         Assert.Equal(0, s.Config.UsedTokensCurrentMonth);
@@ -81,6 +82,11 @@ public sealed class AiPageDraftTests
         await _db.SaveChangesAsync();
         Assert.Empty((await List(s.Command)).Value!);
         Assert.Single((await List(s.Command, true)).Value!);
+        draft.ExcludeFromTryLimit();
+        await _db.SaveChangesAsync();
+        Assert.False((await List(s.Command, true)).Value!.Single().CountsTowardTryLimit);
+        draft.CountReturnedImage();
+        await _db.SaveChangesAsync();
         var next = await Create(s.Command with { ParentDraftId = draft.Id });
         Assert.Equal(2, next.Value!.TriesUsed);
         Assert.Equal(draft.Id, next.Value.ParentDraftId);
@@ -268,9 +274,42 @@ public sealed class AiPageDraftTests
         Assert.Empty(AiPageDraftRules.BlockedTerms(s.Config.ImageBlockedTerms, "class", "mưaaa"));
         var bad = await Create(s.Command with { Instruction = "MƯA!".Normalize(NormalizationForm.FormD) });
         Assert.Equal(ResultErrorCodes.AiBlockedTerms, bad.ErrorCode);
-        Assert.Equal(new[] { "mưa" }, Assert.IsType<string[]>(bad.ErrorDetails));
+        var block = Assert.IsType<AiPageBlock>(bad.ErrorDetails);
+        Assert.Equal(ResultErrorCodes.AiBlockedTerms, block.Code);
+        Assert.Equal(new[] { "mưa" }, block.Terms);
         Assert.Equal(ResultErrorCodes.Validation, (await Create(s.Command with
             { Instruction = new string('x', CopilotRules.MaxInstructionLength + 1) })).ErrorCode);
+    }
+
+    [Fact]
+    public async Task RegeneratePageDraft_NullInstructionKeepsParent_EmptyOrWhitespaceClearsIt()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var first = await Create(s.Command with { Instruction = "tăng độ tương phản" });
+        Assert.True(first.IsSuccess, first.ErrorMessage);
+        var parent = await _db.AiImageDrafts.SingleAsync(d => d.Id == first.Value!.Id);
+        parent.Start(Guid.NewGuid());
+        parent.MarkReady(Guid.NewGuid(), new string('a', 64), parent.Provider, parent.Model);
+        await _db.SaveChangesAsync();
+
+        var keepNull = await Create(s.Command with { ParentDraftId = parent.Id, Instruction = null });
+        Assert.True(keepNull.IsSuccess, keepNull.ErrorMessage);
+        Assert.Equal("tăng độ tương phản", keepNull.Value!.Instruction);
+        Assert.Contains("tăng độ tương phản", keepNull.Value.Prompt);
+        (await _db.AiImageDrafts.SingleAsync(d => d.Id == keepNull.Value.Id)).Discard(s.Artist);
+        await _db.SaveChangesAsync();
+
+        var clearEmpty = await Create(s.Command with { ParentDraftId = parent.Id, Instruction = "" });
+        Assert.True(clearEmpty.IsSuccess, clearEmpty.ErrorMessage);
+        Assert.Null(clearEmpty.Value!.Instruction);
+        Assert.DoesNotContain("tăng độ tương phản", clearEmpty.Value.Prompt);
+        (await _db.AiImageDrafts.SingleAsync(d => d.Id == clearEmpty.Value.Id)).Discard(s.Artist);
+        await _db.SaveChangesAsync();
+
+        var clearWhitespace = await Create(s.Command with { ParentDraftId = parent.Id, Instruction = "   " });
+        Assert.True(clearWhitespace.IsSuccess, clearWhitespace.ErrorMessage);
+        Assert.Null(clearWhitespace.Value!.Instruction);
+        Assert.DoesNotContain("tăng độ tương phản", clearWhitespace.Value.Prompt);
     }
 
     [Theory]

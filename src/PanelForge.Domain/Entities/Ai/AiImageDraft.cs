@@ -241,6 +241,8 @@ public class AiImageDraft : BaseEntity
 
     public void ExcludeFromTryLimit() => CountsTowardTryLimit = false;
 
+    public void CountReturnedImage() => CountsTowardTryLimit = true;
+
     public void MarkReady(Guid assetId, string sha256, string provider, string model,
         AiImageCheckResult? checkResult = null, string? canvasTransformJson = null)
     {

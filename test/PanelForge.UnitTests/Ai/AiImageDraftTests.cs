@@ -46,6 +46,9 @@ using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence.Seeders;
+using PanelForge.Infrastructure.Exports;
+using PanelForge.UnitTests.Common;
+using Microsoft.Extensions.Logging.Abstractions;
 using PanelForge.Infrastructure.Services;
 using Xunit;
 
@@ -98,7 +101,9 @@ public sealed class AiImageDraftTests
 
     private static Task<bool> ProcessAsync(Ctx c) =>
         new ProcessNextAiImageDraftCommandHandler(c.H.Db, c.H.Usage.Object, c.H.KeyProtector.Object, c.H.AiClient.Object,
-            c.Storage.Object, c.H.Settings).Handle(new ProcessNextAiImageDraftCommand(), default);
+            c.Storage.Object, c.H.Settings, new PassThroughUnitOfWork(), c.H.Auth, new SkiaPageFrameRenderer(),
+            new SkiaPageLetteringCompositor(), NullLogger<ProcessNextAiImageDraftCommandHandler>.Instance)
+            .Handle(new ProcessNextAiImageDraftCommand(), default);
 
     private static Task<Result<PanelForge.Application.Features.Assets.Models.AssetReferenceDto>> UseAsync(Ctx c, Guid draftId,
         Guid? user = null) =>
@@ -773,9 +778,7 @@ public sealed class AiImageDraftTests
         var db = c.H.Db;
         var config = await db.WorkspaceAiConfigs.SingleAsync();
         var before = config.UsedTokensCurrentMonth;
-        var usage = new AiUsageService(db, Mock.Of<ICurrentUserService>());
-        c.H.Usage.Setup(u => u.RecordAsync(It.IsAny<AiUsageEntry>(), It.IsAny<CancellationToken>()))
-            .Returns((AiUsageEntry e, CancellationToken ct) => usage.RecordAsync(e, ct));
+        UseRealUsage(c);
         c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
             .Returns(async (ImageGenRequest r, CancellationToken ct) =>
             {
@@ -783,9 +786,8 @@ public sealed class AiImageDraftTests
                 var run = await db.AiWorkflowRuns.SingleAsync(x => x.Id == draft.RunId, ct);
                 if (r.Model == "img-a-001")
                 {
-                    // Luồng panel hiện giữ 0. Mô phỏng run có giữ chỗ trước khi ghi bước đầu.
-                    config.TryReserveTokens(400).Should().BeTrue();
-                    run.HoldReservation(400);
+                    draft.ReservedTokens.Should().Be(4500);
+                    draft.ReservationSettled.Should().BeFalse();
                     if (acrossMonth)
                     {
                         run.CreatedAt = AiMonth.Start(DateTime.UtcNow).AddSeconds(-1);
@@ -795,8 +797,9 @@ public sealed class AiImageDraftTests
                     }
                     return ProviderError() with { PromptTokens = 10 };
                 }
-                run.ReservedTokens.Should().Be(400);
-                config.UsedTokensCurrentMonth.Should().Be(acrossMonth ? 10 : before + 400);
+                run.ReservedTokens.Should().Be(0);
+                draft.ReservationSettled.Should().BeFalse();
+                config.UsedTokensCurrentMonth.Should().Be(acrossMonth ? 10 : before + 4500);
                 var response = success ? await new MockImageGenerator().GenerateAsync(r, ct) : ProviderError();
                 return response with { PromptTokens = 20, CompletionTokens = 30 };
             });
@@ -805,7 +808,7 @@ public sealed class AiImageDraftTests
 
         c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Model == "img-a-001" && e.ReservedTokens == 0),
             It.IsAny<CancellationToken>()), Times.Once);
-        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Model == "img-b-001" && e.ReservedTokens == 400),
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Model == "img-b-001" && e.ReservedTokens == 4500),
             It.IsAny<CancellationToken>()), Times.Once);
         config.UsedTokensCurrentMonth.Should().Be(acrossMonth ? 60 : before + (success ? 50 : 0));
     }
@@ -840,6 +843,8 @@ public sealed class AiImageDraftTests
     public async Task StorageQuotaAfterGeneration_ChargesRejectedImage(bool sheet)
     {
         var c = await SetupAsync();
+        UseRealUsage(c);
+        var before = (await c.H.Db.WorkspaceAiConfigs.SingleAsync()).UsedTokensCurrentMonth;
         if (sheet) await QueueModelSheetAsync(c);
         else (await CreateAsync(c)).IsSuccess.Should().BeTrue();
         var workspace = await c.H.Db.StudioWorkspaces.SingleAsync(w => w.Id == AiDemoSeeder.WorkspaceId);
@@ -854,34 +859,57 @@ public sealed class AiImageDraftTests
         await ProcessAsync(c);
 
         (await c.H.Db.AiImageDrafts.SingleAsync()).ErrorCode.Should().Be("STORAGE_QUOTA");
-        var expectedStatus = sheet ? AiUsageStatus.Succeeded : AiUsageStatus.Failed;
-        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Status == expectedStatus
-            && e.ChargeActualTokens == !sheet && e.PromptTokens == 20 && e.CompletionTokens == 30), It.IsAny<CancellationToken>()), Times.Once);
+        await AssertChargedFailure(c, before);
     }
 
-    [Fact]
-    public async Task ModelSheet_StorageThrows_UsageAlreadyPersisted()
+    private static void UseRealUsage(Ctx c)
     {
-        var c = await SetupAsync();
-        await QueueModelSheetAsync(c);
-        var db = c.H.Db;
-        var before = (await db.WorkspaceAiConfigs.SingleAsync()).UsedTokensCurrentMonth;
-        var usage = new AiUsageService(db, Mock.Of<ICurrentUserService>());
+        var usage = new AiUsageService(c.H.Db, Mock.Of<ICurrentUserService>());
+        c.H.Usage.Setup(u => u.TryStartRequestAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid id, long tokens, CancellationToken ct) => usage.TryStartRequestAsync(id, tokens, ct));
         c.H.Usage.Setup(u => u.RecordAsync(It.IsAny<AiUsageEntry>(), It.IsAny<CancellationToken>()))
             .Returns((AiUsageEntry e, CancellationToken ct) => usage.RecordAsync(e, ct));
+    }
+
+    private static async Task AssertChargedFailure(Ctx c, long before)
+    {
+        var db = c.H.Db;
+        db.ChangeTracker.Clear();
+        var draft = await db.AiImageDrafts.SingleAsync();
+        draft.Status.Should().Be(AiImageDraftStatus.Failed);
+        draft.CountsTowardTryLimit.Should().BeTrue();
+        draft.ReservationSettled.Should().BeTrue();
+        draft.TakeReservation().Should().Be(0);
+        var record = await db.AiUsageRecords.SingleAsync();
+        record.Status.Should().Be(AiUsageStatus.Failed);
+        record.TotalTokens.Should().Be(50);
+        (await db.WorkspaceAiConfigs.SingleAsync()).UsedTokensCurrentMonth.Should().Be(before + 50);
+        c.H.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.Status == AiUsageStatus.Failed
+            && e.ChargeActualTokens && e.PromptTokens == 20 && e.CompletionTokens == 30), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StorageThrows_FailsDraftAndChargesReturnedImage(bool sheet)
+    {
+        var c = await SetupAsync();
+        if (sheet) await QueueModelSheetAsync(c);
+        else (await CreateAsync(c)).IsSuccess.Should().BeTrue();
+        var db = c.H.Db;
+        var before = (await db.WorkspaceAiConfigs.SingleAsync()).UsedTokensCurrentMonth;
+        UseRealUsage(c);
         c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ImageGenResponse(true, Convert.ToBase64String(MockImageGenerator.Png1x1), "image/png",
                 false, 20, 30, DateTime.UtcNow, DateTime.UtcNow, null, null));
         c.Storage.Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IOException("Storage unavailable"));
 
-        await Assert.ThrowsAsync<IOException>(() => ProcessAsync(c));
-
-        db.ChangeTracker.Clear();
-        var record = await db.AiUsageRecords.SingleAsync(e => e.Feature == ProcessNextAiImageDraftCommandHandler.ModelSheetFeature);
-        record.Status.Should().Be(AiUsageStatus.Succeeded);
-        record.TotalTokens.Should().Be(50);
-        (await db.WorkspaceAiConfigs.SingleAsync()).UsedTokensCurrentMonth.Should().Be(before + 50);
+        await ProcessAsync(c);
+        await AssertChargedFailure(c, before);
+        var failed = await db.AiImageDrafts.SingleAsync();
+        failed.ErrorCode.Should().Be("IMAGE_STORAGE_FAILED");
+        failed.ErrorMessage.Should().NotContain("Storage unavailable");
     }
 
     [Fact]

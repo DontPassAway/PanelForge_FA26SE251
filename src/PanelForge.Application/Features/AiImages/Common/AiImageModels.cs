@@ -105,22 +105,26 @@ public static class AiImageModels
             || (r.ErrorCode is ResultErrorCodes.AiUnavailable or AiAlerts.AuthFailedCode
                 && next.Credential.CredentialId != current.Credential.CredentialId));
 
+    // Thứ tự duy nhất cho cả việc chọn tuyến và tính thời gian tối đa của worker.
+    private static readonly (bool FallbackApi, bool FallbackModel)[] AttemptOrder =
+        [(false, false), (false, true), (true, false), (true, true)];
+    public static int MaxAttempts => AttemptOrder.Length;
+
     public static Result<AiImageModelChoice> Choose(ResolvedAiRoute route, SeriesEntity series)
     {
         var primary = route.Primary;
         // Ghim chỉ giữ khi API ảnh của nền tảng vẫn cùng nhà cung cấp; Admin đổi key sang nhà cung cấp khác thì theo key mới, không chặn.
-        if (series.AiImageModel is not null && series.AiImageProvider == primary.Provider)
-            return Result<AiImageModelChoice>.Success(new AiImageModelChoice(
-                Models(primary, series.AiImageModel, series.AiImageFallbackModel), Pinned: true));
-
-        var attempts = Models(primary, primary.ImageModel!, primary.ImageFallbackModel);
-        if (route.Fallback is { } fallback)
-            attempts.AddRange(Models(fallback, fallback.ImageModel!, fallback.ImageFallbackModel));
-        return Result<AiImageModelChoice>.Success(new AiImageModelChoice(attempts, Pinned: false));
+        var pinned = series.AiImageModel is not null && series.AiImageProvider == primary.Provider;
+        var attempts = new List<AiImageAttempt>();
+        foreach (var (fallbackApi, fallbackModel) in AttemptOrder)
+        {
+            var credential = fallbackApi ? route.Fallback : primary;
+            if (credential is null || (pinned && fallbackApi)) continue;
+            var model = pinned ? series.AiImageModel! : credential.ImageModel!;
+            var alternate = pinned ? series.AiImageFallbackModel : credential.ImageFallbackModel;
+            if (fallbackModel && (alternate is null || alternate == model)) continue;
+            attempts.Add(new(credential, fallbackModel ? alternate! : model, credential.IsRouteFallback));
+        }
+        return Result<AiImageModelChoice>.Success(new AiImageModelChoice(attempts, pinned));
     }
-
-    private static List<AiImageAttempt> Models(ResolvedAiCredential cred, string model, string? fallbackModel) =>
-        fallbackModel is null || fallbackModel == model
-            ? [new(cred, model, cred.IsRouteFallback)]
-            : [new(cred, model, cred.IsRouteFallback), new(cred, fallbackModel, cred.IsRouteFallback)];
 }

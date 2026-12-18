@@ -28,7 +28,7 @@ public sealed class CreateAiPageDraftCommandHandler(IPanelForgeDbContext db, IWo
         var evaluation = result.Value!;
         var estimate = evaluation.Estimate;
         if (estimate.Reasons.FirstOrDefault() is { } reason)
-            return Result<AiImageDraftDto>.Failure(reason.Message, reason.Code, (object?)reason.Terms ?? reason);
+            return Result<AiImageDraftDto>.Failure(reason.Message, reason.Code, reason);
 
         var series = evaluation.Target.Series;
         var sheets = evaluation.Content.Sheets.Select(s => s.Source).ToArray();

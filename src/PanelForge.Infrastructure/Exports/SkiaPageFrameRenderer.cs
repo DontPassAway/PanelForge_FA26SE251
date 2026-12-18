@@ -25,6 +25,24 @@ public sealed class SkiaPageFrameRenderer : IPageFrameRenderer
         return (Png(guide), fit);
     }
 
+    public byte[] AlignInput(byte[] image, CanvasTransform transform, int maxBytes)
+    {
+        using var source = Decode(image);
+        using var picture = SKImage.FromBitmap(source);
+        var (width, height) = transform.Canvas;
+        while (width > 0 && height > 0)
+        {
+            using var target = White(width, height);
+            using (var canvas = new SKCanvas(target))
+                canvas.DrawImage(picture, ContentRect(target, transform), Sampling);
+            var png = Png(target);
+            if (png.Length <= maxBytes) return png;
+            width /= 2;
+            height /= 2;
+        }
+        throw new InvalidImageException("Không thể thu nhỏ ảnh đầu vào tới giới hạn cho phép.");
+    }
+
     public bool MatchesAspect(byte[] image, CanvasTransform transform)
     {
         Validate(image);
