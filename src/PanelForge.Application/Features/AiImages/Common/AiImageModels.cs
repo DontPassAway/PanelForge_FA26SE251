@@ -1,6 +1,9 @@
+using Microsoft.EntityFrameworkCore;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
+using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.AiConfig.Common;
+using PanelForge.Domain.Enums;
 using SeriesEntity = PanelForge.Domain.Entities.Content.Series;
 
 namespace PanelForge.Application.Features.AiImages.Common;
@@ -9,6 +12,15 @@ namespace PanelForge.Application.Features.AiImages.Common;
 public sealed record AiImageAttempt(ResolvedAiCredential Credential, string Model, bool IsFallbackApi)
 {
     public string Provider => Credential.Provider;
+    public ImageModelCapabilities Capabilities => ImageModelCapabilities.For(Provider, Model);
+}
+
+public sealed record AiImageChainCapabilities(int MaxReferences, IReadOnlyList<PageCanvas> Canvases, long DefaultTokens)
+{
+    public int PanelSheetLimit(int existingReferences) =>
+        Math.Clamp(MaxReferences - existingReferences, 0, AiImageDraftRules.MaxReferences);
+
+    public int BibleSheetLimit => Math.Min(1, MaxReferences);
 }
 
 /// <summary>
@@ -29,6 +41,55 @@ public sealed record AiImageModelChoice(IReadOnlyList<AiImageAttempt> Attempts, 
 /// </summary>
 public static class AiImageModels
 {
+    private const int HistorySize = 10;
+
+    /// <summary>Chỉ giữ khổ dùng được ở mọi lần thử, với diện tích nhỏ nhất của từng tỉ lệ.</summary>
+    public static AiImageChainCapabilities Capabilities(AiImageModelChoice choice)
+    {
+        var models = choice.Attempts.Select(a => a.Capabilities).ToArray();
+        var canvases = new List<PageCanvas>();
+        foreach (var candidate in models[0].Canvases)
+        {
+            var smallest = candidate;
+            var shared = true;
+            foreach (var model in models.Skip(1))
+            {
+                // Cùng tỉ lệ danh nghĩa nhưng kích thước pixel có thể khác giữa hai model.
+                var match = model.Canvases.FirstOrDefault(c => c.NominalRatio == candidate.NominalRatio);
+                if (match == default)
+                {
+                    shared = false;
+                    break;
+                }
+                if (match.Width * match.Height < smallest.Width * smallest.Height)
+                    smallest = match;
+            }
+            if (shared) canvases.Add(new(smallest.Width, smallest.Height));
+        }
+        return new(models.Min(m => m.MaxReferences), canvases.AsReadOnly(), models.Max(m => m.DefaultTokens));
+    }
+
+    /// <summary>Một khoản giữ chỗ cho cả chuỗi. Mỗi model chỉ dùng lịch sử trong workspace và công đoạn này.</summary>
+    public static async Task<(long EstimatedTokens, long ReservedTokens)> EstimateAsync(
+        IPanelForgeDbContext db, Guid workspaceId, AiImageModelChoice choice, string feature, CancellationToken ct)
+    {
+        long estimated = 0;
+        foreach (var group in choice.Attempts.GroupBy(a => a.Model))
+        {
+            var model = group.Key;
+            var tokens = await db.AiUsageRecords.AsNoTracking()
+                .Where(r => r.WorkspaceId == workspaceId && r.Feature == feature && r.Model == model
+                            && r.Status == AiUsageStatus.Succeeded && r.TotalTokens > 0)
+                .OrderByDescending(r => r.OccurredAtUtc).ThenByDescending(r => r.Id)
+                .Take(HistorySize).Select(r => r.TotalTokens).ToListAsync(ct);
+            var estimate = tokens.Count == 0
+                ? group.Max(a => a.Capabilities.DefaultTokens)
+                : (long)Math.Ceiling(tokens.Average(t => (decimal)t));
+            estimated = Math.Max(estimated, estimate);
+        }
+        return (estimated, (long)Math.Ceiling(estimated * 1.5m));
+    }
+
     /// <summary>
     /// Lỗi đáng thử lần kế tiếp. Không gồm SAFETY_BLOCKED (gửi prompt bị chặn sang model khác = lách bộ lọc).
     /// Sang API khác thì nhận thêm AI_UNAVAILABLE (không gọi được nhà cung cấp của API chính).

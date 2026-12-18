@@ -110,10 +110,8 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             && await ReadDraftImageAsync(parentId, ct) is { } parentImage)
             references.Add(parentImage);
         if (!draft.BackgroundOnly)
-            references.AddRange(await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
-                JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
-                JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [],
-                Math.Max(0, Math.Min(AiImageDraftRules.MaxReferences, ImageGenRequest.MaxReferences - references.Count)), ct));
+            references.AddRange(await LoadDraftSheetsAsync(draft,
+                AiImageModels.Capabilities(choice).PanelSheetLimit(references.Count), ct));
 
         // Ảnh theo đúng hình khung panel (không truyền thì Gemini ra ảnh vuông); khung chưa đặt trên trang thì để model tự chọn
         var page = await _db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId)
@@ -186,9 +184,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
                 ErrorMessage: started.Message, UserId: draft.RequestedByUserId), ct);
             return await FailSheetAsync(draft, entryName, ResultErrorCodes.AiQuotaExceeded, started.Message ?? "Đã chạm giới hạn lượt gọi AI.", ct);
         }
-        var references = await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId,
-            JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [],
-            JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [], 1, ct);
+        var references = await LoadDraftSheetsAsync(draft, AiImageModels.Capabilities(choice).BibleSheetLimit, ct);
 
         // Model Sheet không gắn khung panel: để model tự chọn tỉ lệ
         ImageGenResponse response = null!;
@@ -445,5 +441,18 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
     {
         try { return Convert.FromBase64String(b64); }
         catch (FormatException) { return null; }
+    }
+
+    // Nháp panel/Bible cũ lưu hai mảng riêng, bỏ qua revision null nên không thể ghép theo chỉ số.
+    private async Task<List<ImageReference>> LoadDraftSheetsAsync(AiImageDraft draft, int max, CancellationToken ct)
+    {
+        var entries = JsonSerializer.Deserialize<List<Guid>>(draft.ReferenceEntryIdsJson) ?? [];
+        if (entries.Count == 0 || max <= 0) return [];
+        var ids = JsonSerializer.Deserialize<List<Guid>>(draft.BibleRevisionIdsJson) ?? [];
+        var revisions = await _db.BibleEntryRevisions.AsNoTracking().Where(r => ids.Contains(r.Id))
+            .Select(r => new { r.Id, r.BibleEntryId }).ToListAsync(ct);
+        var sources = entries.Distinct().Select(entryId => new AiImageDraftRules.SheetSource(
+            entryId, revisions.FirstOrDefault(r => r.BibleEntryId == entryId)?.Id, [])).ToList();
+        return (await AiImageDraftRules.LoadSheetsAsync(_db, _storage, draft.SeriesId, sources, max, requireCanon: false, ct)).References;
     }
 }

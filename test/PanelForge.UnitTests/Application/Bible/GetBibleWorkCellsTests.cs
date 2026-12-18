@@ -152,7 +152,7 @@ public class GetBibleWorkCellsTests
     }
 
     [Fact]
-    public async Task EditorWhoUsedAiModelSheet_OwnsEditorLock_LikeConfirmCanonAllows()
+    public async Task EditorWhoUsedAiModelSheet_DoesNotOwnEditorLock_EvenWhenAiEnabled()
     {
         var staffRev = _staff.Revisions.Single();
         staffRev.SubmitConcept(_editorWhoDrewId, "https://r2/staff-ai.png", null, "sha-ai");
@@ -169,7 +169,8 @@ public class GetBibleWorkCellsTests
         _series.SetAiImageLevel(AiImageLevel.DraftPerStep);
         await _db.SaveChangesAsync();
 
-        (await Cells(_editorWhoDrewId, mine: true)).Should().ContainSingle()
+        (await Cells(_editorWhoDrewId, mine: true)).Should().BeEmpty("BR-06 áp dụng cả với Model Sheet AI");
+        (await Cells(_editorId, mine: true)).Should().ContainSingle()
             .Which.Kind.Should().Be(BibleWorkCellKind.EditorLock);
     }
 
