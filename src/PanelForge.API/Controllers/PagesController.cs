@@ -182,7 +182,7 @@ public sealed class PagesController : ControllerBase
     /// Cập nhật thông số khổ giấy / canvas của trang.
     /// </summary>
     [HttpPut("api/pages/{pageId:guid}/canvas-settings")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -319,7 +319,7 @@ public sealed class PagesController : ControllerBase
     /// không xoá lịch sử. 409 CONFLICT khi version lệch, 409 CHAPTER_READ_ONLY khi chương không còn sản xuất.
     /// </summary>
     [HttpPost("api/pages/{pageId:guid}/versions/{version:long}/restore")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(RestorePageVersionResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -409,7 +409,7 @@ public sealed class PagesController : ControllerBase
 
     /// <summary>PUT /api/pages/{pageId}/keep-out-zones — ghi đè cả bộ; 409 khi ExpectedVersion lệch hoặc chương chỉ đọc.</summary>
     [HttpPut("api/pages/{pageId:guid}/keep-out-zones")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)]
     [ProducesResponseType(typeof(PageKeepOutZonesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

@@ -14,6 +14,7 @@ internal static class BibleNotifications
         Guid seriesId,
         BibleEntry entry,
         string stageName,
+        Guid? chapterId,
         decimal? chapterNumber,
         Guid actorUserId,
         CancellationToken ct)
@@ -48,6 +49,25 @@ internal static class BibleNotifications
         var message = chapterNumber.HasValue
             ? $"Writer thêm thời kỳ mới cho Chương {chapterNumber.Value:0.##}."
             : "Writer thêm thời kỳ mới.";
+
+        var affectedChapters = await (from binding in db.ChapterBibleBindings.AsNoTracking()
+                                      join chapter in db.Chapters on binding.ChapterId equals chapter.Id
+                                      where binding.BibleEntryId == entry.Id && chapter.SeriesId == seriesId
+                                          && chapter.Id != chapterId && chapter.Status == ChapterStatus.InProduction
+                                      select chapter.ChapterNumber).Distinct().OrderBy(number => number).ToListAsync(ct);
+        if (affectedChapters.Count > 0 && workspaceId.HasValue)
+        {
+            var recipients = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
+            var writers = await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Writer, ct);
+            var chapters = string.Join(", ", affectedChapters.Select(number => $"{number:0.##}"));
+            foreach (var id in recipients.Union(writers))
+            {
+                artistIds.Remove(id);
+                db.Notifications.Add(Notification.Create(id, NotificationType.BibleVariantCreated,
+                    $"Có thời kỳ mới của {entry.Name}", $"Thời kỳ {stageName} đã được tạo. Các chương đang sản xuất dùng mục này: {chapters}.",
+                    seriesId: seriesId, bibleEntryId: entry.Id));
+            }
+        }
 
         foreach (var artistId in artistIds.Where(id => id != Guid.Empty && id != actorUserId))
         {

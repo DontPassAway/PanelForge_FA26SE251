@@ -1,6 +1,7 @@
 using PanelForge.Domain.Entities.Identity;
 using FluentAssertions;
 using PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
+using PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -157,6 +158,8 @@ public class TaskGridHandlerTests
             Db.Setup(d => d.ConsistencyFindings).Returns(DbSetMockHelper.CreateDbSetMock(new List<ConsistencyFinding>()));
             Db.Setup(d => d.AiSuggestions).Returns(DbSetMockHelper.CreateDbSetMock(new List<AiSuggestion>()));
             Db.Setup(d => d.ScriptVersions).Returns(DbSetMockHelper.CreateDbSetMock(ScriptVersions));
+            PageRepo.Setup(p => p.GetStreamVersionsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) => ids.ToDictionary(id => id, _ => 7L));
             PageRepo.Setup(p => p.GetStreamVersionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(7);
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(_members));
             Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(SeriesMembers));
@@ -178,8 +181,8 @@ public class TaskGridHandlerTests
         public StageTaskLot LotOf(StageTask cell) => Lots.Single(l => l.Id == cell.LotId);
 
         public Task<Result<IReadOnlyList<StageTaskDto>>> ApproveMany(Guid userId, params StageTask[] tasks) =>
-            new PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks.ApproveStageTasksCommandHandler(Db.Object)
-                .Handle(new(Chapter.Id, tasks.Select(t => t.Id).ToList(), userId), default);
+            new PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks.ApproveStageTasksCommandHandler(Db.Object, PageRepo.Object)
+                .Handle(new(Chapter.Id, tasks.Select(t => t.Id).ToList(), userId, tasks.Select(t => t.CurrentSubmissionId.GetValueOrDefault()).ToList()), default);
 
         /// <summary>Giao cả 2 trang cho Artist, làm xong Pencil + Ink (không cổng), rồi nộp Color (có cổng) của cả 2 trang.</summary>
         public async Task<StageTask[]> SubmitColorBothPages()
@@ -219,7 +222,7 @@ public class TaskGridHandlerTests
             new SubmitStageTasksCommandHandler(Db.Object, PageRepo.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>()).Handle(new SubmitStageTasksCommand(Chapter.Id, tasks.Select(t => t.Id).ToList(), userId), default);
 
         public Task<Result<StageTaskDto>> Approve(StageTask task, Guid userId) =>
-            new ApproveStageTaskCommandHandler(Db.Object).Handle(new ApproveStageTaskCommand(Chapter.Id, task.Id, userId), default);
+            new ApproveStageTaskCommandHandler(Db.Object, PageRepo.Object).Handle(new ApproveStageTaskCommand(Chapter.Id, task.Id, userId, task.CurrentSubmissionId.GetValueOrDefault()), default);
 
         public StageTask Cell(PipelineStage stage, int pageIndex) =>
             Tasks.Single(t => t.PipelineStageId == stage.Id && t.PageId == Pages[pageIndex].Id);
@@ -1455,6 +1458,57 @@ public class TaskGridHandlerTests
         return f.Cell(f.Color, 0);
     }
 
+    [Fact]
+    public async Task ElementWritesByEveryRoleRespectPendingReview()
+    {
+        var f = new Fixture();
+        await f.AssignPageOne();
+        var writer = Guid.NewGuid();
+        f.AddMember(writer, WorkspaceRole.Writer);
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var users = new[] { f.ProducerId, writer, f.EditorId, f.ArtistId };
+        var page = f.Pages[0];
+        f.PageRepo.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
+        var handler = new AddElementCommandHandler(f.PageRepo.Object, f.Db.Object);
+        Task<Result<AddElementResponse>> Write(Guid user) =>
+            handler.Handle(new(page.Id, "ARTWORK", 0, 0, 20, 20, 1, null, null, user), default);
+        var cell = f.Cell(f.Pencil, 0);
+        await f.Start(cell, f.ArtistId);
+        foreach (var user in users) (await Write(user)).IsSuccess.Should().BeTrue();
+        cell.Submit(Guid.NewGuid(), isApprovalGate: true);
+        foreach (var status in new[] { StageTaskStatus.Submitted, StageTaskStatus.UnderReview })
+        {
+            if (status == StageTaskStatus.UnderReview) cell.OpenReview(f.EditorId);
+            foreach (var user in users)
+            {
+                var denied = await Write(user);
+                denied.ErrorCode.Should().Be(ResultErrorCodes.PageAwaitingReview);
+                denied.ErrorMessage.Should().Be("Trang đang chờ duyệt. Trả trang về trước khi sửa.");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Approve_RequiresViewedSubmissionAndAuditsExplicitCanvasOverride()
+    {
+        var f = new Fixture();
+        var task = await SubmitColorPageOne(f);
+        var handler = new ApproveStageTaskCommandHandler(f.Db.Object, f.PageRepo.Object);
+        var command = new ApproveStageTaskCommand(f.Chapter.Id, task.Id, f.EditorId, task.CurrentSubmissionId!.Value);
+        (await handler.Handle(command with { SubmissionId = Guid.Empty }, default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        f.PageRepo.Setup(p => p.GetStreamVersionsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) => ids.ToDictionary(id => id, _ => 8L));
+
+        var conflict = await handler.Handle(command, default);
+        conflict.ErrorCode.Should().Be(ResultErrorCodes.SubmissionCanvasChanged);
+        conflict.ErrorDetails.Should().BeEquivalentTo(new { changedPages = new[] { new ChangedCanvasPage(task.PageId!.Value, 1, 7, 8) } });
+        task.Status.Should().Be(StageTaskStatus.Submitted);
+        (await handler.Handle(command with { AcceptCurrentCanvas = true }, default)).IsSuccess.Should().BeTrue();
+        task.Status.Should().Be(StageTaskStatus.Approved);
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "APPROVE_CURRENT_CANVAS" && a.EntityId == task.Id.ToString()
+            && a.UserId == f.EditorId && a.ChangesJson!.Contains(task.PageId.Value.ToString()));
+    }
+
     private static void UploadNewVersion(Fixture f, StageTask cell)
     {
         var next = f.Artwork.Where(r => r.PageId == cell.PageId && r.PipelineStageId == cell.PipelineStageId).Max(r => r.VersionNumber) + 1;
@@ -1498,17 +1552,17 @@ public class TaskGridHandlerTests
             .Handle(new GetTaskGridReviewQueueQuery(f.WorkspaceId), default);
         queue.Value!.Where(q => q.TaskId == color.Id).Should().ContainSingle("bản cũ không thành một mục chờ duyệt riêng");
 
-        var approveOld = await new ApproveStageTaskCommandHandler(f.Db.Object)
+        var approveOld = await new ApproveStageTaskCommandHandler(f.Db.Object, f.PageRepo.Object)
             .Handle(new ApproveStageTaskCommand(f.Chapter.Id, color.Id, f.EditorId, old.Id), default);
         approveOld.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         approveOld.ErrorMessage.Should().Be(TaskGridRules.StaleSubmissionMessage);
-        var approveManyOld = await new PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks.ApproveStageTasksCommandHandler(f.Db.Object)
+        var approveManyOld = await new PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks.ApproveStageTasksCommandHandler(f.Db.Object, f.PageRepo.Object)
             .Handle(new(f.Chapter.Id, [color.Id], f.EditorId, [old.Id]), default);
         approveManyOld.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         color.Status.Should().Be(StageTaskStatus.Submitted);
         old.Status.Should().Be(SubmissionStatus.Superseded);
 
-        var approve = await new ApproveStageTaskCommandHandler(f.Db.Object)
+        var approve = await new ApproveStageTaskCommandHandler(f.Db.Object, f.PageRepo.Object)
             .Handle(new ApproveStageTaskCommand(f.Chapter.Id, color.Id, f.EditorId, newest.Id), default);
         approve.IsSuccess.Should().BeTrue(approve.ErrorMessage);
         color.Status.Should().Be(StageTaskStatus.Approved);
@@ -1747,14 +1801,14 @@ public class TaskGridHandlerTests
         var f = new Fixture();
         var color = await f.SubmitColorBothPages();
         f.Panels.Single(p => p.PageId == f.Pages[0].Id).RequestBalloonCheck();
-        var approve = new ApproveStageTaskCommandHandler(f.Db.Object);
+        var approve = new ApproveStageTaskCommandHandler(f.Db.Object, f.PageRepo.Object);
 
-        var blocked = await approve.Handle(new(f.Chapter.Id, color[0].Id, f.EditorId), default);
+        var blocked = await approve.Handle(new(f.Chapter.Id, color[0].Id, f.EditorId, color[0].CurrentSubmissionId!.Value), default);
         blocked.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         blocked.ErrorMessage.Should().Contain("Check Balloon Fit");
 
         (await AckBalloons(f, 0, f.ArtistId)).IsSuccess.Should().BeTrue();
-        (await approve.Handle(new(f.Chapter.Id, color[0].Id, f.EditorId), default)).IsSuccess.Should().BeTrue();
+        (await approve.Handle(new(f.Chapter.Id, color[0].Id, f.EditorId, color[0].CurrentSubmissionId!.Value), default)).IsSuccess.Should().BeTrue();
     }
 
     /// <summary>Q27/REV-09: mở lại chỉ cho Panel lỗi; ô hạ nguồn cùng trang chỉ cần xem lại đúng Panel đó.</summary>
@@ -1953,7 +2007,7 @@ public class TaskGridHandlerTests
             await f.Start(color, f.ArtistId);
             await f.Submit(f.ArtistId, color);
             await f.SubmitLettering(0);
-            await new ApproveStageTaskCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId), default);
+            await new ApproveStageTaskCommandHandler(f.Db.Object, f.PageRepo.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, color.CurrentSubmissionId!.Value), default);
             (await Deny(f.ArtistId)).Should().Contain("mở lại trang", "trang đã duyệt: báo lối mở lại thay vì thiếu ô việc");
         }
     }
@@ -1969,7 +2023,7 @@ public class TaskGridHandlerTests
             WorkScopeGuard.DenyAsync(f.Db.Object, user, page, null, default, layout);
 
         var colors = await f.SubmitColorBothPages();
-        (await Deny(f.ProducerId)).Should().BeNull("trang chưa duyệt xong thì Producer vẫn sửa được");
+        (await Deny(f.ProducerId))!.Code.Should().Be(ResultErrorCodes.PageAwaitingReview);
 
         (await f.ApproveMany(f.EditorId, colors)).IsSuccess.Should().BeTrue();
         f.Tasks.Where(t => t.PageId == page && t.Status != StageTaskStatus.Cancelled)

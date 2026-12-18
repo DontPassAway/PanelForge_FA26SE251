@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.CanvasElements.Common;
 using MediatR;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Common;
@@ -10,7 +11,7 @@ namespace PanelForge.Application.Features.CanvasElements.Commands.UpdateElementS
 /// <summary>Letterer đổi kiểu chữ (font, cỡ, đậm/nghiêng, căn lề, màu, viền, giãn dòng) của một element chữ; null = về mặc định.</summary>
 public sealed record UpdateElementStyleCommand(
     Guid PageId, Guid ElementId, TextStyle? Style, Guid UserId, int? ExpectedElementVersion = null)
-    : IRequest<Result<int>>;
+    : IRequest<Result<int>>, ITransactionalCommand;
 
 public sealed class UpdateElementStyleCommandHandler : IRequestHandler<UpdateElementStyleCommand, Result<int>>
 {
@@ -26,7 +27,7 @@ public sealed class UpdateElementStyleCommandHandler : IRequestHandler<UpdateEle
     public async Task<Result<int>> Handle(UpdateElementStyleCommand cmd, CancellationToken ct)
     {
         var page = await _pages.GetAsync(cmd.PageId, ct);
-        if (page is null) return Result<int>.Failure($"Page {cmd.PageId} không tồn tại.");
+        if (page is null) return Result<int>.Failure($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Result<int>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
@@ -41,7 +42,7 @@ public sealed class UpdateElementStyleCommandHandler : IRequestHandler<UpdateEle
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ConcurrentPageUpdateException)
         {
-            return Result<int>.Failure(ex.Message);
+            return CanvasWriteFailure.From<int>(ex);
         }
 
         // Phiên bản thật sau khi lưu (thao tác không đổi gì thì không tăng) — client dùng số này, không tự +1

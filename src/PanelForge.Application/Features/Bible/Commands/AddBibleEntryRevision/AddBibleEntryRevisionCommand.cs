@@ -380,7 +380,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         entry.UpdatedBy = command.UserId.ToString();
         if (command.IsNewVariant)
             await BibleNotifications.NotifyVariantCreatedAsync(
-                _dbContext, command.SeriesId, entry, stageName!, chapterNumber, command.UserId, cancellationToken);
+                _dbContext, command.SeriesId, entry, stageName!, command.ChapterId, chapterNumber, command.UserId, cancellationToken);
         try
         {
             await _dbContext.SaveChangesAsync(cancellationToken);

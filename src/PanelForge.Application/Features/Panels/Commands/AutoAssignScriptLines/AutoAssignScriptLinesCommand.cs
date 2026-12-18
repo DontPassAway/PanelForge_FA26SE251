@@ -15,7 +15,7 @@ namespace PanelForge.Application.Features.Panels.Commands.AutoAssignScriptLines;
 /// Chỉ đụng dòng chưa gán hoặc đang gán ở chính Page này (dòng đã nằm ở Page khác giữ nguyên). DryRun = chỉ trả gợi ý, không ghi.
 /// </summary>
 public sealed record AutoAssignScriptLinesCommand(Guid PageId, bool DryRun, Guid UserId)
-    : IRequest<Result<AutoAssignScriptLinesResult>>;
+    : IRequest<Result<AutoAssignScriptLinesResult>>, ITransactionalCommand;
 
 public sealed record PanelLineGroup(Guid PanelId, IReadOnlyList<Guid> ScriptLineIds);
 
@@ -42,9 +42,12 @@ public sealed class AutoAssignScriptLinesCommandHandler
         {
             if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
                 return Result<AutoAssignScriptLinesResult>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+            var outOfScope = await WorkScopeGuard.DenyAsync(_db, command.UserId, page.Id, null, ct, layout: true);
+            if (outOfScope?.Code == ResultErrorCodes.PageAwaitingReview)
+                return Result<AutoAssignScriptLinesResult>.Failure(outOfScope.Message, outOfScope.Code);
             if (await ScriptLayoutLock.StructureDeniedAsync(_db, page.ChapterId, command.UserId, ct) is { } locked)
                 return Result<AutoAssignScriptLinesResult>.Failure(locked.Message, locked.Code);
-            if (await WorkScopeGuard.DenyAsync(_db, command.UserId, page.Id, null, ct, layout: true) is { } outOfScope)
+            if (outOfScope is not null)
                 return Result<AutoAssignScriptLinesResult>.Failure(outOfScope.Message, outOfScope.Code);
         }
 

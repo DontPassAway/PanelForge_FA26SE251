@@ -23,7 +23,7 @@ public sealed record AddElementCommand(
     Guid? PanelId = null,          // Panel chứa element (phải thuộc Page)
     double Rotation = 0,           // góc xoay, độ
     Guid? BibleEntryId = null      // mục Series Bible element thể hiện (phải thuộc Series của Page)
-) : IRequest<Result<AddElementResponse>>;
+) : IRequest<Result<AddElementResponse>>, ITransactionalCommand;
 
 public sealed record AddElementResponse(
     Guid ElementId,

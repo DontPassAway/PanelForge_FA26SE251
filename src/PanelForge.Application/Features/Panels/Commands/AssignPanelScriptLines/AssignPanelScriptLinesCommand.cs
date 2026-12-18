@@ -14,7 +14,7 @@ namespace PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines
 /// ScriptLine không đổi nội dung, nên phân trang lại chỉ cần gọi lại lệnh này.
 /// </summary>
 public sealed record AssignPanelScriptLinesCommand(Guid PanelId, IReadOnlyList<Guid> ScriptLineIds, Guid UserId)
-    : IRequest<Result<IReadOnlyList<Guid>>>;
+    : IRequest<Result<IReadOnlyList<Guid>>>, ITransactionalCommand;
 
 public sealed class AssignPanelScriptLinesCommandHandler
     : IRequestHandler<AssignPanelScriptLinesCommand, Result<IReadOnlyList<Guid>>>
@@ -30,10 +30,13 @@ public sealed class AssignPanelScriptLinesCommandHandler
             return Result<IReadOnlyList<Guid>>.Failure($"Panel {command.PanelId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, panel.Page.ChapterId, ct) is { } readOnly)
             return Result<IReadOnlyList<Guid>>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
+        var outOfScope = await WorkScopeGuard.DenyAsync(_db, command.UserId, panel.PageId, panel.Id, ct, layout: true);
+        if (outOfScope?.Code == ResultErrorCodes.PageAwaitingReview)
+            return Result<IReadOnlyList<Guid>>.Failure(outOfScope.Message, outOfScope.Code);
         if (await ScriptLayoutLock.StructureDeniedAsync(_db, panel.Page.ChapterId, command.UserId, ct) is { } locked)
             return Result<IReadOnlyList<Guid>>.Failure(locked.Message, locked.Code);
-        // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyAsync(_db, command.UserId, panel.PageId, panel.Id, ct, layout: true) is { } outOfScope)
+        if (outOfScope is not null)
             return Result<IReadOnlyList<Guid>>.Failure(outOfScope.Message, outOfScope.Code);
 
         var wanted = command.ScriptLineIds.Distinct().ToList();

@@ -91,7 +91,7 @@ public sealed record AiBackgroundAnswerDto(Guid PanelId, bool Kept);
 public sealed record ApproveStageTasksRequest(IReadOnlyList<Guid> TaskIds, IReadOnlyList<Guid>? SubmissionIds = null);
 
 /// <param name="SubmissionId">Lần nộp người duyệt đang xem (BR-27): đã có bản mới hơn → 409.</param>
-public sealed record ApproveStageTaskRequest(Guid? SubmissionId = null);
+public sealed record ApproveStageTaskRequest([property: JsonRequired] Guid SubmissionId, bool AcceptCurrentCanvas = false);
 
 /// <summary>Lần nộp có ảnh AI đã cho qua bước không cổng, chờ Editor xác nhận (TASK-425.22).</summary>
 public sealed record AiMarkDto(Guid SubmissionId, Guid TaskId, Guid? PageId, int? PageNumber, Guid PipelineStageId, string StageName,

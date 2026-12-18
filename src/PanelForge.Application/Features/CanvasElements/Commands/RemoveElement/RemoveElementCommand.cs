@@ -14,4 +14,4 @@ public sealed record RemoveElementCommand(
     string Reason,               // "USER_DELETE" | "REPLACED" | "OUT_OF_FRAME"
     Guid RemovedByUserId,
     int? ExpectedElementVersion = null  // BR-11
-) : IRequest<Result<bool>>;
+) : IRequest<Result<bool>>, ITransactionalCommand;

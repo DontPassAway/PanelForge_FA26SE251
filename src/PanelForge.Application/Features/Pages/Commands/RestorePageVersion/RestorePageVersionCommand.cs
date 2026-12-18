@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Assignments.Common;
 using MediatR;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -11,7 +12,7 @@ namespace PanelForge.Application.Features.Pages.Commands.RestorePageVersion;
 /// để không đè thay đổi của người khác. Quyền Producer/Artist kiểm ở controller (BR-07).
 /// </summary>
 public sealed record RestorePageVersionCommand(Guid PageId, long Version, long ExpectedPageVersion, Guid UserId)
-    : IRequest<Result<RestorePageVersionResult>>;
+    : IRequest<Result<RestorePageVersionResult>>, ITransactionalCommand;
 
 /// <param name="Changes">Số event đã thêm; 0 = canvas hiện tại đã giống bản đó, không ghi gì.</param>
 public sealed record RestorePageVersionResult(Guid PageId, long RestoredFromVersion, long NewVersion, int Changes);
@@ -35,6 +36,8 @@ public sealed class RestorePageVersionCommandHandler : IRequestHandler<RestorePa
         if (page is null) return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Fail(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)
+            return Fail(pending.Message, pending.Code);
         if (page.Version != cmd.ExpectedPageVersion)
             return Fail($"Xung đột phiên bản: Page đã được cập nhật bởi người khác. Vui lòng tải lại " +
                         $"(expected={cmd.ExpectedPageVersion}, actual={page.Version}).", ResultErrorCodes.Conflict);

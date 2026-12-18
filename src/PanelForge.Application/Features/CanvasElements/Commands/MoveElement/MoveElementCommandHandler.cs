@@ -1,3 +1,5 @@
+using PanelForge.Application.Features.CanvasElements.Common;
+using PanelForge.Domain.Entities.Content;
 using MediatR;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common;
@@ -26,7 +28,7 @@ public sealed class MoveElementCommandHandler
         // 1. Load Page aggregate (Marten replay event stream)
         var page = await _pageRepository.GetAsync(command.PageId, cancellationToken);
         if (page is null)
-            return Result<int>.Failure($"Page {command.PageId} không tồn tại.");
+            return Result<int>.Failure($"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<int>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
@@ -41,7 +43,7 @@ public sealed class MoveElementCommandHandler
             if (page.Version != command.ExpectedPageVersion)
                 return Result<int>.Failure(
                     $"Xung đột phiên bản: Page đã được cập nhật bởi người khác. " +
-                    $"Vui lòng tải lại (expected={command.ExpectedPageVersion}, actual={page.Version}).");
+                    $"Vui lòng tải lại (expected={command.ExpectedPageVersion}, actual={page.Version}).", ResultErrorCodes.Conflict);
         }
 
         // 3. Domain method — Page validate và raise ElementMovedEvent
@@ -61,7 +63,7 @@ public sealed class MoveElementCommandHandler
         }
         catch (InvalidOperationException ex)
         {
-            return Result<int>.Failure(ex.Message);
+            return CanvasWriteFailure.From<int>(ex);
         }
 
         // 4. Persist (Marten ném ConcurrentPageUpdateException nếu stream đổi giữa lúc load và lưu)
@@ -71,7 +73,7 @@ public sealed class MoveElementCommandHandler
         }
         catch (ConcurrentPageUpdateException ex)
         {
-            return Result<int>.Failure(ex.Message);
+            return Result<int>.Failure(ex.Message, ResultErrorCodes.Conflict);
         }
 
         // Phiên bản thật sau khi lưu (thao tác không đổi gì thì không tăng) — client dùng số này, không tự +1

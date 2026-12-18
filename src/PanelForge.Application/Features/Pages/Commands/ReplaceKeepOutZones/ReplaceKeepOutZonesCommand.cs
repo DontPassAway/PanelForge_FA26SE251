@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Assignments.Common;
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +13,7 @@ namespace PanelForge.Application.Features.Pages.Commands.ReplaceKeepOutZones;
 
 /// <summary>Ghi đè toàn bộ vùng cấm chữ của trang (optimistic concurrency qua ExpectedVersion, BR-11).</summary>
 public sealed record ReplaceKeepOutZonesCommand(Guid PageId, IReadOnlyList<KeepOutZoneDto> Zones, int? ExpectedVersion, Guid UserId)
-    : IRequest<Result<PageKeepOutZonesDto>>;
+    : IRequest<Result<PageKeepOutZonesDto>>, ITransactionalCommand;
 
 public sealed class ReplaceKeepOutZonesCommandHandler : IRequestHandler<ReplaceKeepOutZonesCommand, Result<PageKeepOutZonesDto>>
 {
@@ -30,6 +31,8 @@ public sealed class ReplaceKeepOutZonesCommandHandler : IRequestHandler<ReplaceK
             return Result<PageKeepOutZonesDto>.Failure($"Page {c.PageId} không tồn tại.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Result<PageKeepOutZonesDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)
+            return Result<PageKeepOutZonesDto>.Failure(pending.Message, pending.Code);
 
         var zones = c.Zones ?? [];
         if (Validate(zones) is { } error)

@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.CanvasElements.Common;
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -28,7 +29,7 @@ public sealed class RemoveElementCommandHandler
         // 1. Load Page aggregate
         var page = await _pageRepository.GetAsync(command.PageId, cancellationToken);
         if (page is null)
-            return Result<bool>.Failure($"Page {command.PageId} không tồn tại.");
+            return Result<bool>.Failure($"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
@@ -47,7 +48,7 @@ public sealed class RemoveElementCommandHandler
         }
         catch (InvalidOperationException ex)
         {
-            return Result<bool>.Failure(ex.Message);
+            return CanvasWriteFailure.From<bool>(ex);
         }
 
         // 3. Persist ElementRemovedEvent — thao tác APPEND duy nhất vào Marten
@@ -57,7 +58,7 @@ public sealed class RemoveElementCommandHandler
         }
         catch (ConcurrentPageUpdateException ex)
         {
-            return Result<bool>.Failure(ex.Message);
+            return Result<bool>.Failure(ex.Message, ResultErrorCodes.Conflict);
         }
 
         return Result<bool>.Success(true);

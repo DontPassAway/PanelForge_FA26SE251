@@ -85,7 +85,7 @@ public sealed class ElementsController : ControllerBase
     ///   INSERT INTO mt_events (stream_id, type, data) VALUES (pageId, 'element_added', '{...}')
     /// </summary>
     [HttpPost]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)]
     [ProducesResponseType(typeof(AddElementResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -127,7 +127,7 @@ public sealed class ElementsController : ControllerBase
     /// Body: { "content": "chữ mới (bỏ trống = nguyên văn dòng thoại)", "scriptLineId": "guid? (bỏ trống = giữ dòng hiện tại)" }
     /// </summary>
     [HttpPut("{elementId:guid}/text")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)] // BR-31: Artist mặc định có letter:write
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)] // BR-31: Artist mặc định có letter:write
     [ProducesResponseType(typeof(UpdateElementTextResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -145,7 +145,7 @@ public sealed class ElementsController : ControllerBase
 
     /// <summary>POST /api/pages/{pageId}/elements/{elementId}/overflow-ack — Body: { "reason": "..." } (bắt buộc, ≤ 500 ký tự)</summary>
     [HttpPost("{elementId:guid}/overflow-ack")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -161,7 +161,7 @@ public sealed class ElementsController : ControllerBase
 
     /// <summary>PUT /api/pages/{pageId}/elements/{elementId}/reading-order — Body: { "readingOrder": 3 } hoặc null để bỏ ghi đè</summary>
     [HttpPut("{elementId:guid}/reading-order")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -181,7 +181,7 @@ public sealed class ElementsController : ControllerBase
     /// strokeColor, strokeWidth, lineHeight, preset } | null, "expectedElementVersion": 3 }. null = về kiểu mặc định.
     /// </summary>
     [HttpPut("{elementId:guid}/style")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -211,7 +211,7 @@ public sealed class ElementsController : ControllerBase
     /// APPEND ElementMovedEvent vào stream với vị trí cũ và mới (audit trail).
     /// </summary>
     [HttpPut("{elementId:guid}/position")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -255,7 +255,7 @@ public sealed class ElementsController : ControllerBase
     /// Để xem Element đã "xóa": GET /elements?includeRemoved=true
     /// </summary>
     [HttpDelete("{elementId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, PageContentWrite = true)]
     [ProducesResponseType(StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -278,9 +278,7 @@ public sealed class ElementsController : ControllerBase
         var result = await _mediator.Send(command, cancellationToken);
 
         if (!result.IsSuccess)
-            return result.ErrorMessage!.Contains("đã bị xóa") && !result.ErrorMessage.Contains("Xung đột")
-                ? NotFound(new { message = result.ErrorMessage })
-                : Failure(result.ErrorMessage, result.ErrorCode);
+            return Failure(result.ErrorMessage, result.ErrorCode);
 
         return Accepted(new
         {
@@ -291,25 +289,15 @@ public sealed class ElementsController : ControllerBase
     }
 
     // ── Helper ─────────────────────────────────────────────────────────────
-    private IActionResult Failure(string? message, string? code)
+    private IActionResult Failure(string? message, string? code) => code switch
     {
-        message ??= "Yêu cầu không hợp lệ.";
-        if (code == ResultErrorCodes.ChapterReadOnly) // BR-12, không có field conflict nên FE không mở hộp thoại tải lại
-            return Conflict(new { message, code });
-        if (code is ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved) // PAGE_APPROVED: trang đã duyệt, phải mở lại (BC-03)
-            return Conflict(new { message, code });
-        if (code == ResultErrorCodes.Forbidden) // ngoài phạm vi việc được giao (WorkScopeGuard)
-            return StatusCode(StatusCodes.Status403Forbidden, new { message, code });
-        if (message.Contains(Page.DuplicateBindingCode))
-            return Conflict(new { message, code = Page.DuplicateBindingCode });
-        if (message.Contains(Page.ElementVersionConflictCode))
-            return Conflict(new { message, code = "CONFLICT", conflict = Page.ElementVersionConflictCode });
-        if (message.Contains("Xung đột"))
-            return Conflict(new { message, code = "CONFLICT" });
-        return message.Contains("không tồn tại")
-            ? NotFound(new { message })
-            : BadRequest(new { message });
-    }
+        ResultErrorCodes.PageAwaitingReview => Conflict(new { error = message, code }),
+        ResultErrorCodes.ChapterReadOnly or ResultErrorCodes.PageApproved or ResultErrorCodes.Conflict or
+            Page.DuplicateBindingCode => Conflict(new { message, code }),
+        ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message, code }),
+        ResultErrorCodes.NotFound => NotFound(new { message }),
+        _ => BadRequest(new { message })
+    };
 
     private Guid GetCurrentUserId()
     {

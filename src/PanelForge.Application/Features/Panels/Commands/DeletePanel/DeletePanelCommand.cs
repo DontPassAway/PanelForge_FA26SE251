@@ -8,7 +8,7 @@ using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Panels.Commands.DeletePanel;
 
-public sealed record DeletePanelCommand(Guid PanelId, Guid UserId) : IRequest<Result<bool>>;
+public sealed record DeletePanelCommand(Guid PanelId, Guid UserId) : IRequest<Result<bool>>, ITransactionalCommand;
 
 public sealed class DeletePanelCommandHandler : IRequestHandler<DeletePanelCommand, Result<bool>>
 {
@@ -29,10 +29,13 @@ public sealed class DeletePanelCommandHandler : IRequestHandler<DeletePanelComma
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, panel.PageId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         var chapterId = await _dbContext.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstOrDefaultAsync(cancellationToken);
+        // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
+        var outOfScope = await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, panel.PageId, panel.Id, cancellationToken, layout: true);
+        if (outOfScope?.Code == ResultErrorCodes.PageAwaitingReview)
+            return Result<bool>.Failure(outOfScope.Message, outOfScope.Code);
         if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, chapterId, command.UserId, cancellationToken) is { } locked)
             return Result<bool>.Failure(locked.Message, locked.Code);
-        // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, panel.PageId, panel.Id, cancellationToken, layout: true) is { } outOfScope)
+        if (outOfScope is not null)
             return Result<bool>.Failure(outOfScope.Message, outOfScope.Code);
 
         // Còn ô lưới đã bắt đầu trên trang chứa khung thì không xoá
