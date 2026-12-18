@@ -15,7 +15,7 @@ public sealed record UpdatePanelCoordinatesCommand(
     Guid UserId,
     string BoundingBox,
     int? ExpectedVersion = null   // BR-11: version client đã thấy; null = không kiểm
-) : IRequest<Result<PanelDto>>;
+) : IRequest<Result<PanelDto>>, ITransactionalCommand;
 
 public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<UpdatePanelCoordinatesCommand, Result<PanelDto>>
 {
@@ -36,11 +36,11 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, panel.PageId, cancellationToken) is { } readOnly)
             return Result<PanelDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         var chapterId = await _dbContext.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstOrDefaultAsync(cancellationToken);
-        if (await ScriptLayoutLock.PreProductionDeniedAsync(_dbContext, chapterId, command.UserId, cancellationToken) is { } locked)
-            return Result<PanelDto>.Failure(locked.Message, locked.Code);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
         if (await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, panel.PageId, panel.Id, cancellationToken, layout: true) is { } outOfScope)
             return Result<PanelDto>.Failure(outOfScope.Message, outOfScope.Code);
+        if (await ScriptLayoutLock.PreProductionDeniedAsync(_dbContext, chapterId, command.UserId, cancellationToken) is { } locked)
+            return Result<PanelDto>.Failure(locked.Message, locked.Code);
         if (command.ExpectedVersion is { } expected && expected != panel.Version)
             return Result<PanelDto>.Failure(
                 $"Panel đã được người khác sửa (version hiện tại {panel.Version}, bạn đang sửa bản {expected}). Tải lại rồi thử lại.",

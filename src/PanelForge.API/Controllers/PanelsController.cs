@@ -43,7 +43,7 @@ public sealed class PanelsController : ControllerBase
     /// Tạo một Panel (khung tranh) trên trang với tọa độ Polygon/BoundingBox.
     /// </summary>
     [HttpPost("api/pages/{pageId:guid}/panels")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Writer, PageContentWrite = true)]
     [ProducesResponseType(typeof(PanelDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -73,7 +73,7 @@ public sealed class PanelsController : ControllerBase
     }
 
     [HttpPut("api/pages/{pageId:guid}/panels/layout")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(PageLayoutDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -137,7 +137,7 @@ public sealed class PanelsController : ControllerBase
     /// Cập nhật kéo thả tọa độ Polygon/BoundingBox và thứ tự đọc của Panel.
     /// </summary>
     [HttpPut("api/panels/{panelId:guid}/coordinates")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(PanelDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -171,7 +171,7 @@ public sealed class PanelsController : ControllerBase
     /// và gán lần lượt vào Panel của Page theo thứ tự đọc; dryRun = chỉ xem gợi ý.
     /// </summary>
     [HttpPost("api/pages/{pageId:guid}/script-lines/auto-assign")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(AutoAssignScriptLinesResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -192,7 +192,7 @@ public sealed class PanelsController : ControllerBase
 
     /// <summary>PUT /api/panels/{panelId}/script-lines — đặt tập ScriptLine neo vào Panel (thay thế tập cũ).</summary>
     [HttpPut("api/panels/{panelId:guid}/script-lines")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(IReadOnlyList<Guid>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -216,7 +216,7 @@ public sealed class PanelsController : ControllerBase
     /// Xóa mềm một Panel khỏi trang (Soft-delete).
     /// </summary>
     [HttpDelete("api/panels/{panelId:guid}")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeletePanel(

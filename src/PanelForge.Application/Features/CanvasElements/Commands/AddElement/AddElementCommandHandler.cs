@@ -30,7 +30,7 @@ public sealed class AddElementCommandHandler
         var page = await _pageRepository.GetAsync(command.PageId, cancellationToken);
         if (page is null)
             return Result<AddElementResponse>.Failure(
-                $"Page {command.PageId} không tồn tại.");
+                $"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<AddElementResponse>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
@@ -43,7 +43,7 @@ public sealed class AddElementCommandHandler
                 ? Result<AddElementResponse>.Success(new AddElementResponse(
                     clientId, command.PageId, existing.ElementType, existing.ScriptLineId, existing.SpeakerId, Replayed: true))
                 : Result<AddElementResponse>.Failure(
-                    $"Xung đột: clientElementId {clientId} đã dùng cho element loại {existing.ElementType} trên Page này.");
+                    $"Xung đột: clientElementId {clientId} đã dùng cho element loại {existing.ElementType} trên Page này.", ResultErrorCodes.Conflict);
 
         // 2. BR-05: nếu gắn ScriptLine thì dòng phải tồn tại, cùng Chapter với Page; speaker lấy từ dòng (không tin client)
         string? content = command.Content;
@@ -52,8 +52,8 @@ public sealed class AddElementCommandHandler
 
         if (command.ScriptLineId is { } lineId)
         {
-            var (line, error) = await LetteringPageAnalysis.ResolveLineAsync(_db, lineId, page, command.ElementType, cancellationToken);
-            if (line is null) return Result<AddElementResponse>.Failure(error!);
+            var (line, error, code) = await LetteringPageAnalysis.ResolveLineAsync(_db, lineId, page, command.ElementType, cancellationToken);
+            if (line is null) return Result<AddElementResponse>.Failure(error!, code);
 
             sourceLineText = line.Text;
             speakerId = line.Speaker;
@@ -98,9 +98,9 @@ public sealed class AddElementCommandHandler
                 bibleEntryId:   command.BibleEntryId
             );
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ConcurrentPageUpdateException)
         {
-            return Result<AddElementResponse>.Failure(ex.Message);
+            return CanvasWriteFailure.From<AddElementResponse>(ex);
         }
 
         // 4. Lấy ElementId từ event vừa raise
@@ -114,7 +114,7 @@ public sealed class AddElementCommandHandler
         {
             await _pageRepository.SaveAsync(page, cancellationToken);
         }
-        catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message); }
+        catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message, ResultErrorCodes.Conflict); }
 
         return Result<AddElementResponse>.Success(new AddElementResponse(
             ElementId:    elementId,

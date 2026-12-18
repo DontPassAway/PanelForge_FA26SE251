@@ -34,6 +34,8 @@ internal static class WorkScopeGuard
         var chapterId = await db.Pages.AsNoTracking().Where(p => p.Id == pageId).Select(p => (Guid?)p.ChapterId).FirstOrDefaultAsync(ct);
         if (chapterId is null) return null; // handler tự báo không tồn tại
 
+        if (await AwaitingReviewAsync(db, chapterId.Value, pageId, ct) is { } pending) return pending;
+
         var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => (Guid?)c.SeriesId).FirstOrDefaultAsync(ct);
         if (seriesId is null) return null;
         var series = await db.Series.AsNoTracking().Where(s => s.Id == seriesId)
@@ -53,6 +55,13 @@ internal static class WorkScopeGuard
         // còn hiệu lực, mới ghi được. Ô lưới là cấp Trang nên ghi panel hay cả trang đều xét theo trang.
         var grid = await GridDenyReasonAsync(db, userId, r, chapterId.Value, pageId, layout, ct);
         return string.IsNullOrEmpty(grid) ? null : new WorkScopeDenial(grid, ResultErrorCodes.Forbidden);
+    }
+
+    public static async Task<WorkScopeDenial?> AwaitingReviewAsync(IPanelForgeDbContext db, Guid chapterId, Guid pageId, CancellationToken ct)
+    {
+        await db.LockChapterAsync(chapterId, ct);
+        var pending = await PageReviewLock.Pending(db).AnyAsync(t => t.ChapterId == chapterId && (t.PageId == pageId || t.PageId == null), ct);
+        return pending ? new WorkScopeDenial(PageReviewLock.Message, ResultErrorCodes.PageAwaitingReview) : null;
     }
 
     /// <summary>

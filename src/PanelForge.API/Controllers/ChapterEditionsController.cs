@@ -40,7 +40,7 @@ public sealed class ChapterEditionsController : ControllerBase
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.PageAwaitingReview or ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             TranslationErrors.SourceUnavailable => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),

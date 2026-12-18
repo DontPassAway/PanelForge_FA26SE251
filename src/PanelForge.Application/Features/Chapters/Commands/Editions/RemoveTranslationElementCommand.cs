@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Assignments.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -8,7 +9,7 @@ namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
 /// <summary>BR-34: người được giao (hoặc Producer) xóa mềm một bóng khỏi lớp bản dịch của trang.</summary>
 public sealed record RemoveTranslationElementCommand(
-    Guid PageId, string LanguageCode, Guid ElementId, int? ExpectedVersion, Guid UserId) : IRequest<Result<bool>>;
+    Guid PageId, string LanguageCode, Guid ElementId, int? ExpectedVersion, Guid UserId) : IRequest<Result<bool>>, ITransactionalCommand;
 
 public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<RemoveTranslationElementCommand, Result<bool>>
 {
@@ -26,6 +27,9 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
         var page = await _pages.GetAsync(cmd.PageId, ct);
         if (page is null || page.IsDeleted)
             return Result<bool>.Failure($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+
+        if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)
+            return Result<bool>.Failure(pending.Message, pending.Code);
 
         var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, page.Id, cmd.UserId, ct);
         if (!guard.IsSuccess) return Result<bool>.Failure(guard.ErrorMessage!, guard.ErrorCode);

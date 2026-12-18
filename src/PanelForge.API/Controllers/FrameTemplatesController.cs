@@ -56,7 +56,7 @@ public sealed class FrameTemplatesController : ControllerBase
 
     /// <summary>POST /api/pages/{pageId}/frame-template — dựng Page chưa có Panel từ template. Body: { "templateId": "guid" }</summary>
     [HttpPost("api/pages/{pageId:guid}/frame-template")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Artist, PageContentWrite = true)]
     [ProducesResponseType(typeof(PageLayoutDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -70,7 +70,7 @@ public sealed class FrameTemplatesController : ControllerBase
     private IActionResult Failure(string? message, string? code) => code switch
     {
         ResultErrorCodes.NotFound => NotFound(new { error = message }),
-        ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(new { error = message, code }),
+        ResultErrorCodes.Conflict or ResultErrorCodes.PageAwaitingReview or ResultErrorCodes.PageApproved => Conflict(new { error = message, code }),
         ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = message, code = ResultErrorCodes.Forbidden }),
         _ => BadRequest(new { error = message })
     };

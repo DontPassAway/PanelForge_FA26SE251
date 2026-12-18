@@ -18,7 +18,7 @@ namespace PanelForge.Application.Features.FrameTemplates.Commands.ApplyFrameTemp
 /// Thay thế bố cục hiện tại và giữ dữ liệu theo ReadingOrder. Thứ tự đọc tính theo ReadingDirection của Series.
 /// </summary>
 public sealed record ApplyFrameTemplateCommand(Guid PageId, Guid TemplateId, Guid UserId)
-    : IRequest<Result<PageLayoutDto>>;
+    : IRequest<Result<PageLayoutDto>>, ITransactionalCommand;
 
 public sealed class ApplyFrameTemplateCommandHandler
     : IRequestHandler<ApplyFrameTemplateCommand, Result<PageLayoutDto>>

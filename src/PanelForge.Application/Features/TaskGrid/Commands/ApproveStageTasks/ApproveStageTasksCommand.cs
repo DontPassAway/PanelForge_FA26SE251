@@ -26,7 +26,9 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
 {
     private readonly IPanelForgeDbContext _db;
 
-    public ApproveStageTasksCommandHandler(IPanelForgeDbContext db) => _db = db;
+    private readonly IPageRepository _pages;
+
+    public ApproveStageTasksCommandHandler(IPanelForgeDbContext db, IPageRepository pages) => (_db, _pages) = (db, pages);
 
     public async Task<Result<IReadOnlyList<StageTaskDto>>> Handle(ApproveStageTasksCommand cmd, CancellationToken ct)
     {
@@ -88,6 +90,15 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
         if (blocked.Count > 0)
             return Fail(string.Join("\n", blocked.OrderBy(b => b.Order).Select(b => b.Message)),
                 blocked.Any(b => b.Code == ResultErrorCodes.Forbidden) ? ResultErrorCodes.Forbidden : ResultErrorCodes.Conflict);
+
+        foreach (var task in tasks)
+        {
+            if (task.CurrentSubmissionId is not { } id || !pending.TryGetValue(id, out var snapshot))
+                return Fail(TaskGridRules.StaleSubmissionMessage, ResultErrorCodes.Conflict);
+            var changedPages = await SubmissionCanvas.ChangedPagesAsync(_db, _pages, snapshot, ct);
+            if (changedPages.Count > 0)
+                return Result<IReadOnlyList<StageTaskDto>>.Failure(SubmissionCanvas.ChangedMessage, ResultErrorCodes.SubmissionCanvasChanged, new { changedPages });
+        }
 
         foreach (var task in tasks)
         {
