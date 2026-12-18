@@ -143,7 +143,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddHostedService<AiRunSweeper>();
 
 // ── UC-14: nhắc người nhận việc sắp đến hạn / quá hạn ─────────────────────────────────
-builder.Services.AddHostedService<AssignmentReminderWorker>();
+builder.Services.AddHostedService<AttentionScanWorker>();
 
 // ── UC-12 / UC-14: chạy bản xuất chương (CBZ, PDF, ảnh trang, webtoon) ────────────────
 builder.Services.AddHostedService<ExportWorker>();

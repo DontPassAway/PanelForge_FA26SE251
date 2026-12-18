@@ -34,6 +34,7 @@ public static class DependencyInjection
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        services.Configure<PanelForge.Application.Features.Attention.AttentionOptions>(configuration.GetSection("Attention"));
         var connectionString = DatabaseConnection.Resolve(configuration);
 
         // ── EF Core (Auth entities: Users, Workspaces, Series, ...) ──────────

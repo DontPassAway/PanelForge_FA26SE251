@@ -66,6 +66,8 @@ public interface IPanelForgeDbContext
     DbSet<StageTask> StageTasks { get; }
     DbSet<StageTaskLot> StageTaskLots { get; }
     DbSet<StageTaskSubmission> StageTaskSubmissions { get; }
+    DbSet<AttentionItem> AttentionItems { get; }
+    Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications, CancellationToken ct);
     DbSet<Notification> Notifications { get; }
     DbSet<ChangeRequest> ChangeRequests { get; }
     DbSet<ConsistencyFinding> ConsistencyFindings { get; }

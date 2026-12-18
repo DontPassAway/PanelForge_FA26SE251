@@ -95,6 +95,30 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<StageTask> StageTasks => Set<StageTask>();
     public DbSet<StageTaskLot> StageTaskLots => Set<StageTaskLot>();
     public DbSet<StageTaskSubmission> StageTaskSubmissions => Set<StageTaskSubmission>();
+    public DbSet<AttentionItem> AttentionItems => Set<AttentionItem>();
+
+    // Each item and its notifications commit together. A competing scan can win either the
+    // partial unique index on insert or the concurrency check on re-notification/closure.
+    public async Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications, CancellationToken ct)
+    {
+        var inserting = Entry(item).State == EntityState.Added;
+        Notifications.AddRange(notifications);
+        try
+        {
+            await SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException ex) when (ex.Entries.Any(e => e.Entity == item)) { }
+        catch (DbUpdateException ex) when (inserting && ex.InnerException is Npgsql.PostgresException
+            { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation, ConstraintName: Configurations.Workflow.AttentionItemConfiguration.OpenIndex }) { }
+
+        Entry(item).State = EntityState.Detached;
+        foreach (var notification in notifications) Entry(notification).State = EntityState.Detached;
+        foreach (var audit in AuditLogs.Local.Where(a => a.EntityId == item.Id.ToString() && Entry(a).State == EntityState.Added).ToList())
+            Entry(audit).State = EntityState.Detached;
+        return false;
+    }
+
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<ChangeRequest> ChangeRequests => Set<ChangeRequest>();
     public DbSet<ConsistencyFinding> ConsistencyFindings => Set<ConsistencyFinding>();
