@@ -1,4 +1,5 @@
 using System.Net;
+using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Configuration;
@@ -64,6 +65,52 @@ public class R2AssetStorageTests
         s3.Setup(x => x.GetObjectAsync(Bucket, Key, It.IsAny<CancellationToken>())).ThrowsAsync(NotFound());
 
         Assert.Null(await new R2AssetStorage(s3.Object, Bucket).OpenReadAsync(Key));
+    }
+
+    [Fact]
+    public async Task OpenRead_S3ServerError_WrapsInIOException()
+    {
+        var inner = new AmazonS3Exception("R2 500") { StatusCode = HttpStatusCode.InternalServerError };
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectAsync(Bucket, Key, It.IsAny<CancellationToken>())).ThrowsAsync(inner);
+
+        var ex = await Assert.ThrowsAsync<IOException>(() => new R2AssetStorage(s3.Object, Bucket).OpenReadAsync(Key));
+        Assert.Same(inner, ex.InnerException);
+    }
+
+    [Fact]
+    public async Task OpenRead_ClientError_WrapsInIOException()
+    {
+        var inner = new AmazonClientException("network error");
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectAsync(Bucket, Key, It.IsAny<CancellationToken>())).ThrowsAsync(inner);
+
+        var ex = await Assert.ThrowsAsync<IOException>(() => new R2AssetStorage(s3.Object, Bucket).OpenReadAsync(Key));
+        Assert.Same(inner, ex.InnerException);
+    }
+
+    [Fact]
+    public async Task OpenRead_TimeoutNotUserCancelled_WrapsInIOException()
+    {
+        var inner = new TaskCanceledException("http client timeout");
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectAsync(Bucket, Key, It.IsAny<CancellationToken>())).ThrowsAsync(inner);
+
+        var ex = await Assert.ThrowsAsync<IOException>(() => new R2AssetStorage(s3.Object, Bucket).OpenReadAsync(Key, CancellationToken.None));
+        Assert.Same(inner, ex.InnerException);
+    }
+
+    [Fact]
+    public async Task OpenRead_UserCancelled_RethrowsOriginalCancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var inner = new TaskCanceledException("user cancelled", null, cts.Token);
+        var s3 = new Mock<IAmazonS3>();
+        s3.Setup(x => x.GetObjectAsync(Bucket, Key, cts.Token)).ThrowsAsync(inner);
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() => new R2AssetStorage(s3.Object, Bucket).OpenReadAsync(Key, cts.Token));
+        Assert.Same(inner, ex);
     }
 
     [Fact]

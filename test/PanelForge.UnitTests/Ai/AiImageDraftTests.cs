@@ -92,7 +92,10 @@ public sealed class AiImageDraftTests
             h.Db.StageTasks.Add(cell);
         }
         await h.Db.SaveChangesAsync();
-        return new Ctx(h, new Mock<IAssetStorage>(), panel, target.Id);
+        var storage = new Mock<IAssetStorage>();
+        storage.Setup(s => s.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(MockImageGenerator.Png1x1));
+        return new Ctx(h, storage, panel, target.Id);
     }
 
     private static Task<Result<AiImageDraftDto>> CreateAsync(Ctx c, AiImageDraftPurpose purpose = AiImageDraftPurpose.Draft,
@@ -108,7 +111,7 @@ public sealed class AiImageDraftTests
 
     private static Task<Result<PanelForge.Application.Features.Assets.Models.AssetReferenceDto>> UseAsync(Ctx c, Guid draftId,
         Guid? user = null) =>
-        new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
+        new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, c.Storage.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
             .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, draftId, user ?? AiHarness.Artist), default);
 
     [Fact]
@@ -478,7 +481,7 @@ public sealed class AiImageDraftTests
         (await Listed()).ContentChanged.Should().BeTrue();
         (await UseAsync(c, id)).ErrorCode.Should().Be(ResultErrorCodes.AiDraftOutdated);
 
-        var used = await new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IAssetStorage>(), Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
+        var used = await new UseAiImageDraftCommandHandler(c.H.Db, new Mock<IPageRepository>().Object, c.Storage.Object, Mock.Of<PanelForge.Application.Common.Interfaces.Services.IImageThumbnailer>(), c.H.Auth)
             .Handle(new UseAiImageDraftCommand(AiDemoSeeder.SeriesId, id, AiHarness.Artist, AcceptOutdatedContent: true), default);
         used.IsSuccess.Should().BeTrue(used.ErrorMessage);
         (await Listed()).ContentChanged.Should().BeNull("nháp đã dùng không còn là việc chờ quyết định");

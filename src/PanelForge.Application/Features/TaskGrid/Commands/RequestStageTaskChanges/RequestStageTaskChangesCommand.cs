@@ -156,7 +156,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             var refIds = pending?.ArtworkReferenceIds ?? [];
             var aiPanels = (await _db.AssetReferences.AsNoTracking().Where(r => refIds.Contains(r.Id)).ToListAsync(ct))
                 .Where(r => r.HasAiLineage).Select(r => r.PanelId).ToHashSet();
-            if (deviated.FirstOrDefault(i => !aiPanels.Contains(i.PanelId)) is { } notAi)
+            if (!aiPanels.Contains(null) && deviated.FirstOrDefault(i => !aiPanels.Contains(i.PanelId)) is { } notAi)
                 return Fail($"Bản nộp của khung {notAi.PanelId} không có ảnh AI; lý do \"lệch bước trước\" chỉ dùng cho bản có AI.",
                     ResultErrorCodes.Validation);
         }

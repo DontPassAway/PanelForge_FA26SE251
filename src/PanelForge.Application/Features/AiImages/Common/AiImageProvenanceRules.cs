@@ -52,6 +52,15 @@ public static class AiImageProvenanceRules
             d => pageIds.Contains(d.PageId) && d.PipelineStageId == stageId, ct);
     }
 
+    public static ColorCheckResult CheckColor(IImageThumbnailer images, Stream stream)
+    {
+        var fraction = images.ColorFraction(stream);
+        if (fraction is null) return ColorCheckResult.Unverifiable;
+        return fraction.Value > AiImageDraftRules.MaxMonochromeColorFraction
+            ? ColorCheckResult.Colored
+            : ColorCheckResult.Monochrome;
+    }
+
     /// <summary>Kiểm tra ba trạng thái: đơn sắc, có màu (vượt ngưỡng), hoặc chưa kiểm được (lỗi kho / không giải mã được).</summary>
     public static async Task<ColorCheckResult> CheckColorAsync(
         IAssetStorage storage, IImageThumbnailer images, string storageKey, CancellationToken ct)
@@ -61,13 +70,7 @@ public static class AiImageProvenanceRules
             var stream = await storage.OpenReadAsync(storageKey, ct);
             if (stream is null) return ColorCheckResult.Unverifiable;
             await using (stream)
-            {
-                var fraction = images.ColorFraction(stream);
-                if (fraction is null) return ColorCheckResult.Unverifiable;
-                return fraction.Value > AiImageDraftRules.MaxMonochromeColorFraction
-                    ? ColorCheckResult.Colored
-                    : ColorCheckResult.Monochrome;
-            }
+                return CheckColor(images, stream);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or TimeoutException)
         {

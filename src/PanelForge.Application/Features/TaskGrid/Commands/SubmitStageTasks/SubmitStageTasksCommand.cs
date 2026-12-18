@@ -79,6 +79,7 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
         var roleByLot = await _db.StageTaskLots.AsNoTracking().Where(l => lotIds.Contains(l.Id))
             .ToDictionaryAsync(l => l.Id, l => l.AssignedRole, ct);
         var blocked = new List<(int Page, string Reason)>();
+        var colorChecks = new List<(int Page, Guid StageId, List<Guid> PageIds)>();
         foreach (var task in tasks.Where(t => t.PageId != null))
         {
             var pageNumber = await _db.Pages.AsNoTracking().Where(p => p.Id == task.PageId).Select(p => p.PageNumber).FirstOrDefaultAsync(ct);
@@ -96,21 +97,27 @@ public sealed class SubmitStageTasksCommandHandler : IRequestHandler<SubmitStage
                 WorkspaceRole.Letterer => await StageProgressRules.LetteringPagesBlockReasonAsync(_db, _pages, [task.PageId!.Value], ct),
                 _ => null
             };
-            if (reason is null && role == WorkspaceRole.Artist)
-                reason = await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, task.PipelineStageId, [task.PageId!.Value], ct);
             if (reason is not null) blocked.Add((pageNumber, reason));
+            else if (role == WorkspaceRole.Artist) colorChecks.Add((pageNumber, task.PipelineStageId, [task.PageId!.Value]));
         }
+        // Tất cả hoặc không, nhưng báo đủ mọi trang chưa đạt để người làm sửa một lượt; chỉ đọc kho kiểm màu khi kiểm rẻ đã qua hết
+        string FormatBlocked() => string.Join("\n", blocked.OrderBy(b => b.Page).Select(b => b.Page > 0 ? $"Trang {b.Page}: {b.Reason}" : b.Reason));
+        if (blocked.Count > 0)
+            return Fail(FormatBlocked(), ResultErrorCodes.Conflict);
+
         foreach (var task in tasks.Where(t => t.PageId == null))
         {
             var role = roleByLot.GetValueOrDefault(task.LotId!.Value);
-            if (role == WorkspaceRole.Artist && !await StageProgressRules.IsLetteringStageAsync(_db, task.PipelineStageId, ct)
-                && await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, task.PipelineStageId, chapterPageIds, ct) is { } reason)
-                blocked.Add((0, reason));
+            if (role == WorkspaceRole.Artist && !await StageProgressRules.IsLetteringStageAsync(_db, task.PipelineStageId, ct))
+                colorChecks.Add((0, task.PipelineStageId, chapterPageIds));
         }
-        // Tất cả hoặc không, nhưng báo đủ mọi trang chưa đạt để người làm sửa một lượt
+        foreach (var check in colorChecks)
+        {
+            if (await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(_db, _storage, _images, check.StageId, check.PageIds, ct) is { } reason)
+                blocked.Add((check.Page, reason));
+        }
         if (blocked.Count > 0)
-            return Fail(string.Join("\n", blocked.OrderBy(b => b.Page).Select(b => b.Page > 0 ? $"Trang {b.Page}: {b.Reason}" : b.Reason)),
-                ResultErrorCodes.Conflict);
+            return Fail(FormatBlocked(), ResultErrorCodes.Conflict);
         // Quy tắc nhãn AI (KE_HOACH mục 4, TASK-425.29): panel từng dùng ảnh "chỉ nền" AI phải khai báo giữ nền AI ở bước vẽ cuối
         var background = await AiImageProvenanceRules.AiBackgroundCheckAsync(_db, tasks, stages, chapterPanels, ct);
         var answers = (cmd.AiBackgroundAnswers ?? []).GroupBy(a => a.PanelId).ToDictionary(g => g.Key, g => g.Last().Kept);

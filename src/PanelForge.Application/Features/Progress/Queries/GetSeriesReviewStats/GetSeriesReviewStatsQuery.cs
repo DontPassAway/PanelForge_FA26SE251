@@ -84,39 +84,17 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
             .ToListAsync(ct);
         var chapterIds = chapters.Select(c => c.Id).ToList();
 
-        // Chỉ đếm ô ở công đoạn đang là cổng duyệt (mặc định Pencil + Letter) để khớp Bàn duyệt của Editor;
-        // ô đã nộp ở công đoạn vừa bị bỏ cổng (dữ liệu cũ) không còn là việc chờ Editor.
-        var taskStatuses = await (
+        // Mọi ô Submitted/UnderReview ở công đoạn đang bật đều đang chờ Editor duyệt (cổng duyệt hoặc bị giữ theo Luật 2),
+        // khớp cùng tập điều kiện với GetTaskGridReviewQueueQuery.
+        var queue = await (
                 from t in _db.StageTasks.AsNoTracking()
                 join st in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals st.Id
-                where t.SeriesId == q.SeriesId && st.IsApprovalGate
+                where t.SeriesId == q.SeriesId && chapterIds.Contains(t.ChapterId) && st.IsEnabled
                       && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
                 select new { t.Id, t.ChapterId, InReview = t.Status == StageTaskStatus.UnderReview })
             .ToListAsync(ct);
-        // Luật 2 (KE_HOACH_AI_SINH_ANH, TASK-425.25): ô ở bước không cổng bị giữ duyệt vì có ảnh AI vẫn là việc chờ Editor.
-        // Cùng điều kiện lúc nộp (SubmitStageTasks): bước đó của trang (hoặc cả chương khi ô không gắn trang) có version mang dòng AI
-        var heldCandidates = await (
-                from t in _db.StageTasks.AsNoTracking()
-                join st in _db.PipelineStages.AsNoTracking() on t.PipelineStageId equals st.Id
-                where t.SeriesId == q.SeriesId && !st.IsApprovalGate
-                      && (t.Status == StageTaskStatus.Submitted || t.Status == StageTaskStatus.UnderReview)
-                select new { t.Id, t.ChapterId, t.PageId, t.PipelineStageId, InReview = t.Status == StageTaskStatus.UnderReview })
-            .ToListAsync(ct);
-        if (heldCandidates.Count > 0)
-        {
-            var heldStageIds = heldCandidates.Select(t => t.PipelineStageId).Distinct().ToList();
-            // ponytail: ô bị giữ chỉ vì khai báo "giữ nền AI" (TASK-425.29) chưa đếm ở đây; thêm nếu Editor thấy thiếu
-            var aiArtwork = await _db.AssetReferences.AsNoTracking().Where(AiImageProvenanceRules.HasAiLineage)
-                .Where(r => chapterIds.Contains(r.ChapterId) && heldStageIds.Contains(r.PipelineStageId))
-                .Select(r => new { r.ChapterId, r.PageId, r.PipelineStageId }).Distinct().ToListAsync(ct);
-            taskStatuses.AddRange(heldCandidates
-                .Where(t => aiArtwork.Any(r => r.PipelineStageId == t.PipelineStageId
-                                               && (t.PageId is { } pageId ? r.PageId == pageId : r.ChapterId == t.ChapterId)))
-                .Select(t => new { t.Id, t.ChapterId, t.InReview }));
-        }
         // Chế độ PassWithMark (TASK-425.22): bản AI đã cho qua, Editor chưa xác nhận. Đếm riêng vì ô đã Approved, không nằm ở Bàn duyệt
         var aiMarks = await AiImageProvenanceRules.UnreviewedAiMarksAsync(_db, s => chapterIds.Contains(s.ChapterId), ct);
-        var queue = taskStatuses;
 
         // Mọi ô lưới đã giao (qua lô) để tính tiến độ sản xuất của chương
         var gridTasks = await (from t in _db.StageTasks.AsNoTracking()

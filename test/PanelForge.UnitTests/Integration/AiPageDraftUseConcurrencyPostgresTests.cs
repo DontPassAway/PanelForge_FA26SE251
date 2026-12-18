@@ -32,7 +32,7 @@ public sealed class AiPageDraftUseConcurrencyPostgresTests
             InterceptionResult<int> result, CancellationToken ct = default)
         {
             if (Interlocked.Increment(ref _count) == 2) _both.TrySetResult();
-            await Task.WhenAny(_both.Task, Task.Delay(TimeSpan.FromMilliseconds(500), ct));
+            await Task.WhenAny(_both.Task, Task.Delay(TimeSpan.FromSeconds(3), ct));
             return result;
         }
     }
@@ -77,7 +77,8 @@ public sealed class AiPageDraftUseConcurrencyPostgresTests
             var ids = await seedFn(seedDb, seed, storage.Object);
 
             var services = new ServiceCollection();
-            services.AddDbContext<PanelForgeDbContext>(o => o.UseNpgsql(connection).AddInterceptors(new SaveBarrier()));
+            var barrier = new SaveBarrier();
+            services.AddDbContext<PanelForgeDbContext>(o => o.UseNpgsql(connection).AddInterceptors(barrier));
             services.AddScoped<IPanelForgeDbContext>(s => s.GetRequiredService<PanelForgeDbContext>());
             services.AddScoped<IUnitOfWork, UnitOfWork>();
             services.AddScoped<IWorkspaceAuthorizationService, WorkspaceAuthorizationService>();
@@ -120,7 +121,7 @@ public sealed class AiPageDraftUseConcurrencyPostgresTests
     }
 
     [Fact]
-    public Task ConcurrentUse_TwoDifferentPageDrafts_SameCell_DistinctVersionsOrConflict_No500() =>
+    public Task ConcurrentUse_TwoDifferentPageDrafts_SameCell_BothSucceedWithVersions1And2() =>
         RunWithDatabaseAsync(
             async (db, seed, storage) =>
             {
@@ -136,17 +137,13 @@ public sealed class AiPageDraftUseConcurrencyPostgresTests
                     a.ServiceProvider.GetRequiredService<ISender>().Send(new UseAiImageDraftCommand(seed.Series.Id, ids[0], seed.Artist)),
                     b.ServiceProvider.GetRequiredService<ISender>().Send(new UseAiImageDraftCommand(seed.Series.Id, ids[1], seed.Artist)));
 
-                var ok = results.Where(r => r.IsSuccess).ToList();
-                var failed = results.Where(r => !r.IsSuccess).ToList();
-                Assert.NotEmpty(ok);
-                Assert.All(failed, f => Assert.Equal(ResultErrorCodes.Conflict, f.ErrorCode));
-                Assert.Equal(ok.Count, ok.Select(r => r.Value!.VersionNumber).Distinct().Count());
+                Assert.All(results, r => Assert.True(r.IsSuccess, r.ErrorMessage));
+                Assert.Equal([1, 2], results.Select(r => r.Value!.VersionNumber).Order());
 
                 await using var verifyScope = provider.CreateAsyncScope();
                 var refs = await verifyScope.ServiceProvider.GetRequiredService<PanelForgeDbContext>().AssetReferences
                     .AsNoTracking().OrderBy(r => r.VersionNumber).ToListAsync();
-                Assert.Equal(ok.Count, refs.Count);
-                Assert.Equal(Enumerable.Range(1, ok.Count), refs.Select(r => r.VersionNumber));
+                Assert.Equal([1, 2], refs.Select(r => r.VersionNumber));
             });
 
     [Fact]

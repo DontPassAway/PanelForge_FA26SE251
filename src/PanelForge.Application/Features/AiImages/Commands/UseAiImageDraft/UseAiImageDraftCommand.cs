@@ -146,15 +146,28 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
         var asset = await _db.Assets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == draft.AssetId && a.WorkspaceId == draft.WorkspaceId, ct);
         if (asset is null || asset.Sha256 != draft.Sha256)
             return Fail("Ảnh của nháp không còn trong kho.", ResultErrorCodes.Conflict);
-        // Ảnh phải đúng chất liệu của bước: AI tô màu ở bước phác/nét = bỏ qua các bước sau, không cho làm bản chính
-        if (AiImageDraftRules.MustBeMonochrome(draft.Kind, draft.Tool, draft.PromptTemplate))
+        try
         {
-            var color = await AiImageProvenanceRules.CheckColorAsync(_storage, _images, asset.StorageKey, ct);
-            if (color == AiImageProvenanceRules.ColorCheckResult.Colored)
-                return Fail("Ảnh AI này có màu, trong khi bước này chỉ nhận phác/nét không màu (ảnh màu đã bỏ qua các bước sản xuất). "
-                            + "Sinh lại nháp khác.", ResultErrorCodes.Conflict);
-            if (color == AiImageProvenanceRules.ColorCheckResult.Unverifiable)
-                return Fail("Chưa kiểm tra được màu của ảnh AI do lỗi đọc kho. Hãy thử lại sau.", ResultErrorCodes.Conflict);
+            var stream = await _storage.OpenReadAsync(asset.StorageKey, ct);
+            if (stream is null)
+                return Fail("Ảnh của nháp không còn trong kho.", ResultErrorCodes.Conflict);
+            await using (stream)
+            {
+                // Ảnh phải đúng chất liệu của bước: AI tô màu ở bước phác/nét = bỏ qua các bước sau, không cho làm bản chính
+                if (AiImageDraftRules.MustBeMonochrome(draft.Kind, draft.Tool, draft.PromptTemplate))
+                {
+                    var color = AiImageProvenanceRules.CheckColor(_images, stream);
+                    if (color == AiImageProvenanceRules.ColorCheckResult.Colored)
+                        return Fail("Ảnh AI này có màu, trong khi bước này chỉ nhận phác/nét không màu (ảnh màu đã bỏ qua các bước sản xuất). "
+                                    + "Sinh lại nháp khác.", ResultErrorCodes.Conflict);
+                    if (color == AiImageProvenanceRules.ColorCheckResult.Unverifiable)
+                        return Fail("Chưa kiểm tra được màu của ảnh AI do lỗi đọc kho. Hãy thử lại sau.", ResultErrorCodes.Conflict);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TimeoutException)
+        {
+            return Fail("Chưa kiểm tra được ảnh của nháp do lỗi đọc kho. Hãy thử lại sau.", ResultErrorCodes.Conflict);
         }
 
         Guid? refPanelId = isPageOrPatch ? null : draft.PanelId;

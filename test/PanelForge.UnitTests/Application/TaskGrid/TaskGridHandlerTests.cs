@@ -2232,6 +2232,36 @@ public class TaskGridHandlerTests
         f.ChangeRequests.Should().ContainSingle().Which.Reason.Should().Be(deviation);
     }
 
+    [Fact]
+    public async Task RequestChanges_AiDeviatesFromPreviousStage_AllowsAnyPanelWhenWholePageArtworkHasAiLineage()
+    {
+        var f = new Fixture();
+        f.Color.SetAiImage(AiImageTool.FlatColor, false);
+        var page = f.Pages[0];
+        var panel1 = f.Panels.Single(p => p.PageId == page.Id);
+        var panel2 = Panel.Create(page.Id, 2, 2, "{\"x\":10,\"y\":0,\"width\":10,\"height\":10}");
+        f.Panels.Add(panel2);
+
+        var wholePageAi = AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), f.Chapter.Id, page.Id, f.Color.Id, 2, null, "whole-ai.png",
+            f.ArtistId, panelId: null, sourceAiImageDraftId: Guid.NewGuid());
+        wholePageAi.CreatedAt = DateTime.UtcNow.AddYears(2);
+        f.Artwork.Add(wholePageAi);
+        var colors = await f.SubmitColorBothPages();
+        const ChangeRequestReason deviation = ChangeRequestReason.AiDeviatesFromPreviousStage;
+        var otherPanel = f.Panels.Single(p => p.PageId == f.Pages[1].Id);
+
+        (await RequestChanges(f, colors[1], new StageTaskChangeItemRequest(otherPanel.Id, ChangeRequestLayer.Artwork, "Lệch", Reason: deviation)))
+            .ErrorCode.Should().Be(ResultErrorCodes.Validation, "trang 2 không có ảnh AI");
+
+        var ok = await RequestChanges(f, colors[0],
+            new StageTaskChangeItemRequest(panel1.Id, ChangeRequestLayer.Artwork, "Lệch khung 1", Reason: deviation),
+            new StageTaskChangeItemRequest(panel2.Id, ChangeRequestLayer.Artwork, "Lệch khung 2", Reason: deviation));
+
+        ok.IsSuccess.Should().BeTrue(ok.ErrorMessage);
+        f.ChangeRequests.Should().HaveCount(2);
+        f.ChangeRequests.Should().OnlyContain(c => c.Reason == deviation);
+    }
+
     /// <summary>Q35 / BR-39: Trả sửa gồm 2 mục cho 2 khung tranh sinh đúng 2 ChangeRequest cho từng khung;
     /// lỗi Tranh trên khung có bóng bật Check Balloon Fit; nộp lại báo đã sửa, duyệt thì Editor xác minh.</summary>
     [Fact]

@@ -71,6 +71,8 @@ public sealed class DownloadAiImageDraftCommandHandler : IRequestHandler<Downloa
             return Fail(target.Series.AiEnabled && target.Series.AiImageLevel == AiImageLevel.SuggestOnly
                 ? "Series đang ở mức \"Chỉ gợi ý\": ảnh AI chỉ để xem, không tải ảnh gốc."
                 : "AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.Forbidden);
+        if (!target.Chapter.IsContentEditable || target.Chapter.Status == ChapterStatus.PreProduction)
+            return Fail($"Chapter đang ở trạng thái {target.Chapter.Status} (chỉ đọc hoặc chưa sản xuất).", ResultErrorCodes.Conflict);
         if (await AiPageDraftRules.AssignmentAsync(db, auth, target.Chapter, draft.WorkspaceId, stageId, pageId, userId,
                 AiPageDraftRules.UseStates, ct) is { } denied)
             return Fail(denied.Message, denied.Code);

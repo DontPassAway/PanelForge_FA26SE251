@@ -18,6 +18,8 @@ using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Application.Features.Assets.Commands.UploadArtwork;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Assets.Models;
+using PanelForge.Application.Features.Panels.Services;
+using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Commands.SubmitStageTasks;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Domain.Entities.Ai;
@@ -253,22 +255,40 @@ public sealed class UseDownloadAndRule2Tests
         var (artist2, cell) = await ReassignToNewArtistAsync(s);
         Assert.Equal(ResultErrorCodes.Forbidden, (await UseAsync(s.Series.Id, pageDraft.Id, s.Artist)).ErrorCode);
 
-        // Ô Submitted vẫn dùng được; UnderReview và Approved bị 409 (cả Page và Panel)
+        // Ô Submitted vẫn dùng và tải được; UnderReview và Approved bị 409; ReworkRequired vẫn dùng và tải được (cả Page và Panel)
+        var pageDraftSubmitted = await CreateReadyPageDraftAsync(s with { Artist = artist2.Id }, salt: 21);
+        var panelDraftSubmitted = AiImageDraft.Create(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id, s.Panel.Id,
+            s.Stage.Id, AiImageTool.TextToImage, AiImageDraftPurpose.Draft, false, artist2.Id, null, "p",
+            "text-to-image@2-finished", "[]", "[]", null, null, "Gemini", "m");
+        var panelAssetSubmitted = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 22));
+        panelDraftSubmitted.Start(Guid.NewGuid());
+        panelDraftSubmitted.MarkReady(panelAssetSubmitted.Id, panelAssetSubmitted.Sha256, "Gemini", "m");
+        _db.AiImageDrafts.Add(panelDraftSubmitted);
         cell.Submit(Guid.NewGuid(), isApprovalGate: true);
         await _db.SaveChangesAsync();
+
+        Assert.True((await DownloadAsync(s.Series.Id, pageDraft.Id, artist2.Id)).IsSuccess);
+        Assert.True((await DownloadAsync(s.Series.Id, panelDraft.Id, artist2.Id)).IsSuccess);
+        Assert.True((await UseAsync(s.Series.Id, pageDraftSubmitted.Id, artist2.Id)).IsSuccess);
+        Assert.True((await UseAsync(s.Series.Id, panelDraftSubmitted.Id, artist2.Id)).IsSuccess);
+
         cell.OpenReview(s.Producer);
         await _db.SaveChangesAsync();
+        Assert.Equal(ResultErrorCodes.Conflict, (await DownloadAsync(s.Series.Id, pageDraft.Id, artist2.Id)).ErrorCode);
         Assert.Equal(ResultErrorCodes.Conflict, (await UseAsync(s.Series.Id, pageDraft.Id, artist2.Id)).ErrorCode);
         Assert.Equal(ResultErrorCodes.Conflict, (await UseAsync(s.Series.Id, panelDraft.Id, artist2.Id)).ErrorCode);
 
         cell.Approve();
         await _db.SaveChangesAsync();
+        Assert.Equal(ResultErrorCodes.Conflict, (await DownloadAsync(s.Series.Id, pageDraft.Id, artist2.Id)).ErrorCode);
         Assert.Equal(ResultErrorCodes.Conflict, (await UseAsync(s.Series.Id, pageDraft.Id, artist2.Id)).ErrorCode);
         Assert.Equal(ResultErrorCodes.Conflict, (await UseAsync(s.Series.Id, panelDraft.Id, artist2.Id)).ErrorCode);
 
         cell.Reopen();
-        cell.Start(true);
         await _db.SaveChangesAsync();
+        Assert.Equal(StageTaskStatus.ReworkRequired, cell.Status);
+        Assert.True((await DownloadAsync(s.Series.Id, pageDraft.Id, artist2.Id)).IsSuccess);
+        Assert.True((await DownloadAsync(s.Series.Id, panelDraft.Id, artist2.Id)).IsSuccess);
         Assert.True((await UseAsync(s.Series.Id, pageDraft.Id, artist2.Id)).IsSuccess);
         Assert.True((await UseAsync(s.Series.Id, panelDraft.Id, artist2.Id)).IsSuccess);
     }
@@ -357,13 +377,100 @@ public sealed class UseDownloadAndRule2Tests
             new UploadArtworkCommand(s.Chapter.Id, s.Page.Id, s.Stage.Id, s.Artist, panelFile, "p1.png",
                 AssetRules.ComputeSha256(panelFile), null, s.Panel.Id), default);
         Assert.True(upload.IsSuccess, upload.ErrorMessage);
-        Assert.Contains(draft.Id, upload.Value!.AiDownloadDraftIds);
+        Assert.Contains(draft.Id, upload.Value!.AiDownloadDraftIds!);
         Assert.True(upload.Value.HasAiLineage);
 
         // Ô Approved -> 409 khi Download
         s.Cell.Submit(Guid.NewGuid(), isApprovalGate: false);
         await _db.SaveChangesAsync();
         Assert.Equal(ResultErrorCodes.Conflict, (await DownloadAsync(s.Series.Id, draft.Id, s.Artist)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task DownloadPageDraft_PanelUploadLineage_CoversTwoPanels_ManualSecondUploadClean_DeclineIsolated_RedownloadReattaches_LayoutReplaceCarriesLineage()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var panel2 = Panel.Create(s.Page.Id, 2, 2, """{"unit":"px","x":50,"y":700,"width":900,"height":600}""", "Sun");
+        _db.Panels.Add(panel2);
+        await _db.SaveChangesAsync();
+
+        Task<Result<AssetReferenceDto>> UploadPanelAsync(PageSeed seed, Guid panelId, byte pngSeed, bool decline = false)
+        {
+            var bytes = ManualPng(pngSeed);
+            return new UploadArtworkCommandHandler(_db, _storage.Object, _pages.Object).Handle(
+                new UploadArtworkCommand(seed.Chapter.Id, seed.Page.Id, seed.Stage.Id, seed.Artist, bytes,
+                    $"p-{pngSeed}.png", AssetRules.ComputeSha256(bytes), null, panelId, decline), default);
+        }
+
+        // 1. Tải nháp cả trang rồi tải lên khung 1 và khung 2 -> cả hai đều mang HasAiLineage
+        var draft1 = await CreateReadyPageDraftAsync(s, salt: 1);
+        Assert.True((await DownloadAsync(s.Series.Id, draft1.Id, s.Artist)).IsSuccess);
+
+        var up1 = await UploadPanelAsync(s, s.Panel.Id, 11);
+        var up2 = await UploadPanelAsync(s, panel2.Id, 12);
+        Assert.True(up1.IsSuccess, up1.ErrorMessage);
+        Assert.True(up2.IsSuccess, up2.ErrorMessage);
+        Assert.Contains(draft1.Id, up1.Value!.AiDownloadDraftIds!);
+        Assert.Contains(draft1.Id, up2.Value!.AiDownloadDraftIds!);
+        Assert.True(up1.Value.HasAiLineage);
+        Assert.True(up2.Value.HasAiLineage);
+
+        // 2. Khung 1 tải lần hai bản vẽ tay -> không dính lại draft1
+        var up1Manual = await UploadPanelAsync(s, s.Panel.Id, 13);
+        Assert.True(up1Manual.IsSuccess, up1Manual.ErrorMessage);
+        Assert.Empty(up1Manual.Value!.AiDownloadDraftIds!);
+        Assert.False(up1Manual.Value.HasAiLineage);
+
+        // 3. Khai DeclineDownloadedAi ở khung 1 không ảnh hưởng khung 2
+        draft1.Discard(s.Artist);
+        await _db.SaveChangesAsync();
+        var draft2 = await CreateReadyPageDraftAsync(s, salt: 2);
+        Assert.True((await DownloadAsync(s.Series.Id, draft2.Id, s.Artist)).IsSuccess);
+
+        var up1Decline = await UploadPanelAsync(s, s.Panel.Id, 14, decline: true);
+        Assert.True(up1Decline.IsSuccess, up1Decline.ErrorMessage);
+        Assert.Contains(draft2.Id, up1Decline.Value!.AiDownloadDraftIds!);
+        Assert.False(up1Decline.Value.HasAiLineage);
+
+        var up2AfterDecline = await UploadPanelAsync(s, panel2.Id, 15, decline: false);
+        Assert.True(up2AfterDecline.IsSuccess, up2AfterDecline.ErrorMessage);
+        Assert.Contains(draft2.Id, up2AfterDecline.Value!.AiDownloadDraftIds!);
+        Assert.True(up2AfterDecline.Value.HasAiLineage);
+
+        // 4. Tải lại nháp draft2 lần nữa -> khung 1 dính lại
+        Assert.True((await DownloadAsync(s.Series.Id, draft2.Id, s.Artist)).IsSuccess);
+        var up1Redownload = await UploadPanelAsync(s, s.Panel.Id, 16);
+        Assert.True(up1Redownload.IsSuccess, up1Redownload.ErrorMessage);
+        Assert.Contains(draft2.Id, up1Redownload.Value!.AiDownloadDraftIds!);
+        Assert.True(up1Redownload.Value.HasAiLineage);
+    }
+
+    [Fact]
+    public async Task DownloadPanelDraft_AfterLayoutReplace_NewPanelCarriesAiLineage()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var panelDraft = AiImageDraft.Create(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id, s.Panel.Id,
+            s.Stage.Id, AiImageTool.TextToImage, AiImageDraftPurpose.Draft, false, s.Artist, null, "p",
+            "text-to-image@1", "[]", "[]", null, null, "Gemini", "m");
+        var panelAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 9));
+        panelDraft.Start(Guid.NewGuid());
+        panelDraft.MarkReady(panelAsset.Id, panelAsset.Sha256, "Gemini", "m");
+        _db.AiImageDrafts.Add(panelDraft);
+        await _db.SaveChangesAsync();
+
+        Assert.True((await DownloadAsync(s.Series.Id, panelDraft.Id, s.Artist)).IsSuccess);
+        var replaced = await new PageLayoutReplacer(_db, _pages.Object, new PassThroughUnitOfWork())
+            .ReplaceAsync(s.Page, [Panel.Create(s.Page.Id, 2, 1, s.Panel.BoundingBox, "New panel")], s.Artist, default);
+        var newPanel = Assert.Single(replaced.Panels);
+        Assert.NotEqual(s.Panel.Id, newPanel.Id);
+
+        var bytes = ManualPng(17);
+        var upNewPanel = await new UploadArtworkCommandHandler(_db, _storage.Object, _pages.Object).Handle(
+            new UploadArtworkCommand(s.Chapter.Id, s.Page.Id, s.Stage.Id, s.Artist, bytes,
+                "p-17.png", AssetRules.ComputeSha256(bytes), null, newPanel.Id), default);
+        Assert.True(upNewPanel.IsSuccess, upNewPanel.ErrorMessage);
+        Assert.Contains(panelDraft.Id, upNewPanel.Value!.AiDownloadDraftIds!);
+        Assert.True(upNewPanel.Value.HasAiLineage);
     }
 
     // ── Discard ──
@@ -522,6 +629,10 @@ public sealed class UseDownloadAndRule2Tests
                     new UploadArtworkCommand(s.Chapter.Id, s.Page.Id, s.Stage.Id, s.Artist, manual2, "hand2.png",
                         AssetRules.ComputeSha256(manual2), null, s.Panel.Id, DeclineDownloadedAi: true), default);
                 Assert.True(up.IsSuccess);
+                Assert.False(up.Value!.HasAiLineage);
+                // Tách riêng nhánh AiImageDraftDownloads khỏi điều kiện "nháp từng ra ảnh" (Sha256 != null)
+                _db.Entry(draft).Property(d => d.Sha256).CurrentValue = null;
+                await _db.SaveChangesAsync();
                 break;
             case "other-user-download":
                 draft.MarkUsed(Guid.NewGuid(), s.Artist);
@@ -571,5 +682,183 @@ public sealed class UseDownloadAndRule2Tests
         var res = await SubmitAsync(s.Chapter.Id, s.Artist, chapterTask);
         Assert.True(res.IsSuccess, res.ErrorMessage);
         Assert.Equal(StageTaskStatus.Submitted, chapterTask.Status);
+    }
+
+    // ── Mục 2, 4, 5, 6, 9 (Review Round 2) ──
+
+    [Fact]
+    public async Task RestartFromPreviousStage_CopiesAiProvenance_NonGateInkSubmitHoldsForEditor()
+    {
+        var s = await PageSeed.CreateAsync(_db, "ink");
+        Assert.False(s.Stage.IsApprovalGate);
+
+        // Pencil đã duyệt mang nguồn nháp AI đơn sắc
+        var pencilStage = await _db.PipelineStages.SingleAsync(st => st.PipelineDefinitionId == s.Stage.PipelineDefinitionId && st.Slug == "pencil");
+        var pencilCell = StageTask.Create(s.Series.Id, s.Chapter.Id, pencilStage.Id, s.Page.Id);
+        pencilCell.AssignTo(Guid.NewGuid(), true);
+        pencilCell.Start(true);
+        var pencilAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 30));
+        var pencilDraft = AiImageDraft.CreateForPage(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id,
+            pencilStage.Id, AiImageTool.TextToImage, s.Artist, null, "p", "page-text-to-image@1", "[]", "[]", null, null,
+            "Gemini", "m", "{}", "h");
+        pencilDraft.Start(Guid.NewGuid());
+        pencilDraft.MarkReady(pencilAsset.Id, pencilAsset.Sha256, "Gemini", "m");
+        var pencilArt = AssetReference.Create(pencilAsset.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id,
+            pencilStage.Id, 1, null, "pencil-ai.png", s.Artist, sourceAiImageDraftId: pencilDraft.Id);
+        var pencilSub = StageTaskSubmission.Create(pencilCell.Id, s.Chapter.Id, s.Artist, 1, [pencilArt.Id], autoApproved: true);
+        pencilCell.Submit(pencilSub.Id, false);
+
+        // Artist 1 vẽ tay một bản Ink v1 (Asset khác Pencil AI)
+        var manualInkAsset = StoreBlob(s.Series.WorkspaceId, ManualPng(31));
+        var manualInkRef = AssetReference.Create(manualInkAsset.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id,
+            s.Stage.Id, 1, null, "ink-v1.png", s.Artist);
+        var artist2 = User.Create("ink2@panelforge.local", "Ink 2");
+        _db.AddRange(pencilCell, pencilDraft, pencilArt, pencilSub, manualInkRef, artist2,
+            WorkspaceMember.Create(s.Series.WorkspaceId, artist2.Id, WorkspaceRole.Member),
+            SeriesMember.Create(s.Series.Id, artist2.Id, WorkspaceRole.Artist));
+        await _db.SaveChangesAsync();
+
+        // Bàn giao ô Ink cho Artist 2 với chế độ Restart -> chép bản Pencil AI sang Ink v2 kèm nguồn AI
+        var reassigned = await new AssignStageTaskLotsCommandHandler(_db).Handle(new AssignStageTaskLotsCommand(
+            s.Chapter.Id, s.Producer, [new(s.Stage.Id, artist2.Id, [s.Cell.Id])],
+            DryRun: false, Reassign: true, ConfirmStartedWork: true,
+            ExpectedRowVersions: new Dictionary<Guid, uint> { [s.Cell.Id] = s.Cell.RowVersion },
+            Reason: HandoverReason.Quality, Takeover: HandoverTakeover.Restart), default);
+        Assert.True(reassigned.IsSuccess, reassigned.ErrorMessage);
+
+        var inkV2 = await _db.AssetReferences.AsNoTracking()
+            .Where(r => r.PageId == s.Page.Id && r.PipelineStageId == s.Stage.Id && r.VersionNumber == 2)
+            .SingleAsync();
+        Assert.Equal(pencilDraft.Id, inkV2.SourceAiImageDraftId);
+        Assert.True(inkV2.HasAiLineage);
+
+        s.Cell.Start(true);
+        await _db.SaveChangesAsync();
+        var submitted = await SubmitAsync(s.Chapter.Id, artist2.Id, s.Cell);
+        Assert.True(submitted.IsSuccess, submitted.ErrorMessage);
+        Assert.Equal(StageTaskStatus.Submitted, s.Cell.Status);
+    }
+
+    [Fact]
+    public async Task StudioOwnerWithArtistSeriesRole_CanCreateAndUsePageDraft_WithoutArtistRoleGets403()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        // Tạo sẵn 1 nháp khi Artist giữ ô, rồi giao ô lại cho chủ Studio (Producer)
+        var preexisting = await CreateReadyPageDraftAsync(s, salt: 40);
+        var ownerLot = StageTaskLot.Create(s.Series.Id, s.Chapter.Id, s.Stage.Id, s.Producer, WorkspaceRole.Artist, s.Producer, null, null);
+        _db.StageTaskLots.Add(ownerLot);
+        s.Cell.AssignTo(ownerLot.Id, true);
+        s.Cell.Start(true);
+        await _db.SaveChangesAsync();
+
+        // Chủ Studio chưa có vai Artist trong Series -> 403 cho cả Create và Use dù đang giữ ô
+        var createDenied = await new CreateAiPageDraftCommandHandler(_db, new WorkspaceAuthorizationService(_db), PageSeed.Keys(),
+            new AiAgentSettings(), _storage.Object).Handle(new CreateAiPageDraftCommand(s.Chapter.Id, s.Page.Id, s.Stage.Id, s.Producer), default);
+        Assert.Equal(ResultErrorCodes.Forbidden, createDenied.ErrorCode);
+        Assert.Equal(ResultErrorCodes.Forbidden, (await UseAsync(s.Series.Id, preexisting.Id, s.Producer)).ErrorCode);
+
+        // Thêm SeriesMember Artist cho chủ Studio (ROLE-04) -> cả Create và Use đều thành công
+        _db.SeriesMembers.Add(SeriesMember.Create(s.Series.Id, s.Producer, WorkspaceRole.Artist));
+        await _db.SaveChangesAsync();
+
+        var ownerCmd = new CreateAiPageDraftCommand(s.Chapter.Id, s.Page.Id, s.Stage.Id, s.Producer);
+        var created = await new CreateAiPageDraftCommandHandler(_db, new WorkspaceAuthorizationService(_db), PageSeed.Keys(),
+            new AiAgentSettings(), _storage.Object).Handle(ownerCmd, default);
+        Assert.True(created.IsSuccess, created.ErrorMessage);
+        var ownerDraft = await _db.AiImageDrafts.SingleAsync(d => d.Id == created.Value!.Id);
+        var asset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: 41));
+        ownerDraft.Start(Guid.NewGuid());
+        ownerDraft.MarkReady(asset.Id, asset.Sha256, ownerDraft.Provider, ownerDraft.Model);
+        await _db.SaveChangesAsync();
+
+        var used = await UseAsync(s.Series.Id, ownerDraft.Id, s.Producer);
+        Assert.True(used.IsSuccess, used.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task UseDraft_ColorNonMonochrome_MissingFileOrStorageError_Returns409_NoVersionCreated()
+    {
+        var colorSeed = await PageSeed.CreateAsync(_db, "color");
+        await AddApprovedPriorAsync(colorSeed, "ink");
+        var colorDraft = await CreateReadyPageDraftAsync(colorSeed, colored: true, salt: 50);
+        Assert.False(AiImageDraftRules.MustBeMonochrome(colorDraft.Kind, colorDraft.Tool, colorDraft.PromptTemplate));
+        var colorAsset = await _db.Assets.AsNoTracking().SingleAsync(a => a.Id == colorDraft.AssetId);
+
+        _blobs.Remove(colorAsset.StorageKey);
+        Assert.Equal(ResultErrorCodes.Conflict, (await UseAsync(colorSeed.Series.Id, colorDraft.Id, colorSeed.Artist)).ErrorCode);
+        Assert.Equal(0, await _db.AssetReferences.CountAsync(r => r.PageId == colorSeed.Page.Id && r.PipelineStageId == colorSeed.Stage.Id));
+
+        _storage.Setup(st => st.OpenReadAsync(colorAsset.StorageKey, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("R2 down"));
+        Assert.Equal(ResultErrorCodes.Conflict, (await UseAsync(colorSeed.Series.Id, colorDraft.Id, colorSeed.Artist)).ErrorCode);
+        Assert.Equal(0, await _db.AssetReferences.CountAsync(r => r.PageId == colorSeed.Page.Id && r.PipelineStageId == colorSeed.Stage.Id));
+    }
+
+    [Fact]
+    public async Task UseDraft_MonochromeStage_ReadsStorageOnlyOnce()
+    {
+        var pencilSeed = await PageSeed.CreateAsync(_db, "pencil");
+        var monoDraft = await CreateReadyPageDraftAsync(pencilSeed, colored: false, salt: 51);
+        var monoAsset = await _db.Assets.AsNoTracking().SingleAsync(a => a.Id == monoDraft.AssetId);
+        _storage.Invocations.Clear();
+
+        var monoUsed = await UseAsync(pencilSeed.Series.Id, monoDraft.Id, pencilSeed.Artist);
+        Assert.True(monoUsed.IsSuccess, monoUsed.ErrorMessage);
+        _storage.Verify(st => st.OpenReadAsync(monoAsset.StorageKey, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Submit_RunsAllCheapChecksBeforeStorageColorRead_AndReportsAllColorErrors()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var page2 = Page.CreateNew(s.Chapter.Id, 2, default, 1200, 1800, 300);
+        var panel2 = Panel.Create(page2.Id, 1, 1, s.Panel.BoundingBox, "Moon");
+        var lot = await _db.StageTaskLots.SingleAsync();
+        var cell2 = StageTask.Create(s.Series.Id, s.Chapter.Id, s.Stage.Id, page2.Id);
+        cell2.AssignTo(lot.Id, true);
+        cell2.Start(true);
+        _db.AddRange(page2, panel2, cell2);
+        await _db.SaveChangesAsync();
+
+        var d1 = await CreateReadyPageDraftAsync(s, colored: true, salt: 60);
+        var r1 = AssetReference.Create(d1.AssetId!.Value, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id, s.Stage.Id,
+            1, null, "p1-color.png", s.Artist, null, sourceAiImageDraftId: d1.Id);
+        d1.MarkUsed(r1.Id, s.Artist);
+        _db.AssetReferences.Add(r1);
+        await _db.SaveChangesAsync();
+
+        // Trang 2 chưa có artwork (kiểm rẻ rớt): không được đọc kho để kiểm màu trang 1
+        _storage.Invocations.Clear();
+        var cheapFail = await SubmitAsync(s.Chapter.Id, s.Artist, s.Cell, cell2);
+        Assert.Equal(ResultErrorCodes.Conflict, cheapFail.ErrorCode);
+        _storage.Verify(st => st.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        // Khi cả hai trang đều đủ artwork (kiểm rẻ đạt), kiểm màu báo đủ mọi trang lỗi màu
+        var d2 = await CreateReadyPageDraftAsync(s with { Page = page2, Panel = panel2, Cell = cell2 }, colored: true, salt: 61);
+        var r2 = AssetReference.Create(d2.AssetId!.Value, s.Series.WorkspaceId, s.Chapter.Id, page2.Id, s.Stage.Id,
+            1, null, "p2-color.png", s.Artist, null, sourceAiImageDraftId: d2.Id);
+        d2.MarkUsed(r2.Id, s.Artist);
+        _db.AssetReferences.Add(r2);
+        await _db.SaveChangesAsync();
+
+        var colorFail = await SubmitAsync(s.Chapter.Id, s.Artist, s.Cell, cell2);
+        Assert.Equal(ResultErrorCodes.Conflict, colorFail.ErrorCode);
+        Assert.Contains("trang 1 (cả trang)", colorFail.ErrorMessage);
+        Assert.Contains("trang 2 (cả trang)", colorFail.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task DownloadDraft_Returns409_WhenChapterNotEditableOrPreProduction()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var draft = await CreateReadyPageDraftAsync(s, salt: 70);
+
+        _db.Entry(s.Chapter).Property(c => c.Status).CurrentValue = ChapterStatus.PreProduction;
+        await _db.SaveChangesAsync();
+        Assert.Equal(ResultErrorCodes.Conflict, (await DownloadAsync(s.Series.Id, draft.Id, s.Artist)).ErrorCode);
+
+        _db.Entry(s.Chapter).Property(c => c.Status).CurrentValue = ChapterStatus.ChapterApproved;
+        await _db.SaveChangesAsync();
+        Assert.Equal(ResultErrorCodes.Conflict, (await DownloadAsync(s.Series.Id, draft.Id, s.Artist)).ErrorCode);
     }
 }
