@@ -18,6 +18,7 @@ public sealed record SlotStats(Guid PanelId, double DetailRatio, double ColorRat
 public interface IPageFrameRenderer
 {
     (byte[] Png, CanvasTransform Transform) RenderGuide(PageGeometry geometry, PageCanvas canvas);
+    byte[] AlignInput(byte[] image, CanvasTransform transform, int maxBytes);
     bool MatchesAspect(byte[] image, CanvasTransform transform);
     (byte[] Png, IReadOnlyList<SlotStats> SlotStats) Enforce(byte[] image, PageGeometry geometry, CanvasTransform transform);
 

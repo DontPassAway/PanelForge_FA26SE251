@@ -145,6 +145,13 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM chapters WHERE id = {chapterId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
 
+    public async Task LockAiImageDraftAsync(AiImageDraft draft, CancellationToken cancellationToken = default)
+    {
+        if (Database.IsRelational())
+            await Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM ai_image_drafts WHERE id = {draft.Id} FOR UPDATE", cancellationToken);
+        await Entry(draft).ReloadAsync(cancellationToken);
+    }
+
     public void DiscardChanges()
     {
         foreach (var entry in ChangeTracker.Entries().ToList())
