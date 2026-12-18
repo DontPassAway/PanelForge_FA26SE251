@@ -39,7 +39,7 @@ public static class BibleImageReader
             if (requireCanon)
             {
                 var selected = effectiveId.HasValue ? e.Revisions.FirstOrDefault(r => r.Id == effectiveId)
-                    : e.GetDefaultVariantRevision();
+                    : e.GetDefaultVariantRevision(canonOnly: true) ?? e.GetDefaultVariantRevision();
                 return (selected, selected is { IsLocked: true } && !string.IsNullOrWhiteSpace(selected.ConceptImageUrl)
                     ? selected.ConceptImageUrl : null);
             }

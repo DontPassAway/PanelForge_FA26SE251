@@ -188,10 +188,10 @@ internal static class AiImageDraftRules
         return sb.ToString().Trim();
     }
 
-    /// <summary>Template Model Sheet Bible (Plan 19 AIIMG-02); đổi nội dung <see cref="BuildModelSheet"/> / <see cref="ModelSheetConstraints"/> thì tăng số.</summary>
     public static Guid? BibleTarget(AiImageDraft draft) =>
         JsonSerializer.Deserialize<Guid[]>(draft.BibleRevisionIdsJson) is [var id, ..] ? id : null;
 
+    /// <summary>Template Model Sheet Bible (Plan 19 AIIMG-02); đổi nội dung <see cref="BuildModelSheet"/> / <see cref="ModelSheetConstraints"/> thì tăng số.</summary>
     public const string ModelSheetTemplate = "bible-model-sheet@1";
 
     /// <summary>Phần prompt Model Sheet: loại mục → tên + mô tả của Writer → yêu cầu thêm của Editor.</summary>

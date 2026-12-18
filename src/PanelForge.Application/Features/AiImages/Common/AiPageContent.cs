@@ -63,8 +63,13 @@ internal sealed record AiPageContent(IReadOnlyList<PageScene> Scenes, IReadOnlyL
     private const string PageLock = LockedHeader + "\nFollow the guide frame exactly. One scene per panel. " +
         "Do not add, remove or resize panels. No text, lettering, speech balloons or drawing outside panels.";
 
-    private static string Clean(string? s) =>
-        (s ?? "").Replace(LockedHeader, " ", StringComparison.OrdinalIgnoreCase).Trim();
+    private static string Clean(string? s)
+    {
+        var text = s ?? "";
+        while (text.Contains(LockedHeader, StringComparison.OrdinalIgnoreCase))
+            text = text.Replace(LockedHeader, " ", StringComparison.OrdinalIgnoreCase);
+        return text.Trim();
+    }
 
     private static string Take(string s, int count) => count >= s.Length ? s :
         s[..(count > 0 && char.IsHighSurrogate(s[count - 1]) ? count - 1 : count)];
@@ -95,6 +100,7 @@ internal sealed record AiPageContent(IReadOnlyList<PageScene> Scenes, IReadOnlyL
             parts[index] = Take(parts[index], budget / remaining--);
             budget -= parts[index].Length;
         }
-        return Compose(prefix + string.Concat(labels.Zip(parts, (label, part) => label + part)), locked);
+        var editable = prefix + string.Concat(labels.Zip(parts, (label, part) => label + part));
+        return Compose(Clean(editable), locked);
     }
 }

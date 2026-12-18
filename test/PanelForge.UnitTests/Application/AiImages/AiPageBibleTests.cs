@@ -81,6 +81,23 @@ public sealed class AiPageBibleTests
     }
 
     [Fact]
+    public async Task DefaultVariant_UsesLockedRevisionWhileNextVersionIsBeingEdited()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var (entry, main, _) = AddCharacter(s);
+        var next = entry.AddRevision("Editing", "{}", "hash-v2", stageName: main.StageName);
+        await _db.SaveChangesAsync();
+        Assert.Equal(2, next.VersionNumber);
+        Assert.False(next.IsLocked);
+
+        var result = await Create(s);
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        var draft = await _db.AiImageDrafts.SingleAsync();
+        var snapshot = PageDraftSnapshot.Read(draft.GeometrySnapshotJson).Value!;
+        Assert.Equal(main.Id, Assert.Single(snapshot.Sheets).RevisionId);
+    }
+
+    [Fact]
     public async Task Snapshot_RoundTripsOrderedVariantsAndPanelNumbers()
     {
         var s = await PageSeed.CreateAsync(_db);

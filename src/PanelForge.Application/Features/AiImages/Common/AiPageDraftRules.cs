@@ -155,7 +155,7 @@ internal static class AiPageDraftRules
         {
             if (config.IsPrepaidTokenBudget)
                 remaining = (await StudioResourceLedger.PoolOfWorkspaceAsync(db, workspaceId, ct))?.RemainingTokens;
-            if (remaining < reserved) errors.Add(new(ResultErrorCodes.AiQuotaExceeded, "Không đủ token để giữ chỗ."));
+            if (remaining <= 0 || remaining < reserved) errors.Add(new(ResultErrorCodes.AiQuotaExceeded, "Không đủ token để giữ chỗ."));
         }
         return Result<PageEvaluation>.Success(new(target, tool, geometry.Value, prior, content, model.Value,
             new(estimated, reserved, remaining, tries, series.AiTriesPerPageStage, errors), instruction?.Trim()));
