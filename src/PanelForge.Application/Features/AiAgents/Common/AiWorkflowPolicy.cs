@@ -31,7 +31,7 @@ internal static class AiWorkflowPolicy
     {
         AiSuggestionKind.Script or AiSuggestionKind.LineRewrite or AiSuggestionKind.ScriptLineInsert => [WorkspaceRole.Writer],
         AiSuggestionKind.Lettering => [WorkspaceRole.Letterer],
-        AiSuggestionKind.BibleStub => [WorkspaceRole.Writer],
+        AiSuggestionKind.BibleStub or AiSuggestionKind.ChapterRecap => [WorkspaceRole.Writer],
         AiSuggestionKind.ImpactRipple => [WorkspaceRole.Producer],
         AiSuggestionKind.Layout => [WorkspaceRole.Writer, WorkspaceRole.Artist],
         AiSuggestionKind.ImagePrompt => [WorkspaceRole.Artist],
@@ -47,7 +47,7 @@ internal static class AiWorkflowPolicy
         AiSuggestionKind.ImagePrompt => [WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Editor],
         AiSuggestionKind.SeriesMetadata => [WorkspaceRole.Producer, WorkspaceRole.Publisher],
         AiSuggestionKind.Thumbnail => [WorkspaceRole.Producer, WorkspaceRole.Artist],
-        AiSuggestionKind.BibleStub => [WorkspaceRole.Writer],
+        AiSuggestionKind.BibleStub or AiSuggestionKind.ChapterRecap => [WorkspaceRole.Writer],
         AiSuggestionKind.ImpactRipple => [WorkspaceRole.Producer],
         AiSuggestionKind.Lettering or AiSuggestionKind.LineRewrite =>
             [WorkspaceRole.Producer, WorkspaceRole.Writer, WorkspaceRole.Letterer, WorkspaceRole.Editor],
@@ -73,7 +73,7 @@ internal static class AiWorkflowPolicy
         CopilotTasks.LettererShorten => [WorkspaceRole.Letterer],
         // Publisher chỉ kiểm duyệt thuần túy, không dùng AI → chỉ Producer xin gợi ý metadata.
         CopilotTasks.PublisherMetadata => [WorkspaceRole.Producer],
-        CopilotTasks.BibleStubDraft => [WorkspaceRole.Writer],
+        CopilotTasks.BibleStubDraft or CopilotTasks.ChapterRecap => [WorkspaceRole.Writer],
         CopilotTasks.ImpactRipple => [WorkspaceRole.Producer],
         _ => []
     };

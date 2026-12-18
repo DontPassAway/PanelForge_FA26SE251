@@ -12,12 +12,13 @@ public static class CopilotTasks
     /// <summary>Plan 28: gợi ý phiên âm, nghĩa và chữ tương đương cho một SFX.</summary>
     public const string TranslationSfx = "translation.sfx";
     public const string PublisherMetadata = "publisher.metadata";
+    public const string ChapterRecap = "chapter.recap";
     public const string BibleStubDraft = "bible.stub_draft";
     public const string ImpactRipple = "impact.ripple";
     /// <summary>TASK-358: viết MỘT dòng kịch bản mới (thoại / SFX / hành động) chèn sau một dòng trong kịch bản chương.</summary>
     public const string WriterNextLine = "writer.next_line";
 
-    public static readonly string[] All = [WriterRewrite, LettererShorten, PublisherMetadata, BibleStubDraft, ImpactRipple, WriterNextLine, TranslationBatch, TranslationSfx];
+    public static readonly string[] All = [WriterRewrite, LettererShorten, PublisherMetadata, BibleStubDraft, ChapterRecap, ImpactRipple, WriterNextLine, TranslationBatch, TranslationSfx];
     /// <summary>Task làm trên MỘT dòng thoại (cần Line); còn lại làm ở cấp Series (cần Series).</summary>
     public static bool IsLineTask(string task) => task is WriterRewrite or LettererShorten;
 }
@@ -40,7 +41,8 @@ public sealed record CopilotRequest(
     NextLineContext? NextLine = null,
     TranslationBatchContext? Translation = null,
     AiEndpoint? Fallback = null,
-    SfxContext? Sfx = null)
+    SfxContext? Sfx = null,
+    string? RecapRows = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {

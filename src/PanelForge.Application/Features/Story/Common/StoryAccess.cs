@@ -84,6 +84,7 @@ internal static class StoryAccess
                 orderby a.Order
                 select a.Id)
             .ToListAsync(ct);
-        return StoryChapterDto.From(chapter, arcIds);
+        var summary = await db.ChapterSummaries.AsNoTracking().SingleOrDefaultAsync(s => s.ChapterId == chapter.Id, ct);
+        return StoryChapterDto.From(chapter, arcIds) with { Summary = summary == null ? null : ChapterSummaryDto.From(summary, chapter) };
     }
 }

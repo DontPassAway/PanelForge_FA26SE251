@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiAgents.Commands.RunBibleStubDraft;
+using PanelForge.Application.Features.AiAgents.Commands.RunChapterRecap;
 using PanelForge.Application.Features.AiAgents.Commands.ReviewSuggestion;
 using PanelForge.Application.Features.AiAgents.Commands.RunCopilot;
 using PanelForge.Application.Features.AiAgents.Commands.RunNextLine;
@@ -109,6 +110,15 @@ public sealed class AiAgentsController : ControllerBase
         [FromRoute] Guid seriesId, [FromBody] RunPublisherMetadataRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(new RunPublisherMetadataCommand(seriesId, body.ChapterId, CurrentUserId, body.Instruction), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("api/series/{seriesId:guid}/story/chapters/{chapterId:guid}/summary/draft")]
+    [RequireWorkspaceRole(WorkspaceRole.Writer)]
+    [ProducesResponseType(typeof(AiSuggestionDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DraftSummary(Guid seriesId, Guid chapterId, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new RunChapterRecapCommand(seriesId, chapterId, CurrentUserId), ct);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

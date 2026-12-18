@@ -33,6 +33,10 @@ public sealed class GetStoryOutlineQueryHandler(IPanelForgeDbContext db, IWorksp
             .Where(l => db.StoryArcs.Any(a => a.Id == l.StoryArcId && a.SeriesId == q.SeriesId))
             .ToListAsync(ct);
 
+        var summaries = await db.ChapterSummaries.AsNoTracking()
+            .Where(s => db.Chapters.Any(c => c.Id == s.ChapterId && c.SeriesId == q.SeriesId))
+            .ToDictionaryAsync(s => s.ChapterId, ct);
+
         var chapterRank = chapters.Select((c, i) => (c.Id, i)).ToDictionary(x => x.Id, x => x.i);
         var arcRank = arcs.Select((a, i) => (a.Id, i)).ToDictionary(x => x.Id, x => x.i);
         var visible = links.Where(l => chapterRank.ContainsKey(l.ChapterId) && arcRank.ContainsKey(l.StoryArcId)).ToList();
@@ -41,7 +45,8 @@ public sealed class GetStoryOutlineQueryHandler(IPanelForgeDbContext db, IWorksp
                 .Where(l => l.StoryArcId == a.Id).OrderBy(l => chapterRank[l.ChapterId]).Select(l => l.ChapterId).ToList()))
             .ToList();
         var chapterDtos = chapters.Select(c => StoryChapterDto.From(c, visible
-                .Where(l => l.ChapterId == c.Id).OrderBy(l => arcRank[l.StoryArcId]).Select(l => l.StoryArcId).ToList()))
+                .Where(l => l.ChapterId == c.Id).OrderBy(l => arcRank[l.StoryArcId]).Select(l => l.StoryArcId).ToList()) with
+            { Summary = summaries.TryGetValue(c.Id, out var summary) ? ChapterSummaryDto.From(summary, c) : null })
             .ToList();
 
         return Result<StoryOutlineDto>.Success(new StoryOutlineDto(q.SeriesId, arcDtos, chapterDtos));

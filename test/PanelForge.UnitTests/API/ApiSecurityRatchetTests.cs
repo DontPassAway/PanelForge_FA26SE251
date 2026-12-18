@@ -107,6 +107,8 @@ public class ApiSecurityRatchetTests
         "AiAgentsController.GetChapterRevisions",             // chương lọc SeriesId == seriesId; revision lọc ChapterId
         "AiAgentsController.Reject",                          // ReviewSuggestionCommand lọc suggestion.SeriesId == seriesId
         "AiAgentsController.RequestChanges",                  // ReviewSuggestionCommand lọc suggestion.SeriesId == seriesId
+        "AiAgentsController.DraftSummary",                   // chapter lookup checks seriesId before loading the frozen version
+        "StoryController.SaveSummary",                       // chapter lookup checks seriesId before updating its summary
         "AiAgentsController.RunBibleStubDraft",               // entry join bible, lọc b.SeriesId == seriesId
         "AssetsController.GetPageArtwork",                    // lọc p.Id == pageId && p.ChapterId == chapterId
         "AssetsController.IssueAccessLink",                   // lọc r.Id == assetRefId && r.ChapterId == chapterId

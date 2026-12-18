@@ -262,6 +262,8 @@ public static class MockFixtures
                 reason = rework ? "Thay đổi chạm tới phần công đoạn này đã làm (Mock)." : "Chỉ đổi lời thoại, nét vẽ không bị ảnh hưởng (Mock)."
             });
         }
+        if (msg.Contains($"[[task:{CopilotTasks.ChapterRecap}]]"))
+            return Json(new { text = "An mở cửa." });
         if (msg.Contains($"[[task:{CopilotTasks.BibleStubDraft}]]"))
         {
             var first = Regex.Match(msg, @"^- lineId=([0-9a-fA-F-]+) \| ""(.*)""\s*$", RegexOptions.Multiline);
