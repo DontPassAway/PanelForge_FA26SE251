@@ -64,6 +64,8 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
             return Fail($"Nháp đang ở trạng thái {draft.Status}, không dùng được.", ResultErrorCodes.Conflict);
         if (draft.CheckResult is { BlockingErrors.Count: > 0 } check)
             return Fail("Nháp có lỗi kiểm tra chặn, không dùng được.", ResultErrorCodes.Conflict, check.BlockingErrors);
+        if (draft.Kind == AiImageDraftKind.Patch && draft.CheckResult is null)
+            return Fail("Nháp vá khung chưa có kết quả kiểm tra nên không dùng được.", ResultErrorCodes.Conflict);
 
         var series = await _db.Series.AsNoTracking().Where(s => s.Id == draft.SeriesId)
             .Select(s => new { s.AiEnabled, s.AiImageLevel }).FirstOrDefaultAsync(ct);
@@ -111,13 +113,11 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
             }
             if (draft.Kind == AiImageDraftKind.Patch)
             {
-                var latestWholeId = await _db.AssetReferences.AsNoTracking()
-                    .Where(r => r.PageId == pageId && r.PanelId == null && r.PipelineStageId == stageId)
-                    .OrderByDescending(r => r.VersionNumber)
-                    .Select(r => (Guid?)r.Id)
-                    .FirstOrDefaultAsync(ct);
-                if (latestWholeId is null || latestWholeId != draft.BaseReferenceId)
-                    return Fail("Bản cả trang mới nhất đã thay đổi sau khi sinh nháp vá. Hãy sinh lại trên bản mới nhất.", ResultErrorCodes.Conflict);
+                var (baseRef, baseReason) = await AiPageDraftRules.ResolvePatchBaseAsync(
+                    _db, pageId, stageId, panels!.Select(p => p.Id).ToList(), ct);
+                if (baseReason is not null || baseRef?.Id != draft.BaseReferenceId)
+                    return Fail(baseReason ?? "Bản cả trang mới nhất đã thay đổi sau khi sinh nháp vá. Hãy sinh lại trên bản mới nhất.",
+                        ResultErrorCodes.Conflict);
             }
         }
         else if (draft.InputAssetReferenceId is not null)
@@ -153,8 +153,12 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
                 return Fail("Ảnh của nháp không còn trong kho.", ResultErrorCodes.Conflict);
             await using (stream)
             {
-                // Ảnh phải đúng chất liệu của bước: AI tô màu ở bước phác/nét = bỏ qua các bước sau, không cho làm bản chính
-                if (AiImageDraftRules.MustBeMonochrome(draft.Kind, draft.Tool, draft.PromptTemplate))
+                // Ảnh phải đúng chất liệu của bước: AI tô màu ở bước phác/nét = bỏ qua các bước sau, không cho làm bản chính.
+                // Bỏ qua đo màu cả trang cho nháp Patch vì bản nền vẽ tay (vd bút chì xanh/đỏ) ngoài vùng vá là hợp lệ;
+                // an toàn vì worker đã đo màu đúng ruột ô được vá (SLOT_HAS_COLOR là lỗi chặn và CheckResult bắt buộc khác null ở trên),
+                // ảnh trong kho bất biến theo SHA-256, còn bản nền AI đã qua kiểm màu khi được Dùng.
+                if (draft.Kind != AiImageDraftKind.Patch
+                    && AiImageDraftRules.MustBeMonochrome(draft.Kind, draft.Tool, draft.PromptTemplate))
                 {
                     var color = AiImageProvenanceRules.CheckColor(_images, stream);
                     if (color == AiImageProvenanceRules.ColorCheckResult.Colored)

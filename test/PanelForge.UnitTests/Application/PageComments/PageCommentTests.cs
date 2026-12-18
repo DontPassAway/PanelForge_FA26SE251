@@ -420,6 +420,25 @@ public class PageCommentTests
     }
 
     [Fact]
+    public async Task ReworkHandler_WhenReworkRequiredAndPanelDeleted_ReturnsValidationAndCreatesNoChangeRequest()
+    {
+        var fx = new Fixture(ChapterStatus.InProduction);
+        var pencilTask = fx.AddTask(fx.Pencil, fx.Page1.Id, StageTaskStatus.Approved, fx.Artist.Id);
+        pencilTask.Reopen("Lý do trước", [fx.PanelOnPage1.Id]);
+        fx.PanelOnPage1.IsDeleted = true;
+        var comment = PageComment.Create(fx.Series.Id, fx.Chapter.Id, fx.Producer.Id, "Vá khung đã xoá", fx.Page1.Id, fx.PanelOnPage1.Id);
+        fx.Comments.Add(comment);
+
+        var result = await new ConvertPageCommentToReworkCommandHandler(fx.Db.Object, Mock.Of<IPageRepository>()).Handle(
+            new ConvertPageCommentToReworkCommand(fx.Chapter.Id, comment.Id, fx.Producer.Id, pencilTask.Id, "Sửa lại"), default);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        fx.ChangeRequests.Should().BeEmpty();
+        comment.Status.Should().Be(PageCommentStatus.Open);
+    }
+
+    [Fact]
     public async Task ReworkHandler_WhenCommentAlreadyConverted_ReturnsConflict()
     {
         var fx = new Fixture(ChapterStatus.InProduction);

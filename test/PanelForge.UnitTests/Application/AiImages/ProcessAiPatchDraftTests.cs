@@ -4,10 +4,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
+using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.AiImages.Commands.CreateAiPatchDraft;
 using PanelForge.Application.Features.AiImages.Commands.ProcessNextAiImageDraft;
+using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Domain.Entities.Ai;
@@ -34,6 +36,7 @@ public sealed class ProcessAiPatchDraftTests
     private readonly Mock<IAssetStorage> _storage = new();
     private readonly AiAgentSettings _settings = new();
     private readonly List<ImageGenRequest> _sent = [];
+    private readonly Dictionary<string, byte[]> _blobs = [];
     private byte[]? _stored;
     private Func<ImageGenRequest, ImageGenResponse> _generate = _ => Response(Png(1184, 864));
 
@@ -46,7 +49,13 @@ public sealed class ProcessAiPatchDraftTests
                 return Task.FromResult(_generate(request));
             });
         _storage.Setup(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(), It.IsAny<CancellationToken>()))
-            .Callback((string _, byte[] data, AssetObjectInfo? _, CancellationToken _) => _stored = data).Returns(Task.CompletedTask);
+            .Callback((string key, byte[] data, AssetObjectInfo? _, CancellationToken _) =>
+            {
+                _blobs[key] = data;
+                _stored = data;
+            }).Returns(Task.CompletedTask);
+        _storage.Setup(s => s.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, CancellationToken _) => _blobs.TryGetValue(key, out var data) ? new MemoryStream(data) : null);
     }
 
     private static byte[] Png(int width, int height, bool empty = false, bool color = false)
@@ -97,7 +106,7 @@ public sealed class ProcessAiPatchDraftTests
             NullLogger<ProcessNextAiImageDraftCommandHandler>.Instance).Handle(new(), ct);
 
     private async Task<(PageSeed Seed, Panel Panel2, AssetReference BaseRef, ChangeRequest Cr, byte[] BaseBytes)> SeedAsync(
-        string slug = "pencil", bool fallback = false, bool addSheets = false)
+        string slug = "pencil", bool fallback = false, bool addSheets = false, bool coloredBaseOutsidePatch = false)
     {
         var s = await PageSeed.CreateAsync(_db, slug);
         s.Config.UseSharedTokenPool();
@@ -148,7 +157,7 @@ public sealed class ProcessAiPatchDraftTests
                 ScriptLineBibleLink.Create(l2.Id, ken.Id));
         }
 
-        var baseBytes = BaseTwoPanelPagePng();
+        var baseBytes = coloredBaseOutsidePatch ? ColoredBaseOutsidePanel1Png() : BaseTwoPanelPagePng();
         var baseAsset = Asset.Create(s.Series.WorkspaceId, AssetRules.ComputeSha256(baseBytes), baseBytes.Length, "image/png");
         var baseRef = AssetReference.Create(baseAsset.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id,
             s.Stage.Id, 1, null, "base.png", s.Artist);
@@ -156,9 +165,25 @@ public sealed class ProcessAiPatchDraftTests
             "Sửa biểu cảm", null, s.Panel.Id);
         _db.AddRange(baseAsset, baseRef, cr);
         await _db.SaveChangesAsync();
-        _storage.Setup(st => st.OpenReadAsync(baseAsset.StorageKey, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new MemoryStream(baseBytes));
+        _blobs[baseAsset.StorageKey] = baseBytes;
         return (s, panel2, baseRef, cr, baseBytes);
+    }
+
+    private static byte[] ColoredBaseOutsidePanel1Png()
+    {
+        using var bmp = new SKBitmap(1200, 1800, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        bmp.Erase(SKColors.White);
+        // Panel 1: [50, 950) x [50, 650) monochrome border + interior
+        bmp.Erase(SKColors.Black, new SKRectI(50, 50, 950, 650));
+        bmp.Erase(new SKColor(220, 220, 220), new SKRectI(52, 52, 948, 648));
+        // Panel 2: [50, 950) x [750, 1350) hand-drawn with blue and red pencil outside the patched panel
+        bmp.Erase(SKColors.Black, new SKRectI(50, 750, 950, 1350));
+        bmp.Erase(SKColors.White, new SKRectI(52, 752, 948, 1348));
+        bmp.Erase(SKColors.Blue, new SKRectI(100, 800, 850, 1050));
+        bmp.Erase(SKColors.Red, new SKRectI(100, 1080, 850, 1300));
+        using var pixels = bmp.PeekPixels();
+        using var encoded = pixels.Encode(SKEncodedImageFormat.Png, 100);
+        return encoded.ToArray();
     }
 
     private async Task<AiImageDraft> QueueAsync(PageSeed s, ChangeRequest cr)
@@ -170,11 +195,12 @@ public sealed class ProcessAiPatchDraftTests
         return await _db.AiImageDrafts.SingleAsync(d => d.Id == res.Value!.Id);
     }
 
-    private async Task AssertBalanceAsync(long tokens, AiImageDraftStatus status, bool counted)
+    private async Task AssertBalanceAsync(long tokens, AiImageDraftStatus status, bool counted, bool held = true)
     {
         var draft = await _db.AiImageDrafts.AsNoTracking().SingleAsync();
         Assert.Equal(status, draft.Status);
         Assert.Equal(counted, draft.CountsTowardTryLimit);
+        Assert.Equal(held ? 4500 : 0, draft.ReservedTokens);
         Assert.True(draft.ReservationSettled);
         Assert.Equal(0, draft.TakeReservation());
         Assert.Equal(tokens, (await _db.WorkspaceAiConfigs.AsNoTracking().SingleAsync()).UsedTokensCurrentMonth);
@@ -314,7 +340,7 @@ public sealed class ProcessAiPatchDraftTests
         Assert.True(await Run());
         Assert.Empty(_sent);
         Assert.Equal(ResultErrorCodes.PatchChangeRequestClosed, draft.ErrorCode);
-        await AssertBalanceAsync(0, AiImageDraftStatus.Failed, counted: false);
+        await AssertBalanceAsync(0, AiImageDraftStatus.Failed, counted: false, held: false);
     }
 
     [Theory]
@@ -326,8 +352,10 @@ public sealed class ProcessAiPatchDraftTests
     {
         var (s, _, _, cr, _) = await SeedAsync("pencil", fallback: true);
         var draft = await QueueAsync(s, cr);
+        var balances = new List<(long Studio, long Pool, bool Settled)>();
         _generate = _ =>
         {
+            balances.Add((s.Config.UsedTokensCurrentMonth, _db.StudioResourcePools.Single().UsedTokens, draft.ReservationSettled));
             if (mode == "timeout") throw new TimeoutException();
             if (mode == "fallback" && _sent.Count == 2) return Response(Png(1184, 864));
             return Response(null);
@@ -335,9 +363,89 @@ public sealed class ProcessAiPatchDraftTests
 
         Assert.True(await Run());
         Assert.Equal(attempts, _sent.Count);
+        Assert.Equal(attempts, balances.Count);
+        Assert.Equal((4500L, 4500L, false), balances[0]);
+        if (attempts == 2) Assert.Equal((4500L, 4500L, false), balances[1]);
         Assert.Equal(attempts, await _db.AiUsageRecords.CountAsync());
         await AssertBalanceAsync(tokens, status, counted);
         if (mode == "fallback")
             Assert.Empty(draft.CheckResult!.BlockingErrors);
+    }
+
+    [Fact]
+    public async Task HandDrawnColoredBase_MonochromePatchInterior_AllowsUseAndSubmit_ColoredInteriorBlocks()
+    {
+        var (s, _, _, cr, baseBytes) = await SeedAsync("pencil", coloredBaseOutsidePatch: true);
+        var thumb = new SkiaImageThumbnailer();
+        Assert.Equal(AiImageProvenanceRules.ColorCheckResult.Colored,
+            AiImageProvenanceRules.CheckColor(thumb, new MemoryStream(baseBytes)));
+
+        var pages = new Mock<IPageRepository>();
+        pages.Setup(p => p.GetStreamVersionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(1L);
+        var useHandler = new UseAiImageDraftCommandHandler(_db, pages.Object, _storage.Object, thumb,
+            new WorkspaceAuthorizationService(_db));
+
+        // 1. Ruột ô được vá có màu -> SLOT_HAS_COLOR và không Dùng được (409)
+        var coloredPatch = await QueueAsync(s, cr);
+        _generate = _ => Response(Png(1184, 864, color: true));
+        Assert.True(await Run());
+        Assert.Contains(coloredPatch.CheckResult!.BlockingErrors, e => e.Code == "SLOT_HAS_COLOR" && e.PanelId == s.Panel.Id);
+        var useColored = await useHandler.Handle(new UseAiImageDraftCommand(s.Series.Id, coloredPatch.Id, s.Artist), default);
+        Assert.Equal(ResultErrorCodes.Conflict, useColored.ErrorCode);
+
+        coloredPatch.Discard(s.Artist);
+        await _db.SaveChangesAsync();
+
+        // 2. Ruột ô được vá đơn sắc (còn ngoài vùng vá vẫn là nét chì màu trên bản nền tay) -> Ready không lỗi, Dùng và Nộp đều thông
+        var monoPatch = await QueueAsync(s, cr);
+        _generate = _ => Response(Png(1184, 864, color: false));
+        Assert.True(await Run());
+        Assert.Empty(monoPatch.CheckResult!.BlockingErrors);
+        Assert.Equal(AiImageProvenanceRules.ColorCheckResult.Colored,
+            AiImageProvenanceRules.CheckColor(thumb, new MemoryStream(_stored!)));
+
+        var used = await useHandler.Handle(new UseAiImageDraftCommand(s.Series.Id, monoPatch.Id, s.Artist), default);
+        Assert.True(used.IsSuccess, used.ErrorMessage);
+        Assert.Null(used.Value!.PanelId);
+        Assert.Equal(2, used.Value.VersionNumber);
+
+        var submitBlock = await AiImageProvenanceRules.ColoredAiArtworkReasonAsync(
+            _db, _storage.Object, thumb, s.Stage.Id, [s.Page.Id], default);
+        Assert.Null(submitBlock);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BaseChangedDuringStorageSave_FailsInFinishWithPatchBaseChanged_ChargesRealTokensOnce(bool newerWholePage)
+    {
+        var (s, panel2, _, cr, _) = await SeedAsync("pencil");
+        var draft = await QueueAsync(s, cr);
+        var saves = 0;
+        _storage.Setup(st => st.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string key, byte[] data, AssetObjectInfo? _, CancellationToken ct) =>
+            {
+                saves++;
+                _blobs[key] = data;
+                _stored = data;
+                await Task.Delay(25, ct);
+                var newAsset = Asset.Create(s.Series.WorkspaceId, new string('8', 64), 100, "image/png");
+                var newer = AssetReference.Create(newAsset.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id,
+                    s.Stage.Id, newerWholePage ? 2 : 1, null, "newer.png", s.Artist, newerWholePage ? null : panel2.Id);
+                _db.AddRange(newAsset, newer);
+                await _db.SaveChangesAsync(ct);
+            });
+
+        Assert.True(await Run());
+        Assert.Equal(1, saves);
+        Assert.NotNull(_stored);
+        Assert.Equal("PATCH_BASE_CHANGED", draft.ErrorCode);
+        Assert.Null(draft.AssetId);
+        await AssertBalanceAsync(50, AiImageDraftStatus.Failed, counted: true);
+        var usage = await _db.AiUsageRecords.SingleAsync();
+        Assert.Equal(50, usage.TotalTokens);
+        var savedSha = AssetRules.ComputeSha256(_stored!);
+        Assert.False(await _db.Assets.AnyAsync(a => a.Sha256 == savedSha));
+        Assert.Equal(0, (await _db.StudioWorkspaces.SingleAsync()).UsedStorageBytes);
     }
 }

@@ -515,4 +515,35 @@ public sealed class AiPatchDraftTests
         var closedRegen = Assert.IsType<ConflictObjectResult>(await controller.Regenerate(s.Series.Id, secondEntity.Id, null, default));
         Assert.Equal(StatusCodes.Status409Conflict, closedRegen.StatusCode);
     }
+
+    [Fact]
+    public async Task BlockedTerms_CatchesCleanedInstructionInjection_Whitespace_ZeroWidth_AndUnderscoreBoundaries()
+    {
+        var (s, _, cr) = await SeedPatchReadyAsync();
+        s.Config.SetImageBlockedTerms(["studio ghibli", "boom", "mưa", "", "   ", "\u200B"]);
+        await _db.SaveChangesAsync();
+
+        // 3a: instruction ghép qua marker bị Clean/CleanPatchFeedback xoá -> vẫn phải bị chặn trước khi tạo nháp
+        var patchInjected = await CreatePatch(new(s.Chapter.Id, s.Page.Id, cr.Id, s.Panel.Id, s.Artist,
+            $"studio{AiPageContent.FeedbackStartMarker}ghibli"));
+        Assert.Equal(ResultErrorCodes.AiBlockedTerms, patchInjected.ErrorCode);
+        var patchBlock = Assert.IsType<AiPageBlock>(patchInjected.ErrorDetails);
+        Assert.Contains("studio ghibli", patchBlock.Terms!, StringComparer.OrdinalIgnoreCase);
+
+        var pageInjected = await CreatePage(s.Command with { Instruction = $"studio{AiImageDraftRules.LockedHeader}ghibli" });
+        Assert.Equal(ResultErrorCodes.AiBlockedTerms, pageInjected.ErrorCode);
+        var pageBlock = Assert.IsType<AiPageBlock>(pageInjected.ErrorDetails);
+        Assert.Contains("studio ghibli", pageBlock.Terms!, StringComparer.OrdinalIgnoreCase);
+
+        // 3b: khoảng trắng kép, xuống dòng, ký tự UnicodeCategory.Format (zero-width), ranh giới chữ/số và gạch dưới
+        Assert.Contains("studio ghibli", AiPageDraftRules.BlockedTerms(["studio ghibli"], "studio   ghibli"));
+        Assert.Contains("studio ghibli", AiPageDraftRules.BlockedTerms(["studio ghibli"], "studio\nghibli"));
+        Assert.Contains("studio ghibli", AiPageDraftRules.BlockedTerms(["studio ghibli"], "studio\u200B ghibli"));
+        Assert.Contains("studio  ghibli", AiPageDraftRules.BlockedTerms(["studio  ghibli"], "studio\r\n\tghibli"));
+        Assert.Contains("boom", AiPageDraftRules.BlockedTerms(["boom"], "bo\u200Bom"));
+        Assert.Contains("boom", AiPageDraftRules.BlockedTerms(["boom"], "bo\uFEFFom"));
+        Assert.Contains("boom", AiPageDraftRules.BlockedTerms(["boom"], "_boom_"));
+        Assert.Empty(AiPageDraftRules.BlockedTerms(["ass", "mưa", "boom", "", "   ", "\u200B"],
+            "class", "mưaaa", "boom1", "2boom", "mua"));
+    }
 }

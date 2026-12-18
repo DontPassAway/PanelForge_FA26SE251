@@ -68,6 +68,11 @@ public sealed class ConvertPageCommentToReworkCommandHandler
         if (comment.PageId.HasValue && task.PageId.HasValue && task.PageId != comment.PageId)
             return Fail("Ô công việc không thuộc trang của góp ý này.", ResultErrorCodes.Validation);
 
+        if (comment.PanelId is { } checkPanelId
+            && (task.PageId is not { } taskPageId
+                || !await _db.Panels.AsNoTracking().AnyAsync(p => p.Id == checkPanelId && p.PageId == taskPageId && !p.IsDeleted, ct)))
+            return Fail("Panel được chọn không thuộc trang của ô này.", ResultErrorCodes.Validation);
+
         var trimmedReason = cmd.Reason.Trim();
         // Q27/REV-09: góp ý ghim trên Panel → chỉ Panel đó cần sửa, Panel khác giữ ảnh đã duyệt; không ghim Panel → cả trang
         IReadOnlyList<Guid>? panelIds = comment.PanelId is { } panelId ? [panelId] : null;

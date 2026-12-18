@@ -191,7 +191,8 @@ public sealed class AiPageDraftUseConcurrencyPostgresTests
                         seed.Stage.Id, baseRef.Id, seed.Panel.Id, PanelForge.Domain.Enums.AiImageTool.TextToImage, seed.Artist,
                         null, "patch", "patch-text-to-image@1", "[]", "[]", null, null, "Gemini", "gemini-2.5-flash-image", snap, hash);
                     patch.Start(Guid.NewGuid());
-                    patch.MarkReady(asset.Id, asset.Sha256, patch.Provider, patch.Model);
+                    patch.MarkReady(asset.Id, asset.Sha256, patch.Provider, patch.Model,
+                        new PanelForge.Domain.Entities.Ai.AiImageCheckResult([], []));
                     db.AddRange(asset, patch);
                     return patch.Id;
                 }

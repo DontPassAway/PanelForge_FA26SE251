@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.AI.Contracts;
@@ -91,12 +93,32 @@ internal static class AiPageDraftRules
         return (whole, null);
     }
 
+    private static string NormalizeBlockedText(string value)
+    {
+        var sb = new StringBuilder(value.Length);
+        Span<char> buf = stackalloc char[2];
+        foreach (var rune in value.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format) continue;
+            sb.Append(buf[..rune.EncodeToUtf16(buf)]);
+        }
+        return Regex.Replace(sb.ToString().Normalize(), @"\s+", " ").Trim();
+    }
+
     public static string[] BlockedTerms(IEnumerable<string> terms, params string?[] fields)
     {
-        var inputs = fields.OfType<string>().Select(s => s.Normalize()).ToList();
-        return terms.Where(t => inputs.Any(input => Regex.IsMatch(input,
-            @"(?<!\w)" + Regex.Escape(t.Normalize()) + @"(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var inputs = fields.OfType<string>().Select(NormalizeBlockedText).Where(s => s.Length > 0).ToList();
+        if (inputs.Count == 0) return [];
+        var matched = new List<string>();
+        foreach (var term in terms)
+        {
+            var normalized = NormalizeBlockedText(term);
+            if (normalized.Length == 0) continue;
+            var pattern = @"(?<![\p{L}\p{N}])" + Regex.Escape(normalized) + @"(?![\p{L}\p{N}])";
+            if (inputs.Any(input => Regex.IsMatch(input, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)))
+                matched.Add(term);
+        }
+        return matched.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public static async Task<Result<AiImageModelChoice>> ChooseAsync(IPanelForgeDbContext db, IAiKeyProtector keys,
@@ -262,8 +284,9 @@ internal static class AiPageDraftRules
             errors.Add(new(ResultErrorCodes.Validation, $"Yêu cầu tối đa {CopilotRules.MaxInstructionLength} ký tự."));
         var terms = kind == AiImageDraftKind.Patch
             ? BlockedTerms(config?.ImageBlockedTerms ?? [], changeRequest?.Description,
-                AiPageContent.CleanPatchFeedback(changeRequest?.Description), instruction)
-            : BlockedTerms(config?.ImageBlockedTerms ?? [], instruction);
+                AiPageContent.CleanPatchFeedback(changeRequest?.Description),
+                instruction, AiPageContent.CleanPatchFeedback(instruction))
+            : BlockedTerms(config?.ImageBlockedTerms ?? [], instruction, AiPageContent.Clean(instruction));
         if (terms.Length > 0) errors.Add(new(ResultErrorCodes.AiBlockedTerms,
             kind == AiImageDraftKind.Patch ? "Góp ý hoặc lời dặn chứa từ bị cấm." : "Lời dặn chứa từ bị cấm.", Terms: terms));
         var template = kind == AiImageDraftKind.Patch ? AiPageContent.PatchTemplateFor(tool) : AiPageContent.TemplateFor(tool);
