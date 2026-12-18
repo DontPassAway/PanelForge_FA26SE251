@@ -170,4 +170,61 @@ public class BibleDetailsParserTests
         dto.Age.Should().Be("15");
         dto.ArtistNotes.Should().Be("Tóc dài hơn");
     }
+
+    // F4 (TASK-87.4): ba luật kiểm mạch truyện đọc các mốc chương trong DetailsJson; lưu qua API không được làm mất chúng.
+    [Fact]
+    public void NormalizeJson_KeepsContinuityMarkers()
+    {
+        var raw = """
+        {"age":"30","diesAtChapter":2,"revivesAtChapter":9,"availableFromChapter":5,
+         "revealedFromChapter":4,"knownBy":[{"character":"Arthur","fromChapter":3}],
+         "appearance":"Áo choàng đỏ"}
+        """;
+
+        var normalized = BibleDetailsParser.NormalizeJson(raw);
+
+        using var doc = System.Text.Json.JsonDocument.Parse(normalized);
+        var root = doc.RootElement;
+        root.GetProperty("diesAtChapter").GetInt32().Should().Be(2);
+        root.GetProperty("revivesAtChapter").GetInt32().Should().Be(9);
+        root.GetProperty("availableFromChapter").GetInt32().Should().Be(5);
+        root.GetProperty("revealedFromChapter").GetInt32().Should().Be(4);
+        root.GetProperty("knownBy")[0].GetProperty("fromChapter").GetInt32().Should().Be(3);
+        root.GetProperty("age").GetString().Should().Be("30");
+        root.GetProperty("artistNotes").GetString().Should().Contain("Áo choàng đỏ");
+    }
+
+    [Fact]
+    public void Serialize_FormFields_CarriesMarkersFromSource()
+    {
+        var json = BibleDetailsParser.Serialize("31", "Tóc bạc", """{"age":"30","diesAtChapter":2}""");
+
+        BibleDetailsParser.Parse(json).Should().Be(new BibleDetails("31", "Tóc bạc"));
+        json.Should().Contain("\"diesAtChapter\":2");
+    }
+
+    [Fact]
+    public void Parse_StringMarker_IsNotFoldedIntoArtistNotes()
+    {
+        BibleDetailsParser.Parse("""{"diesAtChapter":"2","hair":"Đen"}""").ArtistNotes
+            .Should().NotContain("diesAtChapter").And.Contain("Đen");
+    }
+
+    [Fact]
+    public void NormalizedMarkers_StillTriggerCharacterAfterDeath()
+    {
+        var speakerId = Guid.NewGuid();
+        var details = BibleDetailsParser.NormalizeJson("""{"age":"30","diesAtChapter":2}""");
+        var entries = new Dictionary<Guid, PanelForge.Application.Features.Consistency.Common.CheckEntry>
+        {
+            [speakerId] = new(speakerId, "Arthur", PanelForge.Domain.Enums.BibleEntryCategory.Character, 1, detailsJson: details)
+        };
+        var lines = new List<PanelForge.Application.Features.Consistency.Common.CheckLine>
+        {
+            new(Guid.NewGuid(), 1, "Ta trở lại rồi.", null, speakerId, [])
+        };
+
+        PanelForge.Application.Features.Consistency.Common.ConsistencyChecker.Check(3, lines, entries)
+            .Should().Contain(x => x.RuleCode == PanelForge.Application.Features.Consistency.Common.ConsistencyChecker.CharacterAfterDeath);
+    }
 }

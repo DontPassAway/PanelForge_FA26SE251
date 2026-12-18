@@ -108,7 +108,7 @@ public sealed class CreateBibleEntryCommandHandler : IRequestHandler<CreateBible
         }
 
         var detailsJson = (!string.IsNullOrWhiteSpace(command.Age) || !string.IsNullOrWhiteSpace(command.ArtistNotes))
-            ? BibleDetailsParser.Serialize(command.Age, command.ArtistNotes)
+            ? BibleDetailsParser.Serialize(command.Age, command.ArtistNotes, command.DetailsJson)
             : (string.IsNullOrWhiteSpace(command.DetailsJson) ? "{}" : BibleDetailsParser.NormalizeJson(command.DetailsJson));
 
         var description = !string.IsNullOrWhiteSpace(command.Subtitle)

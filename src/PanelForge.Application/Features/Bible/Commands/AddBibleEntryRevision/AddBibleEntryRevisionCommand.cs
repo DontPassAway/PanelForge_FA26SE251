@@ -222,7 +222,8 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         {
             detailsJson = BibleDetailsParser.Serialize(
                 command.Age ?? displaySnapshot.Age,
-                command.ArtistNotes ?? displaySnapshot.ArtistNotes);
+                command.ArtistNotes ?? displaySnapshot.ArtistNotes,
+                command.DetailsJson ?? displaySnapshot.DetailsJson);
         }
         else if (!string.IsNullOrWhiteSpace(command.DetailsJson))
         {

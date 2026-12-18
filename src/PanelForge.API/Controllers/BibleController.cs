@@ -1017,7 +1017,7 @@ public sealed record DefineBibleEntryRequest(
 {
     public string? EffectiveStageName => !string.IsNullOrWhiteSpace(StageName) ? StageName.Trim() : VariantLabel?.Trim();
     public string EffectiveDetailsJson => (!string.IsNullOrWhiteSpace(Age) || !string.IsNullOrWhiteSpace(ArtistNotes))
-        ? PanelForge.Application.Features.Bible.Common.BibleDetailsParser.Serialize(Age, ArtistNotes)
+        ? PanelForge.Application.Features.Bible.Common.BibleDetailsParser.Serialize(Age, ArtistNotes, DetailsJson)
         : (string.IsNullOrWhiteSpace(DetailsJson) ? "{}" : PanelForge.Application.Features.Bible.Common.BibleDetailsParser.NormalizeJson(DetailsJson));
 }
 

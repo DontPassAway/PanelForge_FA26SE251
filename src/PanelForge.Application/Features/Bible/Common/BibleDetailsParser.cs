@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace PanelForge.Application.Features.Bible.Common;
 
@@ -24,6 +24,19 @@ public static class BibleDetailsParser
         "turnaroundgallery",
         "deliverables",
         "gallery"
+    };
+
+    /// <summary>
+    /// F4: mốc chương mà ConsistencyChecker đọc (CHARACTER_AFTER_DEATH, PROP_NOT_BEFORE, KNOWLEDGE_BEFORE_REVEAL).
+    /// Không phải ghi chú vẽ nên không gom vào artistNotes, được giữ nguyên giá trị khi chuẩn hoá.
+    /// </summary>
+    private static readonly HashSet<string> ContinuityKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "diesAtChapter", "deathChapter", "diesAt",
+        "revivesAtChapter", "revivalChapter", "revivesAt",
+        "availableFromChapter", "notBeforeChapter", "availableFrom",
+        "revealedToReaderFromChapter", "revealedFromChapter", "knownFromChapter",
+        "knownBy"
     };
 
     private static readonly Dictionary<string, string> FieldLabels = new(StringComparer.OrdinalIgnoreCase)
@@ -115,7 +128,8 @@ public static class BibleDetailsParser
                 if (name.Equals("age", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("artistNotes", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("attributes", StringComparison.OrdinalIgnoreCase) ||
-                    IgnoredKeys.Contains(name))
+                    IgnoredKeys.Contains(name) ||
+                    ContinuityKeys.Contains(name))
                 {
                     continue;
                 }
@@ -219,30 +233,45 @@ public static class BibleDetailsParser
     };
 
     /// <summary>
-    /// Đóng gói gọn thành JSON chuẩn: {"age": "...", "artistNotes": "..."}.
+    /// Đóng gói gọn thành JSON chuẩn: {"age": "...", "artistNotes": "..."}, cộng các mốc chương
+    /// (<see cref="ContinuityKeys"/>) chép nguyên từ <paramref name="continuitySource"/> nếu có.
     /// </summary>
-    public static string Serialize(string? age, string? artistNotes)
+    public static string Serialize(string? age, string? artistNotes, string? continuitySource = null)
     {
         var cleanAge = string.IsNullOrWhiteSpace(age) ? null : age.Trim();
         var cleanNotes = string.IsNullOrWhiteSpace(artistNotes) ? null : artistNotes.Trim();
 
-        if (cleanAge == null && cleanNotes == null)
-            return "{}";
+        var dict = new Dictionary<string, JsonElement>();
+        if (cleanAge != null) dict["age"] = JsonSerializer.SerializeToElement(cleanAge);
+        if (cleanNotes != null) dict["artistNotes"] = JsonSerializer.SerializeToElement(cleanNotes);
+        CopyContinuity(continuitySource, dict);
 
-        var dict = new Dictionary<string, string>();
-        if (cleanAge != null) dict["age"] = cleanAge;
-        if (cleanNotes != null) dict["artistNotes"] = cleanNotes;
-
-        return JsonSerializer.Serialize(dict, JsonOptions);
+        return dict.Count == 0 ? "{}" : JsonSerializer.Serialize(dict, JsonOptions);
     }
 
     /// <summary>
-    /// Chuẩn hóa bất kỳ chuỗi DetailsJson cũ nào thành định dạng gọn mới.
+    /// Chuẩn hóa bất kỳ chuỗi DetailsJson cũ nào thành định dạng gọn mới, giữ các mốc chương.
     /// </summary>
     public static string NormalizeJson(string? rawJson)
     {
         var details = Parse(rawJson);
-        return Serialize(details.Age, details.ArtistNotes);
+        return Serialize(details.Age, details.ArtistNotes, rawJson);
+    }
+
+    private static void CopyContinuity(string? sourceJson, Dictionary<string, JsonElement> target)
+    {
+        if (string.IsNullOrWhiteSpace(sourceJson)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(sourceJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (ContinuityKeys.Contains(prop.Name) && prop.Value.ValueKind != JsonValueKind.Null)
+                    target[prop.Name] = prop.Value.Clone();
+            }
+        }
+        catch (JsonException) { /* DetailsJson hỏng thì không có mốc nào để giữ. */ }
     }
 
     /// <summary>
