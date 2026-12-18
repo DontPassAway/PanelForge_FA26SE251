@@ -1,4 +1,3 @@
-using PanelForge.Application.Features.Assignments.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -21,7 +20,7 @@ public sealed record UpsertTranslationElementCommand(
     string? Text, TextStyle? Style, string? OverflowAckReason, int? ExpectedVersion, Guid UserId,
     TranslationDisposition? Disposition = null, string? DispositionReason = null, string? AcceptanceToken = null,
     string? Gloss = null, double? GlossX = null, double? GlossY = null)
-    : IRequest<Result<TranslationElementDto>>, ITransactionalCommand;
+    : IRequest<Result<TranslationElementDto>>;
 
 public sealed class UpsertTranslationElementCommandHandler
     : IRequestHandler<UpsertTranslationElementCommand, Result<TranslationElementDto>>
@@ -50,9 +49,6 @@ public sealed class UpsertTranslationElementCommandHandler
         var page = await _pages.GetAsync(cmd.PageId, ct);
         if (page is null || page.IsDeleted)
             return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
-
-        if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)
-            return Fail(pending.Message, pending.Code);
 
         var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, page.Id, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorMessage!, guard.ErrorCode);
