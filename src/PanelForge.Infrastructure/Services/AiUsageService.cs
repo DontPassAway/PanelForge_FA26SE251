@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.StudioResources.Common;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Enums;
@@ -145,14 +146,17 @@ public sealed class AiUsageService : IAiUsageService
             : null;
 
         // OPS-03: hai lượt AI xong cùng lúc không làm mất token của nhau (xmin): đụng nhau thì đọc lại rồi cộng lại
+        var reset = false;
         for (var attempt = 0; ; attempt++)
         {
             if (config is not null)
             {
-                var reset = ResetIfNewMonth(config);
+                var now = DateTime.UtcNow;
+                reset |= ResetIfNewMonth(config, now);
                 var used = entry.Status == AiUsageStatus.Succeeded || entry.ChargeActualTokens ? record.TotalTokens : 0;
-                // Sau reset, chỉ ngân sách trả trước còn giữ chỗ của tháng cũ.
-                if (entry.ReservedTokens > 0 && (!reset || config.IsPrepaidTokenBudget))
+                // Bước dự phòng hoặc request khác có thể đã reset tháng trước khi quyết toán.
+                var currentMonth = entry.ReservedAtUtc is { } reservedAt ? AiMonth.IsSameMonth(reservedAt, now) : !reset;
+                if (entry.ReservedTokens > 0 && (config.IsPrepaidTokenBudget || currentMonth))
                     config.SettleReservedTokens(entry.ReservedTokens, used);
                 else
                     config.RecordUsage(used);
@@ -188,9 +192,9 @@ public sealed class AiUsageService : IAiUsageService
     }
 
     /// <summary>Hạn mức là theo tháng (UC-02): sang tháng mới (giờ VN, AiMonth) thì đưa UsedTokensCurrentMonth về 0.</summary>
-    private static bool ResetIfNewMonth(WorkspaceAiConfig config)
+    private static bool ResetIfNewMonth(WorkspaceAiConfig config, DateTime? now = null)
     {
-        if (WorkspaceAiConfig.IsCountedThisMonth(config.LastResetAt, config.CreatedAt, DateTime.UtcNow)) return false;
+        if (WorkspaceAiConfig.IsCountedThisMonth(config.LastResetAt, config.CreatedAt, now ?? DateTime.UtcNow)) return false;
 
         config.ResetMonthlyUsage();
         return true;

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Features.AiUsage.Queries.GetAiUsageReport;
 using PanelForge.Application.Features.AiUsage.Queries.GetAiUsageRecords;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
@@ -82,7 +83,7 @@ public class AiUsageServiceTests
         var config = await AddConfigAsync(quota: 100);
         config.RecordUsage(100);
         typeof(WorkspaceAiConfig).GetProperty(nameof(WorkspaceAiConfig.LastResetAt))!
-            .SetValue(config, DateTime.UtcNow.AddMonths(-1));
+            .SetValue(config, AiMonth.Start(DateTime.UtcNow).AddSeconds(-1));
         await _db.SaveChangesAsync();
 
         var check = await _service.CheckAvailabilityAsync(_workspaceId);
@@ -179,7 +180,7 @@ public class AiUsageServiceTests
         _db.AddRange(workspace, pool, config);
         await _db.SaveChangesAsync();
         (await _service.TryStartRequestAsync(workspace.Id, 4_000)).IsAvailable.Should().BeTrue();
-        _db.Entry(config).Property(x => x.LastResetAt).CurrentValue = DateTime.UtcNow.AddMonths(-1);
+        _db.Entry(config).Property(x => x.LastResetAt).CurrentValue = AiMonth.Start(DateTime.UtcNow).AddSeconds(-1);
         await _db.SaveChangesAsync();
 
         await _service.RecordAsync(new AiUsageEntry(workspace.Id, "Image", AiUsageStatus.Succeeded,
@@ -187,6 +188,25 @@ public class AiUsageServiceTests
 
         config.UsedTokensCurrentMonth.Should().Be(350);
         pool.UsedTokens.Should().Be(prepaid ? 350 : 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Record_AfterAnotherRequestResetsMonth_PreservesNewUsage(bool prepaid)
+    {
+        var config = await AddConfigAsync(10_000);
+        if (prepaid) config.UseSharedTokenPool();
+        var previousMonth = AiMonth.Start(DateTime.UtcNow).AddSeconds(-1);
+        (await _service.TryStartRequestAsync(_workspaceId, 4_000)).IsAvailable.Should().BeTrue();
+        _db.Entry(config).Property(x => x.LastResetAt).CurrentValue = previousMonth;
+        await _db.SaveChangesAsync();
+
+        await _service.RecordAsync(new AiUsageEntry(_workspaceId, "Other", AiUsageStatus.Succeeded, PromptTokens: 100));
+        await _service.RecordAsync(new AiUsageEntry(_workspaceId, "Image", AiUsageStatus.Succeeded,
+            CompletionTokens: 250, ReservedTokens: 4_000, ReservedAtUtc: previousMonth));
+
+        config.UsedTokensCurrentMonth.Should().Be(350);
     }
 
     [Fact]

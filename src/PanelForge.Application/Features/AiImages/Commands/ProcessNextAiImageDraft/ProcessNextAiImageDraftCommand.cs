@@ -204,11 +204,12 @@ public sealed class ProcessNextAiImageDraftCommandHandler : IRequestHandler<Proc
             (response, bytes, contentType, receivedImage) = await CallAsync(current, draft.Prompt, references, null, ct);
         }
 
+        // Nhà cung cấp đã tính token ngay cả khi kho ảnh gặp lỗi.
+        await RecordModelSheetUsageAsync(draft, current, response, receivedImage, ct);
         (response, var asset) = await StoreAsync(draft, config, response, bytes, contentType, new Dictionary<string, string>
         {
             ["series"] = series.Title, ["bible-entry"] = entryName, ["source"] = $"ai-model-sheet {provider}/{model}"
         }, ct);
-        await RecordModelSheetUsageAsync(draft, current, response, receivedImage, ct);
         if (!response.Succeeded)
             return await FailSheetAsync(draft, entryName, response.SafetyBlocked ? "SAFETY_BLOCKED" : response.ErrorCode ?? ResultErrorCodes.AiUnavailable,
                 response.ErrorMessage ?? "Không sinh được ảnh.", ct);

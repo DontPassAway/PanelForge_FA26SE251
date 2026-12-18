@@ -123,7 +123,7 @@ internal static class CopilotGate
             Model: model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
             ErrorMessage: response.ErrorMessage, DurationMs: step.DurationMs, UserId: userId, Provider: answered.Provider,
             ReservedTokens: reserved, CredentialId: answered.CredentialId, Capability: capability, IsFallback: isFallback,
-            ChargeActualTokens: chargeActualTokens), ct);
+            ChargeActualTokens: chargeActualTokens, ReservedAtUtc: run.CreatedAt), ct);
         step.LinkUsageRecord(record.Id);
         return step;
     }

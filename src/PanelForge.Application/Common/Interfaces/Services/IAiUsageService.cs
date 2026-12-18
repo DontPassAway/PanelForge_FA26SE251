@@ -49,4 +49,5 @@ public sealed record AiUsageEntry(
     Guid? CredentialId = null,
     AiCapability? Capability = null,
     bool IsFallback = false,
-    bool ChargeActualTokens = false);
+    bool ChargeActualTokens = false,
+    DateTime? ReservedAtUtc = null);
