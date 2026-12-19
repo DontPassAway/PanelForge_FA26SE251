@@ -3,6 +3,7 @@ using PanelForge.AI.Contracts;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.AiAgents.Common;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.SeriesMembers.Common;
@@ -216,8 +217,9 @@ internal static class EditionWorkGuard
         if (pageIds.Count == 0 || chapter.Status is ChapterStatus.PreProduction or ChapterStatus.Archived)
             return locks;
 
-        // Series dùng AI không có ô Pencil: dịch được khi Editor đang sửa chương, khoá khi chương AI đã nộp / bị trả (chờ "Chỉnh sửa").
-        if (IsAiSeries(chapter.Series))
+        // Chương AI cũ chưa có lưới nên không có ô Pencil: dịch được khi Editor đang sửa chương, khoá khi chương AI đã nộp / bị trả
+        // (chờ "Chỉnh sửa"). Chương AI có lưới chờ duyệt Pencil như mọi chương.
+        if (IsAiSeries(chapter.Series) && !await WorkScopeGuard.UsesGridAsync(db, chapter.Id, ct))
         {
             var open = chapter.Status != ChapterStatus.InProduction
                 || (await AiImages.Common.AiChapterSubmissionRules.EvaluateAsync(db, chapter.Id, ct)).State
@@ -257,7 +259,7 @@ internal static class EditionWorkGuard
         return locks;
     }
 
-    /// <summary>Lý do khoá bản dịch khi chương AI đã nộp hoặc bị trả, chưa bấm "Chỉnh sửa".</summary>
+    /// <summary>Lý do khoá bản dịch khi chương AI cũ (chưa có lưới) đã nộp hoặc bị trả.</summary>
     public const string AiSubmittedLock = "aiSubmitted";
 
     public static bool IsAiSeries(PanelForge.Domain.Entities.Content.Series? series) => series is not null && series.AiImageLevel != AiImageLevel.Off;
@@ -267,7 +269,7 @@ internal static class EditionWorkGuard
         => role == WorkspaceRole.Letterer || (role == WorkspaceRole.Editor && IsAiSeries(series));
 
     public static string TranslationLockMessage(string reason) => reason == AiSubmittedLock
-        ? "Chương đã nộp cho Producer; bấm \"Chỉnh sửa\" ở màn AI sinh ảnh để sửa bản dịch."
+        ? "Chương chưa có lưới việc. Nhờ Producer tạo lưới việc để dịch tiếp."
         : "Chờ Editor duyệt Pencil của trang.";
 
     /// <summary>

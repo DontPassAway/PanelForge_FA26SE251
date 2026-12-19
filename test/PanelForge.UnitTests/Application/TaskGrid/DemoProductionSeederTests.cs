@@ -1,7 +1,11 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
+using PanelForge.AI.Contracts;
+using PanelForge.AI.Gateway;
 using PanelForge.Application.Common.Interfaces.Authentication;
+using PanelForge.Application.Features.AiConfig.Common;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Domain.Enums;
@@ -101,6 +105,27 @@ public sealed class DemoProductionSeederTests
             sketch.PanelId.Should().BeNull();
             sketch.UploadedByUserId.Should().Be(Artist);
             (await db.Assets.SingleAsync(a => a.Id == sketch.AssetId)).ContentType.Should().Be("image/png");
+        }
+    }
+
+    [Fact]
+    public async Task SeedOnEmptyDb_EveryPageFrameLayoutIsReadableForAiDrawing()
+    {
+        var db = await SeedEmptyDbAsync();
+        const string model = "gemini-2.5-flash-image";
+        var credential = new ResolvedAiCredential(Guid.NewGuid(), ImageProviders.Gemini, "", model, null, null);
+        var canvases = AiImageModels.Capabilities(new AiImageModelChoice([new AiImageAttempt(credential, model, false)], false)).Canvases;
+
+        var pages = await db.Pages.IgnoreQueryFilters()
+            .Where(p => db.Chapters.IgnoreQueryFilters().Any(c => c.Id == p.ChapterId && c.SeriesId == DemoProductionSeeder.SeriesId))
+            .ToListAsync();
+        pages.Should().NotBeEmpty();
+        foreach (var page in pages)
+        {
+            var panels = await db.Panels.IgnoreQueryFilters().Where(p => p.PageId == page.Id).ToListAsync();
+            var result = PageGeometry.Read(page.WidthPx, page.HeightPx, panels, canvases);
+            result.IsSuccess.Should().BeTrue($"page {page.Id}: {result.ErrorCode}");
+            result.Value!.Slots.Should().HaveCount(panels.Count);
         }
     }
 

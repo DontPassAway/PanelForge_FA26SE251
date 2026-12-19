@@ -3,15 +3,18 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using Npgsql;
+using PanelForge.AI.Gateway;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assets.Commands.DownloadAsset;
 using PanelForge.Application.Features.Assets.Commands.IssueArtworkAccessLink;
 using PanelForge.Application.Features.Assets.Commands.RestoreArtworkVersion;
 using PanelForge.Application.Features.Assets.Commands.UploadArtwork;
 using PanelForge.Application.Features.Assets.Models;
 using PanelForge.Application.Features.Assets.Queries.GetPageArtwork;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.MasterData;
@@ -37,6 +40,7 @@ public class ArtworkUploadTests
         public readonly Series Series;
         public readonly List<Asset> Assets = [];
         public readonly List<AssetReference> References = [];
+        public readonly List<AiImageDraft> Drafts = [];
         public readonly List<AssetAccessLog> AccessLogs = [];
         public readonly List<Panel> Panels = [];
         public readonly List<StageTask> Cells = [];
@@ -81,7 +85,7 @@ public class ArtworkUploadTests
             Db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(Lots));
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>()));
             Db.Setup(d => d.UploadLimitPolicies).Returns(DbSetMockHelper.CreateDbSetMock(UploadLimitPolicies));
-            Db.Setup(d => d.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiImageDraft>()));
+            Db.Setup(d => d.AiImageDrafts).Returns(DbSetMockHelper.CreateDbSetMock(Drafts));
             Db.Setup(d => d.AiImageDraftDownloads).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Ai.AiImageDraftDownload>()));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
         }
@@ -116,6 +120,141 @@ public class ArtworkUploadTests
         bytes[^1] = (byte)seed;
         bytes[^2] = (byte)(seed >> 8);
         return bytes;
+    }
+
+    private static AiImageDraft Ready(Fixture f, AiImageDraft draft, byte[]? image = null, AiImageCheckResult? check = null)
+    {
+        draft.Start(null);
+        draft.MarkReady(Guid.NewGuid(), Hash(image ?? Png()), "provider", "model", check);
+        f.Drafts.Add(draft);
+        return draft;
+    }
+
+    private static AiImageDraft PageDraft(Fixture f, Guid? page = null, Guid? stage = null, Guid? workspace = null) =>
+        AiImageDraft.CreateForPage(workspace ?? f.Workspace.Id, f.Series.Id, f.Chapter.Id, page ?? f.Page.Id,
+            stage ?? f.Stage.Id, AiImageTool.TextToImage, f.ArtistId, null, "prompt", "template", "[]", "[]",
+            null, null, "provider", "model", "{}", "hash");
+
+    private static AiImageDraft PanelDraft(Fixture f, Guid panel, AiImageDraftPurpose purpose = AiImageDraftPurpose.Draft) =>
+        AiImageDraft.Create(f.Workspace.Id, f.Series.Id, f.Chapter.Id, f.Page.Id, panel, f.Stage.Id,
+            AiImageTool.TextToImage, purpose, false, f.ArtistId, null, "prompt", "template", "[]", "[]",
+            null, null, "provider", "model");
+
+    [Fact]
+    public async Task Upload_ReferenceTakesPriorityEvenWhenMatchingOnlyTheOriginalLabeledHash()
+    {
+        var f = new Fixture();
+        var original = MockImageGenerator.Png1x1;
+        var labeled = AiContentLabel.Embed(original, AiContentLabel.TrainedAlgorithmicMedia);
+        labeled.Should().NotEqual(original);
+        Ready(f, PageDraft(f), original);
+        Ready(f, PanelDraft(f, Guid.NewGuid(), AiImageDraftPurpose.Reference), labeled);
+
+        var result = await f.Upload(labeled);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorMessage.Should().Contain("ảnh tham khảo");
+        result.ErrorDetails.Should().BeNull();
+        f.References.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Upload_LabeledImageSuggestsUsableLocalDraftRegardlessOfOrder(bool localFirst)
+    {
+        var f = new Fixture();
+        var original = MockImageGenerator.Png1x1;
+        var local = PageDraft(f);
+        var elsewhere = PageDraft(f, page: Guid.NewGuid());
+        Ready(f, localFirst ? local : elsewhere, original, new([], [new("WARN", "warning")]));
+        Ready(f, localFirst ? elsewhere : local, original);
+        Ready(f, PageDraft(f), original, new([new("BLOCK", "blocked")], []));
+
+        var result = await f.Upload(AiContentLabel.Embed(original, AiContentLabel.TrainedAlgorithmicMedia));
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorMessage.Should().Contain("Dùng");
+        result.ErrorDetails.Should().BeEquivalentTo(new { draftId = local.Id });
+        f.References.Should().BeEmpty();
+        f.Assets.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Upload_PatchTargetsWholePageAndPanelRequiresExactMatch()
+    {
+        var f = new Fixture();
+        var panel = Panel.Create(f.Page.Id, 1, 1);
+        f.Panels.Add(panel);
+        var cell = Ready(f, PanelDraft(f, panel.Id));
+        var patch = Ready(f, AiImageDraft.CreateForPatch(f.Workspace.Id, f.Series.Id, f.Chapter.Id, f.Page.Id,
+            f.Stage.Id, Guid.NewGuid(), panel.Id, AiImageTool.TextToImage, f.ArtistId, null, "prompt", "template",
+            "[]", "[]", null, null, "provider", "model", "{}", "hash"));
+
+        (await f.Upload(Png())).ErrorDetails.Should().BeEquivalentTo(new { draftId = patch.Id });
+        (await f.Upload(Png(), panelId: panel.Id)).ErrorDetails.Should().BeEquivalentTo(new { draftId = cell.Id });
+        f.References.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("blocked")]
+    [InlineData("used")]
+    [InlineData("discarded")]
+    [InlineData("expired")]
+    public async Task Upload_UnusableLocalMatchRefusesWithoutSuggestingUse(string reason)
+    {
+        var f = new Fixture();
+        Ready(f, PageDraft(f, stage: Guid.NewGuid()));
+        var draft = Ready(f, PageDraft(f), check: reason == "blocked" ? new([new("BLOCK", "blocked")], []) : null);
+        if (reason == "used") draft.MarkUsed(Guid.NewGuid(), f.ArtistId);
+        if (reason == "discarded") draft.Discard(f.ArtistId);
+        if (reason == "expired") draft.Expire();
+
+        var result = await f.Upload(Png());
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorMessage.Should().Contain("không còn dùng được").And.Contain("sinh nháp mới").And.NotContain("Dùng");
+        result.ErrorDetails.Should().BeNull();
+        f.References.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("stage")]
+    [InlineData("bible")]
+    [InlineData("panel")]
+    public async Task Upload_OtherTargetsAreRejectedWithoutDisclosingIdentifiers(string target)
+    {
+        var f = new Fixture();
+        var panel = Panel.Create(f.Page.Id, 1, 1);
+        f.Panels.Add(panel);
+        Ready(f, target switch
+        {
+            "page" => PageDraft(f, page: Guid.NewGuid()),
+            "stage" => PageDraft(f, stage: Guid.NewGuid()),
+            "bible" => AiImageDraft.CreateForBibleEntry(f.Workspace.Id, Guid.NewGuid(), Guid.NewGuid(), f.OtherId,
+                null, "prompt", "template", "[]", "[]", null, "provider", "model"),
+            _ => PanelDraft(f, Guid.NewGuid())
+        });
+
+        var result = await f.Upload(Png(), panelId: target == "panel" ? panel.Id : null);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorMessage.Should().Be(target == "panel"
+            ? "File này trùng ảnh nháp AI ở khung khác."
+            : "File này trùng ảnh nháp AI ở trang hoặc công đoạn khác.");
+        result.ErrorDetails.Should().BeNull();
+        f.References.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Upload_OtherWorkspaceDoesNotBlockAndReusedAssetsAreChecked()
+    {
+        var f = new Fixture();
+        Ready(f, PageDraft(f, workspace: Guid.NewGuid()));
+        (await f.Upload(Png())).IsSuccess.Should().BeTrue();
+        (await f.Upload(Png())).Value!.Reused.Should().BeTrue();
+        f.References.Should().HaveCount(2).And.OnlyContain(r => r.AiDraftHashChecked && r.SourceAiImageDraftId == null);
     }
 
     // ── BR-04: hash do server tính ──
@@ -761,6 +900,7 @@ public class ArtworkUploadTests
         result.Value.AssetId.Should().Be(v1.AssetId);
         result.Value.Reused.Should().BeTrue();
         f.References.Should().HaveCount(3);
+        f.References.Single(r => r.Id == result.Value.Id).AiDraftHashChecked.Should().BeTrue();
         f.References.Single(r => r.Id == v1.Id).VersionNumber.Should().Be(1); // bản cũ giữ nguyên (BR-01)
         f.Assets.Should().HaveCount(2);
         f.Storage.Verify(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(),
@@ -786,6 +926,7 @@ public class ArtworkUploadTests
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         (result.Value!.VersionNumber, result.Value.HasAiLineage, result.Value.AiMarkClearedByUserId).Should().Be((4, false, editor));
         result.Value.AiDownloadDraftIds.Should().ContainSingle();
+        f.References.Single(r => r.Id == result.Value.Id).AiDraftHashChecked.Should().BeFalse();
     }
 
     [Fact]

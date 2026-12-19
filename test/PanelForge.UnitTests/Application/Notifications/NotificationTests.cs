@@ -5,8 +5,11 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Notifications.Commands.MarkNotificationsRead;
 using PanelForge.Application.Features.Notifications.Commands.TrashNotification;
 using PanelForge.Application.Features.Notifications.Queries.GetMyNotifications;
+using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
+using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
+using SeriesEntity = PanelForge.Domain.Entities.Content.Series;
 using PanelForge.UnitTests.Common;
 using Xunit;
 
@@ -18,12 +21,56 @@ public class NotificationTests
     private readonly Guid _me = Guid.NewGuid();
     private readonly Guid _other = Guid.NewGuid();
     private readonly List<Notification> _rows = [];
+    private readonly List<Chapter> _chapters = [];
+    private readonly List<SeriesEntity> _series = [];
+    private readonly List<StudioWorkspace> _workspaces = [];
     private readonly Mock<IPanelForgeDbContext> _db = new();
 
     public NotificationTests()
     {
         _db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(_rows));
+        _db.Setup(d => d.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(_chapters));
+        _db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(_series));
+        _db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(_workspaces));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+    }
+
+    /// <summary>Chương trong một bộ truyện/Studio mới; cờ xoá mềm đặt theo tham số.</summary>
+    private Guid NewChapter(bool chapterDeleted = false, bool seriesDeleted = false, bool workspaceDeleted = false)
+    {
+        var workspace = StudioWorkspace.Create("Studio", _me);
+        workspace.IsDeleted = workspaceDeleted;
+        var series = SeriesEntity.Create(workspace.Id, "Truyện", ReadingDirection.LeftToRight);
+        series.IsDeleted = seriesDeleted;
+        var chapter = Chapter.Create(series.Id, 1, "Chương");
+        chapter.IsDeleted = chapterDeleted;
+        _workspaces.Add(workspace);
+        _series.Add(series);
+        _chapters.Add(chapter);
+        return chapter.Id;
+    }
+
+    [Fact]
+    public async Task List_HidesNotifications_OfDeletedChapterSeriesOrStudio()
+    {
+        Add(_me, "không gắn chương");
+        Guid?[] chapters =
+        [
+            NewChapter(),
+            NewChapter(chapterDeleted: true),
+            NewChapter(seriesDeleted: true),
+            NewChapter(workspaceDeleted: true),
+        ];
+        string[] titles = ["còn", "chương xoá", "truyện xoá", "studio xoá"];
+        for (var i = 0; i < chapters.Length; i++)
+            _rows.Add(Notification.Create(_me, NotificationType.AssignmentApproved, titles[i], "m", chapterId: chapters[i]));
+
+        var result = await new GetMyNotificationsQueryHandler(_db.Object)
+            .Handle(new GetMyNotificationsQuery(_me), CancellationToken.None);
+
+        result.Value!.Items.Select(i => i.Title).Should().BeEquivalentTo("không gắn chương", "còn");
+        result.Value.TotalCount.Should().Be(2);
+        result.Value.UnreadCount.Should().Be(2);
     }
 
     private Notification Add(Guid user, string title = "t")
@@ -168,8 +215,8 @@ public class NotificationTests
     [Fact]
     public async Task List_MarksAssignedTask_Completed_OnlyWhenAllMyCellsInChapterApproved()
     {
-        var doneChapter = Guid.NewGuid();
-        var openChapter = Guid.NewGuid();
+        var doneChapter = NewChapter();
+        var openChapter = NewChapter();
         var lotDone = StageTaskLot.Create(Guid.NewGuid(), doneChapter, Guid.NewGuid(), _me, WorkspaceRole.Artist, Guid.NewGuid(), null, null);
         var lotOpen = StageTaskLot.Create(Guid.NewGuid(), openChapter, Guid.NewGuid(), _me, WorkspaceRole.Artist, Guid.NewGuid(), null, null);
         StageTask Cell(Guid chapterId, Guid lotId, StageTaskStatus status)

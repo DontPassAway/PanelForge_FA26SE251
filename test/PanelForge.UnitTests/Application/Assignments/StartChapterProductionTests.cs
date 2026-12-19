@@ -2,12 +2,14 @@ using FluentAssertions;
 using Moq;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.ScriptVersions;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
@@ -90,10 +92,9 @@ public sealed class StartChapterProductionTests
     }
 
     [Fact]
-    public async Task AiSeries_StartsAndBuildsNoGrid()
+    public async Task AiSeries_BuildsTheSameGridAsAnyOtherSeries()
     {
         var f = new Fixture();
-        // Q45: Editor làm ảnh trên AI Studio; ô trống sẽ chặn duyệt chương nên không sinh lưới.
         f.Db.Series.Single().SetAiImageLevel(AiImageLevel.DraftPerStep);
         await f.Db.SaveChangesAsync();
 
@@ -101,7 +102,56 @@ public sealed class StartChapterProductionTests
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         result.Value!.Chapter.Status.Should().Be(ChapterStatus.InProduction);
-        f.Db.StageTasks.Should().BeEmpty();
+        var pencilId = f.Db.PipelineStages.Single(s => s.Slug == "pencil").Id;
+        f.Db.StageTasks.Should().HaveCount(8).And.OnlyContain(t => t.Status == StageTaskStatus.Unassigned);
+        f.Db.StageTasks.Where(t => t.PipelineStageId == pencilId).Select(t => t.PageId!.Value)
+            .Should().BeEquivalentTo(f.Db.Pages.Select(p => p.Id), "Artist cần giữ ô mới dùng được AI vẽ trang");
+    }
+
+    /// <summary>Dòng nộp chương AI của luồng cũ chỉ khoá chương chưa có lưới; có lưới thì theo ô việc và cổng lưới.</summary>
+    [Fact]
+    public async Task AiSeries_OldSubmissionLocksOnlyWhileChapterHasNoGrid()
+    {
+        var f = new Fixture();
+        var series = f.Db.Series.Single();
+        series.SetAiImageLevel(AiImageLevel.DraftPerStep);
+        f.Db.AiChapterSubmissions.Add(AiChapterSubmission.Create(series.WorkspaceId, series.Id, f.Chapter.Id,
+            AiChapterSubmissionAction.Submitted, Guid.NewGuid()));
+        await f.Db.SaveChangesAsync();
+        var pageId = f.Db.Pages.Single(p => p.PageNumber == 1).Id;
+
+        (await WorkScopeGuard.DenyAsync(f.Db, f.ArtistId, pageId, null, default))!.Code
+            .Should().Be(ResultErrorCodes.AiChapterSubmitted, "chương AI cũ chưa có lưới vẫn khoá như trước");
+
+        (await f.Handler.Handle(f.Command(), default)).IsSuccess.Should().BeTrue();
+        var pencilId = f.Db.PipelineStages.Single(s => s.Slug == "pencil").Id;
+        var cell = f.Db.StageTasks.Single(t => t.PipelineStageId == pencilId && t.PageId == pageId);
+        var lot = StageTaskLot.Create(f.Chapter.SeriesId, f.Chapter.Id, pencilId, f.ArtistId, WorkspaceRole.Artist,
+            f.ProducerId, null, null);
+        f.Db.StageTaskLots.Add(lot);
+        cell.AssignTo(lot.Id);
+        cell.Start(true);
+        await f.Db.SaveChangesAsync();
+
+        (await WorkScopeGuard.DenyAsync(f.Db, f.ArtistId, pageId, null, default)).Should().BeNull("Artist đang giữ ô");
+        var page2 = f.Db.Pages.Single(p => p.PageNumber == 2).Id;
+        (await WorkScopeGuard.DenyAsync(f.Db, f.ArtistId, page2, null, default))!.Code
+            .Should().Be(ResultErrorCodes.Forbidden, "trang chưa giao vẫn theo luật lưới");
+        var gate = await ChapterLockGate.EvaluateAsync(f.Db, f.Chapter, default);
+        gate.Should().Contain(i => i.Code == "TASK_GRID_NOT_APPROVED" && i.Blocking);
+        gate.Should().NotContain(i => i.Code.StartsWith("AI_"));
+    }
+
+    [Fact]
+    public async Task AiSeries_ChapterWithoutGrid_LockGateTellsProducerToCreateIt()
+    {
+        var f = new Fixture();
+        f.Db.Series.Single().SetAiImageLevel(AiImageLevel.DraftPerStep);
+        await f.Db.SaveChangesAsync();
+
+        (await ChapterLockGate.EvaluateAsync(f.Db, f.Chapter, default))
+            .Should().ContainSingle(i => i.Code == "AI_CHAPTER_NOT_SUBMITTED" && i.Blocking)
+            .Which.Message.Should().Contain("Producer tạo lưới việc");
     }
 
     [Fact]

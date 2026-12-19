@@ -38,12 +38,16 @@ public sealed class SkiaImageThumbnailer : IImageThumbnailer
                 var c = bmp.GetPixel(x, y);
                 if (c.Alpha < 128) continue;
                 total++;
-                var max = Math.Max(c.Red, Math.Max(c.Green, c.Blue));
-                var min = Math.Min(c.Red, Math.Min(c.Green, c.Blue));
-                // ponytail: ngưỡng chroma cố định 60/255; phác chì ngả sepia đậm có thể vượt, chỉnh nếu báo nhầm
-                if (max - min > 60) colored++;
+                if (IsColored(c)) colored++;
             }
         return total == 0 ? 0 : (double)colored / total;
+    }
+
+    internal static bool IsColored(SKColor c)
+    {
+        var max = Math.Max(c.Red, Math.Max(c.Green, c.Blue));
+        var min = Math.Min(c.Red, Math.Min(c.Green, c.Blue));
+        return max - min > 60;
     }
 
     private static byte[] ReadAll(Stream source)

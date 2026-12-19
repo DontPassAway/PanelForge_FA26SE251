@@ -57,16 +57,15 @@ public static class AiChapterSubmissionRules
     public static async Task<AiChapterSubmissionInfo> EvaluateAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct) =>
         (await EvaluateAsync(db, [chapterId], ct))[chapterId];
 
-    /// <summary>Producer của Studio nhận thông báo nộp chương / tự khoá Canon.</summary>
+    /// <summary>Producer của Studio nhận thông báo nộp hoặc rút chương.</summary>
     public static async Task NotifyProducersAsync(IPanelForgeDbContext db, Guid workspaceId, NotificationType type, string title,
-        string message, Guid? seriesId, Guid? chapterId, CancellationToken ct, Guid? bibleEntryId = null)
+        string message, Guid? seriesId, Guid? chapterId, CancellationToken ct)
     {
         var producers = await db.WorkspaceMembers.AsNoTracking().Where(m => m.WorkspaceId == workspaceId
             && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active).Select(m => m.UserId).ToListAsync(ct);
         var owner = await db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).FirstOrDefaultAsync(ct);
         if (owner != Guid.Empty) producers.Add(owner);
         foreach (var userId in producers.Distinct())
-            db.Notifications.Add(Notification.Create(userId, type, title, message, chapterId: chapterId, seriesId: seriesId,
-                bibleEntryId: bibleEntryId));
+            db.Notifications.Add(Notification.Create(userId, type, title, message, chapterId: chapterId, seriesId: seriesId));
     }
 }

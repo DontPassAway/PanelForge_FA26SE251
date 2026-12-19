@@ -83,6 +83,10 @@ public static class ResultErrorCodes
     /// ErrorDetails có <c>chapterStatus</c>, <c>scriptStatus</c> (Plan 19 §6.8).
     /// </summary>
     public const string AiChapterNotStarted = "AI_CHAPTER_NOT_STARTED";
+    public const string AiTriesExhausted = "AI_TRIES_EXHAUSTED";
+    public const string AiBlockedTerms = "AI_BLOCKED_TERMS";
+    public const string AiSheetMissing = "AI_SHEET_MISSING";
+    public const string AiSheetLimit = "AI_SHEET_LIMIT";
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
     /// <summary>
     /// Panel đã đủ nháp AI chờ duyệt ở bước này (TASK-425.30) → HTTP 409; ErrorDetails có <c>discardDraftIds</c> = (các) bản cũ nhất sẽ bị bỏ
@@ -93,6 +97,10 @@ public static class ResultErrorCodes
     public const string AiDraftOutdated = "AI_DRAFT_OUTDATED";
     /// <summary>Yêu cầu / prompt sửa tay có từ cấm phía mình (TASK-425.32) → HTTP 400; không xếp hàng, không trừ quota.</summary>
     public const string AiPromptBlocked = "AI_PROMPT_BLOCKED";
+    /// <summary>Vá panel cần bản ảnh cả trang mới nhất (không có hoặc có ảnh từng khung mới hơn) → HTTP 409.</summary>
+    public const string PatchBaseRequired = "PATCH_BASE_REQUIRED";
+    /// <summary>Yêu cầu sửa nguồn của nháp vá không còn mở (Open) → HTTP 409.</summary>
+    public const string PatchChangeRequestClosed = "PATCH_CHANGE_REQUEST_CLOSED";
     /// <summary>File rỗng hoặc vượt giới hạn kích thước Admin đặt (<c>upload_limit_policies</c>) → HTTP 413.</summary>
     public const string FileTooLarge = "FILE_TOO_LARGE";
     /// <summary>D12: kho tài nguyên của Producer không đủ để chia cho Studio (tạo mới / tăng hạn mức) → HTTP 409.</summary>

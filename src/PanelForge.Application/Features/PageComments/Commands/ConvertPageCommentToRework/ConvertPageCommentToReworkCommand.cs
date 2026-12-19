@@ -68,6 +68,11 @@ public sealed class ConvertPageCommentToReworkCommandHandler
         if (comment.PageId.HasValue && task.PageId.HasValue && task.PageId != comment.PageId)
             return Fail("Ô công việc không thuộc trang của góp ý này.", ResultErrorCodes.Validation);
 
+        if (comment.PanelId is { } checkPanelId
+            && (task.PageId is not { } taskPageId
+                || !await _db.Panels.AsNoTracking().AnyAsync(p => p.Id == checkPanelId && p.PageId == taskPageId && !p.IsDeleted, ct)))
+            return Fail("Panel được chọn không thuộc trang của ô này.", ResultErrorCodes.Validation);
+
         var trimmedReason = cmd.Reason.Trim();
         // Q27/REV-09: góp ý ghim trên Panel → chỉ Panel đó cần sửa, Panel khác giữ ảnh đã duyệt; không ghim Panel → cả trang
         IReadOnlyList<Guid>? panelIds = comment.PanelId is { } panelId ? [panelId] : null;
@@ -138,15 +143,19 @@ public sealed class ConvertPageCommentToReworkCommandHandler
         return Result<PageCommentDto>.Success(await PageCommentMapper.ToDtoAsync(_db, comment, ct));
     }
 
-    /// <summary>Vùng khoanh quanh ghim (cạnh <see cref="PinBoxSize"/> theo tỉ lệ trang, cắt trong trang); cần ghim trên Panel.</summary>
+    /// <summary>Vùng khoanh quanh ghim (cạnh <see cref="PinBoxSize"/> theo tỉ lệ trang, cắt trong trang); chỉ cần có Panel (toạ độ ghim có thể trống).</summary>
     internal static StageTaskChangeItemRequest? PinItem(PageComment comment, string reason, ChangeRequestLayer layer)
     {
-        if (comment.PanelId is not { } panelId || comment.PinX is not { } x || comment.PinY is not { } y) return null;
-        var half = PinBoxSize / 2;
-        var left = Math.Clamp(x - half, 0, 1 - PinBoxSize);
-        var top = Math.Clamp(y - half, 0, 1 - PinBoxSize);
-        return new StageTaskChangeItemRequest(panelId, layer, reason,
-            new RegionCoordinateDto(Math.Round(left, 4), Math.Round(top, 4), PinBoxSize, PinBoxSize));
+        if (comment.PanelId is not { } panelId) return null;
+        RegionCoordinateDto? region = null;
+        if (comment.PinX is { } x && comment.PinY is { } y)
+        {
+            var half = PinBoxSize / 2;
+            var left = Math.Clamp(x - half, 0, 1 - PinBoxSize);
+            var top = Math.Clamp(y - half, 0, 1 - PinBoxSize);
+            region = new RegionCoordinateDto(Math.Round(left, 4), Math.Round(top, 4), PinBoxSize, PinBoxSize);
+        }
+        return new StageTaskChangeItemRequest(panelId, layer, reason, region);
     }
 
     internal const double PinBoxSize = 0.1;

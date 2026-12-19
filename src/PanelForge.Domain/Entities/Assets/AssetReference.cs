@@ -35,6 +35,9 @@ public class AssetReference : BaseEntity
     public List<Guid> AiDownloadDraftIds { get; private set; } = [];
     /// <summary>Người tải lên khai báo "Tôi không dùng ảnh AI đã tải": không tính dòng AI, chỉ để dấu nhỏ cho Editor kiểm.</summary>
     public bool AiDownloadDeclined { get; private set; }
+    /// <summary>Đã đối chiếu SHA-256 của artwork với nháp AI. Bản cũ chưa kiểm tra có giá trị false.</summary>
+    public bool AiDraftHashChecked { get; private set; }
+
     /// <summary>
     /// Editor/Producer đã gỡ dấu "dựa trên AI" / "từng tải AI" của version này khi duyệt (TASK-425.28, KE_HOACH mục 4, 7): ghi một lần,
     /// không gỡ ngược. Version đã gỡ không còn tính dòng AI (luật 2, cờ trang, nhãn IPTC). Ảnh AI dùng nguyên thì không gỡ được.
@@ -58,6 +61,9 @@ public class AssetReference : BaseEntity
     public bool CanClearAiMark => !IsAiSourced && AiDownloadDraftIds.Count > 0 && AiMarkClearedAt is null;
 
     private AssetReference() { }
+
+    /// <summary>Ghi kết quả đã đối chiếu trước khi lưu phiên bản artwork mới.</summary>
+    public void MarkAiDraftHashChecked() => AiDraftHashChecked = true;
 
     public static AssetReference Create(
         Guid assetId, Guid workspaceId, Guid chapterId, Guid pageId, Guid pipelineStageId,

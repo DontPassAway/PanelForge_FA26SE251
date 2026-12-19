@@ -101,6 +101,14 @@ public sealed class R2AssetStorage : IAssetStorage
         {
             return null;
         }
+        catch (Exception ex) when (ex is AmazonServiceException or AmazonClientException)
+        {
+            throw new IOException($"Không đọc được tệp '{key}' từ kho R2.", ex);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException($"Hết thời gian đọc tệp '{key}' từ kho R2.", ex);
+        }
     }
 
     public async IAsyncEnumerable<StoredObject> ListAsync(

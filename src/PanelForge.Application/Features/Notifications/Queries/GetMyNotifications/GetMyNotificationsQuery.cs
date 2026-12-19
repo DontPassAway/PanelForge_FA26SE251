@@ -61,7 +61,15 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
         var pageSize = Math.Clamp(q.PageSize, 1, MaxPageSize);
 
         // Bỏ global filter để đọc được thùng rác; lọc IsDeleted tường minh cho cả hai chiều.
-        var all = _db.Notifications.AsNoTracking().IgnoreQueryFilters().Where(n => n.UserId == q.UserId);
+        // IgnoreQueryFilters tắt filter của cả Chapter/Series/Workspace trong truy vấn con, nên lọc IsDeleted tường minh:
+        // thông báo của chương, bộ truyện hay Studio đã xoá thì ẩn (FE không tra chi tiết chương đã xoá, không còn 404/403).
+        var all = _db.Notifications.AsNoTracking().IgnoreQueryFilters()
+            .Where(n => n.UserId == q.UserId)
+            .Where(n => n.ChapterId == null || _db.Chapters.Any(c => c.Id == n.ChapterId && !c.IsDeleted
+                && _db.Series.Any(s => s.Id == c.SeriesId && !s.IsDeleted
+                    && _db.StudioWorkspaces.Any(w => w.Id == s.WorkspaceId && !w.IsDeleted))))
+            .Where(n => n.SeriesId == null || _db.Series.Any(s => s.Id == n.SeriesId && !s.IsDeleted
+                && _db.StudioWorkspaces.Any(w => w.Id == s.WorkspaceId && !w.IsDeleted)));
         var unreadCount = await all.CountAsync(n => !n.IsDeleted && n.ReadAt == null, ct);
 
         var scoped = all.Where(n => n.IsDeleted == q.Trashed);

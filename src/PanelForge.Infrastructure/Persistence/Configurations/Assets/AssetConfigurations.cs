@@ -15,8 +15,8 @@ internal sealed class AssetConfiguration : IEntityTypeConfiguration<Asset>
 
         builder.Property(a => a.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
         builder.Property(a => a.Sha256).HasColumnName("sha256").HasColumnType("varchar(64)").IsRequired();
-        // BR-13: một nội dung chỉ có một Asset trong mỗi Workspace
-        builder.HasIndex(a => new { a.WorkspaceId, a.Sha256 }).IsUnique().HasDatabaseName("ix_assets_workspace_sha256");
+        // BR-13: một nội dung chỉ có một Asset còn sống trong mỗi Workspace (Asset đã xoá mềm không chiếm chỗ)
+        builder.HasIndex(a => new { a.WorkspaceId, a.Sha256 }).IsUnique().HasFilter("is_deleted = false").HasDatabaseName("ix_assets_workspace_sha256");
 
         builder.Property(a => a.SizeBytes).HasColumnName("size_bytes").HasColumnType("bigint").IsRequired();
         builder.Property(a => a.ContentType).HasColumnName("content_type").HasColumnType("varchar(100)").IsRequired();
@@ -68,6 +68,7 @@ internal sealed class AssetReferenceConfiguration : IEntityTypeConfiguration<Ass
                .HasDefaultValueSql("'{}'::uuid[]").IsRequired();
         builder.Property(r => r.AiDownloadDeclined).HasColumnName("ai_download_declined").HasColumnType("boolean")
                .HasDefaultValue(false).IsRequired();
+        builder.Property(r => r.AiDraftHashChecked).HasColumnName("ai_draft_hash_checked").HasDefaultValue(false);
         builder.Property(r => r.AiMarkClearedByUserId).HasColumnName("ai_mark_cleared_by_user_id").HasColumnType("uuid");
         builder.Property(r => r.AiMarkClearedAt).HasColumnName("ai_mark_cleared_at").HasColumnType("timestamptz");
         builder.Property(r => r.AiBackgroundKept).HasColumnName("ai_background_kept").HasColumnType("boolean");

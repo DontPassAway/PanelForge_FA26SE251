@@ -15,23 +15,25 @@ namespace PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 /// UC-19 / CF4 bước 3 và 8: Provenance Report của một Chapter. Dựng chuỗi
 /// Run → Step (agent, model, prompt version, tham số) → Suggestion (revision script/Bible đầu vào) → Decision (ai quyết, mức sửa)
 /// → Content Revision → Snapshot đã duyệt, để trả lời "agent nào, từ revision nào, tạo ra nội dung này và ai duyệt" (BR-10).
-/// Producer, Editor và Writer xem (chỉ đọc; F-19 / DS-04a bước 5: Writer mở provenance view). Chỉ đọc dữ liệu append-only, không ghi gì.
+/// Producer, Editor, Writer và Publisher xem (chỉ đọc; F-19 / DS-04a bước 5). Chỉ đọc dữ liệu append-only, không ghi gì.
 /// </summary>
 public sealed record GetProvenanceReportQuery(Guid SeriesId, Guid ChapterId, Guid UserId)
     : IRequest<Result<ProvenanceReportResponse>>;
 
 /// <param name="NodeType">
 /// Run, Step, Suggestion, Decision, Revision, Snapshot. Nháp ảnh AI là Suggestion có Details.Kind = "AiImage" (prompt, model,
-/// seed, sha256, người sinh, người quyết nằm luôn trong Details, không có node Decision riêng). Revision artwork có
-/// production.aiSource = Manual | AiDraft | AiThumbnail | AiDownload và origin = "AI" khi còn dòng AI.
+/// seed, sha256, đầu vào, bản nền, khung vá, người sinh, người quyết nằm luôn trong Details, không có node Decision riêng).
+/// Revision artwork có <c>origin</c> = <c>AI | NoAiDetected | Unassessed</c> và <c>production.aiSource</c> =
+/// <c>AiDraft | AiThumbnail | AiDownload | AiBackground | NoAiDetected | Unassessed</c> (AiBackground = artwork không có dòng AI nhưng khai báo giữ nền AI, <c>origin</c> = AI) (<c>production.inputFreshness</c> = <c>Current | Outdated | Unknown | null</c>).
+/// Revision kịch bản giữ <c>origin</c> = <c>Human | AI</c>; Lettering và Review giữ <c>origin</c> = <c>Human</c>.
 /// </param>
 /// <param name="Details">Trường provenance theo loại node (model, promptRef, tham số, người quyết, mức sửa, hash...).</param>
 public sealed record ProvenanceNode(string NodeType, Guid Id, DateTime Timestamp, string Summary, object? Details);
 
 /// <param name="Relationship">
 /// produced (Run→Step, Step→Suggestion), inputFor (Step→Step), dependsOn (Suggestion cha→con; nháp ảnh cũ→nháp sinh lại),
-/// basedOn (Revision→Suggestion; artwork đầu vào / khung liền trước→nháp ảnh), decided (Suggestion→Decision),
-/// created (Decision→Revision), previousVersion, originatedFrom (Suggestion→Revision; nháp ảnh / ảnh gợi ý AI→artwork dùng nguyên),
+/// basedOn (Revision→Suggestion; artwork đầu vào / InputSourceReferenceIds / BaseReferenceId / khung liền trước→nháp ảnh),
+/// decided (Suggestion→Decision), created (Decision→Revision), previousVersion, originatedFrom (Suggestion→Revision; nháp ảnh / ảnh gợi ý AI→artwork dùng nguyên),
 /// aiDownload (nháp ảnh đã "Tải PNG gốc"→artwork tải lên sau đó), restoredFrom (Revision cũ→Revision khôi phục),
 /// includedIn (Revision→Snapshot).
 /// </param>
@@ -69,7 +71,8 @@ public sealed record ProvenanceReportResponse(
 
 public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvenanceReportQuery, Result<ProvenanceReportResponse>>
 {
-    private static readonly WorkspaceRole[] ViewerRoles = [WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer];
+    private static readonly WorkspaceRole[] ViewerRoles =
+        [WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer, WorkspaceRole.Publisher];
 
     private readonly IPanelForgeDbContext _db;
     private readonly IWorkspaceAuthorizationService _auth;
@@ -89,7 +92,7 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
             return AiRunHelpers.Fail<ProvenanceReportResponse>("Series không tồn tại.", ResultErrorCodes.NotFound);
         if (!await _auth.HasWorkspaceRoleAsync(q.UserId, workspaceId.Value, ViewerRoles, ct))
             return AiRunHelpers.Fail<ProvenanceReportResponse>(
-                "Chỉ Producer, Editor hoặc Writer của Workspace xem được Provenance Report.", ResultErrorCodes.Forbidden);
+                "Chỉ Producer, Editor, Writer hoặc Publisher của Workspace xem được Provenance Report.", ResultErrorCodes.Forbidden);
 
         // BR-03: Chapter thuộc Series
         if (!await _db.Chapters.AsNoTracking().AnyAsync(c => c.Id == q.ChapterId && c.SeriesId == q.SeriesId, ct))

@@ -21,7 +21,7 @@ public interface IAiUsageService
     Task<AiAvailability> TryStartRequestAsync(Guid workspaceId, long reserveTokens, CancellationToken cancellationToken = default);
 
     /// <summary>OPS-03: trả lại token đã giữ chỗ khi lượt gọi không xảy ra hoặc run kết thúc mà chưa chốt (không tạo AiUsageRecord).</summary>
-    Task ReleaseReservedTokensAsync(Guid workspaceId, long tokens, CancellationToken cancellationToken = default);
+    Task ReleaseReservedTokensAsync(Guid workspaceId, long tokens, CancellationToken cancellationToken = default, DateTime? reservedAtUtc = null);
 
     /// <summary>Ghi một AiUsageRecord; lần gọi thành công được cộng vào UsedTokensCurrentMonth của workspace.</summary>
     Task<AiUsageRecord> RecordAsync(AiUsageEntry entry, CancellationToken cancellationToken = default);
@@ -48,4 +48,6 @@ public sealed record AiUsageEntry(
     long ReservedTokens = 0,
     Guid? CredentialId = null,
     AiCapability? Capability = null,
-    bool IsFallback = false);
+    bool IsFallback = false,
+    bool ChargeActualTokens = false,
+    DateTime? ReservedAtUtc = null);
