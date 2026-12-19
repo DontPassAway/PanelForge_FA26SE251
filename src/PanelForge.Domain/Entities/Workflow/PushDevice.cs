@@ -28,11 +28,11 @@ public class PushDevice : BaseEntity
     /// <summary>Một token chỉ thuộc một người: máy đổi tài khoản thì token chuyển sang tài khoản mới.</summary>
     public void Assign(Guid userId, string token, string platform)
     {
-        if (userId == Guid.Empty) throw new ArgumentException("Thiếu người dùng.", nameof(userId));
+        if (userId == Guid.Empty) throw new ArgumentException("Thiếu người dùng.");
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        if (token.Length > MaxTokenLength) throw new ArgumentException("Token quá dài.", nameof(token));
+        if (token.Length > MaxTokenLength) throw new ArgumentException("Token quá dài.");
         var p = platform?.Trim().ToLowerInvariant();
-        if (p is not ("android" or "ios" or "web")) throw new ArgumentException("Nền tảng phải là android, ios hoặc web.", nameof(platform));
+        if (p is not ("android" or "ios" or "web")) throw new ArgumentException("Nền tảng phải là android, ios hoặc web.");
 
         UserId = userId;
         Token = token.Trim();

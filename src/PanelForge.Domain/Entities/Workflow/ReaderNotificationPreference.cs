@@ -29,7 +29,7 @@ public class ReaderNotificationPreference : BaseEntity
 
     public static ReaderNotificationPreference Create(Guid userId)
     {
-        if (userId == Guid.Empty) throw new ArgumentException("Thiếu người dùng.", nameof(userId));
+        if (userId == Guid.Empty) throw new ArgumentException("Thiếu người dùng.");
         return new ReaderNotificationPreference { UserId = userId };
     }
 
@@ -45,11 +45,11 @@ public class ReaderNotificationPreference : BaseEntity
         if (quietStartMinute.HasValue != quietEndMinute.HasValue)
             throw new ArgumentException("Giờ yên lặng cần cả giờ bắt đầu và giờ kết thúc.");
         if (quietStartMinute is < 0 or >= 1440 || quietEndMinute is < 0 or >= 1440)
-            throw new ArgumentOutOfRangeException(nameof(quietStartMinute), "Giờ yên lặng phải trong khoảng 00:00–23:59.");
+            throw new ArgumentException("Giờ yên lặng phải trong khoảng 00:00–23:59.");
 
         var muted = (mutedSeriesIds ?? []).Where(id => id != Guid.Empty).Distinct().ToList();
         if (muted.Count > MaxMutedSeries)
-            throw new ArgumentOutOfRangeException(nameof(mutedSeriesIds), $"Tắt thông báo tối đa {MaxMutedSeries} bộ truyện.");
+            throw new ArgumentException($"Tắt thông báo tối đa {MaxMutedSeries} bộ truyện.");
 
         NewEpisodes = newEpisodes;
         WalletTransactions = walletTransactions;

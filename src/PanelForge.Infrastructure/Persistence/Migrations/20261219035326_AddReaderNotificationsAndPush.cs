@@ -104,10 +104,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                 table: "notifications",
                 columns: new[] { "user_id", "chapter_id", "type" });
 
-            migrationBuilder.CreateIndex(
-                name: "ix_chapter_views_viewed_at_chapter",
-                table: "chapter_views",
-                columns: new[] { "viewed_at", "chapter_id" });
+            // ix_chapter_views_viewed_at_chapter đã tạo bằng SQL ở 20261210070945_AddChapterViewsViewedAtIndex
+            // (snapshot trước đó chưa ghi nhận); migration này chỉ đưa nó vào snapshot, không tạo lại.
 
             migrationBuilder.CreateIndex(
                 name: "ix_push_devices_token",
@@ -143,10 +141,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
             migrationBuilder.DropIndex(
                 name: "ix_notifications_user_chapter_type",
                 table: "notifications");
-
-            migrationBuilder.DropIndex(
-                name: "ix_chapter_views_viewed_at_chapter",
-                table: "chapter_views");
 
             migrationBuilder.DropColumn(
                 name: "amount_vnd",
