@@ -106,7 +106,11 @@ public sealed class DownloadAiImageDraftCommandHandler : IRequestHandler<Downloa
 
         // TASK-425.19: file tải về mang nhãn IPTC "ảnh do AI sinh"; tải lên lại nguyên file vẫn bị nhận ra (UploadArtwork gỡ nhãn rồi so hash)
         var ext = asset.ContentType switch { "image/jpeg" => "jpg", "image/webp" => "webp", _ => "png" };
-        return Result<DraftFile>.Success(new DraftFile(draft, AiContentLabel.Embed(bytes, AiContentLabel.TrainedAlgorithmicMedia),
+        // Nháp vá đã ghép vào nền (có CanvasTransform) lần ngược nền như file Dùng rồi tải (DownloadAsset); ảnh thô chưa ghép (lệch tỉ lệ) là ảnh AI nguyên
+        var label = draft.Kind == AiImageDraftKind.Patch && draft.CanvasTransformJson is not null
+            ? await AiImageProvenanceRules.PatchBaseLabelAsync(db, draft.BaseReferenceId, null, ct)
+            : AiContentLabel.TrainedAlgorithmicMedia;
+        return Result<DraftFile>.Success(new DraftFile(draft, AiContentLabel.Embed(bytes, label),
             asset.ContentType, $"ai-draft-{draft.Id:N}.{ext}"));
     }
 }

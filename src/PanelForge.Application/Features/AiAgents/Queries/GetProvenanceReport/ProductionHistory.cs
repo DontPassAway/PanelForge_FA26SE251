@@ -15,7 +15,7 @@ namespace PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 /// của Letterer (event stream của Page) và các lần nộp / duyệt / trả về (Submissions, Editor). Chỉ đọc dữ liệu
 /// append-only có sẵn, không tạo bảng. Mỗi mục là node <c>Revision</c> với <c>kind</c> = Artwork | Lettering | Review
 /// để màn truy vết dùng chung bộ chọn và dòng thời gian với revision kịch bản.
-/// Artwork không còn dấu AI dùng <c>origin</c> &amp; <c>aiSource</c> = <c>Unassessed</c> (AiDraftHashChecked = false) hoặc
+/// Artwork không còn dấu AI (cũng không khai giữ nền AI) dùng <c>origin</c> &amp; <c>aiSource</c> = <c>Unassessed</c> (AiDraftHashChecked = false) hoặc
 /// <c>NoAiDetected</c> (AiDraftHashChecked = true); Lettering và Review vẫn là <c>Human</c>.
 /// Nháp ảnh AI (TASK-431) là node <c>Suggestion</c> với <c>Kind</c> = AiImage (nhận biết đã ra ảnh bằng <c>Sha256 != null</c>),
 /// nối vào version artwork bằng cùng từ vựng với kịch bản (originatedFrom, dependsOn, basedOn) cộng <c>aiDownload</c>.
@@ -101,8 +101,9 @@ internal sealed class ProductionHistory
         var stageIds = artworks.Select(a => a.PipelineStageId).Concat(cells.Select(c => c.PipelineStageId))
             .Concat(drafts.Where(d => d.PipelineStageId != null).Select(d => d.PipelineStageId!.Value))
             .Distinct().ToList();
-        var stageNames = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id))
-            .ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+        var stageInfos = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id))
+            .ToDictionaryAsync(s => s.Id, s => new { s.Name, s.StageOrder }, ct);
+        var stageNames = stageInfos.ToDictionary(s => s.Key, s => s.Value.Name);
         string Stage(Guid id) => stageNames.GetValueOrDefault(id) ?? "?";
         var pageIds = pageNumbers.Keys.ToList();
         var panelNumbers = await db.Panels.AsNoTracking().Where(p => pageIds.Contains(p.PageId))
@@ -124,9 +125,10 @@ internal sealed class ProductionHistory
             var aiSource = a.SourceAiImageDraftId is not null ? "AiDraft"
                 : a.SourceAiSuggestionId is not null ? "AiThumbnail"
                 : a.HasAiLineage ? "AiDownload"
+                : a.AiBackgroundKept == true ? "AiBackground"
                 : a.AiDraftHashChecked ? "NoAiDetected"
                 : "Unassessed";
-            var origin = a.HasAiLineage ? "AI"
+            var origin = a.HasAiLineage || a.AiBackgroundKept == true ? "AI"
                 : a.AiDraftHashChecked ? "NoAiDetected"
                 : "Unassessed";
             var aiNote = aiSource switch
@@ -134,6 +136,7 @@ internal sealed class ProductionHistory
                 "AiDraft" => " (dùng nguyên nháp ảnh AI)",
                 "AiThumbnail" => " (dùng nguyên ảnh gợi ý AI)",
                 "AiDownload" => " (tải lên sau khi tải ảnh AI gốc)",
+                "AiBackground" => " (giữ nền AI)",
                 _ => ""
             };
             var sourceDraft = a.SourceAiImageDraftId is { } sdId ? draftById.GetValueOrDefault(sdId) : null;
@@ -150,7 +153,8 @@ internal sealed class ProductionHistory
                 (Func<Func<Guid, string>, object>)(name => new
                 {
                     a.PageId, pageNumber = pageNumbers.GetValueOrDefault(a.PageId), a.PanelId, panelNumber = artworkPanelNumber,
-                    a.PipelineStageId, stage = Stage(a.PipelineStageId), a.FileName, a.LayerType,
+                    a.PipelineStageId, stage = Stage(a.PipelineStageId),
+                    stageOrder = stageInfos.TryGetValue(a.PipelineStageId, out var si) ? si.StageOrder : (int?)null, a.FileName, a.LayerType,
                     aiSource, a.AiDraftHashChecked, isSelected, inputFreshness,
                     a.SourceAiImageDraftId, a.SourceAiSuggestionId, a.AiDownloadDraftIds, a.AiDownloadDeclined,
                     inputAssetReferenceId = sourceDraft?.InputAssetReferenceId,

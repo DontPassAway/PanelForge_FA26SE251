@@ -1183,7 +1183,8 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("WorkspaceId", "Sha256")
                         .IsUnique()
-                        .HasDatabaseName("ix_assets_workspace_sha256");
+                        .HasDatabaseName("ix_assets_workspace_sha256")
+                        .HasFilter("is_deleted = false");
 
                     b.ToTable("assets", (string)null);
                 });

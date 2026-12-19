@@ -67,7 +67,7 @@ public static class AiImageProvenanceRules
         if (pageIds.Count == 0) return false;
         if (await db.AiImageDrafts.AsNoTracking().AnyAsync(
                 d => d.PageId != null && pageIds.Contains(d.PageId.Value)
-                     && d.PipelineStageId == stageId
+                     && (d.PipelineStageId == stageId || d.PipelineStageId == null)
                      && d.Kind != AiImageDraftKind.Bible
                      && d.Sha256 != null && d.Sha256 != ""
                      && (d.Status == AiImageDraftStatus.Ready
@@ -76,6 +76,42 @@ public static class AiImageProvenanceRules
             return true;
         return await db.AiImageDraftDownloads.AsNoTracking().AnyAsync(
             d => pageIds.Contains(d.PageId) && d.PipelineStageId == stageId, ct);
+    }
+
+    /// <summary>
+    /// Nhãn IPTC của ảnh vá (Patch): lần ngược chuỗi <c>BaseReferenceId</c> tới bản gốc. Gốc là ảnh AI nguyên bản (Page/Panel hoặc đề xuất)
+    /// thì "trainedAlgorithmicMedia"; gặp bản vẽ tay, bản thiếu hoặc vòng lặp thì "compositeWithTrainedAlgorithmicMedia".
+    /// <paramref name="selfReferenceId"/> chặn vòng lặp về chính version đang xét (null khi chưa có version, vd tải nháp).
+    /// </summary>
+    public static async Task<string> PatchBaseLabelAsync(IPanelForgeDbContext db, Guid? baseReferenceId, Guid? selfReferenceId, CancellationToken ct)
+    {
+        var visited = new HashSet<Guid>();
+        if (selfReferenceId is { } self) visited.Add(self);
+        var nextBaseId = baseReferenceId;
+        while (nextBaseId is { } baseId && visited.Add(baseId))
+        {
+            var baseRef = await db.AssetReferences.AsNoTracking()
+                .Where(r => r.Id == baseId)
+                .Select(r => new { r.SourceAiSuggestionId, r.SourceAiImageDraftId })
+                .FirstOrDefaultAsync(ct);
+            if (baseRef is null) return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
+            if (baseRef.SourceAiSuggestionId is not null) return AiContentLabel.TrainedAlgorithmicMedia;
+            if (baseRef.SourceAiImageDraftId is not { } baseDraftId)
+                return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
+
+            var baseDraft = await db.AiImageDrafts.AsNoTracking()
+                .Where(d => d.Id == baseDraftId)
+                .Select(d => new { d.Kind, d.BaseReferenceId })
+                .FirstOrDefaultAsync(ct);
+            if (baseDraft is null) return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
+            if (baseDraft.Kind is AiImageDraftKind.Page or AiImageDraftKind.Panel)
+                return AiContentLabel.TrainedAlgorithmicMedia;
+            if (baseDraft.Kind != AiImageDraftKind.Patch)
+                return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
+            nextBaseId = baseDraft.BaseReferenceId;
+        }
+
+        return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
     }
 
     public static ColorCheckResult CheckColor(IImageThumbnailer images, Stream stream)

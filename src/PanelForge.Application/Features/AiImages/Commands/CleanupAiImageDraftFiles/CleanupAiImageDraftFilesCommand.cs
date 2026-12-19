@@ -1,9 +1,11 @@
+using System.Linq.Expressions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Commands.CleanupAiImageDraftFiles;
@@ -44,36 +46,26 @@ public sealed class CleanupAiImageDraftFilesCommandHandler : IRequestHandler<Cle
 
         // Nháp "hết hạn": đã bỏ / lỗi trước mốc cắt; nháp gắn chương chỉ dọn sau khi chương đã phát hành
         // (và đã qua thời điểm hẹn phát hành nếu có). Nháp Model Sheet (ChapterId == null) giữ luật cũ.
-        var expiredAssetIds = await _db.AiImageDrafts.AsNoTracking()
-            .Where(d => d.AssetId != null
-                        && (d.Status == AiImageDraftStatus.Discarded || d.Status == AiImageDraftStatus.Failed)
-                        && (d.DecidedAt ?? d.CompletedAt ?? d.CreatedAt) < cutoff
-                        && (d.ChapterId == null || _db.Chapters.Any(c =>
-                            c.Id == d.ChapterId
-                            && c.Status == ChapterStatus.HandedOffAndPublished
-                            && (c.PublishedAt == null || c.PublishedAt <= now))))
-            .Select(d => d.AssetId!.Value).Distinct().Take(CleanupAiImageDraftFilesCommand.BatchSize).ToListAsync(ct);
-        if (expiredAssetIds.Count == 0) return 0;
+        Expression<Func<AiImageDraft, bool>> expired = d =>
+            (d.Status == AiImageDraftStatus.Discarded || d.Status == AiImageDraftStatus.Failed)
+            && (d.DecidedAt ?? d.CompletedAt ?? d.CreatedAt) < cutoff
+            && (d.ChapterId == null || _db.Chapters.Any(c =>
+                c.Id == d.ChapterId
+                && c.Status == ChapterStatus.HandedOffAndPublished
+                && (c.PublishedAt == null || c.PublishedAt <= now)));
+        Expression<Func<AiImageDraft, bool>> notExpired = Expression.Lambda<Func<AiImageDraft, bool>>(
+            Expression.Not(expired.Body), expired.Parameters);
 
-        var assets = await _db.Assets.Where(a => expiredAssetIds.Contains(a.Id)).ToListAsync(ct);
-        var deletable = new List<PanelForge.Domain.Entities.Assets.Asset>();
-        foreach (var asset in assets)
-        {
-            if (await _db.AssetReferences.AsNoTracking().AnyAsync(r => r.AssetId == asset.Id, ct)) continue;
-            // Mọi nháp khác cùng hash còn sống, mới bỏ, hoặc thuộc chương chưa phát hành giữ file lại
-            if (await _db.AiImageDrafts.AsNoTracking().AnyAsync(d =>
-                    d.WorkspaceId == asset.WorkspaceId && d.Sha256 == asset.Sha256
-                    && !((d.Status == AiImageDraftStatus.Discarded || d.Status == AiImageDraftStatus.Failed)
-                         && (d.DecidedAt ?? d.CompletedAt ?? d.CreatedAt) < cutoff
-                         && (d.ChapterId == null || _db.Chapters.Any(c =>
-                             c.Id == d.ChapterId
-                             && c.Status == ChapterStatus.HandedOffAndPublished
-                             && (c.PublishedAt == null || c.PublishedAt <= now)))), ct)) continue;
-            // Thumbnail AI (RunThumbnail) ghi asset trong payload JSON của đề xuất, không có cột riêng.
-            // ponytail: so chuỗi trên PayloadJson; thêm cột AssetId cho AiSuggestion nếu bảng lớn
-            if (await _db.AiSuggestions.AsNoTracking().AnyAsync(s => s.PayloadJson.Contains(asset.Sha256), ct)) continue;
-            deletable.Add(asset);
-        }
+        // Chọn lô ngay trong SQL trên Asset còn sống (bộ lọc xoá mềm), sắp theo Id, đã loại các asset bị giữ lại
+        // (có reference, có nháp khác cùng hash chưa hết hạn, có đề xuất mang hash): asset đã dọn hay đang bị giữ không chiếm chỗ lô.
+        var deletable = await _db.Assets
+            .Where(a => _db.AiImageDrafts.Where(expired).Any(d => d.AssetId == a.Id)
+                        && !_db.AssetReferences.Any(r => r.AssetId == a.Id)
+                        && !_db.AiImageDrafts.Where(notExpired).Any(d => d.WorkspaceId == a.WorkspaceId && d.Sha256 == a.Sha256)
+                        // Thumbnail AI (RunThumbnail) ghi asset trong payload JSON của đề xuất, không có cột riêng.
+                        // ponytail: so chuỗi trên PayloadJson; thêm cột AssetId cho AiSuggestion nếu bảng lớn
+                        && !_db.AiSuggestions.Any(s => s.PayloadJson.Contains(a.Sha256)))
+            .OrderBy(a => a.Id).Take(CleanupAiImageDraftFilesCommand.BatchSize).ToListAsync(ct);
         if (deletable.Count == 0) return 0;
 
         var workspaceIds = deletable.Select(a => a.WorkspaceId).Distinct().ToList();

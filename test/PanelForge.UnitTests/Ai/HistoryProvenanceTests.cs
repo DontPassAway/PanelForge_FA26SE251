@@ -306,4 +306,42 @@ public class HistoryProvenanceTests
         report.Stats.UsedAiImageDrafts.Should().Be(1);
         report.Stats.AiArtworkVersions.Should().Be(1);
     }
+
+    [Fact]
+    public async Task Report_AiBackgroundKeptArtwork_IsAiOrigin_AndProductionCarriesStageOrder()
+    {
+        // TASK-456.25: artwork không có dòng AI nhưng khai báo giữ nền AI là origin AI / aiSource AiBackground; ca cũ giữ nguyên; thêm stageOrder
+        var h = await AiHarness.CreateAsync();
+        var chapterId = AiDemoSeeder.ChapterId;
+        var page = Page.CreateNew(chapterId, 97, LayoutFormat.StandardPage, 1200, 1800, 300);
+        h.Db.Pages.Add(page);
+        var def = PanelForge.Domain.Entities.Workflow.PipelineDefinition.Create(Guid.NewGuid(), "P");
+        var ink = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(def.Id, "Ink", "ink", 3, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        h.Db.PipelineStages.Add(ink);
+
+        PanelForge.Domain.Entities.Assets.AssetReference Art(int version, string file) =>
+            PanelForge.Domain.Entities.Assets.AssetReference.Create(Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, ink.Id, version,
+                null, file, AiHarness.Artist);
+        var kept = Art(1, "giu-nen.png");
+        kept.AnswerAiBackground(true, AiHarness.Artist);
+        var notKept = Art(2, "bo-nen.png");
+        notKept.AnswerAiBackground(false, AiHarness.Artist);
+        var unanswered = Art(3, "chua-tra-loi.png");
+        h.Db.AssetReferences.AddRange(kept, notKept, unanswered);
+        await h.Db.SaveChangesAsync();
+
+        var report = (await Report(h, AiHarness.Producer)).Value!;
+
+        JsonElement Node(Guid id) => JsonSerializer.SerializeToElement(report.Nodes.Single(n => n.Id == id).Details);
+        Node(kept.Id).GetProperty("origin").GetString().Should().Be("AI");
+        Node(kept.Id).GetProperty("production").GetProperty("aiSource").GetString().Should().Be("AiBackground");
+        report.Nodes.Single(n => n.Id == kept.Id).Summary.Should().Contain("(giữ nền AI)");
+        Node(notKept.Id).GetProperty("origin").GetString().Should().Be("Unassessed");
+        Node(notKept.Id).GetProperty("production").GetProperty("aiSource").GetString().Should().Be("Unassessed");
+        report.Nodes.Single(n => n.Id == notKept.Id).Summary.Should().NotContain("giữ nền AI");
+        Node(unanswered.Id).GetProperty("origin").GetString().Should().Be("Unassessed");
+        foreach (var id in new[] { kept.Id, notKept.Id, unanswered.Id })
+            Node(id).GetProperty("production").GetProperty("stageOrder").GetInt32().Should().Be(3);
+        report.Stats.AiArtworkVersions.Should().Be(1, "chỉ bản giữ nền AI được tính là version AI");
+    }
 }
