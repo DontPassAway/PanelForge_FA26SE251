@@ -231,4 +231,37 @@ public class PublicCatalogQueryTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
+
+    [Fact]
+    public async Task ListAndDetail_ExposeRatingAndReleaseSchedule_TASK41()
+    {
+        var rated = AddPublishedSeries("Star Road", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(-10), false, 0);
+        typeof(DomainSeries).GetProperty(nameof(DomainSeries.ReleaseScheduleJson))!.SetValue(rated, "Hàng tuần Thứ 6, 20h");
+        _db.SeriesRatings.AddRange(
+            SeriesRating.Create(rated.Id, Guid.NewGuid(), 5, "vi"),
+            SeriesRating.Create(rated.Id, Guid.NewGuid(), 4, "vi"),
+            SeriesRating.Create(rated.Id, Guid.NewGuid(), 4, "en"));
+        _db.SaveChanges();
+
+        var list = await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(), default);
+        var item = list.Value!.Items.Single(i => i.Id == rated.Id);
+        item.RatingAverage.Should().Be(4.33);
+        item.RatingCount.Should().Be(3);
+        item.ReleaseSchedule!.Days.Should().Equal(5);
+        item.ReleaseSchedule.Time.Should().Be("20:00");
+        item.ReleaseSchedule.TimeZone.Should().Be("Asia/Ho_Chi_Minh");
+        item.ReleaseSchedule.Text.Should().Be("Hàng tuần Thứ 6, 20h");
+
+        // Chưa có đánh giá và chưa đặt lịch: 0 sao, lịch null.
+        var plain = list.Value.Items.Single(i => i.Id == _published.Id);
+        plain.RatingAverage.Should().Be(0);
+        plain.RatingCount.Should().Be(0);
+        plain.ReleaseSchedule.Should().BeNull();
+
+        var detail = await new GetPublicSeriesDetailQueryHandler(_db, Mock.Of<ICurrentUserService>())
+            .Handle(new GetPublicSeriesDetailQuery(rated.Id), default);
+        detail.Value!.RatingAverage.Should().Be(item.RatingAverage);
+        detail.Value.RatingCount.Should().Be(item.RatingCount);
+        detail.Value.ReleaseSchedule.Should().BeEquivalentTo(item.ReleaseSchedule);
+    }
 }

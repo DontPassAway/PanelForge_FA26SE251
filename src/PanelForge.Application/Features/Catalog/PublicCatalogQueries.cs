@@ -31,7 +31,10 @@ public sealed record PublicSeriesDto(
     int ViewsLast30Days = 0,
     IReadOnlyList<string>? AvailableLanguages = null,
     string OriginalLanguage = ContentLanguages.Original,
-    ReaderLayout ReaderLayout = ReaderLayout.Paged);
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    double RatingAverage = 0,
+    int RatingCount = 0,
+    PublicReleaseScheduleDto? ReleaseSchedule = null);
 
 /// <param name="CoverUrl">Ảnh bìa chương công khai (không cần đăng nhập); null = chương chưa có bìa.</param>
 public sealed record PublicChapterDto(
@@ -64,7 +67,8 @@ public sealed record PublicSeriesDetailDto(
     int? MyRating = null,
     string Language = ContentLanguages.Original,
     string OriginalLanguage = ContentLanguages.Original,
-    ReaderLayout ReaderLayout = ReaderLayout.Paged);
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    PublicReleaseScheduleDto? ReleaseSchedule = null);
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
@@ -186,9 +190,13 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
                     _dbContext.ChapterViews.Count(v => v.SeriesId == s.Id && v.ViewedAt >= month),
                     null,
                     ContentLanguages.Original,
-                    s.ReaderLayout),
+                    s.ReaderLayout,
+                    0,
+                    0,
+                    null),
                 s.CoverImageSha256,
-                s.OriginalLanguage
+                s.OriginalLanguage,
+                s.ReleaseScheduleJson
             })
             .ToListAsync(ct);
 
@@ -202,6 +210,13 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
                 .Distinct()
                 .ToListAsync(ct))
             .ToLookup(x => x.SeriesId, x => x.LanguageCode);
+
+        // TASK-41: sao trung bình cùng cách tính với trang chi tiết (đánh giá chưa xóa, làm tròn 2 chữ số).
+        var ratings = await _dbContext.SeriesRatings.AsNoTracking()
+            .Where(r => seriesIds.Contains(r.SeriesId) && !r.IsDeleted)
+            .GroupBy(r => r.SeriesId)
+            .Select(g => new { SeriesId = g.Key, Count = g.Count(), Avg = g.Average(r => (double)r.Stars) })
+            .ToDictionaryAsync(x => x.SeriesId, ct);
 
         var localizedText = language is null
             ? new Dictionary<Guid, (string Title, string? Synopsis, string? CoverSha)>()
@@ -224,7 +239,10 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
                         ? GetPublicSeriesCoverQueryHandler.LocalizedCoverUrl(r.Dto.Id, language!, locCover)
                         : GetPublicSeriesCoverQueryHandler.CoverUrl(r.Dto.Id, r.CoverImageSha256),
                     AvailableLanguages = available,
-                    OriginalLanguage = original
+                    OriginalLanguage = original,
+                    RatingAverage = ratings.TryGetValue(r.Dto.Id, out var rating) ? Math.Round(rating.Avg, 2) : 0,
+                    RatingCount = rating?.Count ?? 0,
+                    ReleaseSchedule = ReleaseScheduleParser.Parse(r.ReleaseScheduleJson)
                 };
             })
             .ToList();
@@ -270,6 +288,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
                 s.CoverImageSha256,
                 s.IsCompleted,
                 s.CreatedAt,
+                s.ReleaseScheduleJson,
                 Chapters = s.Chapters
                     .Where(c => c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now)
                     .OrderBy(c => c.ChapterNumber)
@@ -394,6 +413,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             MyRating: myRating,
             Language: language,
             OriginalLanguage: originalLanguage,
-            ReaderLayout: series.ReaderLayout));
+            ReaderLayout: series.ReaderLayout,
+            ReleaseSchedule: ReleaseScheduleParser.Parse(series.ReleaseScheduleJson)));
     }
 }
