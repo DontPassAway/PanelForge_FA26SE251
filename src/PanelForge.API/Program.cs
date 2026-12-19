@@ -144,6 +144,8 @@ builder.Services.AddHostedService<AiRunSweeper>();
 
 // ── UC-14: nhắc người nhận việc sắp đến hạn / quá hạn ─────────────────────────────────
 builder.Services.AddHostedService<AssignmentReminderWorker>();
+// TASK-43: Tập mới cho người theo dõi, đơn nạp quá hạn, push cho độc giả.
+builder.Services.AddHostedService<PanelForge.API.Common.ReaderNotificationWorker>();
 
 // ── UC-12 / UC-14: chạy bản xuất chương (CBZ, PDF, ảnh trang, webtoon) ────────────────
 builder.Services.AddHostedService<ExportWorker>();

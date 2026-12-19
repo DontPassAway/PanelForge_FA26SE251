@@ -7,6 +7,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Payments.Common;
 using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Notifications.Reader;
 
 namespace PanelForge.Application.Features.Payments.Commands.ProcessSePayWebhook;
 
@@ -122,6 +123,7 @@ public sealed partial class ProcessSePayWebhookCommandHandler
         if (tx.Status == PaymentTransactionStatus.Expired) tx.Reopen();
         tx.Approve(confirmedByUserId: null, DateTime.UtcNow, reference);
         await PaymentFulfillment.GrantAsync(_db, tx, tx.WorkspaceId ?? Guid.Empty, ct);
+        if (ReaderNotifications.ForWallet(tx) is { } notice) _db.Notifications.Add(notice); // TASK-43: nạp Ví thành công
         // Hai lần gửi đến cùng lúc (hoặc Producer duyệt tay đúng lúc này): giao dịch và ví có concurrency token,
         // lần lưu sau ném DbUpdateConcurrencyException → 409 → SePay gửi lại → lần đó gặp IgnoredAlreadyProcessed.
         // provider_reference là khoá duy nhất nên cùng một giao dịch ngân hàng cũng không thể duyệt hai đơn.

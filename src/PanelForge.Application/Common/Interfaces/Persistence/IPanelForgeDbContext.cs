@@ -67,6 +67,8 @@ public interface IPanelForgeDbContext
     DbSet<StageTaskLot> StageTaskLots { get; }
     DbSet<StageTaskSubmission> StageTaskSubmissions { get; }
     DbSet<Notification> Notifications { get; }
+    DbSet<ReaderNotificationPreference> ReaderNotificationPreferences { get; }
+    DbSet<PushDevice> PushDevices { get; }
     DbSet<ChangeRequest> ChangeRequests { get; }
     DbSet<ConsistencyFinding> ConsistencyFindings { get; }
     DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks { get; }

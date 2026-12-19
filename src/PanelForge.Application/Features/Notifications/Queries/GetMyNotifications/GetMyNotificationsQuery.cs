@@ -21,7 +21,13 @@ public sealed record NotificationDto(
     /// <summary>Việc mà thông báo giao/nhắc đã xong (xem <see cref="GetMyNotificationsQueryHandler"/>). False khi không phải thông báo việc.</summary>
     bool IsCompleted = false,
     /// <summary>Lúc bỏ vào thùng rác; null khi chưa xoá.</summary>
-    DateTime? DeletedAt = null);
+    DateTime? DeletedAt = null,
+    /// <summary>Thông báo Ví của độc giả: mã đơn để mở đúng đơn trong Lịch sử nạp (TASK-43).</summary>
+    string? OrderCode = null,
+    /// <summary>Thông báo Tập mới: ngôn ngữ ấn bản để mở đúng bản đọc (TASK-43).</summary>
+    string? Language = null,
+    /// <summary>Số tiền giao dịch Ví (VND).</summary>
+    decimal? AmountVnd = null);
 
 public sealed record NotificationListDto(
     IReadOnlyList<NotificationDto> Items,
@@ -76,7 +82,7 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
         var completed = await CompletedAsync(q.UserId, rows, ct);
         var items = rows.Select(n => new NotificationDto(
             n.Id, n.Type, n.Title, n.Message, n.AssignmentId, n.ChapterId, n.ReadAt, n.CreatedAt, n.SeriesId, n.BibleEntryId,
-            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null)).ToList();
+            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null, n.OrderCode, n.Language, n.AmountVnd)).ToList();
 
         return Result<NotificationListDto>.Success(new NotificationListDto(items, total, unreadCount, pageIndex, pageSize));
     }

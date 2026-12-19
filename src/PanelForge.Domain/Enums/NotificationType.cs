@@ -98,5 +98,20 @@ public enum NotificationType
     /// <summary>Gửi Producer khi Editor rút chương ảnh AI đã nộp về để chỉnh sửa.</summary>
     AiChapterReopened = 47,
     /// <summary>Gửi mọi Admin khi API chính của một tuyến AI bị nhà cung cấp từ chối key (401/403), tối đa một lần mỗi giờ mỗi API (plan 24).</summary>
-    AiPrimaryKeyRejected = 48
+    AiPrimaryKeyRejected = 48,
+
+    // ─── Độc giả (app Mobile, TASK-43) ───────────────────────────────────────
+
+    /// <summary>Gửi người theo dõi bộ truyện khi ấn bản họ đọc của một tập mới lên Catalog (SeriesId, ChapterId, Language).</summary>
+    NewEpisode = 49,
+    /// <summary>Đơn nạp Ví đã được xác nhận, tiền đã vào Ví (OrderCode, AmountVnd).</summary>
+    WalletTopupApproved = 50,
+    /// <summary>Đơn nạp Ví bị từ chối (OrderCode, AmountVnd).</summary>
+    WalletTopupRejected = 51,
+    /// <summary>Đơn nạp Ví VietQR quá hạn thanh toán mà chưa nhận được tiền (OrderCode, AmountVnd).</summary>
+    WalletTopupExpired = 52,
+    /// <summary>Quản trị viên hoàn tiền vào Ví (OrderCode, AmountVnd).</summary>
+    WalletRefunded = 53,
+    /// <summary>Thông báo hệ thống do Admin gửi mọi người dùng (bảo trì, đổi điều khoản...).</summary>
+    SystemAnnouncement = 54
 }
