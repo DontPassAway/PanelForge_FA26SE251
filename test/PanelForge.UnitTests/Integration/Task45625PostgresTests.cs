@@ -1,9 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Models;
+using PanelForge.Application.Features.AiImages.Commands.CleanupAiImageDraftFiles;
 using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assets.Common;
@@ -124,7 +127,7 @@ public sealed class Task45625PostgresTests
                             s.Stage.Id, 2, null, "v2.png", s.Artist));
                         await other.SaveChangesAsync();
                     }
-                    return blobs.TryGetValue(key, out var b) ? new MemoryStream(b) : null;
+                    return new MemoryStream(blobs[key]); // KeyNotFound nếu sai khoá: không để 409 vì thiếu file qua mặt
                 });
             var pages = new Mock<IPageRepository>();
             pages.Setup(p => p.GetStreamVersionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(1L);
@@ -134,10 +137,62 @@ public sealed class Task45625PostgresTests
 
             Assert.True(inserted);
             Assert.Equal(ResultErrorCodes.Conflict, result.ErrorCode);
+            Assert.Contains("Có người vừa đổi nháp hoặc tải ảnh lên cùng chỗ này", result.ErrorMessage);
             await using var check = new PanelForgeDbContext(options);
             Assert.Equal(AiImageDraftStatus.Ready, (await check.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == patch.Id)).Status);
             Assert.Equal(new[] { 1, 2 }, await check.AssetReferences.Where(r => r.PanelId == null).OrderBy(r => r.VersionNumber)
                 .Select(r => r.VersionNumber).ToArrayAsync());
+        });
+    }
+
+    [Fact]
+    public async Task Cleanup_BatchQuery_TranslatesToPostgres_DeletesExpired_KeepsSharedAndSuggestionHashes()
+    {
+        await WithDbAsync(async options =>
+        {
+            await using var db = new PanelForgeDbContext(options);
+            var s = await PageSeed.CreateAsync(db);
+            Asset NewAsset(char c) => Asset.Create(s.Series.WorkspaceId, new string(c, 64), 10, "image/png");
+            AiImageDraft BibleDraft(Asset a)
+            {
+                var d = AiImageDraft.CreateForBibleEntry(s.Series.WorkspaceId, s.Series.Id, Guid.NewGuid(), s.Artist, null, "p",
+                    "bible@1", "[]", "[]", null, "Gemini", "m");
+                d.Start(Guid.NewGuid());
+                d.MarkReady(a.Id, a.Sha256, "Gemini", "m");
+                return d;
+            }
+            var plain = NewAsset('d');
+            var shared = NewAsset('e');
+            var suggested = NewAsset('f');
+            var expired = new[] { BibleDraft(plain), BibleDraft(shared), BibleDraft(suggested) };
+            var liveShared = BibleDraft(shared); // nháp khác cùng hash còn Ready
+            var run = AiWorkflowRun.Create(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Producer, "Gemini", "m", "brief",
+                ReadingDirection.RightToLeft, 1, 1, null, "{}", "[]");
+            var now = DateTime.UtcNow;
+            var step = AiAgentStep.Create(run.Id, 1, AiAgentType.Writer, 0, null, AiStepStatus.Succeeded, "Gemini", "m", "v1", "ref",
+                "{}", "{}", null, now, now, null, null, 0, null, null);
+            var suggestion = AiSuggestion.Create(run.Id, step.Id, s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id,
+                AiSuggestionKind.Script, $$"""{"thumbnail":"{{suggested.Sha256}}"}""", "hash", "sum", 1, null, "[]", null, false);
+            db.AddRange(plain, shared, suggested, liveShared, run, step, suggestion);
+            db.AiImageDrafts.AddRange(expired);
+            await db.SaveChangesAsync();
+            foreach (var d in expired) d.Discard(s.Artist);
+            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync("UPDATE ai_image_drafts SET decided_at = now() - interval '60 days' WHERE status = {0}",
+                nameof(AiImageDraftStatus.Discarded));
+
+            var storage = new Mock<IAssetStorage>();
+            storage.Setup(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+            var deleted = await new CleanupAiImageDraftFilesCommandHandler(db, storage.Object, new AiAgentSettings(),
+                NullLogger<CleanupAiImageDraftFilesCommandHandler>.Instance).Handle(new CleanupAiImageDraftFilesCommand(), default);
+
+            Assert.Equal(1, deleted);
+            storage.Verify(x => x.DeleteAsync(plain.StorageKey, It.IsAny<CancellationToken>()), Times.Once);
+            storage.Verify(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+            await using var check = new PanelForgeDbContext(options);
+            Assert.False(await check.Assets.AnyAsync(a => a.Id == plain.Id));
+            Assert.True(await check.Assets.AnyAsync(a => a.Id == shared.Id));
+            Assert.True(await check.Assets.AnyAsync(a => a.Id == suggested.Id));
         });
     }
 }

@@ -913,7 +913,7 @@ public sealed class UseDownloadAndRule2Tests
 
     // ── TASK-456.25 ──
 
-    private async Task<(AiImageDraft Draft, AssetReference BaseRef)> ReadyPatchAsync(PageSeed s, Guid? baseSourceDraftId, byte salt)
+    private async Task<(AiImageDraft Draft, AssetReference BaseRef)> ReadyPatchAsync(PageSeed s, Guid? baseSourceDraftId, byte salt, bool composited = true)
     {
         var baseAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: salt));
         var baseRef = AssetReference.Create(baseAsset.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id, s.Stage.Id, 1, null, "base.png",
@@ -925,7 +925,8 @@ public sealed class UseDownloadAndRule2Tests
             "[]", "[]", null, null, "Gemini", "m", new PageDraftSnapshot(geom, []).Write(), PageGeometry.Hash(geom));
         var patchAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: (byte)(salt + 50)));
         patch.Start(Guid.NewGuid());
-        patch.MarkReady(patchAsset.Id, patchAsset.Sha256, "Gemini", "m", new AiImageCheckResult([], []));
+        patch.MarkReady(patchAsset.Id, patchAsset.Sha256, "Gemini", "m", new AiImageCheckResult([], []),
+            composited ? """{"scale":1}""" : null); // null = ảnh thô chưa ghép (lệch tỉ lệ)
         _db.AiImageDrafts.Add(patch);
         await _db.SaveChangesAsync();
         return (patch, baseRef);
@@ -949,6 +950,15 @@ public sealed class UseDownloadAndRule2Tests
         Assert.Equal(AiContentLabel.CompositeWithTrainedAlgorithmicMedia, await DownloadLabelAsync(s.Series.Id, patch.Id, s.Artist));
     }
 
+
+    [Fact]
+    public async Task DownloadPatchDraft_RawUncompositedImage_OnHandDrawnBase_KeepsTrainedLabel()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var (patch, _) = await ReadyPatchAsync(s, baseSourceDraftId: null, salt: 3, composited: false);
+
+        Assert.Equal(AiContentLabel.TrainedAlgorithmicMedia, await DownloadLabelAsync(s.Series.Id, patch.Id, s.Artist));
+    }
     [Fact]
     public async Task DownloadPatchDraft_OnAiBase_AndPageDraft_KeepTrainedLabel()
     {
