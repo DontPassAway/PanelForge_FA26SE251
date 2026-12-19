@@ -80,17 +80,23 @@ public sealed class AiContentLabelTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PageImage_IsLabeledOnlyWhenAiPixelsAreInFinal(bool aiInFinal)
+    [InlineData(true, SKEncodedImageFormat.Png)]
+    [InlineData(false, SKEncodedImageFormat.Png)]
+    [InlineData(true, SKEncodedImageFormat.Jpeg)]
+    [InlineData(false, SKEncodedImageFormat.Jpeg)]
+    [InlineData(true, SKEncodedImageFormat.Webp)]
+    [InlineData(false, SKEncodedImageFormat.Webp)]
+    public async Task PageImage_IsLabeledOnlyWhenAiPixelsAreInFinal(bool aiInFinal, SKEncodedImageFormat format)
     {
         var workspaceId = Guid.NewGuid();
         var chapterId = Guid.NewGuid();
         var page = Page.CreateNew(chapterId, 1, default, 1200, 1800, 300);
         var ink = PipelineStage.Create(Guid.NewGuid(), "Ink", "ink", 3, allowedRole: WorkspaceRole.Artist);
         ink.SetAiImage(AiImageTool.LineArt, true); // điểm ảnh AI vào bản cuối
-        var png = Encode(SKEncodedImageFormat.Png);
-        var asset = Asset.Create(workspaceId, AssetRules.ComputeSha256(png), png.Length, "image/png");
+        var source = PageImageMetadataTests.Sample(format, true, 6, false);
+        var stored = AiContentLabel.Embed(source, AiContentLabel.TrainedAlgorithmicMedia);
+        var original = stored.ToArray();
+        var asset = Asset.Create(workspaceId, AssetRules.ComputeSha256(stored), stored.Length, AssetRules.DetectImageContentType(stored)!);
         var artwork = AssetReference.Create(asset.Id, workspaceId, chapterId, page.Id, ink.Id, 1, null, "trang.png", Guid.NewGuid(),
             sourceAiImageDraftId: aiInFinal ? Guid.NewGuid() : null);
 
@@ -102,11 +108,17 @@ public sealed class AiContentLabelTests
         db.Setup(d => d.ChapterSnapshots).Returns(DbSetMockHelper.CreateDbSetMock(new List<ChapterSnapshot>()));
         var storage = new Mock<IAssetStorage>();
         storage.Setup(s => s.OpenReadAsync(asset.StorageKey, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => new MemoryStream(png));
+            .ReturnsAsync(() => new MemoryStream(stored));
 
         var image = await PageImageBuilder.BuildAsync(db.Object, storage.Object, new Mock<IPageRepository>().Object,
             new Mock<IPageLetteringCompositor>().Object, page.Id, [artwork.Id], default, lettering: false);
 
         AiContentLabel.Read(image!.Content).Should().Be(aiInFinal ? AiContentLabel.CompositeWithTrainedAlgorithmicMedia : null);
+        Count(image.Content, AiContentLabel.Marker).Should().Be(aiInFinal ? 1 : 0);
+        Count(image.Content, "Artist=").Should().Be(0);
+        Count(image.Content, "GPS=").Should().Be(0);
+        stored.Should().Equal(original);
+        storage.Verify(s => s.OpenReadAsync(asset.StorageKey, It.IsAny<CancellationToken>()), Times.Once);
+        storage.VerifyNoOtherCalls();
     }
 }

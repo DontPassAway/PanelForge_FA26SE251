@@ -128,9 +128,10 @@ internal static class PageImageBuilder
             }
         }
 
-        return hasAiInFinal
-            ? result with { Content = AiContentLabel.Embed(result.Content, AiContentLabel.CompositeWithTrainedAlgorithmicMedia) }
-            : result;
+        var clean = PageImageMetadata.Strip(result.Content);
+        return result with { Content = hasAiInFinal
+            ? AiContentLabel.Embed(clean, AiContentLabel.CompositeWithTrainedAlgorithmicMedia, publicPage: true)
+            : clean };
     }
 
     /// <summary>
