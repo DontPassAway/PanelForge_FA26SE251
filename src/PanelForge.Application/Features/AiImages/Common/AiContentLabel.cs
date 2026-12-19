@@ -52,6 +52,14 @@ public static class AiContentLabel
         if (AssetRules.TryReadImageSize(image) is not { Width: > 0, Height: > 0 } size
             || PageImageMetadata.WebpChunkSize(image.AsSpan(12)) < 14) return image;
 
+        var chunks = image.AsSpan(12);
+        while (!chunks.IsEmpty)
+        {
+            int total = PageImageMetadata.WebpChunkSize(chunks);
+            if (total == 0 || chunks.StartsWith("XMP "u8)) return image;
+            chunks = chunks[total..];
+        }
+
         var extended = image.AsSpan(12, 4).SequenceEqual("VP8X"u8);
         var packet = Encoding.UTF8.GetBytes(Packet(digitalSourceType));
         var result = new byte[image.Length + (extended ? 0 : 18) + 8 + packet.Length + (packet.Length & 1)];

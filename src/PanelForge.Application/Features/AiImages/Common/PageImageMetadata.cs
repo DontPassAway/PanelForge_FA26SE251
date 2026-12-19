@@ -106,8 +106,11 @@ internal static class PageImageMetadata
             while (end < src.Length - 1)
             {
                 if (src[end] != 0xff) { end++; continue; }
-                if (src[end + 1] is not (0 or >= 0xd0 and <= 0xd7)) break;
-                end += 2;
+                var next = end + 1;
+                while (next < src.Length && src[next] == 0xff) next++; // fill trước marker
+                if (next == src.Length) break;
+                if (src[next] is not (>= 0xd0 and <= 0xd7) && !(next == end + 1 && src[next] == 0)) break;
+                end = next + 1;
             }
             output.Write(src[..end]);
             src = src[end..];
@@ -136,9 +139,9 @@ internal static class PageImageMetadata
         {
             var type = Encoding.ASCII.GetString(src[..4]);
             if (type == "VP8X" && total >= 18) flags = (int)output.Position + 8;
-            if (type == "ANMF" && total >= 24)
+            if (type == "ANMF")
                 WriteFrame(src[..total], output);
-            else if (type is "VP8X" or "ICCP" or "ALPH" or "ANIM" or "ANMF" or "VP8 " or "VP8L")
+            else if (type is "VP8X" or "ICCP" or "ALPH" or "ANIM" or "VP8 " or "VP8L")
                 output.Write(src[..total]);
             else if (type == "EXIF")
                 orientation ??= Orientation(src.Slice(8, (int)ReadUInt32LittleEndian(src[4..])));
@@ -158,9 +161,11 @@ internal static class PageImageMetadata
     // ANMF có header 16 byte, theo sau là các chunk riêng của từng khung.
     private static void WriteFrame(ReadOnlySpan<byte> frame, MemoryStream output)
     {
+        int size = (int)ReadUInt32LittleEndian(frame[4..]);
+        if (size < 16) { output.Write(frame); return; }
         var start = (int)output.Position;
         output.Write(frame[..24]);
-        var chunks = frame[24..];
+        var chunks = frame.Slice(24, size - 16); // Không tính byte đệm ngoài ANMF.
         int total;
         while ((total = WebpChunkSize(chunks)) > 0)
         {
@@ -169,7 +174,8 @@ internal static class PageImageMetadata
             chunks = chunks[total..];
         }
         output.Write(chunks);
-        var removed = frame.Length - ((int)output.Position - start);
-        WriteUInt32LittleEndian(output.GetBuffer().AsSpan(start + 4), ReadUInt32LittleEndian(frame[4..]) - (uint)removed);
+        var written = (int)output.Position - start - 8;
+        WriteUInt32LittleEndian(output.GetBuffer().AsSpan(start + 4), (uint)written);
+        if ((written & 1) != 0) output.WriteByte(0);
     }
 }

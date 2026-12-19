@@ -86,15 +86,19 @@ public sealed class AiContentLabelTests
     [InlineData(false, SKEncodedImageFormat.Jpeg)]
     [InlineData(true, SKEncodedImageFormat.Webp)]
     [InlineData(false, SKEncodedImageFormat.Webp)]
-    public async Task PageImage_IsLabeledOnlyWhenAiPixelsAreInFinal(bool aiInFinal, SKEncodedImageFormat format)
+    [InlineData(true, SKEncodedImageFormat.Webp, true)]
+    [InlineData(false, SKEncodedImageFormat.Webp, true)]
+    public async Task PageImage_IsLabeledOnlyWhenAiPixelsAreInFinal(bool aiInFinal, SKEncodedImageFormat format,
+        bool labeledWebp = false)
     {
         var workspaceId = Guid.NewGuid();
         var chapterId = Guid.NewGuid();
         var page = Page.CreateNew(chapterId, 1, default, 1200, 1800, 300);
         var ink = PipelineStage.Create(Guid.NewGuid(), "Ink", "ink", 3, allowedRole: WorkspaceRole.Artist);
         ink.SetAiImage(AiImageTool.LineArt, true); // điểm ảnh AI vào bản cuối
-        var source = PageImageMetadataTests.Sample(format, true, 6, false);
-        var stored = AiContentLabel.Embed(source, AiContentLabel.TrainedAlgorithmicMedia);
+        var source = PageImageMetadataTests.Sample(format, true, 6, clean: labeledWebp);
+        var stored = AiContentLabel.Embed(source, AiContentLabel.TrainedAlgorithmicMedia, publicPage: labeledWebp);
+        if (labeledWebp) Assert.Equal(AiContentLabel.TrainedAlgorithmicMedia, AiContentLabel.Read(stored));
         var original = stored.ToArray();
         var asset = Asset.Create(workspaceId, AssetRules.ComputeSha256(stored), stored.Length, AssetRules.DetectImageContentType(stored)!);
         var artwork = AssetReference.Create(asset.Id, workspaceId, chapterId, page.Id, ink.Id, 1, null, "trang.png", Guid.NewGuid(),

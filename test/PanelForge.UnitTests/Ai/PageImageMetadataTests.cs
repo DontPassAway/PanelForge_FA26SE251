@@ -135,7 +135,8 @@ public sealed class PageImageMetadataTests
     public void KeepsAnimationAndCriticalChunks()
     {
         byte[] header = Encode(SKEncodedImageFormat.Png)[..33];
-        byte[] chunks = [.. Png("acTL", [1]), .. Png("fcTL", [2]), .. Png("fdAT", [3]), .. Png("ABCD", [4])];
+        string[] types = ["acTL", "fcTL", "fdAT", "ABCD", "gAMA", "sRGB", "cHRM", "cICP", "tRNS", "sBIT", "bKGD"];
+        byte[] chunks = types.SelectMany(type => Png(type, [1])).ToArray();
         Assert.Equal(header.Concat(chunks).ToArray(), PageImageMetadata.Strip([.. header, .. Png("tIME", Private), .. chunks]));
 
         var vp8x = Chunk("VP8X", [2, .. new byte[9]]);
@@ -143,6 +144,52 @@ public sealed class PageImageMetadataTests
         byte[] frame = [.. new byte[16], .. Chunk("ALPH", [1]), .. Chunk("VP8 ", [2])];
         var input = Riff([.. vp8x, .. anim, .. Chunk("ANMF", [.. frame, .. Chunk("JUNK", Private)])]);
         Assert.Equal(Riff([.. vp8x, .. anim, .. Chunk("ANMF", frame)]), PageImageMetadata.Strip(input));
+    }
+
+    [Fact]
+    public void Jfif_RemovesRgbThumbnailAndKeepsDensity()
+    {
+        byte[] input = [255, 216, .. Segment(0xe0, [.. Jfif[..^2], 1, 1, 10, 20, 30]), 255, 217];
+        byte[] expected = [255, 216, .. Segment(0xe0, Jfif), 255, 217];
+        Assert.Equal(expected, PageImageMetadata.Strip(input));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(6)]
+    [InlineData(9)]
+    public void Orientation_FollowsIfdOffsetAndSkipsGpsPointer(byte value)
+    {
+        byte[] tiff = [73, 73, 42, 0, 12, 0, 0, 0, 0, 0, 0, 0, 2, 0,
+            0x25, 0x88, 4, 0, 1, 0, 0, 0, 42, 0, 0, 0, .. Exif(true, value)[10..], .. Private];
+        var input = Riff(Chunk("EXIF", tiff));
+        Assert.Equal(Riff(value == 6 ? Chunk("EXIF", Exif(true, 6)) : []), PageImageMetadata.Strip(input));
+    }
+
+    [Fact]
+    public void RestartFillBytes_KeepEntropyAndFilterLaterMarkers()
+    {
+        byte[] first = [255, 216, .. Segment(0xda, [1, 1, 0, 0, 0, 0]), 10, 255, 0, 11,
+            .. Enumerable.Range(0xd0, 8).SelectMany(rst => new byte[] { 255, (byte)rst, 12 }),
+            255, 255, 0xd0, 13];
+        byte[] last = [.. Segment(0xda, [1, 1, 0, 1, 63, 0]), 14, 255, 217];
+        byte[] input = [.. first, .. Segment(0xfe, Private), .. Segment(0xe1, Private), .. last, .. Private];
+        Assert.Equal(first.Concat(last).ToArray(), PageImageMetadata.Strip(input));
+    }
+
+    [Theory]
+    [InlineData("VP8 ")]
+    [InlineData("VP8L")]
+    public void OddFrame_SeparatesOuterPaddingFromPayload(string type)
+    {
+        var payload = Chunk(type, [1, 2, 3])[..^1];
+        var frame = Chunk("ANMF", [.. new byte[16], .. Chunk("JUNK", Private), .. payload]);
+        frame[^1] = 0xab; // Byte đệm ngoài ANMF không thuộc payload.
+        Assert.Equal(Riff(Chunk("ANMF", [.. new byte[16], .. payload])), PageImageMetadata.Strip(Riff(frame)));
+
+        // Không mượn byte đệm ngoài để hoàn tất chunk con bị cắt.
+        var incomplete = Riff(Chunk("ANMF", [.. new byte[16], .. Chunk(type, [1, 2]), .. Chunk("JUNK", [3])[..^1]]));
+        Assert.Equal(incomplete, PageImageMetadata.Strip(incomplete));
     }
 
     [Fact]
@@ -168,13 +215,56 @@ public sealed class PageImageMetadataTests
         foreach (var format in new[] { SKEncodedImageFormat.Png, SKEncodedImageFormat.Jpeg, SKEncodedImageFormat.Webp })
         {
             var input = Sample(format, false, 6, false);
-            for (int i = 0; i < input.Length; i++) PageImageMetadata.Strip(input[..i]);
+            for (int i = 0; i < input.Length; i++)
+            {
+                var clean = PageImageMetadata.Strip(input[..i]);
+                if (format == SKEncodedImageFormat.Webp)
+                    AiContentLabel.Read(AiContentLabel.Embed(clean, AiContentLabel.TrainedAlgorithmicMedia, publicPage: true));
+            }
         }
         byte[] png = [.. Encode(SKEncodedImageFormat.Png)[..33], 255, 255, 255, 255, .. "IDAT1234"u8];
         byte[] webp = Riff([.. "VP8 "u8, 255, 255, 255, 255]);
         byte[] jpeg = [255, 216, 255, 225, 255, 255, 3];
         foreach (var file in new[] { png, webp, jpeg, Private })
             Assert.Equal(file, PageImageMetadata.Strip(file));
+    }
+
+    [Fact]
+    public void Webp_DoesNotAppendXmpAfterGarbageOrExistingXmp()
+    {
+        var webp = Sample(SKEncodedImageFormat.Webp, true, 1, true);
+        foreach (byte[] suffix in new[] { new byte[] { 1, 2, 3 }, Chunk("XMP ", Private) })
+        {
+            var input = Riff([.. webp[12..], .. suffix]);
+            var original = input.ToArray();
+            Assert.Equal(original, AiContentLabel.Embed(input, AiContentLabel.TrainedAlgorithmicMedia, publicPage: true));
+        }
+    }
+
+    [Theory]
+    [InlineData(SKWebpEncoderCompression.Lossless)]
+    [InlineData(SKWebpEncoderCompression.Lossy)]
+    public void Webp_PreservesAlphaWhenLabeling(SKWebpEncoderCompression compression)
+    {
+        using var bitmap = new SKBitmap(8, 8);
+        bitmap.Erase(SKColors.Green);
+        bitmap.SetPixel(1, 2, new SKColor(100, 120, 140, 80));
+        using var pixmap = bitmap.PeekPixels();
+        using var data = pixmap.Encode(new SKWebpEncoderOptions(compression, 90));
+        var original = data.ToArray();
+        if (compression == SKWebpEncoderCompression.Lossless)
+            Assert.True(original.AsSpan(12).StartsWith("VP8L"u8));
+        else
+        {
+            Assert.True(original.AsSpan().IndexOf("ALPH"u8) > 0);
+            Assert.True(original.AsSpan().IndexOf("VP8 "u8) > 0);
+        }
+        var clean = PageImageMetadata.Strip(original);
+        Assert.Equal(original, clean);
+        var labeled = AiContentLabel.Embed(clean, AiContentLabel.TrainedAlgorithmicMedia, publicPage: true);
+        Assert.Equal(0x10, labeled[20] & 0x10);
+        Assert.Equal(AiContentLabel.TrainedAlgorithmicMedia, AiContentLabel.Read(labeled));
+        SamePixels(original, labeled);
     }
 
     [Fact]
