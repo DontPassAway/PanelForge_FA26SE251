@@ -15,8 +15,8 @@ internal sealed class AssetConfiguration : IEntityTypeConfiguration<Asset>
 
         builder.Property(a => a.WorkspaceId).HasColumnName("workspace_id").HasColumnType("uuid").IsRequired();
         builder.Property(a => a.Sha256).HasColumnName("sha256").HasColumnType("varchar(64)").IsRequired();
-        // BR-13: một nội dung chỉ có một Asset trong mỗi Workspace
-        builder.HasIndex(a => new { a.WorkspaceId, a.Sha256 }).IsUnique().HasDatabaseName("ix_assets_workspace_sha256");
+        // BR-13: một nội dung chỉ có một Asset còn sống trong mỗi Workspace (Asset đã xoá mềm không chiếm chỗ)
+        builder.HasIndex(a => new { a.WorkspaceId, a.Sha256 }).IsUnique().HasFilter("is_deleted = false").HasDatabaseName("ix_assets_workspace_sha256");
 
         builder.Property(a => a.SizeBytes).HasColumnName("size_bytes").HasColumnType("bigint").IsRequired();
         builder.Property(a => a.ContentType).HasColumnName("content_type").HasColumnType("varchar(100)").IsRequired();

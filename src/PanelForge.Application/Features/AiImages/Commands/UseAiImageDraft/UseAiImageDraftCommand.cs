@@ -85,6 +85,7 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
 
         var isPageOrPatch = draft.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch;
         List<Panel>? panels = null;
+        int? patchVersion = null; // Patch: version mới = bản nền đã kiểm + 1; bản chen vào giữa thành xung đột unique (409)
         Panel? panel = null;
         if (isPageOrPatch)
         {
@@ -118,6 +119,7 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
                 if (baseReason is not null || baseRef?.Id != draft.BaseReferenceId)
                     return Fail(baseReason ?? "Bản cả trang mới nhất đã thay đổi sau khi sinh nháp vá. Hãy sinh lại trên bản mới nhất.",
                         ResultErrorCodes.Conflict);
+                patchVersion = baseRef?.VersionNumber + 1;
             }
         }
         else if (draft.InputAssetReferenceId is not null)
@@ -176,7 +178,7 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
 
         Guid? refPanelId = isPageOrPatch ? null : draft.PanelId;
         var reference = AssetReference.Create(asset.Id, draft.WorkspaceId, chapterId, pageId, stageId,
-            await ArtworkWriteRules.NextVersionAsync(_db, pageId, refPanelId, stageId, ct), null,
+            patchVersion ?? await ArtworkWriteRules.NextVersionAsync(_db, pageId, refPanelId, stageId, ct), null,
             $"ai-draft-{draft.Id:N}", cmd.UserId, refPanelId, sourceAiImageDraftId: draft.Id);
         reference.CreatedBy = cmd.UserId.ToString();
         _db.AssetReferences.Add(reference);

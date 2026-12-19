@@ -910,4 +910,139 @@ public sealed class UseDownloadAndRule2Tests
         await _db.SaveChangesAsync();
         Assert.Equal(ResultErrorCodes.Conflict, (await DownloadAsync(s.Series.Id, draft.Id, s.Artist)).ErrorCode);
     }
+
+    // ── TASK-456.25 ──
+
+    private async Task<(AiImageDraft Draft, AssetReference BaseRef)> ReadyPatchAsync(PageSeed s, Guid? baseSourceDraftId, byte salt)
+    {
+        var baseAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: salt));
+        var baseRef = AssetReference.Create(baseAsset.Id, s.Series.WorkspaceId, s.Chapter.Id, s.Page.Id, s.Stage.Id, 1, null, "base.png",
+            s.Artist, sourceAiImageDraftId: baseSourceDraftId);
+        _db.AssetReferences.Add(baseRef);
+        var geom = PageGeometry.Read(s.Page.WidthPx, s.Page.HeightPx, [s.Panel], [new PageCanvas(800, 1200)]).Value!;
+        var patch = AiImageDraft.CreateForPatch(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id, s.Stage.Id,
+            baseRef.Id, s.Panel.Id, AiImageTool.TextToImage, s.Artist, null, "patch", "patch-text-to-image@1",
+            "[]", "[]", null, null, "Gemini", "m", new PageDraftSnapshot(geom, []).Write(), PageGeometry.Hash(geom));
+        var patchAsset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: (byte)(salt + 50)));
+        patch.Start(Guid.NewGuid());
+        patch.MarkReady(patchAsset.Id, patchAsset.Sha256, "Gemini", "m", new AiImageCheckResult([], []));
+        _db.AiImageDrafts.Add(patch);
+        await _db.SaveChangesAsync();
+        return (patch, baseRef);
+    }
+
+    private async Task<string> DownloadLabelAsync(Guid seriesId, Guid draftId, Guid userId)
+    {
+        var dl = await DownloadAsync(seriesId, draftId, userId);
+        Assert.True(dl.IsSuccess, dl.ErrorMessage);
+        using var buffer = new MemoryStream();
+        await dl.Value!.Content.CopyToAsync(buffer);
+        return AiContentLabel.Read(buffer.ToArray())!;
+    }
+
+    [Fact]
+    public async Task DownloadPatchDraft_OnHandDrawnBase_CarriesCompositeLabel_SameAsAfterUse()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var (patch, _) = await ReadyPatchAsync(s, baseSourceDraftId: null, salt: 1);
+
+        Assert.Equal(AiContentLabel.CompositeWithTrainedAlgorithmicMedia, await DownloadLabelAsync(s.Series.Id, patch.Id, s.Artist));
+    }
+
+    [Fact]
+    public async Task DownloadPatchDraft_OnAiBase_AndPageDraft_KeepTrainedLabel()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var pageDraft = await CreateReadyPageDraftAsync(s);
+        var (patch, _) = await ReadyPatchAsync(s, baseSourceDraftId: pageDraft.Id, salt: 2);
+
+        Assert.Equal(AiContentLabel.TrainedAlgorithmicMedia, await DownloadLabelAsync(s.Series.Id, patch.Id, s.Artist));
+        Assert.Equal(AiContentLabel.TrainedAlgorithmicMedia, await DownloadLabelAsync(s.Series.Id, pageDraft.Id, s.Artist));
+    }
+
+    private AiImageDraft ReferenceDraft(PageSeed s, bool ready, AiImageDraftKind? bible = null)
+    {
+        var draft = bible is null
+            ? AiImageDraft.Create(s.Series.WorkspaceId, s.Series.Id, s.Chapter.Id, s.Page.Id, s.Panel.Id, null,
+                AiImageTool.TextToImage, AiImageDraftPurpose.Reference, false, s.Artist, null, "p", "text-to-image@1",
+                "[]", "[]", null, null, "Gemini", "m")
+            : AiImageDraft.CreateForBibleEntry(s.Series.WorkspaceId, s.Series.Id, Guid.NewGuid(), s.Artist, null, "p",
+                "bible@1", "[]", "[]", null, "Gemini", "m");
+        draft.Start(Guid.NewGuid());
+        if (ready)
+        {
+            var asset = StoreBlob(s.Series.WorkspaceId, PngBytes(colored: false, salt: (byte)Random.Shared.Next(1, 250)));
+            draft.MarkReady(asset.Id, asset.Sha256, "Gemini", "m");
+        }
+        else draft.MarkFailed("PROVIDER_ERROR", "err");
+        _db.AiImageDrafts.Add(draft);
+        return draft;
+    }
+
+    [Fact]
+    public async Task Rule2_ReferencePreviewWithImage_CountsForEveryStageOfPage_FailedReferenceAndBibleDoNot()
+    {
+        var (s, _) = await SetupNonGateInkAsync();
+
+        ReferenceDraft(s, ready: false);
+        ReferenceDraft(s, ready: true, bible: AiImageDraftKind.Bible);
+        await _db.SaveChangesAsync();
+        Assert.False(await AiImageProvenanceRules.RequiresAiReviewAsync(_db, s.Stage.Id, [s.Page.Id], []),
+            "nháp Reference lỗi không ảnh và nháp Bible không ảnh hưởng");
+
+        ReferenceDraft(s, ready: true);
+        await _db.SaveChangesAsync();
+        Assert.True(await AiImageProvenanceRules.RequiresAiReviewAsync(_db, s.Stage.Id, [s.Page.Id], []),
+            "Reference đã ra ảnh (PipelineStageId = null) áp cho mọi công đoạn của trang");
+        Assert.False(await AiImageProvenanceRules.RequiresAiReviewAsync(_db, s.Stage.Id, [Guid.NewGuid()], []), "trang khác không bị ảnh hưởng");
+    }
+
+    [Fact]
+    public async Task Cleanup_BatchIsNotBlockedByDeletedOrHeldAssetsAhead()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        var user = s.Artist;
+        var settings = new AiAgentSettings();
+        AiImageDraft BibleDraft(Asset asset)
+        {
+            var d = AiImageDraft.CreateForBibleEntry(s.Series.WorkspaceId, s.Series.Id, Guid.NewGuid(), user, null, "p", "bible@1",
+                "[]", "[]", null, "Gemini", "m");
+            d.Start(Guid.NewGuid());
+            d.MarkReady(asset.Id, asset.Sha256, "Gemini", "m");
+            return d;
+        }
+        Asset NewAsset() => StoreBlob(s.Series.WorkspaceId, Guid.NewGuid().ToByteArray().Concat(new byte[40]).ToArray());
+
+        var expired = new List<AiImageDraft>();
+        var removed = new List<Asset>();
+        var deletable = new List<Asset>();
+        for (var i = 0; i < CleanupAiImageDraftFilesCommand.BatchSize + 20; i++)
+        {
+            var asset = NewAsset();
+            var d = BibleDraft(asset);
+            expired.Add(d);
+            if (i % 2 == 0) removed.Add(asset);
+            else _db.AiImageDrafts.Add(BibleDraft(asset)); // nháp khác cùng hash còn sống (Ready) giữ file lại
+        }
+        for (var i = 0; i < 3; i++)
+        {
+            var asset = NewAsset();
+            deletable.Add(asset);
+            expired.Add(BibleDraft(asset));
+        }
+        _db.AiImageDrafts.AddRange(expired);
+        await _db.SaveChangesAsync();
+        foreach (var d in expired.Select(e => e)) { d.Discard(user); }
+        await _db.SaveChangesAsync();
+        foreach (var d in expired) _db.Entry(d).Property(x => x.DecidedAt).CurrentValue = DateTime.UtcNow.AddDays(-60);
+        _db.Assets.RemoveRange(removed);
+        await _db.SaveChangesAsync();
+
+        var deleted = await new CleanupAiImageDraftFilesCommandHandler(_db, _storage.Object, settings,
+            NullLogger<CleanupAiImageDraftFilesCommandHandler>.Instance).Handle(new CleanupAiImageDraftFilesCommand(), default);
+
+        Assert.Equal(3, deleted);
+        foreach (var a in deletable) _storage.Verify(x => x.DeleteAsync(a.StorageKey, It.IsAny<CancellationToken>()), Times.Once);
+        _storage.Verify(x => x.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+    }
 }

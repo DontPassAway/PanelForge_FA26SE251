@@ -24,7 +24,7 @@ public sealed record GetProvenanceReportQuery(Guid SeriesId, Guid ChapterId, Gui
 /// Run, Step, Suggestion, Decision, Revision, Snapshot. Nháp ảnh AI là Suggestion có Details.Kind = "AiImage" (prompt, model,
 /// seed, sha256, đầu vào, bản nền, khung vá, người sinh, người quyết nằm luôn trong Details, không có node Decision riêng).
 /// Revision artwork có <c>origin</c> = <c>AI | NoAiDetected | Unassessed</c> và <c>production.aiSource</c> =
-/// <c>AiDraft | AiThumbnail | AiDownload | NoAiDetected | Unassessed</c> (<c>production.inputFreshness</c> = <c>Current | Outdated | Unknown | null</c>).
+/// <c>AiDraft | AiThumbnail | AiDownload | AiBackground | NoAiDetected | Unassessed</c> (AiBackground = artwork không có dòng AI nhưng khai báo giữ nền AI, <c>origin</c> = AI) (<c>production.inputFreshness</c> = <c>Current | Outdated | Unknown | null</c>).
 /// Revision kịch bản giữ <c>origin</c> = <c>Human | AI</c>; Lettering và Review giữ <c>origin</c> = <c>Human</c>.
 /// </param>
 /// <param name="Details">Trường provenance theo loại node (model, promptRef, tham số, người quyết, mức sửa, hash...).</param>

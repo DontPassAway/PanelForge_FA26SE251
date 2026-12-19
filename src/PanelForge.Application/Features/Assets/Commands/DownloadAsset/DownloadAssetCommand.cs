@@ -127,31 +127,6 @@ public sealed class DownloadAssetCommandHandler : IRequestHandler<DownloadAssetC
         if (draft.Kind != AiImageDraftKind.Patch)
             return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
 
-        var visited = new HashSet<Guid> { reference.Id };
-        var nextBaseId = draft.BaseReferenceId;
-        while (nextBaseId is { } baseId && visited.Add(baseId))
-        {
-            var baseRef = await _db.AssetReferences.AsNoTracking()
-                .Where(r => r.Id == baseId)
-                .Select(r => new { r.SourceAiSuggestionId, r.SourceAiImageDraftId })
-                .FirstOrDefaultAsync(ct);
-            if (baseRef is null) return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
-            if (baseRef.SourceAiSuggestionId is not null) return AiContentLabel.TrainedAlgorithmicMedia;
-            if (baseRef.SourceAiImageDraftId is not { } baseDraftId)
-                return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
-
-            var baseDraft = await _db.AiImageDrafts.AsNoTracking()
-                .Where(d => d.Id == baseDraftId)
-                .Select(d => new { d.Kind, d.BaseReferenceId })
-                .FirstOrDefaultAsync(ct);
-            if (baseDraft is null) return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
-            if (baseDraft.Kind is AiImageDraftKind.Page or AiImageDraftKind.Panel)
-                return AiContentLabel.TrainedAlgorithmicMedia;
-            if (baseDraft.Kind != AiImageDraftKind.Patch)
-                return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
-            nextBaseId = baseDraft.BaseReferenceId;
-        }
-
-        return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
+        return await AiImageProvenanceRules.PatchBaseLabelAsync(_db, draft.BaseReferenceId, reference.Id, ct);
     }
 }
