@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.Chapters.Commands.CreateChapter;
 using PanelForge.Application.Features.Series.Commands.CreateSeries;
@@ -179,5 +180,18 @@ public class SeriesCollaborationTests
             .ContainSingle(c => c.SeriesTitle == "Nguyên tác" && c.ProposedByName == "Writer");
         (await Queries.Handle(new GetStudioCollaborationInboxQuery(_studio.Id, _writer.Id), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+    }
+
+    [Fact]
+    public async Task Lists_SkipProposals_WhenSourceSeriesIsDeleted()
+    {
+        var proposal = (await Propose()).Value!;
+        _db.ChangeTracker.Clear();
+        _db.Series.Remove(await _db.Series.SingleAsync(s => s.Id == proposal.SourceSeriesId));
+        await _db.SaveChangesAsync();
+
+        (await Queries.Handle(new GetMySeriesCollaborationsQuery(_writer.Id), default)).Value.Should().BeEmpty();
+        (await Queries.Handle(new GetStudioCollaborationInboxQuery(_studio.Id, _producer.Id), default)).Value.Should().BeEmpty();
+        (await _db.SeriesCollaborations.CountAsync()).Should().Be(1);
     }
 }

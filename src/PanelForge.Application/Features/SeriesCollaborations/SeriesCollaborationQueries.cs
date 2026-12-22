@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.ScriptVersions;
+using PanelForge.Domain.Entities.Collaboration;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.SeriesCollaborations;
@@ -28,9 +29,13 @@ public sealed class SeriesCollaborationQueryHandlers(IPanelForgeDbContext db) :
     IRequestHandler<GetCollaborationSampleQuery, Result<CollaborationSampleScriptDto>>,
     IRequestHandler<GetStudioChapterStatesQuery, Result<IReadOnlyList<StudioChapterStateDto>>>
 {
+    // Nguyên tác đã xoá mềm thì đề nghị không còn tên và không mở được, nên không liệt kê.
+    private IQueryable<SeriesCollaboration> WithLiveSource =>
+        db.SeriesCollaborations.AsNoTracking().Where(c => db.Series.Any(s => s.Id == c.SourceSeriesId));
+
     public async Task<Result<IReadOnlyList<SeriesCollaborationDto>>> Handle(GetMySeriesCollaborationsQuery q, CancellationToken ct)
     {
-        var items = await db.SeriesCollaborations.AsNoTracking()
+        var items = await WithLiveSource
             .Where(c => c.ProposedByUserId == q.UserId)
             .OrderByDescending(c => c.CreatedAt)
             .ToListAsync(ct);
@@ -43,7 +48,7 @@ public sealed class SeriesCollaborationQueryHandlers(IPanelForgeDbContext db) :
             return Result<IReadOnlyList<SeriesCollaborationDto>>.Failure(
                 "Chỉ Producer của Studio xem được đề nghị hợp tác.", ResultErrorCodes.Forbidden);
 
-        var items = await db.SeriesCollaborations.AsNoTracking()
+        var items = await WithLiveSource
             .Where(c => c.StudioWorkspaceId == q.WorkspaceId)
             .OrderByDescending(c => c.CreatedAt)
             .ToListAsync(ct);
