@@ -32,7 +32,7 @@ public sealed class GetAdminStudioPlansQueryHandler : IRequestHandler<GetAdminSt
             .Select(g => new { PlanId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.PlanId, x => x.Count, ct);
 
-        // Nhận gói Miễn phí không có giao dịch Ví (OPS-43), lượt nhận chỉ nằm ở audit log.
+        // Lượt nhận gói Miễn phí cũ (OPS-43, ngừng cấp theo Q67) không có giao dịch Ví, chỉ nằm ở audit log.
         var claims = await db.AuditLogs.AsNoTracking()
             .Where(a => a.Action == StudioPlanAudit.FreePlanClaimed && a.EntityName == nameof(StudioPlan))
             .GroupBy(a => a.EntityId)

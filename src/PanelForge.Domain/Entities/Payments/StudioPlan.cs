@@ -8,8 +8,9 @@ namespace PanelForge.Domain.Entities.Payments;
 /// Mua lần đầu: được quyền tạo Studio và nhận tài nguyên của gói vào kho (<see cref="Workspaces.StudioResourcePool"/>);
 /// mua tiếp: chỉ cộng tài nguyên. Gói không bị xóa (giao dịch cũ trỏ tới gói), Admin ẩn gói bằng <see cref="IsActive"/>.
 /// Giá và tài nguyên lúc mua được chụp lại trên giao dịch và audit log, nên sửa gói không đổi lịch sử.
-/// OPS-43 (2026-12-08): gói có loại <see cref="StudioPlanKind"/>. Chỉ gói mở Studio được giá 0đ (gói Miễn phí);
-/// gói mua thêm vẫn từ <see cref="MinPriceVnd"/>.
+/// OPS-43 (2026-12-08): gói có loại <see cref="StudioPlanKind"/>.
+/// Q67 (2026-12-22): mọi gói phải từ <see cref="MinPriceVnd"/>. Gói mở Studio 0đ có từ trước chỉ còn lưu được ở
+/// trạng thái ẩn, để Admin cất gói mà lịch sử lượt nhận không đổi giá.
 /// </summary>
 public class StudioPlan : BaseEntity
 {
@@ -48,7 +49,8 @@ public class StudioPlan : BaseEntity
         if (!Enum.IsDefined(kind))
             throw new ArgumentOutOfRangeException(nameof(kind), "Loại gói không hợp lệ.");
         var plan = new StudioPlan { Kind = kind };
-        plan.Apply(name, description, priceVnd, storageBytes, aiTokens, maxStudios, isHighlighted, sortOrder, isActive, changedByUserId);
+        plan.Apply(name, description, priceVnd, storageBytes, aiTokens, maxStudios, isHighlighted, sortOrder, isActive, changedByUserId,
+            allowFree: false);
         return plan;
     }
 
@@ -56,13 +58,14 @@ public class StudioPlan : BaseEntity
         string name, string? description, int priceVnd, long storageBytes, long aiTokens, int? maxStudios,
         bool isHighlighted, int sortOrder, bool isActive, Guid changedByUserId)
     {
-        Apply(name, description, priceVnd, storageBytes, aiTokens, maxStudios, isHighlighted, sortOrder, isActive, changedByUserId);
+        Apply(name, description, priceVnd, storageBytes, aiTokens, maxStudios, isHighlighted, sortOrder, isActive, changedByUserId,
+            allowFree: IsFree && !isActive);
         UpdatedAt = DateTime.UtcNow;
     }
 
     private void Apply(
         string name, string? description, int priceVnd, long storageBytes, long aiTokens, int? maxStudios,
-        bool isHighlighted, int sortOrder, bool isActive, Guid changedByUserId)
+        bool isHighlighted, int sortOrder, bool isActive, Guid changedByUserId, bool allowFree)
     {
         var trimmedName = name?.Trim();
         if (string.IsNullOrEmpty(trimmedName) || trimmedName.Length > NameMaxLength)
@@ -72,11 +75,9 @@ public class StudioPlan : BaseEntity
         if (trimmedDescription?.Length > DescriptionMaxLength)
             throw new ArgumentException($"Mô tả gói tối đa {DescriptionMaxLength} ký tự.", nameof(description));
 
-        var freeAllowed = Kind == StudioPlanKind.OpenStudio && priceVnd == 0;
-        if (!freeAllowed && priceVnd is < MinPriceVnd or > MaxPriceVnd)
-            throw new ArgumentOutOfRangeException(nameof(priceVnd), Kind == StudioPlanKind.OpenStudio
-                ? $"Giá gói mở Studio phải là 0đ (Miễn phí) hoặc từ {MinPriceVnd:N0}đ đến {MaxPriceVnd:N0}đ."
-                : $"Giá gói mua thêm phải từ {MinPriceVnd:N0}đ đến {MaxPriceVnd:N0}đ.");
+        if (!(allowFree && priceVnd == 0) && priceVnd is < MinPriceVnd or > MaxPriceVnd)
+            throw new ArgumentOutOfRangeException(nameof(priceVnd),
+                $"Giá {(Kind == StudioPlanKind.OpenStudio ? "gói mở Studio" : "gói mua thêm")} phải từ {MinPriceVnd:N0}đ đến {MaxPriceVnd:N0}đ.");
 
         // Gói phải cho người mua ít nhất một loại tài nguyên, nếu không thì là bán quyền rỗng.
         if (storageBytes is < 0 or > MaxStorageBytes || aiTokens is < 0 or > MaxAiTokens || storageBytes + aiTokens == 0)

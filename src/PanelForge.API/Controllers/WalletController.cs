@@ -104,7 +104,7 @@ public class WalletController : ControllerBase
     /// <summary>
     /// POST /api/wallet/studio-plans/{id}/purchase
     /// Mua gói Studio bằng số dư Ví (D13): lần đầu cấp quyền tạo Studio, mọi lần cộng tài nguyên của gói vào kho.
-    /// OPS-43: gói mở Studio 0đ nhận một lần khi chưa có quyền (409 ALREADY_OWNED nếu đã có); gói mua thêm cần quyền trước (403).
+    /// Gói mua thêm cần quyền tạo Studio trước (403). Gói mở Studio 0đ đã ngừng cấp (404, Q67).
     /// </summary>
     [HttpPost("studio-plans/{id:guid}/purchase")]
     [ProducesResponseType(typeof(PurchaseStudioPlanResponse), StatusCodes.Status200OK)]
