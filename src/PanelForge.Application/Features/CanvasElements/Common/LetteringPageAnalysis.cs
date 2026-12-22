@@ -71,19 +71,19 @@ public static class LetteringPageAnalysis
     }
 
     /// <summary>BR-05: dòng phải tồn tại, cùng Chapter với Page, và element phải là loại chữ. Trả (dòng, null) hoặc (null, lỗi).</summary>
-    public static async Task<(LineFacts? Line, string? Error)> ResolveLineAsync(
+    public static async Task<(LineFacts? Line, string? Error, string? Code)> ResolveLineAsync(
         IPanelForgeDbContext db, Guid lineId, Page page, string elementType, CancellationToken ct)
     {
         if (!Page.TextElementTypes.Contains(elementType))
-            return (null, $"Chỉ element chữ ({string.Join(", ", Page.TextElementTypes)}) mới gắn được ScriptLine.");
+            return (null, $"Chỉ element chữ ({string.Join(", ", Page.TextElementTypes)}) mới gắn được ScriptLine.", null);
 
         var line = await db.ScriptLines.AsNoTracking()
             .Where(l => l.Id == lineId)
             .Select(l => new LineFacts(l.DialogueText ?? l.StageDirection, null, l.LineOrder, l.ChapterId))
             .FirstOrDefaultAsync(ct);
 
-        if (line is null) return (null, $"ScriptLine {lineId} không tồn tại.");
-        if (line.ChapterId != page.ChapterId) return (null, $"ScriptLine {lineId} không thuộc Chapter của Page {page.Id}.");
-        return (line, null);
+        if (line is null) return (null, $"ScriptLine {lineId} không tồn tại.", PanelForge.Application.Common.ResultErrorCodes.NotFound);
+        if (line.ChapterId != page.ChapterId) return (null, $"ScriptLine {lineId} không thuộc Chapter của Page {page.Id}.", null);
+        return (line, null, null);
     }
 }

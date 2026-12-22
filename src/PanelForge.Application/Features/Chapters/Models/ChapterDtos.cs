@@ -2,7 +2,7 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Models;
 
-public sealed record ChapterDto(
+public record ChapterDto(
     Guid Id,
     Guid SeriesId,
     decimal ChapterNumber,
@@ -31,8 +31,21 @@ public sealed record ChapterDto(
     bool IsHandedOff = false,
     DateTime? HandedOffAt = null,
     Guid? HandedOffById = null,
-    Guid? FrozenScriptVersionId = null
+    Guid? FrozenScriptVersionId = null,
+    // PG-3 (spec V3 §14): số trang mục tiêu, mặc định 20
+    int TargetPageCount = 20
 );
+
+/// <summary>PUT /api/chapters/{id}: ChapterDto cộng các tuyến còn hẹn trả ở số chương cũ (N2, không tự sửa tuyến).</summary>
+public sealed record UpdateChapterResultDto : ChapterDto
+{
+    public UpdateChapterResultDto(ChapterDto chapter, IReadOnlyList<ThreadRefDto> threadsPointingAtOldNumber) : base(chapter)
+        => ThreadsPointingAtOldNumber = threadsPointingAtOldNumber;
+
+    public IReadOnlyList<ThreadRefDto> ThreadsPointingAtOldNumber { get; init; }
+}
+
+public sealed record ThreadRefDto(Guid ThreadId, string Title);
 
 public sealed record ChapterPageSummaryDto(
     Guid Id,
@@ -72,14 +85,17 @@ public sealed record ChapterDetailDto(
     bool IsHandedOff = false,
     DateTime? HandedOffAt = null,
     Guid? HandedOffById = null,
-    Guid? FrozenScriptVersionId = null
+    Guid? FrozenScriptVersionId = null,
+    // PG-3 (spec V3 §14): số trang mục tiêu, mặc định 20
+    int TargetPageCount = 20
 );
 
 public sealed record CreateChapterRequest(
     decimal ChapterNumber,
     string? Title = null,
     DateOnly? TargetReleaseDate = null,
-    string? Outline = null
+    string? Outline = null,
+    int? TargetPageCount = null
 );
 
 public sealed record UpdateChapterRequest(
@@ -88,5 +104,6 @@ public sealed record UpdateChapterRequest(
     bool IncrementVersion = false,
     string? Outline = null,
     long? ExpectedChapterVersion = null,
-    decimal? ChapterNumber = null
+    decimal? ChapterNumber = null,
+    int? TargetPageCount = null
 );

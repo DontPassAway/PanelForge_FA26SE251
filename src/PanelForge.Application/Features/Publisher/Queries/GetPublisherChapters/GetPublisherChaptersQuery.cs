@@ -17,7 +17,8 @@ public sealed record GetPublisherChaptersQuery(
     string? Search = null,
     int PageIndex = 1,
     int PageSize = 50,
-    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null
+    IReadOnlyCollection<Guid>? ScopeWorkspaceIds = null,
+    string? Language = null
 ) : IRequest<Result<PagedResult<PublisherChapterDto>>>;
 
 public sealed class GetPublisherChaptersQueryHandler
@@ -36,6 +37,15 @@ public sealed class GetPublisherChaptersQueryHandler
     {
         var pageIndex = Math.Max(1, query.PageIndex);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
+
+        string? language = null;
+        if (!string.IsNullOrWhiteSpace(query.Language))
+        {
+            language = ContentLanguages.Normalize(query.Language);
+            if (language is null)
+                return Result<PagedResult<PublisherChapterDto>>.Failure(
+                    $"Ngôn ngữ '{query.Language}' không được hỗ trợ.", ResultErrorCodes.Validation);
+        }
 
         var baseQuery = _db.Chapters
             .AsNoTracking()
@@ -70,6 +80,14 @@ public sealed class GetPublisherChaptersQueryHandler
         if (query.SeriesId.HasValue && query.SeriesId.Value != Guid.Empty)
         {
             baseQuery = baseQuery.Where(c => c.SeriesId == query.SeriesId.Value);
+        }
+
+        // Chương có ấn bản ngôn ngữ này đã bàn giao; chương bàn giao trước khi có ấn bản gốc tính theo ngôn ngữ gốc của Series.
+        if (language is not null)
+        {
+            baseQuery = baseQuery.Where(c =>
+                c.Editions.Any(e => e.LanguageCode == language && e.HandedOverAt != null) ||
+                (c.IsHandedOff && c.Series.OriginalLanguage == language));
         }
 
         // Filter search keyword

@@ -17,7 +17,8 @@ public sealed record CreateChapterCommand(
     decimal ChapterNumber,
     string? Title = null,
     DateOnly? TargetReleaseDate = null,
-    string? Outline = null
+    string? Outline = null,
+    int? TargetPageCount = null
 ) : IRequest<Result<ChapterDto>>;
 
 public sealed class CreateChapterCommandHandler : IRequestHandler<CreateChapterCommand, Result<ChapterDto>>
@@ -53,7 +54,8 @@ public sealed class CreateChapterCommandHandler : IRequestHandler<CreateChapterC
                 seriesId: command.SeriesId,
                 chapterNumber: command.ChapterNumber,
                 title: command.Title,
-                targetReleaseDate: command.TargetReleaseDate
+                targetReleaseDate: command.TargetReleaseDate,
+                targetPageCount: command.TargetPageCount ?? DomainChapter.DefaultTargetPageCount
             );
             if (!string.IsNullOrWhiteSpace(command.Outline))
             {
@@ -102,7 +104,8 @@ public sealed class CreateChapterCommandHandler : IRequestHandler<CreateChapterC
             ScriptStatus: chapter.ScriptStatus,
             ScriptSubmittedAt: chapter.ScriptSubmittedAt,
             LastSubmittedVersionId: chapter.LastSubmittedVersionId,
-            PreviousSubmittedVersionId: chapter.PreviousSubmittedVersionId
+            PreviousSubmittedVersionId: chapter.PreviousSubmittedVersionId,
+            TargetPageCount: chapter.TargetPageCount
         ));
     }
 }

@@ -14,7 +14,7 @@ namespace PanelForge.Application.Features.Panels.Commands.ReplacePageLayout;
 public sealed record ReplacePageLayoutCommand(
     Guid PageId,
     Guid UserId,
-    IReadOnlyList<CreatePanelRequest> Panels) : IRequest<Result<PageLayoutDto>>;
+    IReadOnlyList<CreatePanelRequest> Panels) : IRequest<Result<PageLayoutDto>>, ITransactionalCommand;
 
 public sealed class ReplacePageLayoutCommandHandler : IRequestHandler<ReplacePageLayoutCommand, Result<PageLayoutDto>>
 {

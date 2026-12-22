@@ -45,7 +45,8 @@ internal static class ChapterScriptSaver
         Guid userId,
         ChapterScriptBody body,
         string? message,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? restoredFromVersionId = null)
     {
         // Xếp hàng với Gate 1 (StartChapterProduction cũng khoá chương) và với lần lưu khác của cùng chương:
         // không khoá thì bản lưu kiểm quyền trước lúc chốt vẫn ghi đè kịch bản sau khi đã Frozen,
@@ -66,6 +67,8 @@ internal static class ChapterScriptSaver
 
         var payloadPages = (body.Pages ?? []).OrderBy(p => p.Number).ToList();
         await ValidatePayloadAsync(db, chapterId, payloadPages, ct);
+        if (Chapter.PageLimitError(payloadPages.Count) is { } pageLimit)
+            throw new ScriptSaveAbortException(pageLimit, ResultErrorCodes.ChapterPageLimit);
 
         var pages = await db.Pages.Where(p => p.ChapterId == chapterId).ToListAsync(ct);
         var pageIds = pages.Select(p => p.Id).ToList();
@@ -184,7 +187,8 @@ internal static class ChapterScriptSaver
             // Ghi panel mới bằng số tạm và hoàn tất xoá mềm trước, tránh đụng unique index khi chèn/xoá giữa trang.
             await db.SaveChangesAsync(ct);
             await NormalizePanelNumbersAsync(db, placedPanels, touchedPanelIds, ct);
-            version = await ScriptSnapshotBuilder.CommitAsync(db, chapterId, userId, message, ct, castService);
+            version = await ScriptSnapshotBuilder.CommitAsync(db, chapterId, userId, message, ct, castService,
+                restoredFromVersionId is null ? ScriptVersionSource.Save : ScriptVersionSource.Restore, restoredFromVersionId);
             await db.SaveChangesAsync(ct);
         }
         catch (DbUpdateConcurrencyException)

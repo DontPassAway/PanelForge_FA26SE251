@@ -56,8 +56,8 @@ public sealed class SetChapterCoverCommandHandler : IRequestHandler<SetChapterCo
             sha = AssetRules.ComputeSha256(cmd.Content);
             var workspaceId = await _db.Series.AsNoTracking()
                 .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-            if (!await StorageQuota.TryReserveAsync(_db, _storage, workspaceId, StorageKey(chapter.Id, sha), cmd.Content.Length, ct))
-                return Result<string?>.Failure(StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+            if (await StorageQuota.ReserveAsync(_db, _storage, workspaceId, StorageKey(chapter.Id, sha), cmd.Content.Length, ct) is { } reserveError)
+                return Result<string?>.Failure(reserveError, ResultErrorCodes.Conflict);
             await _storage.SaveAsync(StorageKey(chapter.Id, sha), cmd.Content,
                 new AssetObjectInfo(contentType, new Dictionary<string, string> { ["kind"] = "chapter-cover" }), ct);
         }

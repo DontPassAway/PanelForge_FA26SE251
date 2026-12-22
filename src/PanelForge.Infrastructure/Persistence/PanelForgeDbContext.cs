@@ -95,6 +95,30 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<StageTask> StageTasks => Set<StageTask>();
     public DbSet<StageTaskLot> StageTaskLots => Set<StageTaskLot>();
     public DbSet<StageTaskSubmission> StageTaskSubmissions => Set<StageTaskSubmission>();
+    public DbSet<AttentionItem> AttentionItems => Set<AttentionItem>();
+
+    // Each item and its notifications commit together. A competing scan can win either the
+    // partial unique index on insert or the concurrency check on re-notification/closure.
+    public async Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications, CancellationToken ct)
+    {
+        var inserting = Entry(item).State == EntityState.Added;
+        Notifications.AddRange(notifications);
+        try
+        {
+            await SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException ex) when (ex.Entries.Any(e => e.Entity == item)) { }
+        catch (DbUpdateException ex) when (inserting && ex.InnerException is Npgsql.PostgresException
+            { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation, ConstraintName: Configurations.Workflow.AttentionItemConfiguration.OpenIndex }) { }
+
+        Entry(item).State = EntityState.Detached;
+        foreach (var notification in notifications) Entry(notification).State = EntityState.Detached;
+        foreach (var audit in AuditLogs.Local.Where(a => a.EntityId == item.Id.ToString() && Entry(a).State == EntityState.Added).ToList())
+            Entry(audit).State = EntityState.Detached;
+        return false;
+    }
+
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<ReaderNotificationPreference> ReaderNotificationPreferences => Set<ReaderNotificationPreference>();
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
@@ -141,6 +165,16 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<PanelForge.Domain.Entities.Content.ReaderLibraryItem> ReaderLibraryItems => Set<PanelForge.Domain.Entities.Content.ReaderLibraryItem>();
     public DbSet<PanelForge.Domain.Entities.Content.PageKeepOutZones> PageKeepOutZones => Set<PanelForge.Domain.Entities.Content.PageKeepOutZones>();
     public DbSet<PanelForge.Domain.Entities.Content.ReaderReadingProgress> ReaderReadingProgress => Set<PanelForge.Domain.Entities.Content.ReaderReadingProgress>();
+    public DbSet<PanelForge.Domain.Entities.Story.StoryArc> StoryArcs => Set<PanelForge.Domain.Entities.Story.StoryArc>();
+    public DbSet<PanelForge.Domain.Entities.Story.ChapterSummary> ChapterSummaries => Set<PanelForge.Domain.Entities.Story.ChapterSummary>();
+    public DbSet<PanelForge.Domain.Entities.Story.StoryFact> StoryFacts => Set<PanelForge.Domain.Entities.Story.StoryFact>();
+    public DbSet<PanelForge.Domain.Entities.Story.StoryRevision> StoryRevisions => Set<PanelForge.Domain.Entities.Story.StoryRevision>();
+    public DbSet<PanelForge.Domain.Entities.Story.StoryComment> StoryComments => Set<PanelForge.Domain.Entities.Story.StoryComment>();
+    public DbSet<PanelForge.Domain.Entities.Collaboration.SeriesCollaboration> SeriesCollaborations => Set<PanelForge.Domain.Entities.Collaboration.SeriesCollaboration>();
+    public DbSet<PanelForge.Domain.Entities.Story.StoryArcChapter> StoryArcChapters => Set<PanelForge.Domain.Entities.Story.StoryArcChapter>();
+    public DbSet<PanelForge.Domain.Entities.Story.PlotThread> PlotThreads => Set<PanelForge.Domain.Entities.Story.PlotThread>();
+    public DbSet<PanelForge.Domain.Entities.Story.PlotThreadBeat> PlotThreadBeats => Set<PanelForge.Domain.Entities.Story.PlotThreadBeat>();
+    public DbSet<PanelForge.Domain.Entities.Story.PlotThreadEntryLink> PlotThreadEntryLinks => Set<PanelForge.Domain.Entities.Story.PlotThreadEntryLink>();
 
     public Task LockChapterAsync(Guid chapterId, CancellationToken cancellationToken = default) =>
         Database.IsRelational()
@@ -270,7 +304,8 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
         }
 
         var recipients = ChangeTracker.Entries<Notification>()
-            .Where(e => e.State == EntityState.Added)
+            .Where(e => e.State == EntityState.Added
+                || (e.State == EntityState.Modified && e.Entity.ReadAt == null && e.Property(n => n.Title).IsModified))
             .Select(e => e.Entity.UserId)
             .ToList();
 
@@ -323,6 +358,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
         [typeof(SubmittedScriptManifest)] = [],
         [typeof(AuditLog)] = [],
         [typeof(BibleRevisionEvent)] = [],
+        [typeof(Domain.Entities.Story.StoryRevision)] = [],
         [typeof(ConsistencyFindingEvent)] = [],
     };
 

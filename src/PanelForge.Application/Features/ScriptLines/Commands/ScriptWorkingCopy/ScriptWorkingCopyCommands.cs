@@ -2,6 +2,7 @@ using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
@@ -112,12 +113,8 @@ public sealed class ScriptWorkingCopyHandlers :
 
     public async Task<Result<ScriptWorkingCopyDraftDto?>> Handle(GetScriptWorkingCopyDraftQuery q, CancellationToken ct)
     {
-        var seriesId = await _db.Chapters.AsNoTracking().Where(c => c.Id == q.ChapterId).Select(c => (Guid?)c.SeriesId)
-            .FirstOrDefaultAsync(ct);
-        if (seriesId is null)
-            return Result<ScriptWorkingCopyDraftDto?>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
-        if (await _auth.GetSeriesMemberRoleAsync(q.UserId, seriesId.Value, ct) is null)
-            return Result<ScriptWorkingCopyDraftDto?>.Failure("Bạn không phải thành viên của Series này.", ResultErrorCodes.Forbidden);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadLive, ct);
+        if (!access.IsSuccess) return Result<ScriptWorkingCopyDraftDto?>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var copy = await _db.ChapterScriptWorkingCopies.AsNoTracking().FirstOrDefaultAsync(w => w.ChapterId == q.ChapterId, ct);
         if (copy is null) return Result<ScriptWorkingCopyDraftDto?>.Success(null);

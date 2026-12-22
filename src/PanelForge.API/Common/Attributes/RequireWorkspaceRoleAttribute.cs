@@ -1,3 +1,6 @@
+using PanelForge.Application.Common;
+using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Assignments.Common;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -10,6 +13,8 @@ namespace PanelForge.API.Common.Attributes;
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, AllowMultiple = false)]
 public class RequireWorkspaceRoleAttribute : TypeFilterAttribute
 {
+    public bool PageContentWrite { get; set; }
+
     public RequireWorkspaceRoleAttribute(params WorkspaceRole[] allowedRoles) 
         : base(typeof(RequireWorkspaceRoleFilter))
     {
@@ -202,6 +207,20 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
         if (!hasPermission)
         {
+            // A series member may see why this page is locked, even when their role cannot edit an open page.
+            if (resolvedSeriesId is { } seriesId && context.ActionDescriptor.EndpointMetadata
+                    .OfType<RequireWorkspaceRoleAttribute>().Any(a => a.PageContentWrite)
+                && await _authorizationService.IsSeriesMemberAsync(userId, seriesId, context.HttpContext.RequestAborted))
+            {
+                Guid? RouteId(string name) => Guid.TryParse(context.RouteData.Values[name]?.ToString(), out var id) ? id : null;
+                var db = context.HttpContext.RequestServices.GetRequiredService<IPanelForgeDbContext>();
+                if (await PageReviewLock.CoversRouteAsync(db, RouteId("pageId"), RouteId("panelId"), context.HttpContext.RequestAborted))
+                {
+                    context.Result = new ConflictObjectResult(new { error = PageReviewLock.Message, code = ResultErrorCodes.PageAwaitingReview });
+                    return;
+                }
+            }
+
             var roleMsg = resolvedSeriesId.HasValue
                 ? (_allowedRoles.Length == 0
                     ? "Bạn không phải là thành viên được phân công vào Series này."

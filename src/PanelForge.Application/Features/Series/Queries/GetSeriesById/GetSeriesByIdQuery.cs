@@ -4,6 +4,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiConfig.Common;
+using PanelForge.Application.Features.Series.Common;
 using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
@@ -92,7 +93,14 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
             ReaderLayout: series.ReaderLayout,
-            AiEnabled: series.AiEnabled
+            AiEnabled: series.AiEnabled,
+            OwnershipMode: series.OwnershipMode,
+            SourceSeriesId: series.SourceSeriesId,
+            OriginAuthorName: series.OriginAuthorUserId is { } authorId
+                ? await _dbContext.Users.Where(u => u.Id == authorId).Select(u => u.FullName).FirstOrDefaultAsync(cancellationToken)
+                : null,
+            CanEditBasics: query.UserId is { } editorId
+                && await SeriesEditAccess.LevelAsync(_dbContext, series, editorId, cancellationToken) != SeriesEditLevel.None
         );
 
         return Result<SeriesDetailDto>.Success(detail);

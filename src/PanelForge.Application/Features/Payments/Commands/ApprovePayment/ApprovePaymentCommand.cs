@@ -27,10 +27,9 @@ public sealed class ApprovePaymentCommandHandler : IRequestHandler<ApprovePaymen
         if (tx == null)
             return Result<string>.Failure("Không tìm thấy giao dịch thanh toán trong Workspace này.", ResultErrorCodes.NotFound);
 
-        // Q13: mọi tiền vào tài khoản nền tảng; đơn VietQR (nạp Ví, mở khoá chương) tự xác nhận qua SePay,
-        // Admin chỉ đối soát tay gói Studio và gói tài nguyên.
-        if (tx.Type is not (PaymentTransactionType.StudioPackage or PaymentTransactionType.StudioResources))
-            return Result<string>.Failure("Admin chỉ đối soát gói Studio và gói tài nguyên.", ResultErrorCodes.Forbidden);
+        // Gói Studio và tài nguyên đã được cấp ngay khi mua bằng Ví.
+        if (command.WorkspaceId is not null || tx.Type != PaymentTransactionType.Topup)
+            return Result<string>.Failure("Chỉ đơn nạp Ví mới được quản trị viên duyệt tay.", ResultErrorCodes.Forbidden);
 
         if (tx.Status != PaymentTransactionStatus.Pending)
             return Result<string>.Failure($"Giao dịch đã ở trạng thái {tx.Status}, không thể duyệt.", ResultErrorCodes.Validation);

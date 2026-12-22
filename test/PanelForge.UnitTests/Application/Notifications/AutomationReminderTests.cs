@@ -1,5 +1,4 @@
 using FluentAssertions;
-using PanelForge.Application.Features.Notifications.Commands.SendAssignmentReminders;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -45,7 +44,7 @@ public class AutomationReminderTests
     }
 
     private Task<int> Run(DateTime now) =>
-        new SendAssignmentRemindersCommandHandler(_db).Handle(new SendAssignmentRemindersCommand(TimeSpan.FromHours(24), now), default);
+        AttentionTestScan.Run(_db, now);
 
     [Fact]
     public async Task Reminds24HoursBeforeDue()

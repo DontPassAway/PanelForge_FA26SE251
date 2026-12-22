@@ -127,6 +127,33 @@ public class CreateEraFromScriptTests
     }
 
     [Fact]
+    public async Task NewVariant_NotifiesWriterAndProducerOnceAndPreservesProductionBindings()
+    {
+        var workspace = await _db.StudioWorkspaces.SingleAsync();
+        var writer = Guid.NewGuid();
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, writer, WorkspaceRole.Member));
+        _db.SeriesMembers.Add(SeriesMember.Create(_seriesId, writer, WorkspaceRole.Writer));
+        var extra = Chapter.Create(_seriesId, 2.5m, "Interlude");
+        _db.Chapters.Add(extra);
+        _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(extra.Id, _entry.Id, _baseRevision.Id, ChapterBibleBindingSource.Speaker));
+        foreach (var chapter in new[] { _chapter2, extra })
+        {
+            chapter.SubmitScript(_writerId);
+            chapter.StartProduction(_writerId, "hash");
+        }
+        await _db.SaveChangesAsync();
+
+        var result = await Handler().Handle(Command("Child", _chapter1.Id, "chapter"), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        var notices = await _db.Notifications.Where(n => n.Title == "Có thời kỳ mới của Akira").ToListAsync();
+        notices.Select(n => n.UserId).Should().BeEquivalentTo(new[] { workspace.OwnerId, writer });
+        notices.Should().OnlyContain(n => n.Message.Contains("2, 2.5"));
+        (await _db.ChapterBibleBindings.Where(b => b.ChapterId != _chapter1.Id).ToListAsync())
+            .Should().OnlyContain(b => b.BoundRevisionId == _baseRevision.Id);
+    }
+
+    [Fact]
     public async Task NewVariant_NotifiesSeriesArtistsExceptCreator()
     {
         await Handler().Handle(Command("Child", _chapter1.Id, "panel"), default);

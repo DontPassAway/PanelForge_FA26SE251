@@ -74,6 +74,28 @@ public class WalletHistoryTests
     }
 
     [Fact]
+    public async Task History_IsPaged_WithTotalCountTypeAndRunningBalanceAcrossPages()
+    {
+        // 70.000 − 20.000 + 10.000 = 60.000; trang 2 cỡ 2 chỉ còn đơn nạp đầu tiên.
+        _db.ReaderWallets.Add(ReaderWallet.Create(_readerId, 60_000m));
+        Tx("PF300001", PaymentTransactionType.Topup, 70_000).Approve(Guid.NewGuid(), _t0);
+        Tx("PF300002", PaymentTransactionType.ChapterUnlock, 20_000, qr: "").Approve(_readerId, _t0.AddHours(1));
+        Tx("PF300003", PaymentTransactionType.Refund, 10_000, qr: "").Approve(Guid.NewGuid(), _t0.AddHours(2));
+        await _db.SaveChangesAsync();
+
+        var all = await Wallet();
+        all.TransactionsTotalCount.Should().Be(3);
+        all.TransactionsPage.Should().Be(1);
+        all.TransactionsPageSize.Should().Be(50);
+        all.Transactions.Select(t => t.Type).Should().Equal(
+            PaymentTransactionType.Refund, PaymentTransactionType.ChapterUnlock, PaymentTransactionType.Topup);
+
+        var page2 = (await new GetMyWalletQueryHandler(_db).Handle(new GetMyWalletQuery(_readerId, Page: 2, PageSize: 2), default)).Value!;
+        page2.TransactionsTotalCount.Should().Be(3);
+        page2.Transactions.Select(t => (t.OrderCode, t.BalanceAfter)).Should().Equal(("PF300001", 70_000));
+    }
+
+    [Fact]
     public async Task TopupApprovedLater_IsOrderedByApprovalTime()
     {
         // 30.000 → mở chương −20.000 → đơn VietQR 50.000 (tạo trước lần mở chương nhưng duyệt sau) = 60.000.
@@ -139,15 +161,19 @@ public class WalletHistoryTests
         _db.Users.Add(PanelForge.Domain.Entities.Identity.User.Create("reader@test.com", "Reader"));
         await _db.SaveChangesAsync();
         var reader = _db.Users.Single();
+        var unlock = PaymentTransaction.Create(reader.Id, "PF123", PaymentTransactionType.ChapterUnlock, 15_000m, "", "WALLET", "WALLET", "Ví độc giả");
+        unlock.Approve(null, DateTime.UtcNow);
+        _db.PaymentTransactions.Add(unlock);
+        await _db.SaveChangesAsync();
         var refund = await new PanelForge.Application.Features.Payments.Commands.AdminRefundWallet.AdminRefundWalletCommandHandler(_db)
             .Handle(new PanelForge.Application.Features.Payments.Commands.AdminRefundWallet.AdminRefundWalletCommand(
                 Guid.NewGuid(), reader.Id, 15_000, "Lỗi mở khoá chương", "PF123"), default);
         refund.IsSuccess.Should().BeTrue(refund.ErrorMessage);
 
-        var tx = _db.PaymentTransactions.Single(t => t.UserId == reader.Id);
+        var tx = _db.PaymentTransactions.Single(t => t.UserId == reader.Id && t.OrderCode != "PF123");
         tx.Type.Should().Be(PaymentTransactionType.Refund, "hoàn tiền không được tính là tiền nạp");
 
         var wallet = (await new GetMyWalletQueryHandler(_db).Handle(new GetMyWalletQuery(reader.Id), default)).Value!;
-        wallet.Transactions.Should().ContainSingle(t => t.AmountVnd == 15_000 && t.Title.StartsWith("Hoàn tiền"));
+        wallet.Transactions.Should().ContainSingle(t => t.AmountVnd == 15_000 && t.Title.StartsWith("Hoàn tiền"), "giao dịch hoàn hiện là tiền vào");
     }
 }

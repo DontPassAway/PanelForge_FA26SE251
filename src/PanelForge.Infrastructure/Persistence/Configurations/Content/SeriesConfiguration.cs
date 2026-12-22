@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -51,6 +52,8 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
 
         builder.Property(s => s.AllowSoloCreatorReview).HasColumnName("allow_solo_creator_review").HasColumnType("boolean").HasDefaultValue(false).IsRequired();
         builder.Property(s => s.AiEnabled).HasColumnName("ai_enabled").HasColumnType("boolean").HasDefaultValue(true).IsRequired();
+        // Không đặt HasDefaultValue: giá trị 0 (tắt nhắc) trùng mặc định CLR sẽ bị EF bỏ qua khi insert. Dòng cũ lấy 7 từ migration.
+        builder.Property(s => s.ScriptPoolReminderDays).HasColumnName("script_pool_reminder_days").HasColumnType("integer").IsRequired();
 
         builder.Property(s => s.OriginalLanguage)
                .HasColumnName("original_language")
@@ -144,6 +147,19 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")
                .IsRequired();
+
+        builder.Property(s => s.OwnershipMode)
+               .HasColumnName("ownership_mode")
+               .HasColumnType("varchar(20)")
+               .HasConversion(v => v.ToString(), v => Enum.Parse<SeriesOwnershipMode>(v))
+               .HasDefaultValue(SeriesOwnershipMode.Studio)
+               .IsRequired();
+        builder.Property(s => s.SourceSeriesId).HasColumnName("source_series_id").HasColumnType("uuid");
+        // COL-10: Series phía Studio sống độc lập với bản gốc
+        builder.HasOne<Series>().WithMany().HasForeignKey(s => s.SourceSeriesId).OnDelete(DeleteBehavior.SetNull);
+        builder.HasIndex(s => s.SourceSeriesId).HasDatabaseName("ix_series_source_series_id");
+        builder.Property(s => s.OriginAuthorUserId).HasColumnName("origin_author_user_id").HasColumnType("uuid");
+        builder.HasOne<User>().WithMany().HasForeignKey(s => s.OriginAuthorUserId).OnDelete(DeleteBehavior.Restrict);
 
         builder.Property(s => s.PipelineDefinitionId)
                .HasColumnName("pipeline_definition_id")

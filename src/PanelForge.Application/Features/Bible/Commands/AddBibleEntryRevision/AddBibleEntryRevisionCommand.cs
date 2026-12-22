@@ -222,7 +222,8 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         {
             detailsJson = BibleDetailsParser.Serialize(
                 command.Age ?? displaySnapshot.Age,
-                command.ArtistNotes ?? displaySnapshot.ArtistNotes);
+                command.ArtistNotes ?? displaySnapshot.ArtistNotes,
+                command.DetailsJson ?? displaySnapshot.DetailsJson);
         }
         else if (!string.IsNullOrWhiteSpace(command.DetailsJson))
         {
@@ -379,7 +380,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         entry.UpdatedBy = command.UserId.ToString();
         if (command.IsNewVariant)
             await BibleNotifications.NotifyVariantCreatedAsync(
-                _dbContext, command.SeriesId, entry, stageName!, chapterNumber, command.UserId, cancellationToken);
+                _dbContext, command.SeriesId, entry, stageName!, command.ChapterId, chapterNumber, command.UserId, cancellationToken);
         try
         {
             await _dbContext.SaveChangesAsync(cancellationToken);

@@ -1,3 +1,4 @@
+using PanelForge.Domain.Entities.Workflow;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -54,6 +55,7 @@ public sealed class ReportTransactionIssueCommandHandler
             providerReference: $"dispute:{tx.OrderCode}:{DateTime.UtcNow.Ticks}",
             bankAccountNo: tx.BankAccountNo,
             details: reason));
+        _db.Notifications.Add(Notification.PaymentUnderReview(command.UserId, tx.OrderCode, tx.AmountVnd));
 
         await _db.SaveChangesAsync(ct);
         return Result<string>.Success($"Đã tiếp nhận yêu cầu đối soát cho đơn {tx.OrderCode}. Bộ phận hỗ trợ sẽ kiểm tra sớm nhất.");

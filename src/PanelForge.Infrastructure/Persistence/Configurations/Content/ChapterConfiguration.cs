@@ -9,7 +9,8 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
 {
     public void Configure(EntityTypeBuilder<Chapter> builder)
     {
-        builder.ToTable("chapters");
+        builder.ToTable("chapters", t =>
+            t.HasCheckConstraint("ck_chapters_target_page_count", "target_page_count BETWEEN 1 AND 100"));
 
         builder.HasKey(c => c.Id);
         builder.Property(c => c.Id)
@@ -85,6 +86,32 @@ internal sealed class ChapterConfiguration : IEntityTypeConfiguration<Chapter>
         builder.Property(c => c.CoverImageSha256)
                .HasColumnName("cover_image_sha256")
                .HasColumnType("varchar(64)");
+
+        // PG-3 (spec V3 §14): chương có sẵn lấy mặc định 20
+        builder.Property(c => c.TargetPageCount)
+               .HasColumnName("target_page_count")
+               .HasColumnType("integer")
+               .HasDefaultValue(Chapter.DefaultTargetPageCount)
+               .IsRequired();
+
+        // T1 (spec V3 §7.7)
+        builder.Property(c => c.SourceChapterId).HasColumnName("source_chapter_id").HasColumnType("uuid");
+        // COL-12: mỗi chương nguồn vào một Series Studio tối đa một lần
+        builder.HasIndex(c => new { c.SeriesId, c.SourceChapterId }, "ux_chapters_series_source_chapter")
+               .IsUnique()
+               .HasFilter("source_chapter_id IS NOT NULL AND is_deleted = false");
+
+        builder.Property(c => c.InStoryOrder)
+               .HasColumnName("in_story_order")
+               .HasColumnType("integer");
+
+        builder.Property(c => c.StoryTimeLabel)
+               .HasColumnName("story_time_label")
+               .HasColumnType($"varchar({Chapter.StoryTimeLabelMaxLength})");
+
+        // Chỉ đọc (không là concurrency token): lệnh lớp cốt truyện tự so token, các luồng chương khác không bị 409 thêm
+        builder.Property(c => c.RowVersion)
+               .HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate();
 
         builder.Property(c => c.Outline)
                .HasColumnName("outline")

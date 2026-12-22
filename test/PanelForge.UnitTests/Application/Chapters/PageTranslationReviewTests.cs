@@ -22,7 +22,6 @@ using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Queries.GetEditionPages;
 using PanelForge.Application.Features.Chapters.Queries.GetTranslationWorkspace;
 using PanelForge.Application.Features.Publisher.Monetization;
-using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.ScriptLines.Common;
 using PanelForge.Application.Features.Workspaces.Models;
 using PanelForge.Domain.Common;

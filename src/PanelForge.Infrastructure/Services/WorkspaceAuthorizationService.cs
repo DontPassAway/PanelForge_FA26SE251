@@ -33,7 +33,7 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
 
         var workspace = await _dbContext.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, cancellationToken);
         if (workspace == null) return false;
-        if (workspace.OwnerId == userId) return true;
+        if (IsStudioOwner(workspace, userId)) return true;
 
         var member = await _dbContext.WorkspaceMembers
             .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, cancellationToken);
@@ -48,8 +48,8 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         var workspace = await _dbContext.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, cancellationToken);
         if (workspace == null) return false;
 
-        // Chủ sở hữu luôn có toàn quyền cao nhất
-        if (workspace.OwnerId == userId) return true;
+        // Chủ Studio luôn có toàn quyền cao nhất
+        if (IsStudioOwner(workspace, userId)) return true;
 
         var member = await _dbContext.WorkspaceMembers
             .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, cancellationToken);
@@ -84,7 +84,7 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         var workspace = await _dbContext.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == workspaceId, cancellationToken);
         if (workspace == null) return null;
 
-        if (workspace.OwnerId == userId)
+        if (IsStudioOwner(workspace, userId))
         {
             return WorkspaceRole.Producer;
         }
@@ -197,7 +197,7 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         if (!workspaceId.HasValue) return null;
 
         var workspace = await _dbContext.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == workspaceId.Value, cancellationToken);
-        if (workspace != null && workspace.OwnerId == userId)
+        if (workspace != null && IsStudioOwner(workspace, userId))
         {
             return WorkspaceRole.Producer;
         }
@@ -229,6 +229,10 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         => _dbContext.WorkspaceMembers.Where(m => m.UserId == publisherUserId && m.Role == WorkspaceRole.Publisher
             && m.Status == WorkspaceMemberStatus.Active
             && _dbContext.Users.Any(u => u.Id == publisherUserId && u.IsActive));
+
+    // COL-01: chủ không gian viết riêng là Writer (thành viên vai Writer), không được quyền Producer của chủ Studio.
+    private static bool IsStudioOwner(PanelForge.Domain.Entities.Workspaces.StudioWorkspace workspace, Guid userId)
+        => workspace.OwnerId == userId && workspace.Kind == WorkspaceKind.Studio;
 
     // BR-07: Administrator không bao giờ có quyền cấp Workspace.
     private Task<bool> IsAdminAsync(Guid userId, CancellationToken cancellationToken)

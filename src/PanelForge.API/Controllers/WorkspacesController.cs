@@ -11,6 +11,7 @@ using PanelForge.Application.Features.AiConfig.Queries.GetWorkspaceAiConfig;
 using PanelForge.Application.Features.Audit.Queries.GetAuditLogs;
 using PanelForge.Application.Features.Workspaces.Commands.AddMember;
 using PanelForge.Application.Features.Workspaces.Commands.CreateWorkspace;
+using PanelForge.Application.Features.Workspaces.Commands.CreatePersonalWorkspace;
 using PanelForge.Application.Features.Workspaces.Commands.DeleteWorkspace;
 using PanelForge.Application.Features.Workspaces.Commands.RemoveMember;
 using PanelForge.Application.Features.Workspaces.Commands.ResendInvitation;
@@ -35,8 +36,6 @@ using PanelForge.Application.Features.Workspaces.Commands.SetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceReaderStats;
 using PanelForge.Application.Features.Quotas.Models;
-using PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest;
-using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
 using PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
 using PanelForge.Application.Features.StudioResources.Models;
 using PanelForge.Application.Features.StudioResources.Queries.GetMyStudioResources;
@@ -64,6 +63,21 @@ public class WorkspacesController : ControllerBase
 
         var result = await _mediator.Send(
             new CreateWorkspaceCommand(userId, request.Name, request.StorageQuotaBytes), cancellationToken);
+        return result.IsSuccess
+            ? CreatedAtAction(nameof(GetWorkspaceById), new { id = result.Value!.Id }, result.Value)
+            : ToError(result);
+    }
+
+    /// <summary>POST /api/workspaces/personal — "Viết riêng": tạo không gian viết riêng (COL-01), tối đa một mỗi người (409).</summary>
+    [HttpPost("personal")]
+    [ProducesResponseType(typeof(WorkspaceDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreatePersonalWorkspace([FromBody] CreatePersonalWorkspaceRequest? request, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new CreatePersonalWorkspaceCommand(userId, request?.Name), cancellationToken);
         return result.IsSuccess
             ? CreatedAtAction(nameof(GetWorkspaceById), new { id = result.Value!.Id }, result.Value)
             : ToError(result);
@@ -518,7 +532,7 @@ public class WorkspacesController : ControllerBase
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.NotFound => StatusCode(notFoundStatus, body),
             ResultErrorCodes.FileTooLarge => StatusCode(StatusCodes.Status413PayloadTooLarge, new { message = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.InsufficientStudioResources or ResultErrorCodes.StudioLimitReached
+            ResultErrorCodes.InsufficientStudioResources or ResultErrorCodes.StudioLimitReached or ResultErrorCodes.PersonalWorkspaceExists
                 => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.EmailDeliveryFailed => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(body)

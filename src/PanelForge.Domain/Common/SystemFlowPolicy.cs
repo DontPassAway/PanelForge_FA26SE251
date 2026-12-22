@@ -15,12 +15,6 @@ public static class SystemFlowPolicy
     /// <summary>R1: duyệt xong thì tự giao công đoạn kế tiếp, giữ người đã làm trang ở công đoạn trước.</summary>
     public static readonly AutoAssignMode AssignMode = AutoAssignMode.KeepPageOwner;
 
-    /// <summary>R3: nhắc trước hạn bao nhiêu giờ.</summary>
-    public static readonly int ReminderLeadHours = 24;
-
-    /// <summary>R3: quá hạn bao nhiêu giờ thì báo thêm Producer/Owner.</summary>
-    public static readonly int EscalationHours = 24;
-
     /// <summary>Mọi Series phát hành đủ ba ngôn ngữ (BR-34).</summary>
     public static IReadOnlyList<string> ReleaseLanguages => ContentLanguages.All;
 }

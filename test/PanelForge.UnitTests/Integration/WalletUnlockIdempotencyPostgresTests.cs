@@ -62,7 +62,7 @@ public class WalletUnlockIdempotencyPostgresTests
             {
                 await using var db = new PanelForgeDbContext(options);
                 return await new UnlockChapterCommandHandler(db, new DefaultBankSettings())
-                    .Handle(new UnlockChapterCommand(readerId, new UnlockChapterRequest(chapterId)), default);
+                    .Handle(new UnlockChapterCommand(readerId, new UnlockChapterRequest(chapterId, ExpectedPriceVnd: 10000)), default);
             }));
 
             results.Should().OnlyContain(r => r.IsSuccess);

@@ -30,7 +30,13 @@ public sealed record SeriesDto(
     SeriesColorMode ColorMode = SeriesColorMode.Monochrome,
     int? ColorFirstPageCount = null,
     ReaderLayout ReaderLayout = ReaderLayout.Paged,
-    bool AiEnabled = true
+    bool AiEnabled = true,
+    SeriesOwnershipMode OwnershipMode = SeriesOwnershipMode.Studio,
+    Guid? SourceSeriesId = null,
+    /// <summary>COL-07: tên Writer nguyên tác của Series CoProduced.</summary>
+    string? OriginAuthorName = null,
+    /// <summary>COL-16: người gọi sửa được tên, giới thiệu, ảnh của Series.</summary>
+    bool CanEditBasics = false
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -86,7 +92,13 @@ public sealed record SeriesDetailDto(
     /// <summary>Cách trình đọc hiển thị (trang | cuộn dọc); tách khỏi hướng sản xuất ReadingDirection.</summary>
     ReaderLayout ReaderLayout = ReaderLayout.Paged,
     /// <summary>Plan 28 Q8: AI của Series đang bật.</summary>
-    bool AiEnabled = true
+    bool AiEnabled = true,
+    SeriesOwnershipMode OwnershipMode = SeriesOwnershipMode.Studio,
+    Guid? SourceSeriesId = null,
+    /// <summary>COL-07: tên Writer nguyên tác của Series CoProduced.</summary>
+    string? OriginAuthorName = null,
+    /// <summary>COL-16: người gọi sửa được tên, giới thiệu, ảnh của Series.</summary>
+    bool CanEditBasics = false
 );
 
 public sealed record CreateSeriesRequest(

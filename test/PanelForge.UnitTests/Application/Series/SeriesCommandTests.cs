@@ -17,10 +17,15 @@ namespace PanelForge.UnitTests.Application.SeriesTests;
 public class SeriesCommandTests
 {
     private readonly Mock<IPanelForgeDbContext> _dbContextMock;
+    private readonly Guid _producerId = Guid.NewGuid();
+    private readonly StudioWorkspace _studio;
 
     public SeriesCommandTests()
     {
         _dbContextMock = new Mock<IPanelForgeDbContext>();
+        // COL-16: UpdateSeries kiểm người gọi là Producer của Studio
+        _studio = StudioWorkspace.Create("Studio", _producerId);
+        _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { _studio }));
     }
 
     [Fact]
@@ -97,10 +102,10 @@ public class SeriesCommandTests
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
-            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.DraftPerStep), CancellationToken.None);
+            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.SuggestOnly), CancellationToken.None);
 
         result.IsSuccess.Should().Be(expectSuccess, result.ErrorMessage);
-        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
+        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.SuggestOnly);
         else result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.AiDisabled);
     }
 
@@ -292,12 +297,41 @@ public class SeriesCommandTests
         result.ErrorMessage.Should().Contain("Producer");
     }
 
+    /// <summary>STY-15 (spec V3 §6.3 X12): DraftPerStep bị ẩn, tạo hay sửa Series với mức này trả Validation (400).</summary>
+    [Fact]
+    public async Task CreateSeries_WithDraftPerStep_IsRejected()
+    {
+        var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new CreateSeriesCommand(Guid.NewGuid(), Guid.NewGuid(), "AI Series", AiImageLevel: AiImageLevel.DraftPerStep),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task UpdateSeries_WithDraftPerStep_IsRejected_ButLegacySeriesStaysReadable()
+    {
+        var series = Series.Create(Guid.NewGuid(), "Legacy", ReadingDirection.LeftToRight);
+        series.SetAiImageLevel(AiImageLevel.DraftPerStep);
+        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
+
+        var result = await new UpdateSeriesCommandHandler(_dbContextMock.Object).Handle(
+            new UpdateSeriesCommand(series.Id, Guid.NewGuid(), "Legacy", null, ReadingDirection.LeftToRight,
+                AiImageLevel: AiImageLevel.DraftPerStep),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
+        series.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
+    }
+
     [Fact]
     public async Task UpdateSeries_WhenSeriesExists_ShouldUpdateDetails()
     {
         // Arrange
         var seriesId = Guid.NewGuid();
-        var series = Series.Create(Guid.NewGuid(), "Old Title", ReadingDirection.LeftToRight);
+        var series = Series.Create(_studio.Id, "Old Title", ReadingDirection.LeftToRight);
         typeof(Series).GetProperty("Id")!.SetValue(series, seriesId);
 
         var seriesDbSet = DbSetMockHelper.CreateDbSetMock(new List<Series> { series });
@@ -307,7 +341,7 @@ public class SeriesCommandTests
         var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
         var command = new UpdateSeriesCommand(
             SeriesId: seriesId,
-            UserId: Guid.NewGuid(),
+            UserId: _producerId,
             Title: "New Title",
             Synopsis: "Updated Synopsis",
             ReadingDirection: ReadingDirection.RightToLeft,
@@ -327,14 +361,14 @@ public class SeriesCommandTests
     [Fact]
     public async Task UpdateSeries_KeepsThePipelineOfTheSeries()
     {
-        var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.RightToLeft);
+        var series = Series.Create(_studio.Id, "Title", ReadingDirection.RightToLeft);
         var pipelineId = Guid.NewGuid();
         series.SetPipelineDefinition(pipelineId);
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         var result = await new UpdateSeriesCommandHandler(_dbContextMock.Object).Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
+            series.Id, _producerId, "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         series.PipelineDefinitionId.Should().Be(pipelineId);
@@ -343,16 +377,16 @@ public class SeriesCommandTests
     [Fact]
     public async Task UpdateSeries_WhenSeriesHasChapters_BlocksReadingDirectionChange()
     {
-        var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.RightToLeft);
+        var series = Series.Create(_studio.Id, "Title", ReadingDirection.RightToLeft);
         series.Chapters.Add(Chapter.Create(series.Id, 1m));
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
         var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
 
         var flipped = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight), CancellationToken.None);
+            series.Id, _producerId, "Title", null, ReadingDirection.LeftToRight), CancellationToken.None);
         var kept = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
+            series.Id, _producerId, "New title", null, ReadingDirection.RightToLeft), CancellationToken.None);
 
         flipped.IsSuccess.Should().BeFalse();
         flipped.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
@@ -363,17 +397,17 @@ public class SeriesCommandTests
     [Fact]
     public async Task UpdateSeries_SetsCompleted_AndNullLeavesItUnchanged()
     {
-        var series = Series.Create(Guid.NewGuid(), "Title", ReadingDirection.LeftToRight);
+        var series = Series.Create(_studio.Id, "Title", ReadingDirection.LeftToRight);
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
         var handler = new UpdateSeriesCommandHandler(_dbContextMock.Object);
 
         var done = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title", null, ReadingDirection.LeftToRight, IsCompleted: true), CancellationToken.None);
+            series.Id, _producerId, "Title", null, ReadingDirection.LeftToRight, IsCompleted: true), CancellationToken.None);
         done.Value!.IsCompleted.Should().BeTrue();
 
         var untouched = await handler.Handle(new UpdateSeriesCommand(
-            series.Id, Guid.NewGuid(), "Title 2", null, ReadingDirection.LeftToRight), CancellationToken.None);
+            series.Id, _producerId, "Title 2", null, ReadingDirection.LeftToRight), CancellationToken.None);
         untouched.Value!.IsCompleted.Should().BeTrue();
     }
 

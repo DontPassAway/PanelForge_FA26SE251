@@ -29,14 +29,6 @@ internal static class QuotaPolicyDefaults
     public const int RequestsPerMinute = PanelForge.Domain.Entities.Workspaces.QuotaPolicy.DefaultRequestsPerMinute;
 }
 
-/// <param name="RequestedQuota">Mức mới muốn có (giá trị tuyệt đối).</param>
-public sealed record SubmitQuotaIncreaseRequestBody(QuotaResourceType ResourceType, long RequestedQuota, string Reason);
-
-/// <param name="GrantedQuota">null = cấp đúng mức xin.</param>
-public sealed record ApproveQuotaIncreaseRequestBody(long? GrantedQuota, string? Note);
-
-public sealed record RejectQuotaIncreaseRequestBody(string Note);
-
 public sealed record QuotaIncreaseRequestDto(
     Guid Id,
     Guid WorkspaceId,
@@ -92,18 +84,6 @@ public sealed record AdminResourceOverviewDto(
     int WarningThresholdPercent,
     IReadOnlyList<AdminWorkspaceResourceDto> Studios,
     long TotalRequestsThisMonth = 0);
-
-/// <summary>
-/// Admin chỉnh cấp phát một Studio. null = giữ nguyên; 0 = không giới hạn. Reason bắt buộc, ghi vào Nhật ký hệ thống.
-/// Hạ hạn mức dưới mức đang dùng không xoá file, chỉ chặn ghi thêm.
-/// </summary>
-public sealed record UpdateWorkspaceResourcesRequest(
-    long? StorageQuotaBytes,
-    long? MonthlyTokenQuota,
-    long? MonthlyImageQuota,
-    string? Reason,
-    long? MonthlyRequestQuota = null,
-    int? RequestsPerMinute = null);
 
 /// <summary>
 /// Kết quả đối soát kho file (OPS-22). Không xoá file nào: chỉ so dung lượng đang ghi với dung lượng file còn được dùng,

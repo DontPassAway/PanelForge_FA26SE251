@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PanelForge.Application.Features.Payments.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -61,10 +62,11 @@ public sealed class GetSepayReconciliationQueryHandler(IPanelForgeDbContext db)
     }
 }
 
-public sealed record SepayExternalTx(string ReferenceCode, string OrderCode, decimal AmountVnd);
+public sealed record SepayExternalTx(long Id, string? ReferenceCode, string OrderCode, decimal AmountVnd);
 
 public interface ISepayTransactionsClient
 {
+    bool IsConfigured { get; }
     Task<Result<IReadOnlyList<SepayExternalTx>>> FetchIncomingAsync(DateOnly date, CancellationToken ct);
 }
 
@@ -73,7 +75,7 @@ public sealed record RunSepayReconciliationCommand(DateOnly? Date = null)
 
 public sealed class RunSepayReconciliationCommandHandler(
     IPanelForgeDbContext db,
-    ISepayTransactionsClient? sepayClient = null)
+    ISepayTransactionsClient sepayClient)
     : IRequestHandler<RunSepayReconciliationCommand, Result<SepayReconciliationDayDto>>
 {
     public async Task<Result<SepayReconciliationDayDto>> Handle(RunSepayReconciliationCommand cmd, CancellationToken ct)
@@ -84,7 +86,7 @@ public sealed class RunSepayReconciliationCommandHandler(
 
         var systemTxs = await db.PaymentTransactions.AsNoTracking()
             .Where(t => !t.IsDeleted
-                && t.Type == PaymentTransactionType.Topup
+                && t.Type == PaymentTransactionType.Topup && t.BankBin != "GOOGLE_PLAY"
                 && t.Status == PaymentTransactionStatus.Approved
                 && (t.ConfirmedAt ?? t.CreatedAt) >= start
                 && (t.ConfirmedAt ?? t.CreatedAt) < end)
@@ -93,14 +95,6 @@ public sealed class RunSepayReconciliationCommandHandler(
 
         var systemTotal = systemTxs.Sum(t => t.AmountVnd);
         var existing = await db.SepayReconciliationDays.FirstOrDefaultAsync(d => d.Date == targetDate, ct);
-
-        if (sepayClient is null)
-        {
-            var err = "Chưa cấu hình kết nối API SePay để lấy sao kê.";
-            var day = Upsert(existing, targetDate, systemTotal, 0m, SepayReconciliationStatus.FetchError, [], err);
-            await db.SaveChangesAsync(ct);
-            return Result<SepayReconciliationDayDto>.Success(ToDto(day, []));
-        }
 
         var sepayRes = await sepayClient.FetchIncomingAsync(targetDate, ct);
         if (!sepayRes.IsSuccess)
@@ -115,14 +109,14 @@ public sealed class RunSepayReconciliationCommandHandler(
         var discrepancies = new List<SepayDiscrepancyDto>();
 
         var sysRefs = systemTxs.Select(s => s.ProviderReference).Where(r => !string.IsNullOrEmpty(r)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var sepayRefs = sepayTxs.Select(s => s.ReferenceCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sepayRefs = sepayTxs.Select(s => SepayReference.FromId(s.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var s in sepayTxs.Where(s => !sysRefs.Contains(s.ReferenceCode) && !sysRefs.Contains($"sepay:{s.ReferenceCode}")))
+        foreach (var s in sepayTxs.Where(s => !sysRefs.Contains(SepayReference.FromId(s.Id))))
         {
             discrepancies.Add(new SepayDiscrepancyDto("SePayOnly", s.OrderCode, s.ReferenceCode, s.AmountVnd, null, "Có ở SePay nhưng chưa cộng vào Ví."));
         }
         foreach (var t in systemTxs.Where(t => string.IsNullOrEmpty(t.ProviderReference)
-            || (!sepayRefs.Contains(t.ProviderReference) && !sepayRefs.Contains(t.ProviderReference.Replace("sepay:", "", StringComparison.OrdinalIgnoreCase)))))
+            || !sepayRefs.Contains(t.ProviderReference)))
         {
             discrepancies.Add(new SepayDiscrepancyDto("SystemOnly", t.OrderCode, t.ProviderReference, t.AmountVnd, t.UserId, "Có trong hệ thống nhưng không thấy ở SePay."));
         }

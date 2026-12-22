@@ -34,7 +34,9 @@ public sealed record PublicSeriesDto(
     ReaderLayout ReaderLayout = ReaderLayout.Paged,
     double RatingAverage = 0,
     int RatingCount = 0,
-    PublicReleaseScheduleDto? ReleaseSchedule = null);
+    PublicReleaseScheduleDto? ReleaseSchedule = null,
+    /// <summary>COL-07: "Nguyên tác: …" của Series CoProduced; null = Series của Studio.</summary>
+    string? OriginAuthorName = null);
 
 /// <param name="CoverUrl">Ảnh bìa chương công khai (không cần đăng nhập); null = chương chưa có bìa.</param>
 public sealed record PublicChapterDto(
@@ -68,7 +70,9 @@ public sealed record PublicSeriesDetailDto(
     string Language = ContentLanguages.Original,
     string OriginalLanguage = ContentLanguages.Original,
     ReaderLayout ReaderLayout = ReaderLayout.Paged,
-    PublicReleaseScheduleDto? ReleaseSchedule = null);
+    PublicReleaseScheduleDto? ReleaseSchedule = null,
+    /// <summary>COL-07: "Nguyên tác: …" của Series CoProduced; null = Series của Studio.</summary>
+    string? OriginAuthorName = null);
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
@@ -193,7 +197,8 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
                     s.ReaderLayout,
                     0,
                     0,
-                    null),
+                    null,
+                    _dbContext.Users.Where(u => u.Id == s.OriginAuthorUserId).Select(u => u.FullName).FirstOrDefault()),
                 s.CoverImageSha256,
                 s.OriginalLanguage,
                 s.ReleaseScheduleJson
@@ -289,6 +294,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
                 s.IsCompleted,
                 s.CreatedAt,
                 s.ReleaseScheduleJson,
+                OriginAuthorName = _dbContext.Users.Where(u => u.Id == s.OriginAuthorUserId).Select(u => u.FullName).FirstOrDefault(),
                 Chapters = s.Chapters
                     .Where(c => c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now)
                     .OrderBy(c => c.ChapterNumber)
@@ -414,6 +420,7 @@ public sealed class GetPublicSeriesDetailQueryHandler : IRequestHandler<GetPubli
             Language: language,
             OriginalLanguage: originalLanguage,
             ReaderLayout: series.ReaderLayout,
-            ReleaseSchedule: ReleaseScheduleParser.Parse(series.ReleaseScheduleJson)));
+            ReleaseSchedule: ReleaseScheduleParser.Parse(series.ReleaseScheduleJson),
+            OriginAuthorName: series.OriginAuthorName));
     }
 }

@@ -52,6 +52,22 @@ public class GooglePlayTopupTests
         (await Balance()).Should().Be(50_000);
     }
 
+    [Fact]
+    public async Task VoidedAfterCredit_RecordsOneExceptionAndLeavesBalance()
+    {
+        GoogleSays(GooglePlayPurchaseStatus.Purchased);
+        await Verify();
+        (await _db.PaymentExceptions.AnyAsync()).Should().BeFalse();
+        GoogleSays(GooglePlayPurchaseStatus.Canceled);
+        await Verify();
+        await Verify();
+        var issue = await _db.PaymentExceptions.SingleAsync();
+        issue.Reason.Should().Be(PanelForge.Domain.Entities.Payments.PaymentExceptionReason.PlayVoided);
+        issue.UserId.Should().Be(_readerId);
+        (await _db.Notifications.CountAsync()).Should().Be(2);
+        (await Balance()).Should().Be(50000);
+    }
+
     [Theory]
     [InlineData(GooglePlayPurchaseStatus.Invalid, ResultErrorCodes.Validation)]
     [InlineData(GooglePlayPurchaseStatus.Canceled, ResultErrorCodes.Validation)]

@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using System.Text.Json;
+using PanelForge.Domain.Entities.Workflow;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -46,7 +48,7 @@ public enum SePayWebhookOutcome
 /// đối chiếu tài khoản nhận và số tiền rồi kích hoạt quyền lợi như khi Producer duyệt tay.
 /// Đơn không khớp vẫn ở Pending để Producer xử lý tay trên màn Thanh toán.
 /// </summary>
-public sealed record ProcessSePayWebhookCommand(SePayWebhookPayload Payload) : IRequest<Result<SePayWebhookOutcome>>;
+public sealed record ProcessSePayWebhookCommand(SePayWebhookPayload Payload, string? RawPayload = null) : IRequest<Result<SePayWebhookOutcome>>;
 
 public sealed partial class ProcessSePayWebhookCommandHandler
     : IRequestHandler<ProcessSePayWebhookCommand, Result<SePayWebhookOutcome>>
@@ -76,20 +78,25 @@ public sealed partial class ProcessSePayWebhookCommandHandler
             .Select(ExtractOrderCode)
             .Where(c => c is not null)
             .MaxBy(c => c!.Length);
-        if (orderCode is null)
-            return Done(SePayWebhookOutcome.IgnoredNoOrderCode, p);
-
-        var tx = await _db.PaymentTransactions
+        var reference = SepayReference.FromId(p.Id);
+        var tx = orderCode is null ? null : await _db.PaymentTransactions
             .FirstOrDefaultAsync(t => t.OrderCode == orderCode && !t.IsDeleted, ct);
         if (tx is null)
-            return Done(SePayWebhookOutcome.IgnoredOrderNotFound, p, orderCode);
+        {
+            await SaveExceptionAsync(orderCode ?? string.Empty, null, p.TransferAmount, PaymentExceptionReason.Unmatched,
+                reference, p.ReferenceCode, p.AccountNumber ?? p.SubAccount,
+                command.RawPayload ?? JsonSerializer.Serialize(p, JsonSerializerOptions.Web), ct);
+            return Done(orderCode is null ? SePayWebhookOutcome.IgnoredNoOrderCode : SePayWebhookOutcome.IgnoredOrderNotFound, p, orderCode);
+        }
 
         // OPS-12: SePay gửi lại cùng giao dịch (cùng Id) → bỏ qua. Producer đã duyệt tay (chưa gắn mã giao dịch) → coi
         // chính lần chuyển này là tiền Producer đã thấy. Đơn đã xong bởi giao dịch khác hoặc đã bị từ chối → không cộng,
         // nhưng ghi cảnh báo để đối soát vì tiền thật đã vào tài khoản.
         // Đơn Expired vẫn được duyệt nếu tiền đã vào đúng tài khoản: độc giả đã trả tiền thật.
-        var reference = $"sepay:{p.Id}";
-        if (tx.Status is not (PaymentTransactionStatus.Pending or PaymentTransactionStatus.Expired))
+        orderCode = tx.OrderCode;
+        var manuallyApproved = tx.Status == PaymentTransactionStatus.Approved && tx.Type == PaymentTransactionType.Topup
+            && tx.ProviderReference is null;
+        if (!manuallyApproved && tx.Status is not (PaymentTransactionStatus.Pending or PaymentTransactionStatus.Expired))
         {
             if (tx.ProviderReference == reference
                 || (tx.Status == PaymentTransactionStatus.Approved && tx.ProviderReference is null))
@@ -120,16 +127,37 @@ public sealed partial class ProcessSePayWebhookCommandHandler
             return Done(SePayWebhookOutcome.IgnoredAmountTooLow, p, orderCode);
         }
 
-        if (tx.Status == PaymentTransactionStatus.Expired) tx.Reopen();
-        tx.Approve(confirmedByUserId: null, DateTime.UtcNow, reference);
-        await PaymentFulfillment.GrantAsync(_db, tx, tx.WorkspaceId ?? Guid.Empty, ct);
-        if (ReaderNotifications.ForWallet(tx) is { } notice) _db.Notifications.Add(notice); // TASK-43: nạp Ví thành công
+        // Đối soát có thể đã ghi "thiếu" trước khi webhook tới: ca đó còn mở thì vẫn cộng tiền, Admin đã xử lý rồi thì thôi.
+        var recorded = await _db.PaymentExceptions.FirstOrDefaultAsync(e => e.ProviderReference == reference, ct);
+        if (recorded is { AwaitsWebhook: false })
+            return Done(SePayWebhookOutcome.IgnoredAlreadyProcessed, p, orderCode);
+
+        if (manuallyApproved)
+        {
+            tx.LinkApprovedTopup(reference);
+        }
+        else
+        {
+            if (tx.Status == PaymentTransactionStatus.Expired) tx.Reopen();
+            tx.Approve(confirmedByUserId: null, DateTime.UtcNow, reference);
+            await PaymentFulfillment.GrantAsync(_db, tx, tx.WorkspaceId ?? Guid.Empty, ct);
+        }
         // Hai lần gửi đến cùng lúc (hoặc Producer duyệt tay đúng lúc này): giao dịch và ví có concurrency token,
         // lần lưu sau ném DbUpdateConcurrencyException → 409 → SePay gửi lại → lần đó gặp IgnoredAlreadyProcessed.
         // provider_reference là khoá duy nhất nên cùng một giao dịch ngân hàng cũng không thể duyệt hai đơn.
+        if (p.TransferAmount > tx.AmountVnd)
+        {
+            var excess = p.TransferAmount - tx.AmountVnd;
+            RecordException(recorded, orderCode, tx.UserId, excess, PaymentExceptionReason.Overpaid, reference,
+                p.ReferenceCode, p.AccountNumber ?? p.SubAccount, $"Chuyển dư {excess:N0} VNĐ.");
+        }
+        else
+        {
+            recorded?.Resolve(null, $"Webhook SePay tới sau đối soát, đã khớp đơn {orderCode}.");
+        }
         await _db.SaveChangesAsync(ct);
 
-        return Done(SePayWebhookOutcome.Approved, p, orderCode);
+        return Done(manuallyApproved ? SePayWebhookOutcome.IgnoredAlreadyProcessed : SePayWebhookOutcome.Approved, p, orderCode);
     }
 
     private static string? ExtractOrderCode(string? text)
@@ -153,12 +181,23 @@ public sealed partial class ProcessSePayWebhookCommandHandler
         string details,
         CancellationToken ct)
     {
-        var exists = await _db.PaymentExceptions.AnyAsync(e => e.ProviderReference == providerReference, ct);
-        if (exists) return;
+        var recorded = await _db.PaymentExceptions.FirstOrDefaultAsync(e => e.ProviderReference == providerReference, ct);
+        if (recorded is { AwaitsWebhook: false }) return;
 
-        _db.PaymentExceptions.Add(PaymentException.Create(
-            orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details));
+        RecordException(recorded, orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details);
         await _db.SaveChangesAsync(ct);
+    }
+
+    private void RecordException(PaymentException? recorded, string orderCode, Guid? userId, decimal amountVnd, PaymentExceptionReason reason,
+        string providerReference, string? bankReferenceCode, string? bankAccountNo, string details)
+    {
+        if (recorded is null)
+            _db.PaymentExceptions.Add(PaymentException.Create(
+                orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details));
+        else
+            recorded.Reclassify(orderCode, userId, amountVnd, reason, bankAccountNo, details);
+        if (userId is { } owner)
+            _db.Notifications.Add(Notification.PaymentUnderReview(owner, orderCode, amountVnd));
     }
 
     private Result<SePayWebhookOutcome> Done(SePayWebhookOutcome outcome, SePayWebhookPayload p, string? orderCode = null)

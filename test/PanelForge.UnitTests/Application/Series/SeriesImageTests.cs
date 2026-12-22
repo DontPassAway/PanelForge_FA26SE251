@@ -16,12 +16,14 @@ namespace PanelForge.UnitTests.Application.SeriesTests;
 /// <summary>Avatar & banner Series: độc lập với bìa dọc và với nhau, lưu theo hash trên kho asset, lỗi kho thì giữ ảnh cũ.</summary>
 public class SeriesImageTests
 {
+    private static readonly Guid ProducerId = Guid.NewGuid();
+
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
 
     private static (PanelForgeDbContext db, SeriesEntity series) Seed()
     {
         var db = InMemoryDb.Create();
-        var studio = StudioWorkspace.Create("Studio Mưa", Guid.NewGuid());
+        var studio = StudioWorkspace.Create("Studio Mưa", ProducerId);
         db.StudioWorkspaces.Add(studio);
         var series = SeriesEntity.Create(studio.Id, "Thành phố mưa", ReadingDirection.RightToLeft);
         series.SetCover(new string('c', 64));
@@ -39,7 +41,7 @@ public class SeriesImageTests
         var storage = new Mock<IAssetStorage>();
 
         var result = await new SetSeriesImageCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesImageCommand(series.Id, Guid.NewGuid(), kind, Png), default);
+            .Handle(new SetSeriesImageCommand(series.Id, ProducerId, kind, Png), default);
 
         var sha = kind == SeriesImageKind.Avatar ? series.AvatarImageSha256 : series.BannerImageSha256;
         sha.Should().HaveLength(64);
@@ -58,7 +60,7 @@ public class SeriesImageTests
         var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
 
         var result = await new SetSeriesImageCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesImageCommand(series.Id, Guid.NewGuid(), SeriesImageKind.Banner, "not an image"u8.ToArray()), default);
+            .Handle(new SetSeriesImageCommand(series.Id, ProducerId, SeriesImageKind.Banner, "not an image"u8.ToArray()), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
         series.BannerImageSha256.Should().Be(new string('a', 64));
@@ -75,7 +77,7 @@ public class SeriesImageTests
             .ThrowsAsync(new IOException("R2 down"));
 
         var act = () => new SetSeriesImageCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesImageCommand(series.Id, Guid.NewGuid(), SeriesImageKind.Avatar, Png), default);
+            .Handle(new SetSeriesImageCommand(series.Id, ProducerId, SeriesImageKind.Avatar, Png), default);
 
         await act.Should().ThrowAsync<IOException>();
         series.AvatarImageSha256.Should().Be(new string('a', 64));
@@ -97,7 +99,7 @@ public class SeriesImageTests
         got.Value!.ContentType.Should().Be("image/png");
 
         await new SetSeriesImageCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesImageCommand(series.Id, Guid.NewGuid(), SeriesImageKind.Avatar, null), default);
+            .Handle(new SetSeriesImageCommand(series.Id, ProducerId, SeriesImageKind.Avatar, null), default);
         var after = await new GetSeriesImageQueryHandler(db, storage.Object)
             .Handle(new GetSeriesImageQuery(series.Id, SeriesImageKind.Avatar), default);
         after.ErrorCode.Should().Be(ResultErrorCodes.NotFound);

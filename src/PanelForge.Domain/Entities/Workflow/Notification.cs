@@ -35,6 +35,14 @@ public class Notification : BaseEntity
 
     private Notification() { }
 
+    public static Notification TopupCredited(Guid userId, string orderCode, decimal amount) =>
+        Create(userId, NotificationType.WalletTopupCredited, "Nạp Ví thành công",
+            $"Đã cộng {amount:N0} VNĐ vào Ví cho đơn {orderCode}.");
+
+    public static Notification PaymentUnderReview(Guid userId, string orderCode, decimal amount) =>
+        Create(userId, NotificationType.PaymentExceptionRecorded, "Giao dịch cần đối soát",
+            $"Đã ghi nhận ngoại lệ {amount:N0} VNĐ cho đơn {orderCode} để quản trị viên kiểm tra.");
+
     public static Notification Create(
         Guid userId,
         NotificationType type,
@@ -71,6 +79,17 @@ public class Notification : BaseEntity
 
     /// <summary>Idempotent: đánh dấu đã xử lý push một lần.</summary>
     public void MarkPushHandled(DateTime at) => PushHandledAt ??= at;
+
+    /// <summary>Gộp sự kiện mới vào thông báo chưa đọc: thay nội dung, đưa lên đầu danh sách (MK-5, MK-7).</summary>
+    public void Refresh(string title, string message, DateTime now)
+    {
+        if (ReadAt is not null) throw new InvalidOperationException("Thông báo đã đọc thì tạo thông báo mới, không gộp.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        Title = title.Trim();
+        Message = message.Trim();
+        CreatedAt = now;
+    }
 
     /// <summary>Idempotent: giữ nguyên thời điểm đọc đầu tiên.</summary>
     public void MarkRead() => ReadAt ??= DateTime.UtcNow;

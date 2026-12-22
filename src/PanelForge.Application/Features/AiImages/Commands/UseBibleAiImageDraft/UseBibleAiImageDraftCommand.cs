@@ -72,8 +72,8 @@ public sealed class UseBibleAiImageDraftCommandHandler : IRequestHandler<UseBibl
         var bytes = asset is null ? null : await ReadAsync(asset, ct);
         if (asset is null || bytes is null || asset.Sha256 != draft.Sha256) return Fail("Ảnh của nháp không còn trong kho.", ResultErrorCodes.Conflict);
         var key = UploadBibleReferenceImageCommandHandler.StorageKey(draft.SeriesId, asset.Sha256);
-        if (!await StorageQuota.TryReserveAsync(_db, _storage, draft.WorkspaceId, key, bytes.Length, ct))
-            return Fail(StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+        if (await StorageQuota.ReserveAsync(_db, _storage, draft.WorkspaceId, key, bytes.Length, ct) is { } reserveError)
+            return Fail(reserveError, ResultErrorCodes.Conflict);
         await _storage.SaveAsync(key, bytes, new AssetObjectInfo(asset.ContentType, new Dictionary<string, string>
         {
             ["kind"] = "bible-reference", ["source"] = $"ai-model-sheet {draft.Provider}/{draft.Model}", ["draft"] = draft.Id.ToString("N")

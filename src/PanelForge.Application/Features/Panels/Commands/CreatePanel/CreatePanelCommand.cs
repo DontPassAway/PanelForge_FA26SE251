@@ -19,7 +19,7 @@ public sealed record CreatePanelCommand(
     int? PanelNumber = null,
     string? BoundingBox = null,
     string? Direction = null
-) : IRequest<Result<PanelDto>>;
+) : IRequest<Result<PanelDto>>, ITransactionalCommand;
 
 public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelCommand, Result<PanelDto>>
 {
@@ -46,10 +46,13 @@ public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelComma
         var chapterId = chapterInfo.ChapterId.Value;
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, command.PageId, cancellationToken) is { } readOnly)
             return Result<PanelDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
+        var outOfScope = await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, command.PageId, null, cancellationToken, layout: true);
+        if (outOfScope?.Code == ResultErrorCodes.PageAwaitingReview)
+            return Result<PanelDto>.Failure(outOfScope.Message, outOfScope.Code);
         if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, chapterId, command.UserId, cancellationToken, _auth) is { } locked)
             return Result<PanelDto>.Failure(locked.Message, locked.Code);
-        // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
-        if (await WorkScopeGuard.DenyAsync(_dbContext, command.UserId, command.PageId, null, cancellationToken, layout: true) is { } outOfScope)
+        if (outOfScope is not null)
             return Result<PanelDto>.Failure(outOfScope.Message, outOfScope.Code);
         if (await ScriptLineRules.WriterStructureBlockedReasonAsync(_dbContext, _auth, command.UserId, chapterId, cancellationToken) is { } writerBlock)
             return Result<PanelDto>.Failure(writerBlock.Error, writerBlock.Code);

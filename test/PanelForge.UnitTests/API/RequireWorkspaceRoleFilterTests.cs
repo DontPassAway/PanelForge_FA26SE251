@@ -1,3 +1,8 @@
+using Microsoft.Extensions.DependencyInjection;
+using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
+using PanelForge.UnitTests.Common;
 using System.Security.Claims;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -45,6 +50,39 @@ public class RequireWorkspaceRoleFilterTests
         );
 
         return (context, false);
+    }
+
+    [Theory]
+    [InlineData(true, 409)]
+    [InlineData(false, 403)]
+    public async Task PageWrite_WhenMemberLacksWriteRole_ReportsPendingReviewOnlyOnLockedPage(bool submitted, int expectedStatus)
+    {
+        using var db = InMemoryDb.Create();
+        var seriesId = Guid.NewGuid();
+        var chapterId = Guid.NewGuid();
+        var page = Page.CreateNew(chapterId, 1, LayoutFormat.StandardPage, 800, 1200, 300);
+        var task = StageTask.Create(seriesId, chapterId, Guid.NewGuid(), page.Id);
+        task.AssignTo(Guid.NewGuid(), prerequisitesApproved: true);
+        task.Start(prerequisitesApproved: true);
+        if (submitted) task.Submit(Guid.NewGuid(), isApprovalGate: true);
+        db.Pages.Add(page);
+        db.StageTasks.Add(task);
+        await db.SaveChangesAsync();
+        using var services = new ServiceCollection().AddSingleton<IPanelForgeDbContext>(db).BuildServiceProvider();
+        var user = Guid.NewGuid();
+        var route = new RouteData();
+        route.Values["pageId"] = page.Id.ToString();
+        var (context, _) = CreateContext(user, route);
+        context.HttpContext.RequestServices = services;
+        context.ActionDescriptor.EndpointMetadata.Add(new RequireWorkspaceRoleAttribute(WorkspaceRole.Artist) { PageContentWrite = true });
+        _authServiceMock.Setup(a => a.GetSeriesIdOfPageAsync(page.Id, default)).ReturnsAsync(seriesId);
+        _authServiceMock.Setup(a => a.GetWorkspaceIdOfPageAsync(page.Id, default)).ReturnsAsync(Guid.NewGuid());
+        _authServiceMock.Setup(a => a.IsSeriesMemberAsync(user, seriesId, default)).ReturnsAsync(true);
+
+        var filter = new RequireWorkspaceRoleFilter([WorkspaceRole.Artist], _authServiceMock.Object);
+        await filter.OnActionExecutionAsync(context, () => throw new InvalidOperationException());
+
+        context.Result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(expectedStatus);
     }
 
     [Fact]

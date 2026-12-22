@@ -8,7 +8,7 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Payments.Queries.GetMyWallet;
 
-public sealed record GetMyWalletQuery(Guid UserId) : IRequest<Result<UserWalletDto>>;
+public sealed record GetMyWalletQuery(Guid UserId, int Page = 1, int PageSize = 50) : IRequest<Result<UserWalletDto>>;
 
 public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, Result<UserWalletDto>>
 {
@@ -37,15 +37,32 @@ public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, 
         // Lịch sử Ví chỉ gồm giao dịch đã thực sự làm đổi số dư: đơn Approved, là nạp ví (VietQR / Google Play /
         // Admin hoàn tiền) hoặc mở chương / VIP trừ thẳng từ Ví (không có mã VietQR). Đơn Pending/Rejected/Expired
         // và đơn mở chương / VIP trả trực tiếp bằng VietQR không đi qua Ví nên không xuất hiện.
-        var recentTransactions = await _db.PaymentTransactions
+        var page = Math.Max(1, q.Page);
+        var pageSize = Math.Clamp(q.PageSize, 1, 100);
+        var skip = PaginationGuard.SafeSkip(page, pageSize);
+
+        var history = _db.PaymentTransactions
             .AsNoTracking()
             .Where(t => t.UserId == q.UserId && !t.IsDeleted
                         && t.Status == PaymentTransactionStatus.Approved
                         && (t.Type == PaymentTransactionType.Topup || t.Type == PaymentTransactionType.Refund
                             || t.QrImageUrl == ""))
             .OrderByDescending(t => t.ConfirmedAt ?? t.CreatedAt)
-            .ThenByDescending(t => t.CreatedAt)
-            .Take(50)
+            .ThenByDescending(t => t.CreatedAt);
+
+        var totalCount = await history.CountAsync(ct);
+
+        // Số dư sau giao dịch đầu trang = số dư hiện tại trừ biến động của các giao dịch mới hơn (các trang trước).
+        var newerDeltas = skip == 0
+            ? []
+            : await history.Take(skip)
+                .Select(t => t.Type == PaymentTransactionType.Topup || t.Type == PaymentTransactionType.Refund
+                    ? t.AmountVnd : -t.AmountVnd)
+                .ToListAsync(ct);
+
+        var recentTransactions = await history
+            .Skip(skip)
+            .Take(pageSize)
             .Select(t => new
             {
                 t.Id,
@@ -61,7 +78,7 @@ public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, 
             .ToListAsync(ct);
 
         // Số dư sau mỗi giao dịch: đi lùi từ số dư hiện tại (giao dịch mới nhất trước).
-        var runningBalance = (int)wallet.BalanceVnd;
+        var runningBalance = (int)wallet.BalanceVnd - newerDeltas.Sum(d => (int)d);
         var txDtos = new List<WalletTransactionDto>(recentTransactions.Count);
         foreach (var t in recentTransactions)
         {
@@ -91,7 +108,8 @@ public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, 
                 AmountVnd: signAmount,
                 CreatedAt: t.OccurredAt,
                 BalanceAfter: runningBalance,
-                OrderCode: t.OrderCode
+                OrderCode: t.OrderCode,
+                Type: t.Type
             ));
             runningBalance -= signAmount;
         }
@@ -104,7 +122,10 @@ public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, 
             IsVip: false,
             VipExpiresAt: null,
             UnlockedChapterIds: unlockedChapterIds,
-            Transactions: txDtos
+            Transactions: txDtos,
+            TransactionsTotalCount: totalCount,
+            TransactionsPage: page,
+            TransactionsPageSize: pageSize
         ));
     }
 }

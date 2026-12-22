@@ -107,6 +107,14 @@ public class PaymentTransaction : BaseEntity
         ProviderReference = string.IsNullOrWhiteSpace(providerReference) ? null : providerReference.Trim();
     }
 
+    public void LinkApprovedTopup(string providerReference)
+    {
+        if (Status != PaymentTransactionStatus.Approved || Type != PaymentTransactionType.Topup || ProviderReference != null)
+            throw new InvalidOperationException("Chỉ liên kết giao dịch ngân hàng với đơn nạp đã duyệt tay.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerReference);
+        ProviderReference = providerReference;
+    }
+
     public void Reject(Guid confirmedByUserId, string? reason = null)
     {
         if (Status != PaymentTransactionStatus.Pending)

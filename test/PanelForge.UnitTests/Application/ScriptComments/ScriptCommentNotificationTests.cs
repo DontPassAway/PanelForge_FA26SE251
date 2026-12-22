@@ -32,6 +32,7 @@ public class ScriptCommentNotificationTests
     {
         _series = Series.Create(_workspaceId, "Series", ReadingDirection.RightToLeft);
         _chapter = Chapter.Create(_series.Id, 1m);
+        _chapter.SubmitScript(_writerId, Guid.NewGuid());
 
         var seriesMembers = new List<SeriesMember>
         {
@@ -51,6 +52,8 @@ public class ScriptCommentNotificationTests
         _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(workspaceMembers));
         _db.Setup(d => d.ScriptComments).Returns(DbSetMockHelper.CreateDbSetMock(_comments));
         _db.Setup(d => d.Users).Returns(DbSetMockHelper.CreateDbSetMock(new List<User>()));
+        _db.Setup(d => d.ScriptVersions).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptVersion>()));
+        _db.Setup(d => d.ScriptLines).Returns(DbSetMockHelper.CreateDbSetMock(new List<ScriptLine>()));
         _db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(_notifications));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
@@ -71,6 +74,33 @@ public class ScriptCommentNotificationTests
         result.IsSuccess.Should().BeTrue();
         _notifications.Should().ContainSingle(n =>
             n.UserId == _writerId && n.Type == NotificationType.ScriptCommentAdded && n.ChapterId == _chapter.Id);
+    }
+
+    [Fact]
+    public async Task TwoComments_WithinFiveMinutes_GroupIntoOneNotification_WithCount()
+    {
+        var handler = new ScriptCommentHandlers(_db.Object, _auth.Object);
+
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 1 dài quá"), default);
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 2 sai tên"), default);
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 3 thiếu cảm xúc"), default);
+
+        var note = _notifications.Should().ContainSingle(n => n.UserId == _writerId).Subject;
+        note.Title.Should().Be("3 góp ý mới trên Chương 1");
+        note.Message.Should().Be("Dòng 3 thiếu cảm xúc");
+    }
+
+    [Fact]
+    public async Task Comment_AfterFiveMinutes_StartsNewNotification()
+    {
+        var handler = new ScriptCommentHandlers(_db.Object, _auth.Object);
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 1 dài quá"), default);
+        _notifications.Single().CreatedAt = DateTime.UtcNow.AddMinutes(-6);
+
+        await handler.Handle(new AddScriptCommentCommand(_chapter.Id, _editorId, null, null, "Dòng 2 sai tên"), default);
+
+        _notifications.Where(n => n.UserId == _writerId).Should().HaveCount(2)
+            .And.OnlyContain(n => n.Title == "Góp ý mới trên kịch bản Chương 1");
     }
 
     [Fact]

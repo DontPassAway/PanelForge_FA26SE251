@@ -17,6 +17,7 @@ namespace PanelForge.UnitTests.Application.SeriesTests;
 public class UpdateSeriesColorModeTests
 {
     private readonly string _dbName = Guid.NewGuid().ToString();
+    private readonly Guid _producerId = Guid.NewGuid();
     private readonly Guid _seriesId;
     private readonly Guid _colorStageId;
     private readonly List<Guid> _colorCellIds = new();
@@ -24,7 +25,9 @@ public class UpdateSeriesColorModeTests
     public UpdateSeriesColorModeTests()
     {
         using var db = NewDb();
-        var workspaceId = Guid.NewGuid();
+        var studio = PanelForge.Domain.Entities.Workspaces.StudioWorkspace.Create("Studio", _producerId);
+        db.StudioWorkspaces.Add(studio);
+        var workspaceId = studio.Id;
         var series = DomainSeries.Create(workspaceId, "Series", ReadingDirection.RightToLeft);
         series.SetColorMode(SeriesColorMode.FullColor);
         var pipeline = PipelineDefinition.Create(workspaceId, "Pipeline", seriesId: series.Id);
@@ -60,7 +63,7 @@ public class UpdateSeriesColorModeTests
     {
         await using var db = NewDb();
         return await new UpdateSeriesCommandHandler(db).Handle(new UpdateSeriesCommand(
-            _seriesId, Guid.NewGuid(), "Series", null, ReadingDirection.RightToLeft,
+            _seriesId, _producerId, "Series", null, ReadingDirection.RightToLeft,
             ColorMode: mode, ColorFirstPageCount: count), default);
     }
 
@@ -70,7 +73,7 @@ public class UpdateSeriesColorModeTests
         await using (var db = NewDb())
         {
             var off = await new UpdateSeriesCommandHandler(db).Handle(new UpdateSeriesCommand(
-                _seriesId, Guid.NewGuid(), "Series", null, ReadingDirection.RightToLeft, AiEnabled: false), default);
+                _seriesId, _producerId, "Series", null, ReadingDirection.RightToLeft, AiEnabled: false), default);
             off.IsSuccess.Should().BeTrue(off.ErrorMessage);
             off.Value!.AiEnabled.Should().BeFalse();
         }

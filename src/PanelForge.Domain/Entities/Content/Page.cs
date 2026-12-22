@@ -5,6 +5,11 @@ using PanelForge.Domain.Events;
 
 namespace PanelForge.Domain.Entities.Content;
 
+public sealed class CanvasEditException(string code, string message) : InvalidOperationException(message)
+{
+    public string Code { get; } = code;
+}
+
 /// <summary>
 /// Aggregate Root cho Page — điểm kiểm soát toàn bộ Element.
 ///
@@ -17,6 +22,7 @@ namespace PanelForge.Domain.Entities.Content;
 public sealed class Page : AggregateRoot
 {
     // ── Internal state rebuilt from events ──────────────────────────────────
+    public const string MissingElementCode = "ELEMENT_NOT_FOUND";
     public const string DuplicateBindingCode = "ELEMENT_DUPLICATE_BINDING";
     public const string ElementVersionConflictCode = "ELEMENT_VERSION_CONFLICT";
 
@@ -138,7 +144,7 @@ public sealed class Page : AggregateRoot
         // BR-05: mỗi ScriptLine chỉ gắn tối đa một element đang hoạt động (element đã xóa mềm nhả dòng)
         if (scriptLineId is { } lineId
             && _elements.Values.Any(e => !e.IsRemoved && e.ScriptLineId == lineId))
-            throw new InvalidOperationException(
+            throw new CanvasEditException(DuplicateBindingCode,
                 $"{DuplicateBindingCode}: ScriptLine {lineId} đã được gắn vào một element khác trên Page {Id}.");
 
         if (elementId is { } requested && (requested == Guid.Empty || _elements.ContainsKey(requested)))
@@ -252,7 +258,7 @@ public sealed class Page : AggregateRoot
             if (!TextElementTypes.Contains(element.ElementType))
                 throw new InvalidOperationException($"Element loại {element.ElementType} không gắn được ScriptLine.");
             if (_elements.Values.Any(e => !e.IsRemoved && e.ElementId != elementId && e.ScriptLineId == lineId))
-                throw new InvalidOperationException(
+                throw new CanvasEditException(DuplicateBindingCode,
                     $"{DuplicateBindingCode}: ScriptLine {lineId} đã được gắn vào một element khác trên Page {Id}.");
         }
 
@@ -872,7 +878,7 @@ public sealed class Page : AggregateRoot
         if (expectedVersion is not { } expected) return;
         if (!_elements.TryGetValue(elementId, out var element)) return; // để lệnh chính báo "không tồn tại"
         if (element.Version != expected)
-            throw new InvalidOperationException(
+            throw new CanvasEditException(ElementVersionConflictCode,
                 $"{ElementVersionConflictCode}: Xung đột phiên bản: element {elementId} đã được người khác sửa " +
                 $"(expected={expected}, actual={element.Version}). Vui lòng tải lại element và chọn giữ bản nào.");
     }
@@ -880,11 +886,11 @@ public sealed class Page : AggregateRoot
     private ElementState GetActiveElementOrThrow(Guid elementId)
     {
         if (!_elements.TryGetValue(elementId, out var element))
-            throw new InvalidOperationException(
+            throw new CanvasEditException(MissingElementCode,
                 $"Element {elementId} không tồn tại trên Page {Id}.");
 
         if (element.IsRemoved)
-            throw new InvalidOperationException(
+            throw new CanvasEditException(MissingElementCode,
                 $"Element {elementId} đã bị xóa và không thể thay đổi.");
 
         return element;

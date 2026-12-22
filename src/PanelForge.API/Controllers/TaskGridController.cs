@@ -115,8 +115,8 @@ public sealed class TaskGridController : ControllerBase
     [HttpPost("tasks/{taskId:guid}/approve")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Approve(Guid chapterId, Guid taskId, [FromBody] ApproveStageTaskRequest? body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ApproveStageTaskCommand(chapterId, taskId, CurrentUserId, body?.SubmissionId), ct));
+    public async Task<IActionResult> Approve(Guid chapterId, Guid taskId, [FromBody] ApproveStageTaskRequest body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ApproveStageTaskCommand(chapterId, taskId, CurrentUserId, body.SubmissionId, body.AcceptCurrentCanvas), ct));
 
     /// <summary>POST /tasks/approve — Editor/Producer duyệt nhiều ô một lần, tất cả hoặc không (Assign Automation N3).</summary>
     [HttpPost("tasks/approve")]
@@ -260,6 +260,7 @@ public sealed class TaskGridController : ControllerBase
         : result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
+            ResultErrorCodes.SubmissionCanvasChanged => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, details = result.ErrorDetails }),
             ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { error = result.ErrorMessage })

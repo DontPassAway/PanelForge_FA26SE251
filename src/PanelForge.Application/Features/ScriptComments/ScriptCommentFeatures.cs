@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.ScriptComments;
@@ -23,7 +24,19 @@ public sealed record ScriptCommentDto(
     string? Resolution,
     string? ResolutionReply,
     DateTime? WithdrawnAt,
-    bool IsLineDeleted);
+    bool IsLineDeleted,
+    // GY-2, GY-4, GY-6 (spec V3 §5.7): thêm cuối, không đổi tên trường cũ
+    Guid ScriptVersionId,
+    int? ScriptVersionNumber,
+    Guid? ResolvedInVersionId,
+    int? ResolvedInVersionNumber,
+    /// <summary>Open | Reopened | Resolved | Withdrawn | UnresolvedAtFreeze.</summary>
+    string Status,
+    int ReopenCount,
+    string? ReopenReason,
+    DateTime? ReopenedAt,
+    string? PreviousResolution,
+    string? PreviousResolutionReply);
 
 /// <summary>D12: mọi thành viên Workspace đọc góp ý kịch bản của chương.</summary>
 public sealed record GetScriptCommentsQuery(Guid ChapterId, Guid UserId) : IRequest<Result<IReadOnlyList<ScriptCommentDto>>>;
@@ -42,6 +55,14 @@ public sealed record CloseScriptCommentCommand(
     string? Reply
 ) : IRequest<Result<ScriptCommentDto>>;
 
+/// <summary>GY-4: người góp ý mở lại góp ý Writer đã đóng, một lần, bắt buộc lý do (tối đa 500 ký tự).</summary>
+public sealed record ReopenScriptCommentCommand(
+    Guid ChapterId,
+    Guid CommentId,
+    Guid UserId,
+    string? Reason
+) : IRequest<Result<ScriptCommentDto>>;
+
 /// <summary>BR-37.5: Tác giả rút góp ý kịch bản (ghi WithdrawnAt, không xóa cứng).</summary>
 public sealed record WithdrawScriptCommentCommand(
     Guid ChapterId,
@@ -53,6 +74,7 @@ public sealed class ScriptCommentHandlers :
     IRequestHandler<GetScriptCommentsQuery, Result<IReadOnlyList<ScriptCommentDto>>>,
     IRequestHandler<AddScriptCommentCommand, Result<ScriptCommentDto>>,
     IRequestHandler<CloseScriptCommentCommand, Result<ScriptCommentDto>>,
+    IRequestHandler<ReopenScriptCommentCommand, Result<ScriptCommentDto>>,
     IRequestHandler<WithdrawScriptCommentCommand, Result<ScriptCommentDto>>
 {
     private readonly IPanelForgeDbContext _db;
@@ -81,16 +103,16 @@ public sealed class ScriptCommentHandlers :
             .ToListAsync(ct)).ToHashSet();
 
         var names = await NamesAsync(comments.Select(c => c.AuthorUserId), ct);
+        var versions = await VersionNumbersAsync(comments, ct);
         return Result<IReadOnlyList<ScriptCommentDto>>.Success(
-            comments.Select(c => ToDto(c, names, c.ScriptLineId.HasValue && !liveLineIds.Contains(c.ScriptLineId.Value))).ToList());
+            comments.Select(c => ToDto(c, names, versions,
+                c.ScriptLineId.HasValue && !liveLineIds.Contains(c.ScriptLineId.Value))).ToList());
     }
 
     public async Task<Result<ScriptCommentDto>> Handle(AddScriptCommentCommand cmd, CancellationToken ct)
     {
-        var role = await RoleAsync(cmd.ChapterId, cmd.UserId, ct);
-        if (!role.IsSuccess) return Result<ScriptCommentDto>.Failure(role.ErrorMessage!, role.ErrorCode);
-        if (role.Value is not (WorkspaceRole.Editor or WorkspaceRole.Producer))
-            return Result<ScriptCommentDto>.Failure("Chỉ Editor hoặc Producer góp ý kịch bản.", ResultErrorCodes.Forbidden);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, cmd.ChapterId, cmd.UserId, ScriptReviewAction.AddComment, ct);
+        if (!access.IsSuccess) return Result<ScriptCommentDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         if (string.IsNullOrWhiteSpace(cmd.Body))
             return Result<ScriptCommentDto>.Failure("Góp ý không được để trống.", ResultErrorCodes.Validation);
@@ -102,26 +124,41 @@ public sealed class ScriptCommentHandlers :
                 l.ChapterId == cmd.ChapterId, ct))
             return Result<ScriptCommentDto>.Failure("Dòng kịch bản không thuộc chương này.", ResultErrorCodes.Validation);
 
-        var comment = ScriptComment.Create(cmd.ChapterId, cmd.ScriptLineId, cmd.QuotedText, cmd.Body, cmd.UserId);
+        var chapter = access.Value!.Chapter;
+        var comment = ScriptComment.Create(
+            cmd.ChapterId, cmd.ScriptLineId, cmd.QuotedText, cmd.Body, cmd.UserId, chapter.LastSubmittedVersionId!.Value);
         _db.ScriptComments.Add(comment);
 
-        var chapter = await _db.Chapters.FirstAsync(c => c.Id == cmd.ChapterId, ct);
-        var preview = comment.Body.Length > 120 ? comment.Body[..120] + "…" : comment.Body;
-        await ScriptNotifications.NotifyWritersAsync(_db, chapter, cmd.UserId,
-            $"Góp ý mới trên kịch bản Chương {chapter.ChapterNumber}", preview, ct, NotificationType.ScriptCommentAdded);
+        await NotifyWritersGroupedAsync(chapter, cmd.UserId, Preview(comment.Body), ct);
 
         await _db.SaveChangesAsync(ct);
+        return Result<ScriptCommentDto>.Success(await ToDtoAsync(comment, ct));
+    }
 
-        var names = await NamesAsync([cmd.UserId], ct);
-        return Result<ScriptCommentDto>.Success(ToDto(comment, names, isLineDeleted: false));
+    /// <summary>MK-7: góp ý trong cùng nhóm 5 phút sửa một thông báo, tiêu đề đếm số góp ý mới.</summary>
+    private async Task NotifyWritersGroupedAsync(Chapter chapter, Guid actorUserId, string preview, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var writerId in await ScriptNotifications.WriterRecipientsAsync(_db, chapter, actorUserId, ct))
+        {
+            var group = await ScriptNotifications.FindGroupAsync(_db, writerId, NotificationType.ScriptCommentAdded, chapter.Id, now, ct);
+            if (group is null)
+            {
+                _db.Notifications.Add(Notification.Create(writerId, NotificationType.ScriptCommentAdded,
+                    $"Góp ý mới trên kịch bản Chương {chapter.ChapterNumber:0.##}", preview, chapterId: chapter.Id));
+                continue;
+            }
+
+            // ponytail: số góp ý đọc lại từ tiêu đề do chính hàm này viết; thêm cột đếm nếu tiêu đề đổi định dạng
+            var count = 1 + (int.TryParse(group.Title.Split(' ')[0], out var grouped) ? grouped : 1);
+            group.Refresh($"{count} góp ý mới trên Chương {chapter.ChapterNumber:0.##}", preview, now);
+        }
     }
 
     public async Task<Result<ScriptCommentDto>> Handle(CloseScriptCommentCommand cmd, CancellationToken ct)
     {
-        var role = await RoleAsync(cmd.ChapterId, cmd.UserId, ct);
-        if (!role.IsSuccess) return Result<ScriptCommentDto>.Failure(role.ErrorMessage!, role.ErrorCode);
-        if (role.Value != WorkspaceRole.Writer)
-            return Result<ScriptCommentDto>.Failure("Chỉ Writer của chương mới có quyền đóng góp ý.", ResultErrorCodes.Forbidden);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, cmd.ChapterId, cmd.UserId, ScriptReviewAction.CloseComment, ct);
+        if (!access.IsSuccess) return Result<ScriptCommentDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var comment = await _db.ScriptComments.FirstOrDefaultAsync(c => c.Id == cmd.CommentId && c.ChapterId == cmd.ChapterId, ct);
         if (comment is null)
@@ -129,7 +166,7 @@ public sealed class ScriptCommentHandlers :
 
         try
         {
-            comment.Close(cmd.UserId, cmd.Resolution, cmd.Reply);
+            comment.Close(cmd.UserId, cmd.Resolution, cmd.Reply, access.Value!.Chapter.LastSubmittedVersionId);
         }
         catch (InvalidOperationException ex)
         {
@@ -140,17 +177,47 @@ public sealed class ScriptCommentHandlers :
             return Result<ScriptCommentDto>.Failure(ex.Message, ResultErrorCodes.Validation);
         }
 
+        NotifyClosed(comment, access.Value.Chapter, cmd.UserId);
         await _db.SaveChangesAsync(ct);
+        return Result<ScriptCommentDto>.Success(await ToDtoAsync(comment, ct));
+    }
 
-        var names = await NamesAsync([comment.AuthorUserId], ct);
-        var isLineDeleted = await IsLineDeletedAsync(comment.ScriptLineId, cmd.ChapterId, ct);
-        return Result<ScriptCommentDto>.Success(ToDto(comment, names, isLineDeleted));
+    public async Task<Result<ScriptCommentDto>> Handle(ReopenScriptCommentCommand cmd, CancellationToken ct)
+    {
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, cmd.ChapterId, cmd.UserId, ScriptReviewAction.AuthorComment, ct);
+        if (!access.IsSuccess) return Result<ScriptCommentDto>.Failure(access.ErrorMessage!, access.ErrorCode);
+
+        var comment = await _db.ScriptComments.FirstOrDefaultAsync(c => c.Id == cmd.CommentId && c.ChapterId == cmd.ChapterId, ct);
+        if (comment is null)
+            return Result<ScriptCommentDto>.Failure("Góp ý không tồn tại.", ResultErrorCodes.NotFound);
+        if (comment.AuthorUserId != cmd.UserId)
+            return Result<ScriptCommentDto>.Failure("Chỉ người góp ý mới mở lại được góp ý.", ResultErrorCodes.Forbidden);
+
+        try
+        {
+            comment.Reopen(cmd.UserId, cmd.Reason);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Result<ScriptCommentDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
+        }
+        catch (ArgumentException ex)
+        {
+            return Result<ScriptCommentDto>.Failure(ex.Message, ResultErrorCodes.Validation);
+        }
+
+        var chapter = access.Value!.Chapter;
+        await ScriptNotifications.NotifyWritersAsync(_db, chapter, cmd.UserId,
+            $"Góp ý kịch bản Chương {chapter.ChapterNumber:0.##} được mở lại", comment.ReopenReason!, ct,
+            NotificationType.ScriptCommentReopened);
+        await _db.SaveChangesAsync(ct);
+        return Result<ScriptCommentDto>.Success(await ToDtoAsync(comment, ct));
     }
 
     public async Task<Result<ScriptCommentDto>> Handle(WithdrawScriptCommentCommand cmd, CancellationToken ct)
     {
-        var role = await RoleAsync(cmd.ChapterId, cmd.UserId, ct);
-        if (!role.IsSuccess) return Result<ScriptCommentDto>.Failure(role.ErrorMessage!, role.ErrorCode);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, cmd.ChapterId, cmd.UserId, ScriptReviewAction.AuthorComment, ct);
+        if (!access.IsSuccess) return Result<ScriptCommentDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var comment = await _db.ScriptComments.FirstOrDefaultAsync(c => c.Id == cmd.CommentId && c.ChapterId == cmd.ChapterId, ct);
         if (comment is null)
@@ -169,11 +236,27 @@ public sealed class ScriptCommentHandlers :
         }
 
         await _db.SaveChangesAsync(ct);
-
-        var names = await NamesAsync([comment.AuthorUserId], ct);
-        var isLineDeleted = await IsLineDeletedAsync(comment.ScriptLineId, cmd.ChapterId, ct);
-        return Result<ScriptCommentDto>.Success(ToDto(comment, names, isLineDeleted));
+        return Result<ScriptCommentDto>.Success(await ToDtoAsync(comment, ct));
     }
+
+    /// <summary>
+    /// GY-3: báo người góp ý và người đã trả lời trong thẻ (Writer đóng lần trước, nếu khác) kèm câu phản hồi của Writer.
+    /// </summary>
+    private void NotifyClosed(ScriptComment comment, Chapter chapter, Guid actorUserId)
+    {
+        var title = comment.Resolution == ScriptCommentResolution.Fixed
+            ? $"Writer đã sửa theo góp ý kịch bản Chương {chapter.ChapterNumber:0.##}"
+            : $"Writer giữ nguyên dòng được góp ý ở Chương {chapter.ChapterNumber:0.##}";
+        var message = comment.ResolutionReply ?? Preview(comment.Body);
+        var recipients = new HashSet<Guid> { comment.AuthorUserId };
+        if (comment.PreviousResolvedById is { } previous) recipients.Add(previous);
+        recipients.Remove(actorUserId);
+        foreach (var userId in recipients)
+            _db.Notifications.Add(Notification.Create(
+                userId, NotificationType.ScriptCommentClosed, title, message, chapterId: chapter.Id));
+    }
+
+    private static string Preview(string text) => text.Length > 120 ? text[..120] + "…" : text;
 
     private async Task<Result<WorkspaceRole>> RoleAsync(Guid chapterId, Guid userId, CancellationToken ct)
     {
@@ -198,15 +281,27 @@ public sealed class ScriptCommentHandlers :
             .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
     }
 
-    private async Task<bool> IsLineDeletedAsync(Guid? scriptLineId, Guid chapterId, CancellationToken ct)
+    private async Task<ScriptCommentDto> ToDtoAsync(ScriptComment c, CancellationToken ct)
     {
-        if (!scriptLineId.HasValue) return false;
-        return !await _db.ScriptLines.AsNoTracking()
-            .AnyAsync(l => l.Id == scriptLineId.Value && !l.IsDeleted &&
-                l.ChapterId == chapterId, ct);
+        var names = await NamesAsync([c.AuthorUserId], ct);
+        var versions = await VersionNumbersAsync([c], ct);
+        var isLineDeleted = c.ScriptLineId is { } lineId && !await _db.ScriptLines.AsNoTracking()
+            .AnyAsync(l => l.Id == lineId && !l.IsDeleted && l.ChapterId == c.ChapterId, ct);
+        return ToDto(c, names, versions, isLineDeleted);
     }
 
-    private static ScriptCommentDto ToDto(ScriptComment c, IReadOnlyDictionary<Guid, string> names, bool isLineDeleted) => new(
+    private async Task<Dictionary<Guid, int>> VersionNumbersAsync(IReadOnlyCollection<ScriptComment> comments, CancellationToken ct)
+    {
+        var ids = comments.Select(c => c.ScriptVersionId)
+            .Concat(comments.Where(c => c.ResolvedInVersionId.HasValue).Select(c => c.ResolvedInVersionId!.Value))
+            .Distinct().ToList();
+        return await _db.ScriptVersions.AsNoTracking()
+            .Where(v => ids.Contains(v.Id))
+            .ToDictionaryAsync(v => v.Id, v => v.VersionNumber, ct);
+    }
+
+    private static ScriptCommentDto ToDto(
+        ScriptComment c, IReadOnlyDictionary<Guid, string> names, IReadOnlyDictionary<Guid, int> versions, bool isLineDeleted) => new(
         c.Id,
         c.ChapterId,
         c.ScriptLineId,
@@ -220,5 +315,15 @@ public sealed class ScriptCommentHandlers :
         c.Resolution?.ToString(),
         c.ResolutionReply,
         c.WithdrawnAt,
-        isLineDeleted);
+        isLineDeleted,
+        c.ScriptVersionId,
+        versions.TryGetValue(c.ScriptVersionId, out var number) ? number : null,
+        c.ResolvedInVersionId,
+        c.ResolvedInVersionId is { } resolvedIn && versions.TryGetValue(resolvedIn, out var resolvedNumber) ? resolvedNumber : null,
+        c.Status.ToString(),
+        c.ReopenCount,
+        c.ReopenReason,
+        c.ReopenedAt,
+        c.PreviousResolution?.ToString(),
+        c.PreviousResolutionReply);
 }

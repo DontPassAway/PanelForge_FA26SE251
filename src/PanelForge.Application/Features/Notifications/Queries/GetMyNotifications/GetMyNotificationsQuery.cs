@@ -27,7 +27,8 @@ public sealed record NotificationDto(
     /// <summary>Thông báo Tập mới: ngôn ngữ ấn bản để mở đúng bản đọc (TASK-43).</summary>
     string? Language = null,
     /// <summary>Số tiền giao dịch Ví (VND).</summary>
-    decimal? AmountVnd = null);
+    decimal? AmountVnd = null,
+    string? DeepLink = null);
 
 public sealed record NotificationListDto(
     IReadOnlyList<NotificationDto> Items,
@@ -80,9 +81,16 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
             .ToListAsync(ct);
 
         var completed = await CompletedAsync(q.UserId, rows, ct);
+        var storySeries = rows.Where(n => n.Type is NotificationType.StoryEdited or NotificationType.StoryCommentAdded)
+            .Select(n => n.SeriesId).OfType<Guid>().Distinct().ToList();
+        var storyLinks = storySeries.Count == 0 ? new Dictionary<Guid, string>() :
+            await _db.Series.Where(s => storySeries.Contains(s.Id))
+                .ToDictionaryAsync(s => s.Id, s => $"/workspaces/{s.WorkspaceId}/series/{s.Id}/story", ct);
         var items = rows.Select(n => new NotificationDto(
             n.Id, n.Type, n.Title, n.Message, n.AssignmentId, n.ChapterId, n.ReadAt, n.CreatedAt, n.SeriesId, n.BibleEntryId,
-            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null, n.OrderCode, n.Language, n.AmountVnd)).ToList();
+            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null, n.OrderCode, n.Language, n.AmountVnd,
+            n.Type is NotificationType.StoryEdited or NotificationType.StoryCommentAdded && n.SeriesId is Guid series
+                ? storyLinks.GetValueOrDefault(series) : null)).ToList();
 
         return Result<NotificationListDto>.Success(new NotificationListDto(items, total, unreadCount, pageIndex, pageSize));
     }

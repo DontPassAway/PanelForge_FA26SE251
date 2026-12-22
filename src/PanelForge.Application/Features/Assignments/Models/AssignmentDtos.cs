@@ -10,7 +10,8 @@ namespace PanelForge.Application.Features.Assignments.Models;
 /// Q26: ID bản kịch bản đã nộp mà Producer đang xem. Thiếu ID trả về 400. Khác bản nộp hiện tại
 /// trả về 409 <c>SCRIPT_VERSION_OUTDATED</c> trước khi đóng băng kịch bản.
 /// </param>
-public sealed record StartChapterProductionRequest(Guid? ExpectedSubmittedVersionId = null);
+/// <summary>Reason: bắt buộc khi chương lệch thứ tự (WQ3, MK-8), tối đa 500 ký tự.</summary>
+public sealed record StartChapterProductionRequest(Guid? ExpectedSubmittedVersionId = null, string? Reason = null);
 
 /// <summary>Chi tiết đính kèm 409 <c>SCRIPT_VERSION_OUTDATED</c> để FE mở bản mới cho Producer xem lại.</summary>
 /// <param name="CurrentSubmittedVersionId">Bản nộp hiện tại của chương (null nếu chưa nộp bản nào).</param>
@@ -21,7 +22,8 @@ public sealed record ScriptVersionOutdatedDto(
     int? CurrentVersionNumber);
 
 public sealed record StartChapterProductionResultDto(
-    ChapterDetailDto Chapter);
+    ChapterDetailDto Chapter,
+    IReadOnlyList<PanelForge.Application.Features.ScriptPool.Gate1WarningDto> Warnings);
 
 /// <summary>Một yêu cầu sửa cụ thể. RegionJson tuỳ chọn: <c>{ "x", "y", "w", "h" }</c> chuẩn hóa 0–1.</summary>
 /// <summary>AssetReferenceId: phiên bản artwork (của Chapter) mà RegionJson khoanh trên đó; PanelId: Panel của vùng (thuộc Chapter). Đều tuỳ chọn.</summary>

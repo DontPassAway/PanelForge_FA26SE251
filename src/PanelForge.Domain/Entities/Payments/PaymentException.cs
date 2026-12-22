@@ -8,7 +8,10 @@ public enum PaymentExceptionReason
     AccountMismatch = 2,
     AmountTooLow = 3,
     ReaderDispute = 4,
-    SePayMissingInSystem = 5
+    SePayMissingInSystem = 5,
+    Unmatched = 6,
+    Overpaid = 7,
+    PlayVoided = 8
 }
 
 public enum PaymentExceptionStatus
@@ -65,7 +68,26 @@ public class PaymentException : BaseEntity
         };
     }
 
-    public void Resolve(Guid adminUserId, string? note, string? refundOrderCode = null)
+    /// <summary>Ca do đối soát ghi trước khi webhook SePay của cùng giao dịch tới; webhook tới sau vẫn phải được xử lý.</summary>
+    public bool AwaitsWebhook => Status == PaymentExceptionStatus.Open && Reason == PaymentExceptionReason.SePayMissingInSystem;
+
+    public void Reclassify(string orderCode, Guid? userId, decimal amountVnd, PaymentExceptionReason reason,
+        string? bankAccountNo, string? details)
+    {
+        if (!AwaitsWebhook)
+            throw new InvalidOperationException("Chỉ phân loại lại ca đối soát đang chờ webhook.");
+
+        OrderCode = orderCode.Trim();
+        UserId = userId;
+        AmountVnd = amountVnd;
+        Reason = reason;
+        BankAccountNo = string.IsNullOrWhiteSpace(bankAccountNo) ? null : bankAccountNo.Trim();
+        Details = string.IsNullOrWhiteSpace(details) ? null : details.Trim();
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <param name="adminUserId">null khi hệ thống tự đóng (webhook tới sau đã cộng tiền).</param>
+    public void Resolve(Guid? adminUserId, string? note, string? refundOrderCode = null)
     {
         if (Status == PaymentExceptionStatus.Resolved)
             throw new InvalidOperationException("Ngoại lệ này đã được xử lý.");

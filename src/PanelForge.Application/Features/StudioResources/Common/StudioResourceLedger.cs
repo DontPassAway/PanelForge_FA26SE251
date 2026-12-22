@@ -1,3 +1,4 @@
+using PanelForge.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Quotas.Common;
@@ -15,7 +16,7 @@ public static class StudioResourceLedger
         IPanelForgeDbContext db, Guid ownerId, CancellationToken ct)
     {
         var studios = await db.StudioWorkspaces.AsNoTracking()
-            .Where(w => w.OwnerId == ownerId && !w.IsDeleted)
+            .Where(w => w.OwnerId == ownerId && !w.IsDeleted && w.Kind == WorkspaceKind.Studio)
             .OrderBy(w => w.CreatedAt)
             .Select(w => new
             {

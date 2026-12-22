@@ -65,7 +65,7 @@ internal static class BibleEntryStubDefinition
         }
 
         var detailsJson = (!string.IsNullOrWhiteSpace(definition.Age) || !string.IsNullOrWhiteSpace(definition.ArtistNotes))
-            ? BibleDetailsParser.Serialize(definition.Age, definition.ArtistNotes)
+            ? BibleDetailsParser.Serialize(definition.Age, definition.ArtistNotes, definition.DetailsJson)
             : (string.IsNullOrWhiteSpace(definition.DetailsJson) ? "{}" : BibleDetailsParser.NormalizeJson(definition.DetailsJson));
 
         var description = !string.IsNullOrWhiteSpace(definition.Description)

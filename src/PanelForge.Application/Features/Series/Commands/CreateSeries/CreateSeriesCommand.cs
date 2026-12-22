@@ -52,12 +52,20 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
 
     public async Task<Result<SeriesDto>> Handle(CreateSeriesCommand command, CancellationToken cancellationToken)
     {
-        // 1. Kiểm tra Workspace có tồn tại không
-        var workspaceExists = await _dbContext.StudioWorkspaces
-            .AnyAsync(w => w.Id == command.WorkspaceId, cancellationToken);
+        // STY-15 (spec V3 §6.3 X12): DraftPerStep ẩn tới khi làm chế độ AI; Series cũ đang ở mức này vẫn đọc được.
+        if (command.AiImageLevel == AiImageLevel.DraftPerStep)
+            return Result<SeriesDto>.Failure("Chế độ AI tạo bản nháp từng bước chưa mở.", ResultErrorCodes.Validation);
 
-        if (!workspaceExists)
+        // 1. Kiểm tra Workspace có tồn tại không
+        var workspace = await _dbContext.StudioWorkspaces.AsNoTracking()
+            .Where(w => w.Id == command.WorkspaceId)
+            .Select(w => new { w.OwnerId, w.Kind })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (workspace is null)
             return Result<SeriesDto>.Failure($"Workspace {command.WorkspaceId} không tồn tại.");
+        // COL-01: chủ không gian viết riêng tự tạo Series và giữ vai Writer của Series đó
+        var personalOwner = workspace.Kind == WorkspaceKind.Personal && workspace.OwnerId == command.UserId;
 
         // 2. Kiểm tra User có phải thành viên Workspace và có vai trò Producer (UC-03)
         var member = await _dbContext.WorkspaceMembers
@@ -65,8 +73,9 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
         if (member is null)
             return Result<SeriesDto>.Failure("Bạn không phải thành viên của Workspace này.");
 
-        if (member.Role != WorkspaceRole.Producer)
-            return Result<SeriesDto>.Failure("Chỉ người dùng có vai trò Producer mới có quyền tạo Series trong Workspace (UC-03).");
+        if (member.Role != WorkspaceRole.Producer && !personalOwner)
+            return Result<SeriesDto>.Failure("Chỉ người dùng có vai trò Producer mới có quyền tạo Series trong Workspace (UC-03).",
+                ResultErrorCodes.Forbidden);
 
         // 3. Hướng sản xuất luôn trái/phải; cuộn dọc chỉ là cách hiển thị (quyết định 2026-12-09)
         var formatUpper = (command.Format ?? "MANGA").Trim().ToUpperInvariant();
@@ -133,6 +142,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
 
         _dbContext.Series.Add(series);
         _dbContext.SeriesBibles.Add(bible);
+        if (personalOwner)
+            _dbContext.SeriesMembers.Add(SeriesMember.Create(series.Id, command.UserId, WorkspaceRole.Writer));
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
@@ -160,7 +171,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             AiImageLevel: series.AiImageLevel,
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
-            ReaderLayout: series.ReaderLayout
+            ReaderLayout: series.ReaderLayout,
+            CanEditBasics: true
         ));
     }
 }

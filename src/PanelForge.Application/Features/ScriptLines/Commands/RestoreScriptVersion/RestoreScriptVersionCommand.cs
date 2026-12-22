@@ -88,7 +88,7 @@ public sealed class RestoreScriptVersionCommandHandler
             {
                 var outcome = await ChapterScriptSaver.SaveAsync(
                     _db, _auth, _pages, _castService, cmd.ChapterId, cmd.UserId,
-                    new ChapterScriptBody(cmd.ExpectedRevisionId, tree), $"Khôi phục về phiên bản {target.VersionNumber}", token);
+                    new ChapterScriptBody(cmd.ExpectedRevisionId, tree), $"Khôi phục về phiên bản {target.VersionNumber}", token, target.Id);
                 return Result<SaveChapterScriptResult>.Success(new SaveChapterScriptResult(
                     outcome.Version.Id, outcome.Version.VersionNumber, outcome.Created, [.. warnings, .. outcome.Warnings]));
             }, ct);

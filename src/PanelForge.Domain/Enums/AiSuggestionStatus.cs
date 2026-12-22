@@ -27,7 +27,8 @@ public enum AiSuggestionKind
     /// <summary>Gợi ý Keep/Rework cho ô bị ảnh hưởng do sửa kịch bản (Accept chạy Impact Review).</summary>
     ImpactRipple = 9,
     /// <summary>TASK-358: Copilot viết MỘT dòng mới (thoại/SFX/hành động); áp dụng = chèn ScriptLine + revision Script mới.</summary>
-    ScriptLineInsert = 10
+    ScriptLineInsert = 10,
+    ChapterRecap = 11
 }
 
 public enum AiStepStatus

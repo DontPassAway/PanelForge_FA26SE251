@@ -99,19 +99,49 @@ public enum NotificationType
     AiChapterReopened = 47,
     /// <summary>Gửi mọi Admin khi API chính của một tuyến AI bị nhà cung cấp từ chối key (401/403), tối đa một lần mỗi giờ mỗi API (plan 24).</summary>
     AiPrimaryKeyRejected = 48,
+    /// <summary>GY-3: Writer đóng góp ý kịch bản (Fixed / Kept); gửi người góp ý và người đã trả lời, kèm câu phản hồi.</summary>
+    ScriptCommentClosed = 49,
+    /// <summary>GY-4: người góp ý mở lại góp ý kịch bản kèm lý do; gửi Writer của chương.</summary>
+    ScriptCommentReopened = 50,
+    /// <summary>COL-03: Writer đề nghị hợp tác một Series viết riêng; gửi Producer của Studio nhận.</summary>
+    CollaborationProposed = 51,
+    /// <summary>COL-03: Producer từ chối đề nghị hợp tác kèm lý do; gửi Writer đề nghị.</summary>
+    CollaborationDeclined = 52,
+    /// <summary>COL-04: Producer chấp nhận đề nghị hợp tác, Series đã nhập vào Studio; gửi Writer đề nghị.</summary>
+    CollaborationAccepted = 53,
+    StoryEdited = 54,
+    StoryCommentAdded = 55,
+    ThreadOverdue = 56,
+    WalletTopupCredited = 57,
+    WalletRefundCredited = 58,
+    PaymentExceptionRecorded = 59,
+    /// <summary>Gửi Editor đang giữ khoá duyệt quá lâu, rồi Producer (UHC-S1).</summary>
+    ReviewLockHeld = 60,
+    /// <summary>Gửi người duyệt khi bài nộp chờ quá lâu, rồi Producer (UHC-S2, S7, S8).</summary>
+    ReviewQueueStale = 61,
+    /// <summary>Gửi Producer và Publisher khi chương có nguy cơ trễ ngày phát hành (UHC-S6).</summary>
+    ReleaseAtRisk = 62,
+    /// <summary>Gửi người dịch khi ấn bản sắp đến hạn (UHC-S7).</summary>
+    EditionDue = 63,
+    /// <summary>Gửi người dịch, người giao và Producer khi ấn bản quá hạn (UHC-S7).</summary>
+    EditionOverdue = 64,
+    /// <summary>Gửi Artist khi thiết kế Bible sắp đến hạn, thêm Editor khi quá hạn (UHC-S8).</summary>
+    BibleDesignDue = 65,
+    /// <summary>Gửi Producer khi chương chưa bắt đầu sản xuất nằm yên quá lâu (UHC-S9).</summary>
+    PreProductionIdle = 66,
 
     // ─── Độc giả (app Mobile, TASK-43) ───────────────────────────────────────
 
     /// <summary>Gửi người theo dõi bộ truyện khi ấn bản họ đọc của một tập mới lên Catalog (SeriesId, ChapterId, Language).</summary>
-    NewEpisode = 49,
+    NewEpisode = 67,
     /// <summary>Đơn nạp Ví đã được xác nhận, tiền đã vào Ví (OrderCode, AmountVnd).</summary>
-    WalletTopupApproved = 50,
+    WalletTopupApproved = 68,
     /// <summary>Đơn nạp Ví bị từ chối (OrderCode, AmountVnd).</summary>
-    WalletTopupRejected = 51,
+    WalletTopupRejected = 69,
     /// <summary>Đơn nạp Ví VietQR quá hạn thanh toán mà chưa nhận được tiền (OrderCode, AmountVnd).</summary>
-    WalletTopupExpired = 52,
+    WalletTopupExpired = 70,
     /// <summary>Quản trị viên hoàn tiền vào Ví (OrderCode, AmountVnd).</summary>
-    WalletRefunded = 53,
+    WalletRefunded = 71,
     /// <summary>Thông báo hệ thống do Admin gửi mọi người dùng (bảo trì, đổi điều khoản...).</summary>
-    SystemAnnouncement = 54
+    SystemAnnouncement = 72
 }

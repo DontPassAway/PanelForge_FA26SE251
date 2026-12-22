@@ -143,7 +143,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddHostedService<AiRunSweeper>();
 
 // ── UC-14: nhắc người nhận việc sắp đến hạn / quá hạn ─────────────────────────────────
-builder.Services.AddHostedService<AssignmentReminderWorker>();
+builder.Services.AddHostedService<AttentionScanWorker>();
 // TASK-43: Tập mới cho người theo dõi, đơn nạp quá hạn, push cho độc giả.
 builder.Services.AddHostedService<PanelForge.API.Common.ReaderNotificationWorker>();
 

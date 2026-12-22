@@ -40,6 +40,8 @@ public static class ResultErrorCodes
     public const string EditionNotPublished = "EDITION_NOT_PUBLISHED";
     public const string Conflict = "CONFLICT";
     /// <summary>BC-03: trang/ô đã duyệt, phải mở lại trước khi sửa → HTTP 409 (khác CONFLICT để giao diện chỉ lối mở lại).</summary>
+    public const string PageAwaitingReview = "PAGE_AWAITING_REVIEW";
+    public const string SubmissionCanvasChanged = "SUBMISSION_CANVAS_CHANGED";
     public const string PageApproved = "PAGE_APPROVED";
     public const string ScriptFrozen = "SCRIPT_FROZEN";
     /// <summary>AUD-BE-10: giá ấn bản thay đổi so với giá kỳ vọng client gửi lên → HTTP 409.</summary>
@@ -58,6 +60,8 @@ public static class ResultErrorCodes
     public const string CannotDeleteActiveProductionPage = "CANNOT_DELETE_ACTIVE_PRODUCTION_PAGE";
     /// <summary>BR-12: chương Approved/Published, nội dung chỉ đọc → HTTP 409. Mã riêng để FE không nhầm với xung đột phiên bản.</summary>
     public const string ChapterReadOnly = "CHAPTER_READ_ONLY";
+    /// <summary>PG-2 (spec V3 §14): thêm trang thứ 101 → HTTP 409.</summary>
+    public const string ChapterPageLimit = "CHAPTER_PAGE_LIMIT";
     /// <summary>Sai thông tin đăng nhập / OTP / token → HTTP 401.</summary>
     public const string Unauthorized = "UNAUTHORIZED";
     /// <summary>Đã xác thực nhưng không đủ quyền → HTTP 403.</summary>
@@ -99,6 +103,8 @@ public static class ResultErrorCodes
     public const string InsufficientStudioResources = "INSUFFICIENT_STUDIO_RESOURCES";
     /// <summary>OPS-43: đã tạo đủ số Studio của gói mở Studio cao nhất đã có → HTTP 409.</summary>
     public const string StudioLimitReached = "STUDIO_LIMIT_REACHED";
+    /// <summary>COL-01: người dùng đã có không gian viết riêng → HTTP 409.</summary>
+    public const string PersonalWorkspaceExists = "PERSONAL_WORKSPACE_EXISTS";
 
     /// <summary>Không gửi được email chứa mã OTP (SMTP chưa cấu hình / lỗi) → HTTP 503, người dùng thử lại sau.</summary>
     public const string EmailDeliveryFailed = "EMAIL_DELIVERY_FAILED";

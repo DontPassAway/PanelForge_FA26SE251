@@ -172,7 +172,20 @@ public sealed class RunConsistencyCheckCommandHandler
         }
 
         // ── Kiểm tra + ghép với finding cũ theo fingerprint ──
-        var detected = ConsistencyChecker.Check(chapter.ChapterNumber, lines, entries)
+        var facts = await _db.StoryFacts.AsNoTracking().Where(f => f.SeriesId == chapter.SeriesId).ToListAsync(ct);
+        var orders = await _db.Chapters.AsNoTracking().Where(c => c.SeriesId == chapter.SeriesId && c.Status != ChapterStatus.Archived)
+            .ToDictionaryAsync(c => c.ChapterNumber, c => c.InStoryOrder, ct);
+        var threads = await _db.PlotThreads.AsNoTracking().Where(t => t.SeriesId == chapter.SeriesId)
+            .Select(t => new CheckThread(t.Id, t.Title, t.Status, t.PlannedPayoffChapter)).ToListAsync(ct);
+        var beats = await (from b in _db.PlotThreadBeats
+                           join t in _db.PlotThreads on b.ThreadId equals t.Id
+                           join c in _db.Chapters on b.ChapterId equals c.Id
+                           join l in _db.ScriptLines on b.ScriptLineId equals l.Id into anchors
+                           from l in anchors.DefaultIfEmpty()
+                           where t.SeriesId == chapter.SeriesId && b.RetractedAt == null
+                           select new CheckBeat(b.Id, t.Id, b.BeatKind, c.ChapterNumber,
+                               l == null ? null : (int?)l.LineOrder, b.ScriptLineId)).ToListAsync(ct);
+        var detected = ConsistencyChecker.Check(chapter.ChapterNumber, lines, entries, facts, orders, threads, beats)
             .GroupBy(d => d.Fingerprint).Select(g => g.First()).ToList();
         var existing = await _db.ConsistencyFindings.Where(f => f.ChapterId == chapter.Id).ToListAsync(ct);
         // Ghép theo khoá tính từ chính cột của finding (luật + dòng + mục Bible), nên finding tạo trước khi fingerprint
@@ -234,6 +247,7 @@ public sealed class RunConsistencyCheckCommandHandler
     }
 
     private static string KeyOf(ConsistencyFinding f) =>
+        f.RuleCode is ConsistencyChecker.ThreadOverdue or ConsistencyChecker.ThreadPayoffBeforeSetup ? f.Fingerprint :
         DetectedFinding.FingerprintOf(f.RuleCode, f.ScriptLineId, f.BibleEntryId);
 }
 

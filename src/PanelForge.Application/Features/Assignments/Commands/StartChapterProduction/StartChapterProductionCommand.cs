@@ -1,3 +1,4 @@
+using PanelForge.Domain.Entities.Workspaces;
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,7 @@ using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.Consistency.Commands;
+using PanelForge.Application.Features.ScriptPool;
 using PanelForge.Application.Features.TaskGrid.Commands.GenerateStageTasks;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
@@ -19,7 +21,8 @@ namespace PanelForge.Application.Features.Assignments.Commands.StartChapterProdu
 public sealed record StartChapterProductionCommand(
     Guid ChapterId,
     Guid UserId,
-    Guid? ExpectedSubmittedVersionId = null)
+    Guid? ExpectedSubmittedVersionId = null,
+    string? Reason = null)
     : IRequest<Result<StartChapterProductionResultDto>>;
 
 /// <summary>
@@ -65,6 +68,8 @@ public sealed class StartChapterProductionCommandHandler
                     .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, tct);
                 if (chapter is null)
                     return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+                if (await _db.Series.AnyAsync(s => s.Id == chapter.SeriesId && s.Workspace.Kind == WorkspaceKind.Personal, tct))
+                    return Fail(StudioWorkspace.PersonalTextOnlyMessage, ResultErrorCodes.Forbidden);
                 if (chapter.Status != ChapterStatus.PreProduction)
                     return Fail(
                         "Chương đã bắt đầu sản xuất, kịch bản đã khoá vĩnh viễn (Q32).",
@@ -86,7 +91,7 @@ public sealed class StartChapterProductionCommandHandler
                 {
                     return Fail(
                         submittedVersion?.VersionNumber is { } n
-                            ? $"Writer đã nộp kịch bản mới v{n}. Vui lòng xem lại thay đổi và xác nhận bắt đầu sản xuất lại."
+                            ? $"Có phiên bản mới v{n}. Writer đã gửi lại kịch bản; xem lại thay đổi rồi xác nhận bắt đầu sản xuất."
                             : "Kịch bản đã thay đổi so với bản bạn đang xem. Vui lòng tải lại và xác nhận lại.",
                         ResultErrorCodes.ScriptVersionOutdated,
                         new ScriptVersionOutdatedDto(expectedVersionId, submittedVersion?.Id, submittedVersion?.VersionNumber));
@@ -102,27 +107,37 @@ public sealed class StartChapterProductionCommandHandler
 
                 // D2: Bible chương đang dùng (đã tính lại ở trên) phải trùng manifest lúc Writer gửi duyệt bản này,
                 // trừ mục lúc gửi chưa có phiên bản nào (xem OutdatedChanges). Lần gửi trước khi có manifest thì bỏ qua.
-                if (await _db.SubmittedScriptManifests.AsNoTracking()
-                        .Where(m => m.ChapterId == chapter.Id && m.ScriptVersionId == expectedVersionId)
-                        .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(tct) is { } manifest)
+                var changes = await SubmittedScriptManifestBuilder.OutdatedSinceSubmitAsync(_db, chapter.Id, expectedVersionId, tct);
+                if (changes.Count > 0)
                 {
-                    var current = await SubmittedScriptManifestBuilder.ResolveAsync(_db, chapter.Id, tct);
-                    var changes = SubmittedScriptManifestBuilder.Hash(current) == manifest.ManifestHash
-                        ? []
-                        : SubmittedScriptManifestBuilder.OutdatedChanges(SubmittedScriptManifestBuilder.Read(manifest), current);
-                    if (changes.Count > 0)
-                    {
-                        var names = string.Join(", ", changes.Select(c => c.EntryName).Where(n => n.Length > 0).Distinct());
-                        return Fail(
-                            $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
-                            "Writer cần gửi duyệt lại để Editor đọc đúng bản thiết kế đang dùng.",
-                            ResultErrorCodes.ScriptManifestOutdated,
-                            new ScriptManifestOutdatedDto(expectedVersionId, changes));
-                    }
+                    var names = string.Join(", ", changes.Select(c => c.EntryName).Where(n => n.Length > 0).Distinct());
+                    return Fail(
+                        $"Series Bible của chương đã đổi sau khi Writer gửi duyệt{(names.Length > 0 ? $" ({names})" : "")}. " +
+                        "Writer cần gửi duyệt lại để Editor đọc đúng bản thiết kế đang dùng.",
+                        ResultErrorCodes.ScriptManifestOutdated,
+                        new ScriptManifestOutdatedDto(expectedVersionId, changes));
                 }
 
                 if (chapter.Pages.Count == 0)
                     return Fail("Chương chưa có trang để sản xuất.");
+
+                // WQ3 / MK-8: backend tự tính lệch thứ tự, không tin cờ từ frontend. Lệch mà thiếu lý do thì 400 (spec §5.4).
+                var reason = string.IsNullOrWhiteSpace(cmd.Reason) ? null : cmd.Reason.Trim();
+                if (reason?.Length > ScriptPoolRules.OutOfOrderReasonMaxLength)
+                    return Fail($"Lý do tối đa {ScriptPoolRules.OutOfOrderReasonMaxLength} ký tự.");
+                var outOfOrder = ScriptPoolRules.OutOfOrder(
+                    chapter.ChapterNumber, await ScriptPoolRules.LoadOrderRowsAsync(_db, chapter.SeriesId, tct));
+                if (outOfOrder.Count > 0 && reason is null)
+                    return Fail(
+                        $"Còn chương nhỏ hơn chưa khoá kịch bản ({string.Join(", ", outOfOrder)}). Cần nhập lý do để bắt đầu sản xuất lệch thứ tự.",
+                        ResultErrorCodes.Validation,
+                        new { OutOfOrderChapterNumbers = outOfOrder });
+
+                // MK-9, WQ4, PG-4: không chặn, trả về cùng kết quả. Đếm góp ý trước khi GY-6 đổi trạng thái.
+                var openCommentCount = await _db.ScriptComments.CountAsync(
+                    c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null && c.UnresolvedAtFreezeAt == null, tct);
+                var warnings = ScriptPoolRules.Gate1Warnings(
+                    await ScriptPoolRules.CrewGapsAsync(_db, chapter.SeriesId, tct), openCommentCount, chapter, chapter.Pages.Count);
 
                 var series = await _db.Series.AsNoTracking()
                     .Where(s => s.Id == chapter.SeriesId)
@@ -135,6 +150,13 @@ public sealed class StartChapterProductionCommandHandler
                 if (!freeze.IsSuccess)
                     return Fail(freeze.ErrorMessage!, freeze.ErrorCode ?? ResultErrorCodes.Conflict);
 
+                // GY-6: góp ý còn chờ Writer thành "Không xử lý trước khi khoá", lưu cùng transaction với Frozen.
+                var pendingComments = await _db.ScriptComments
+                    .Where(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null && c.UnresolvedAtFreezeAt == null)
+                    .ToListAsync(tct);
+                foreach (var comment in pendingComments)
+                    comment.MarkUnresolvedAtFreeze();
+
                 var taskCount = 0;
                 if (series.AiImageLevel != AiImageLevel.DraftPerStep)
                 {
@@ -146,6 +168,11 @@ public sealed class StartChapterProductionCommandHandler
                     taskCount = generated.Value!.Total;
                 }
 
+                // WQ2: arc chứa chương đang Planned chuyển Active cùng transaction.
+                var arcIds = await _db.StoryArcChapters.Where(l => l.ChapterId == chapter.Id).Select(l => l.StoryArcId).ToListAsync(tct);
+                var activatedArcIds = (await _db.StoryArcs.Where(a => arcIds.Contains(a.Id)).ToListAsync(tct))
+                    .Where(a => a.Activate()).Select(a => a.Id).ToList();
+
                 _db.AuditLogs.Add(AuditLog.Create(
                     "START_CHAPTER_PRODUCTION",
                     nameof(Chapter),
@@ -155,7 +182,10 @@ public sealed class StartChapterProductionCommandHandler
                     changesJson: JsonSerializer.Serialize(new
                     {
                         ChapterStatus = ChapterStatus.InProduction.ToString(),
-                        TaskCount = taskCount
+                        TaskCount = taskCount,
+                        OutOfOrderChapterNumbers = outOfOrder,
+                        OutOfOrderReason = outOfOrder.Count > 0 ? reason : null,
+                        ActivatedArcIds = activatedArcIds
                     }),
                     details: "Gate 1: froze script and generated the task grid; work is assigned on the grid."));
 
@@ -166,7 +196,7 @@ public sealed class StartChapterProductionCommandHandler
                 await RunConsistencyCheckCommandHandler.RunAsync(_db, new RunConsistencyCheckCommand(chapter.Id, cmd.UserId), tct);
 
                 return Result<StartChapterProductionResultDto>.Success(new(
-                    ChapterDetailDtoFactory.Create(chapter)));
+                    ChapterDetailDtoFactory.Create(chapter), warnings));
             }, ct);
         }
         catch (Gate1AbortException ex)

@@ -1,11 +1,7 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.Quotas.Commands.ApproveQuotaIncreaseRequest;
-using PanelForge.Application.Features.Quotas.Commands.RejectQuotaIncreaseRequest;
-using PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest;
 using PanelForge.Application.Features.Quotas.Commands.UpdateQuotaPolicy;
-using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
 using PanelForge.Application.Features.Quotas.Queries.GetQuotaPolicy;
@@ -131,156 +127,15 @@ public class QuotaGovernanceTests
         (await db.QuotaPolicies.AnyAsync()).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task Submit_CreatesPendingRequest_AndNotifiesAdmins_OPS21()
-    {
-        var (db, admin, producer, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.Storage, 20 * Gb, "  Thêm 3 bộ mới  "),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.Status.Should().Be(QuotaIncreaseRequestStatus.Pending);
-        result.Value.CurrentQuota.Should().Be(5 * Gb);
-        result.Value.Reason.Should().Be("Thêm 3 bộ mới");
-        result.Value.RequestedByName.Should().Be("Producer");
-        db.Notifications.Should().ContainSingle(n => n.UserId == admin.Id && n.Type == NotificationType.QuotaIncreaseRequested);
-    }
-
-    [Fact]
-    public async Task Submit_SecondPendingOfSameType_IsConflict_OPS21()
-    {
-        var (db, _, producer, ws, _) = await SeedAsync();
-        await using var _db = db;
-        var handler = new SubmitQuotaIncreaseRequestCommandHandler(db);
-        await handler.Handle(new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.AiTokens, 2_000_000, "Cần thêm"), CancellationToken.None);
-
-        var second = await handler.Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.AiTokens, 3_000_000, "Cần thêm nữa"), CancellationToken.None);
-        var otherType = await handler.Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.AiImages, 200, "Ảnh bìa"), CancellationToken.None);
-
-        second.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        otherType.IsSuccess.Should().BeTrue();
-    }
-
-    [Theory]
-    [InlineData(5L * 1024 * 1024 * 1024, "Lý do")] // không lớn hơn mức đang cấp
-    [InlineData(50L * 1024 * 1024 * 1024, "   ")] // thiếu lý do
-    public async Task Submit_InvalidInput_IsValidationError_OPS21(long requested, string reason)
-    {
-        var (db, _, producer, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.Storage, requested, reason), CancellationToken.None);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        (await db.QuotaIncreaseRequests.AnyAsync()).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Submit_WhenQuotaIsUnlimited_IsValidationError_OPS21()
-    {
-        var (db, _, producer, ws, _) = await SeedAsync();
-        await using var _db = db;
-        ws.SetStorageQuota(0);
-        await db.SaveChangesAsync();
-
-        var result = await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.Storage, 10 * Gb, "Lý do"), CancellationToken.None);
-
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-    }
-
-    [Fact]
-    public async Task Approve_AppliesGrantedQuota_AndNotifiesProducer_OPS21()
-    {
-        var (db, admin, producer, ws, ai) = await SeedAsync();
-        await using var _db = db;
-        var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.AiTokens, 5_000_000, "Chạy AI cho 10 chương"), CancellationToken.None);
-
-        var approved = await new ApproveQuotaIncreaseRequestCommandHandler(db).Handle(
-            new ApproveQuotaIncreaseRequestCommand(submitted.Value!.Id, admin.Id, 3_000_000, "Cấp 3 triệu trước"), CancellationToken.None);
-
-        approved.Value!.Status.Should().Be(QuotaIncreaseRequestStatus.Approved);
-        approved.Value.GrantedQuota.Should().Be(3_000_000);
-        approved.Value.ReviewedByName.Should().Be("Admin");
-        (await db.WorkspaceAiConfigs.FindAsync(ai.Id))!.MonthlyTokenQuota.Should().Be(3_000_000);
-        db.Notifications.Should().ContainSingle(n => n.UserId == producer.Id && n.Type == NotificationType.QuotaIncreaseApproved);
-        db.AuditLogs.Should().Contain(l => l.EntityName == nameof(QuotaIncreaseRequest) && l.Action == "UPDATE_QUOTAINCREASEREQUEST");
-    }
-
-    [Fact]
-    public async Task Approve_AiRequests_RaisesMonthlyRequestQuota_KeepsPerMinute_OPS24()
-    {
-        var (db, admin, producer, ws, ai) = await SeedAsync();
-        await using var _db = db;
-        ai.SetRequestLimits(500, 10);
-        await db.SaveChangesAsync();
-
-        var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.AiRequests, 2_000, "Chạy kịch bản cả mùa"), CancellationToken.None);
-        submitted.Value!.CurrentQuota.Should().Be(500);
-
-        await new ApproveQuotaIncreaseRequestCommandHandler(db).Handle(
-            new ApproveQuotaIncreaseRequestCommand(submitted.Value.Id, admin.Id, null, null), CancellationToken.None);
-
-        var config = (await db.WorkspaceAiConfigs.FindAsync(ai.Id))!;
-        config.MonthlyRequestQuota.Should().Be(2_000);
-        config.RequestsPerMinuteLimit.Should().Be(10);
-        db.Notifications.Should().Contain(n => n.UserId == producer.Id && n.Message.Contains("lượt gọi AI"));
-    }
-
-    [Fact]
-    public async Task Approve_AlreadyReviewed_IsConflict_OPS21()
-    {
-        var (db, admin, producer, ws, _) = await SeedAsync();
-        await using var _db = db;
-        var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.Storage, 10 * Gb, "Lý do"), CancellationToken.None);
-        await new RejectQuotaIncreaseRequestCommandHandler(db).Handle(
-            new RejectQuotaIncreaseRequestCommand(submitted.Value!.Id, admin.Id, "Chưa cần"), CancellationToken.None);
-
-        var approved = await new ApproveQuotaIncreaseRequestCommandHandler(db).Handle(
-            new ApproveQuotaIncreaseRequestCommand(submitted.Value.Id, admin.Id, null, null), CancellationToken.None);
-
-        approved.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        (await db.StudioWorkspaces.FindAsync(ws.Id))!.StorageQuotaBytes.Should().Be(5 * Gb);
-    }
-
-    [Fact]
-    public async Task Reject_RequiresNote_AndKeepsQuota_OPS21()
-    {
-        var (db, admin, producer, ws, _) = await SeedAsync();
-        await using var _db = db;
-        var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.Storage, 10 * Gb, "Lý do"), CancellationToken.None);
-        var reject = new RejectQuotaIncreaseRequestCommandHandler(db);
-
-        var noNote = await reject.Handle(new RejectQuotaIncreaseRequestCommand(submitted.Value!.Id, admin.Id, " "), CancellationToken.None);
-        var ok = await reject.Handle(new RejectQuotaIncreaseRequestCommand(submitted.Value.Id, admin.Id, "Dọn file cũ trước"), CancellationToken.None);
-
-        noNote.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        ok.Value!.Status.Should().Be(QuotaIncreaseRequestStatus.Rejected);
-        ok.Value.ReviewNote.Should().Be("Dọn file cũ trước");
-        (await db.StudioWorkspaces.FindAsync(ws.Id))!.StorageQuotaBytes.Should().Be(5 * Gb);
-        db.Notifications.Should().ContainSingle(n => n.UserId == producer.Id && n.Type == NotificationType.QuotaIncreaseRejected);
-    }
-
     private static GetAdminResourcesQueryHandler Resources(PanelForgeDbContext db) => new(db, new WorkspaceDefaultsSettings());
-    private static UpdateWorkspaceResourcesCommandHandler UpdateResources(PanelForgeDbContext db) => new(db, new WorkspaceDefaultsSettings());
 
     [Fact]
     public async Task AdminResources_ListsUsageAndPendingCount_OPS23()
     {
         var (db, _, producer, ws, _) = await SeedAsync();
         await using var _db = db;
-        await new SubmitQuotaIncreaseRequestCommandHandler(db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.Storage, 10 * Gb, "Lý do"), CancellationToken.None);
+        db.QuotaIncreaseRequests.Add(QuotaIncreaseRequest.Submit(ws.Id, QuotaResourceType.Storage, 5 * Gb, 10 * Gb, "Lý do", producer.Id));
+        await db.SaveChangesAsync();
 
         var overview = (await Resources(db).Handle(new GetAdminResourcesQuery(), CancellationToken.None)).Value!;
 
@@ -314,36 +169,6 @@ public class QuotaGovernanceTests
     }
 
     [Fact]
-    public async Task UpdateWorkspaceResources_NullKeeps_ZeroIsUnlimited_OPS23()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 0, null, 250, "Studio đối tác"), CancellationToken.None);
-
-        result.Value!.Storage.IsUnlimited.Should().BeTrue();
-        result.Value.AiTokens!.Quota.Should().Be(1_000_000);
-        result.Value.AiImages!.Quota.Should().Be(250);
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_SetsRequestLimits_AndShowsRequestMeter_OPS24()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, null, null, null, "Giới hạn lượt gọi",
-                MonthlyRequestQuota: 300, RequestsPerMinute: 5), CancellationToken.None);
-
-        result.Value!.AiRequests!.Quota.Should().Be(300);
-        result.Value.RequestsPerMinuteLimit.Should().Be(5);
-        result.Value.AiTokens!.Quota.Should().Be(1_000_000, "null giữ nguyên token");
-        (await db.AuditLogs.SingleAsync(a => a.Action == "RESOURCE_ALLOCATION_UPDATED")).ChangesJson.Should().Contain("300");
-    }
-
-    [Fact]
     public async Task UpdateQuotaPolicy_RejectsZeroRequestLimits_OPS24()
     {
         var (db, admin, _, _, _) = await SeedAsync();
@@ -353,52 +178,6 @@ public class QuotaGovernanceTests
             new UpdateQuotaPolicyCommand(admin.Id, Gb, 1, 1, RequestsPerMinute: 0), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_RequiresReason_OPS23()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 10 * Gb, null, null, "  "), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        (await db.StudioWorkspaces.SingleAsync()).StorageQuotaBytes.Should().Be(5 * Gb);
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_AuditsOldNewAndReason_OPS23()
-    {
-        var (db, admin, _, ws, _) = await SeedAsync();
-        await using var _db = db;
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, admin.Id, 2 * Gb, null, null, "Hạ quota vì hết hợp đồng"), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        var log = await db.AuditLogs.SingleAsync(a => a.Action == "RESOURCE_ALLOCATION_UPDATED");
-        log.Details.Should().Be("Hạ quota vì hết hợp đồng");
-        log.ChangesJson.Should().Contain((5 * Gb).ToString()).And.Contain((2 * Gb).ToString());
-        log.WorkspaceId.Should().Be(ws.Id);
-    }
-
-    [Fact]
-    public async Task UpdateWorkspaceResources_CreatesAiConfigWhenMissing_OPS23()
-    {
-        await using var db = InMemoryDb.Create();
-        var owner = User.Create("o@test.com", "Owner");
-        var ws = StudioWorkspace.Create("No AI", owner.Id, Gb);
-        db.Users.Add(owner);
-        db.StudioWorkspaces.Add(ws);
-        await db.SaveChangesAsync();
-
-        var result = await UpdateResources(db).Handle(
-            new UpdateWorkspaceResourcesCommand(ws.Id, Guid.NewGuid(), null, 2_000, null, "Cấp AI"), CancellationToken.None);
-
-        result.Value!.AiTokens.Should().NotBeNull();
-        result.Value.AiTokens!.Quota.Should().Be(2_000);
     }
 
     [Fact]
@@ -442,9 +221,10 @@ public class QuotaGovernanceTests
     {
         var (db, _, producer, ws, _) = await SeedAsync();
         await using var _db = db;
-        var submit = new SubmitQuotaIncreaseRequestCommandHandler(db);
-        await submit.Handle(new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.Storage, 10 * Gb, "A"), CancellationToken.None);
-        await submit.Handle(new SubmitQuotaIncreaseRequestCommand(ws.Id, producer.Id, QuotaResourceType.AiImages, 500, "B"), CancellationToken.None);
+        db.QuotaIncreaseRequests.AddRange(
+            QuotaIncreaseRequest.Submit(ws.Id, QuotaResourceType.Storage, 5 * Gb, 10 * Gb, "A", producer.Id),
+            QuotaIncreaseRequest.Submit(ws.Id, QuotaResourceType.AiImages, 100, 500, "B", producer.Id));
+        await db.SaveChangesAsync();
         var handler = new PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests.GetQuotaIncreaseRequestsQueryHandler(db);
 
         var images = (await handler.Handle(new(null, null, ResourceType: QuotaResourceType.AiImages), CancellationToken.None)).Value!;

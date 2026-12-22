@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Quotas.Common;
+using PanelForge.Application.Features.Series.Common;
 
 namespace PanelForge.Application.Features.Series.Commands.SetSeriesCover;
 
@@ -36,6 +37,8 @@ public sealed class SetSeriesCoverCommandHandler : IRequestHandler<SetSeriesCove
         var series = await _db.Series.FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null)
             return Result<string?>.Failure($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (await SeriesEditAccess.LevelAsync(_db, series, cmd.UserId, ct) == SeriesEditLevel.None)
+            return Result<string?>.Failure("Chỉ Producer được đổi ảnh Series này.", ResultErrorCodes.Forbidden);
 
         string? sha = null;
         if (cmd.Content is not null)
@@ -52,8 +55,8 @@ public sealed class SetSeriesCoverCommandHandler : IRequestHandler<SetSeriesCove
                 return Result<string?>.Failure(AssetRules.ImageTooLargeMessage, ResultErrorCodes.Validation);
 
             sha = AssetRules.ComputeSha256(cmd.Content);
-            if (!await StorageQuota.TryReserveAsync(_db, _storage, series.WorkspaceId, StorageKey(series.Id, sha), cmd.Content.Length, ct))
-                return Result<string?>.Failure(StorageQuota.ExceededMessage, ResultErrorCodes.Conflict);
+            if (await StorageQuota.ReserveAsync(_db, _storage, series.WorkspaceId, StorageKey(series.Id, sha), cmd.Content.Length, ct) is { } reserveError)
+                return Result<string?>.Failure(reserveError, ResultErrorCodes.Conflict);
             await _storage.SaveAsync(StorageKey(series.Id, sha), cmd.Content,
                 new AssetObjectInfo(contentType, new Dictionary<string, string> { ["kind"] = "series-cover" }), ct);
         }

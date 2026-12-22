@@ -16,12 +16,14 @@ namespace PanelForge.UnitTests.Application.SeriesTests;
 /// <summary>Ảnh bìa Series: Producer đặt/xoá, lưu theo hash nội dung, DTO trả coverUrl đổi theo nội dung.</summary>
 public class SeriesCoverTests
 {
+    private static readonly Guid ProducerId = Guid.NewGuid();
+
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
 
     private static (PanelForgeDbContext db, SeriesEntity series) Seed()
     {
         var db = InMemoryDb.Create();
-        var studio = StudioWorkspace.Create("Studio Mưa", Guid.NewGuid());
+        var studio = StudioWorkspace.Create("Studio Mưa", ProducerId);
         db.StudioWorkspaces.Add(studio);
         var series = SeriesEntity.Create(studio.Id, "Thành phố mưa", ReadingDirection.RightToLeft);
         db.Series.Add(series);
@@ -36,7 +38,7 @@ public class SeriesCoverTests
         var storage = new Mock<IAssetStorage>();
 
         var result = await new SetSeriesCoverCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesCoverCommand(series.Id, Guid.NewGuid(), Png), default);
+            .Handle(new SetSeriesCoverCommand(series.Id, ProducerId, Png), default);
 
         series.CoverImageSha256.Should().HaveLength(64);
         result.Value.Should().Be($"/api/series/{series.Id}/cover?v={series.CoverImageSha256![..12]}");
@@ -54,7 +56,7 @@ public class SeriesCoverTests
         var storage = new Mock<IAssetStorage>();
 
         var result = await new SetSeriesCoverCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesCoverCommand(series.Id, Guid.NewGuid(), Png), default);
+            .Handle(new SetSeriesCoverCommand(series.Id, ProducerId, Png), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         storage.Verify(s => s.SaveAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<AssetObjectInfo?>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -68,12 +70,12 @@ public class SeriesCoverTests
         var storage = new Mock<IAssetStorage>();
         var handler = new SetSeriesCoverCommandHandler(db, storage.Object);
 
-        await handler.Handle(new SetSeriesCoverCommand(series.Id, Guid.NewGuid(), Png), default);
+        await handler.Handle(new SetSeriesCoverCommand(series.Id, ProducerId, Png), default);
         db.StudioWorkspaces.Single().UsedStorageBytes.Should().Be(Png.Length);
 
         storage.Setup(s => s.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MemoryStream(Png));
-        await handler.Handle(new SetSeriesCoverCommand(series.Id, Guid.NewGuid(), Png), default);
+        await handler.Handle(new SetSeriesCoverCommand(series.Id, ProducerId, Png), default);
 
         db.StudioWorkspaces.Single().UsedStorageBytes.Should().Be(Png.Length);
     }
@@ -86,7 +88,7 @@ public class SeriesCoverTests
         var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
 
         var result = await new SetSeriesCoverCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesCoverCommand(series.Id, Guid.NewGuid(), "not an image"u8.ToArray()), default);
+            .Handle(new SetSeriesCoverCommand(series.Id, ProducerId, "not an image"u8.ToArray()), default);
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
         series.CoverImageSha256.Should().Be(new string('a', 64));
@@ -100,7 +102,7 @@ public class SeriesCoverTests
         var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
 
         var cleared = await new SetSeriesCoverCommandHandler(db, storage.Object)
-            .Handle(new SetSeriesCoverCommand(series.Id, Guid.NewGuid(), null), default);
+            .Handle(new SetSeriesCoverCommand(series.Id, ProducerId, null), default);
         var get = await new GetSeriesCoverQueryHandler(db, storage.Object)
             .Handle(new GetSeriesCoverQuery(series.Id), default);
 

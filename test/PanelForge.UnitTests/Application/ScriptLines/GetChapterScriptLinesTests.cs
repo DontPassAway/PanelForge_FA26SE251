@@ -19,7 +19,7 @@ public class GetChapterScriptLinesTests
     private readonly Mock<IWorkspaceAuthorizationService> _auth = new();
     private readonly Chapter _chapter;
     private readonly Chapter _otherChapter;
-    private readonly Guid _artistId = Guid.NewGuid();
+    private readonly Guid _writerId = Guid.NewGuid();
 
     public GetChapterScriptLinesTests()
     {
@@ -29,8 +29,8 @@ public class GetChapterScriptLinesTests
         _otherChapter = Chapter.Create(series.Id, 2, "Chương 2");
         _db.AddRange(studio, series, _chapter, _otherChapter);
         _db.SaveChanges();
-        _auth.Setup(a => a.GetMemberRoleAsync(_artistId, studio.Id, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(WorkspaceRole.Artist);
+        _auth.Setup(a => a.GetSeriesMemberRoleAsync(_writerId, series.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkspaceRole.Writer);
     }
 
     private Task<Result<IReadOnlyList<ChapterScriptLineDto>>> Get(Guid chapterId, Guid userId) =>
@@ -47,7 +47,7 @@ public class GetChapterScriptLinesTests
         _db.AddRange(page, panel, placed, unplaced, ScriptLine.Create(_otherChapter.Id, 1, "Chương khác"));
         await _db.SaveChangesAsync();
 
-        var lines = (await Get(_chapter.Id, _artistId)).Value!;
+        var lines = (await Get(_chapter.Id, _writerId)).Value!;
 
         lines.Select(l => l.Id).Should().Equal(unplaced.Id, placed.Id);
         lines[0].PageId.Should().BeNull();
@@ -59,6 +59,6 @@ public class GetChapterScriptLinesTests
     public async Task NonMember_IsForbidden_AndUnknownChapter_IsNotFound()
     {
         (await Get(_chapter.Id, Guid.NewGuid())).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await Get(Guid.NewGuid(), _artistId)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        (await Get(Guid.NewGuid(), _writerId)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
 }

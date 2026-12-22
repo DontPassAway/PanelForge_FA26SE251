@@ -6,8 +6,10 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Chapters.Queries.GetChapterCast;
 using PanelForge.Application.Features.Chapters.Services;
+using PanelForge.Application.Features.ScriptLines.Commands.RestoreScriptVersion;
 using PanelForge.Application.Features.ScriptLines.Commands.SaveChapterScript;
 using PanelForge.Application.Features.ScriptLines.Models;
+using PanelForge.Application.Features.ScriptVersions;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -185,6 +187,19 @@ public class SaveChapterScriptTests
 
         var allVersions = await _db.ScriptVersions.Where(v => v.ChapterId == _chapter.Id).ToListAsync();
         allVersions.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task SaveChapterScript_With101Pages_IsPageLimitConflict()
+    {
+        var body = new ChapterScriptBody(
+            ExpectedRevisionId: null,
+            Pages: Enumerable.Range(1, 101).Select(n => new ScriptTreePage(null, n)).ToList());
+
+        var result = await CreateSaveHandler().Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, body), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.ChapterPageLimit);
+        _db.Pages.Should().BeEmpty();
     }
 
     [Fact]
@@ -396,6 +411,80 @@ public class SaveChapterScriptTests
         refreshedChapter.ScriptStatus.Should().Be(ScriptStatus.InReview);
         refreshedChapter.LastSubmittedVersionId.Should().Be(result.Value.RevisionId);
         refreshedChapter.ScriptSubmittedAt.Should().NotBeNull();
+    }
+
+    private async Task<List<Notification>> SubmitTwiceAsync(TimeSpan ageOfFirstNotification)
+    {
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, _producerId, WorkspaceRole.Producer));
+        await _db.SaveChangesAsync();
+        var first = await CreateSubmitHandler().Handle(new SubmitChapterScriptCommand(_chapter.Id, _writerId, OnePanel(null, "Bản một")), default);
+        first.IsSuccess.Should().BeTrue();
+        foreach (var n in _db.Notifications) n.CreatedAt -= ageOfFirstNotification;
+        await _db.SaveChangesAsync();
+
+        var second = await CreateSubmitHandler().Handle(
+            new SubmitChapterScriptCommand(_chapter.Id, _writerId, OnePanel(first.Value!.RevisionId, "Bản hai")), default);
+        second.IsSuccess.Should().BeTrue();
+        return await _db.Notifications.Where(n => n.UserId == _producerId).OrderBy(n => n.CreatedAt).ToListAsync();
+    }
+
+    [Fact]
+    public async Task SubmitTwice_WithinFiveMinutes_RefreshesOneNotification_WithResubmitText()
+    {
+        var notes = await SubmitTwiceAsync(TimeSpan.FromMinutes(1));
+
+        notes.Should().ContainSingle();
+        notes[0].Title.Should().Be("Writer đã cập nhật bản gửi duyệt Chương 1");
+        notes[0].ReadAt.Should().BeNull();
+        notes[0].CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task SubmitTwice_OutsideFiveMinutes_CreatesTwoNotifications()
+    {
+        var notes = await SubmitTwiceAsync(TimeSpan.FromMinutes(6));
+
+        notes.Select(n => n.Title).Should().Equal(
+            "Kịch bản Chương 1 chờ duyệt", "Writer đã cập nhật bản gửi duyệt Chương 1");
+    }
+
+    private static ChapterScriptBody OnePanel(Guid? expected, string text) => new(expected,
+        [new ScriptTreePage(null, 1, [new ScriptTreePanel(null, 1, null, null,
+            [new ScriptTreeLine(null, ScriptLineKind.Action, null, text)])])]);
+
+    [Fact]
+    public async Task Restore_CreatesRestoreVersion_AndKeepsCommentsOnTheirVersions()
+    {
+        var v1 = (await CreateSaveHandler().Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, OnePanel(null, "Bản một")), default)).Value!;
+        var editorId = Guid.NewGuid();
+        var fixedComment = ScriptComment.Create(_chapter.Id, null, null, "Sửa câu này", editorId, v1.RevisionId);
+        var openComment = ScriptComment.Create(_chapter.Id, null, null, "Xem lại cảnh", editorId, v1.RevisionId);
+        fixedComment.Close(_writerId, ScriptCommentResolution.Fixed, null, v1.RevisionId);
+        _db.ScriptComments.AddRange(fixedComment, openComment);
+        await _db.SaveChangesAsync();
+        var v2 = (await CreateSaveHandler().Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, OnePanel(v1.RevisionId, "Bản hai")), default)).Value!;
+
+        var restored = await new RestoreScriptVersionCommandHandler(_db, _auth.Object, _pages.Object, _castService, new PassThroughUnitOfWork())
+            .Handle(new RestoreScriptVersionCommand(_chapter.Id, v1.RevisionId, _writerId, v2.RevisionId), default);
+
+        restored.IsSuccess.Should().BeTrue(restored.ErrorMessage);
+        var v3 = await _db.ScriptVersions.AsNoTracking().FirstAsync(v => v.Id == restored.Value!.RevisionId);
+        v3.VersionNumber.Should().Be(3);
+        v3.Source.Should().Be(ScriptVersionSource.Restore);
+        v3.RestoredFromVersionId.Should().Be(v1.RevisionId);
+
+        var comments = await _db.ScriptComments.AsNoTracking().ToListAsync();
+        comments.Should().OnlyContain(c => c.ScriptVersionId == v1.RevisionId);
+        comments.Single(c => c.Id == fixedComment.Id).Status.Should().Be(ScriptCommentStatus.Resolved);
+        comments.Single(c => c.Id == openComment.Id).Status.Should().Be(ScriptCommentStatus.Open);
+
+        var history = (await new ScriptVersionQueryHandlers(_db, _auth.Object)
+            .Handle(new GetScriptVersionsQuery(_chapter.Id, _writerId), default)).Value!;
+        history.Select(v => v.Source).Should().Equal(ScriptVersionSource.Restore, ScriptVersionSource.Save, ScriptVersionSource.Save);
+        history[0].RestoredFromVersionNumber.Should().Be(1);
+        history[2].OpenCommentCount.Should().Be(1);
+        history[2].ResolvedCommentCount.Should().Be(1);
+        history[0].OpenCommentCount.Should().Be(0);
     }
 
     private sealed class TrackingTestUnitOfWork : IUnitOfWork

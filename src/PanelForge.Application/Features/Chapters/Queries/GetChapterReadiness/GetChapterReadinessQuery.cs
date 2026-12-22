@@ -204,7 +204,7 @@ public sealed class GetChapterReadinessQueryHandler
             : 0;
 
         var unresolvedCommentsCount = await _db.ScriptComments.AsNoTracking()
-            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null, ct);
+            .CountAsync(c => c.ChapterId == chapter.Id && c.ResolvedAt == null && c.WithdrawnAt == null && c.UnresolvedAtFreezeAt == null, ct);
         var openFindingsCount = await _db.ConsistencyFindings.AsNoTracking().Where(PanelForge.Domain.Entities.Content.ConsistencyFinding.OpenFilter)
             .CountAsync(f => f.ChapterId == chapter.Id, ct);
 
@@ -474,6 +474,19 @@ public sealed class GetChapterReadinessQueryHandler
         }
 
         // Non-blocking warnings
+        // PG-4: lệch quá ±20% số trang mục tiêu, chỉ nhắc ở Gate 1 khi chương đã có trang
+        if (!isStarted && hasPages && chapter.PageCountWarning(chapter.Pages.Count) is { } pageCountWarning)
+        {
+            warnings.Add(new ReadinessIssueDto(
+                "PAGE_COUNT_OFF_TARGET",
+                "WARNING",
+                pageCountWarning,
+                "chapter",
+                chapter.Id.ToString(),
+                null,
+                new ReadinessResolutionTargetDto("pre-production", "script", chapter.Id.ToString())));
+        }
+
         if (unresolvedCommentsCount > 0)
         {
             warnings.Add(new ReadinessIssueDto(

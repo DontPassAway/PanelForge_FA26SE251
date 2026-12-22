@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Story.Facts;
 using MediatR;
 using PanelForge.Application.Features.Quotas.Commands.UpdateUploadLimits;
 using Microsoft.AspNetCore.Authorization;
@@ -74,11 +75,7 @@ using System.Security.Claims;
 using PanelForge.Application.Features.Quotas.Models;
 using PanelForge.Application.Features.Quotas.Queries.GetQuotaPolicy;
 using PanelForge.Application.Features.Quotas.Commands.UpdateQuotaPolicy;
-using PanelForge.Application.Features.Quotas.Queries.GetQuotaIncreaseRequests;
-using PanelForge.Application.Features.Quotas.Commands.ApproveQuotaIncreaseRequest;
-using PanelForge.Application.Features.Quotas.Commands.RejectQuotaIncreaseRequest;
 using PanelForge.Application.Features.Quotas.Queries.GetAdminResources;
-using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.Quotas.Commands.ReconcileStorage;
 using PanelForge.Application.Features.Quotas.Commands.DeleteOrphanFiles;
 using PanelForge.Application.Features.Admin.Queries.GetAdminStudioRevenue;
@@ -1039,7 +1036,7 @@ public class AdminController : ControllerBase
     {
         if (CurrentUserId() is not { } adminId) return Unauthorized();
         var result = await _mediator.Send(
-            new AdminRefundWalletCommand(adminId, id, request.AmountVnd, request.Reason, request.ReferenceOrderCode, request.PaymentExceptionId),
+            new AdminRefundWalletCommand(adminId, id, request.AmountVnd, request.Reason, request.ReferenceOrderCode, request.PaymentExceptionId, request.IdempotencyKey),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
@@ -1101,6 +1098,13 @@ public class AdminController : ControllerBase
     {
         var result = await _mediator.Send(new RunSepayReconciliationCommand(date), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("maintenance/backfill-story-facts")]
+    public async Task<IActionResult> BackfillStoryFacts(CancellationToken ct)
+    {
+        if (CurrentUserId() is not { } userId) return Unauthorized();
+        return Ok(await _mediator.Send(new BackfillStoryFactsCommand(userId), ct));
     }
 
     private Guid? CurrentUserId()

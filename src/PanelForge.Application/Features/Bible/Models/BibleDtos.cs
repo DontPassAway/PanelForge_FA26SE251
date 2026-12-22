@@ -196,7 +196,7 @@ public sealed record CreateBibleEntryRequest(
     public string? EffectiveImageUrl => ReferenceImageUrl;
     public string? EffectiveStageName => !string.IsNullOrWhiteSpace(StageName) ? StageName.Trim() : VariantLabel?.Trim();
     public string EffectiveDetailsJson => (!string.IsNullOrWhiteSpace(Age) || !string.IsNullOrWhiteSpace(ArtistNotes))
-        ? BibleDetailsParser.Serialize(Age, ArtistNotes)
+        ? BibleDetailsParser.Serialize(Age, ArtistNotes, DetailsJson)
         : (string.IsNullOrWhiteSpace(DetailsJson) ? "{}" : BibleDetailsParser.NormalizeJson(DetailsJson));
 }
 
@@ -222,7 +222,7 @@ public sealed record AddBibleEntryRevisionRequest(
     public string? EffectiveImageUrl => ReferenceImageUrl;
     public string? EffectiveStageName => !string.IsNullOrWhiteSpace(StageName) ? StageName.Trim() : VariantLabel?.Trim();
     public string EffectiveDetailsJson => (!string.IsNullOrWhiteSpace(Age) || !string.IsNullOrWhiteSpace(ArtistNotes))
-        ? BibleDetailsParser.Serialize(Age, ArtistNotes)
+        ? BibleDetailsParser.Serialize(Age, ArtistNotes, DetailsJson)
         : (string.IsNullOrWhiteSpace(DetailsJson) ? "{}" : BibleDetailsParser.NormalizeJson(DetailsJson));
 }
 
@@ -318,7 +318,7 @@ public sealed record SubmitConceptArtRequest(
     public string EffectiveImageUrl => (!string.IsNullOrWhiteSpace(ReferenceImageUrl) ? ReferenceImageUrl : ImageAssetUrl)?.Trim() ?? string.Empty;
     public string? EffectiveStageName => !string.IsNullOrWhiteSpace(StageName) ? StageName.Trim() : VariantLabel?.Trim();
     public string EffectiveDetailsJson => (!string.IsNullOrWhiteSpace(Age) || !string.IsNullOrWhiteSpace(ArtistNotes))
-        ? BibleDetailsParser.Serialize(Age, ArtistNotes)
+        ? BibleDetailsParser.Serialize(Age, ArtistNotes, DetailsJson)
         : (string.IsNullOrWhiteSpace(DetailsJson) ? "{}" : BibleDetailsParser.NormalizeJson(DetailsJson));
 }
 

@@ -1,5 +1,7 @@
+using PanelForge.Domain.Entities.Workflow;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Notifications.Reader;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
@@ -18,6 +20,8 @@ public static class PaymentFulfillment
         {
             var wallet = await GetOrCreateWalletAsync(db, tx.UserId, ct);
             wallet.AddBalance(tx.AmountVnd);
+            // Đơn VIP cũ không phải đơn nạp Ví nên ForWallet trả null.
+            db.Notifications.Add(ReaderNotifications.ForWallet(tx) ?? Notification.TopupCredited(tx.UserId, tx.OrderCode, tx.AmountVnd));
         }
         else if (tx.Type == PaymentTransactionType.ChapterUnlock && tx.ChapterId.HasValue)
         {

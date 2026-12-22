@@ -1,3 +1,5 @@
+using PanelForge.Application.Features.Payments.Queries.GetSepayReconciliation;
+using PanelForge.Infrastructure.ExternalServices.SePay;
 using Microsoft.AspNetCore.DataProtection;
 
 using JasperFx;
@@ -34,6 +36,7 @@ public static class DependencyInjection
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        services.Configure<PanelForge.Application.Features.Attention.AttentionOptions>(configuration.GetSection("Attention"));
         var connectionString = DatabaseConnection.Resolve(configuration);
 
         // ── EF Core (Auth entities: Users, Workspaces, Series, ...) ──────────
@@ -105,6 +108,7 @@ public static class DependencyInjection
         services.AddSingleton<IPushSender, FcmPushSender>();
 
         // Google Play Billing: xác thực purchaseToken với Google Play Developer API trước khi cộng Ví.
+        services.AddHttpClient<ISepayTransactionsClient, SepayTransactionsClient>();
         services.AddHttpClient(GooglePlayPurchaseVerifier.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
         services.AddSingleton<IGooglePlayPurchaseVerifier, GooglePlayPurchaseVerifier>();
 

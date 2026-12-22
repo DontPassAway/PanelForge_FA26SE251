@@ -2,6 +2,7 @@ using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
@@ -46,7 +47,13 @@ public sealed record ScriptVersionSummaryDto(
     int LineCount,
     string ContentHash,
     /// <summary>Đã gửi duyệt (push); null = mới lưu (commit).</summary>
-    DateTime? SubmittedAt);
+    DateTime? SubmittedAt,
+    Domain.Enums.ScriptVersionSource Source = Domain.Enums.ScriptVersionSource.Save,
+    int? RestoredFromVersionNumber = null,
+    /// <summary>VER-2: góp ý còn chờ Writer gắn với bản này.</summary>
+    int OpenCommentCount = 0,
+    /// <summary>VER-2: góp ý Writer đóng "Đã sửa" trong bản này.</summary>
+    int ResolvedCommentCount = 0);
 
 public sealed record ScriptVersionDetailDto(ScriptVersionSummaryDto Version, IReadOnlyList<ScriptVersionRow> Rows);
 
@@ -208,7 +215,9 @@ public static class ScriptSnapshotBuilder
         Guid authorUserId,
         string? message,
         CancellationToken ct,
-        Chapters.Services.IChapterCastService castService)
+        Chapters.Services.IChapterCastService castService,
+        Domain.Enums.ScriptVersionSource source = Domain.Enums.ScriptVersionSource.Save,
+        Guid? restoredFromVersionId = null)
     {
         await castService.RecomputeAsync(chapterId, authorUserId, ct);
 
@@ -220,7 +229,8 @@ public static class ScriptSnapshotBuilder
         if (latest is not null && latest.ContentHash == hash) return latest;
 
         var version = ScriptVersion.Create(
-            chapterId, (latest?.VersionNumber ?? 0) + 1, message, authorUserId, hash, Serialize(rows, choices), lineCount);
+            chapterId, (latest?.VersionNumber ?? 0) + 1, message, authorUserId, hash, Serialize(rows, choices), lineCount,
+            source, restoredFromVersionId);
         db.ScriptVersions.Add(version);
         return version;
     }
@@ -246,25 +256,45 @@ public sealed class ScriptVersionQueryHandlers :
 
     public async Task<Result<IReadOnlyList<ScriptVersionSummaryDto>>> Handle(GetScriptVersionsQuery q, CancellationToken ct)
     {
-        if (await DenyAsync(q.ChapterId, q.UserId, ct) is { } deny)
-            return Result<IReadOnlyList<ScriptVersionSummaryDto>>.Failure(deny.Error, deny.Code);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadSubmitted, ct);
+        if (!access.IsSuccess)
+            return Result<IReadOnlyList<ScriptVersionSummaryDto>>.Failure(access.ErrorMessage!, access.ErrorCode);
 
-        var versions = await _db.ScriptVersions.AsNoTracking()
+        var all = await _db.ScriptVersions.AsNoTracking()
             .Where(v => v.ChapterId == q.ChapterId)
             .OrderByDescending(v => v.VersionNumber)
             .ToListAsync(ct);
+        var numbers = all.ToDictionary(v => v.Id, v => v.VersionNumber);
+        var versions = all.Where(access.Value!.CanRead).ToList();
         var names = await NamesAsync(versions.Select(v => v.AuthorUserId), ct);
-        return Result<IReadOnlyList<ScriptVersionSummaryDto>>.Success(versions.Select(v => Summary(v, names)).ToList());
+        var comments = await _db.ScriptComments.AsNoTracking()
+            .Where(c => c.ChapterId == q.ChapterId && c.WithdrawnAt == null)
+            .Select(c => new { c.ScriptVersionId, c.ResolvedAt, c.UnresolvedAtFreezeAt, c.Resolution, c.ResolvedInVersionId })
+            .ToListAsync(ct);
+        var open = comments.Where(c => c.ResolvedAt == null && c.UnresolvedAtFreezeAt == null)
+            .GroupBy(c => c.ScriptVersionId).ToDictionary(g => g.Key, g => g.Count());
+        var fixedIn = comments.Where(c => c.Resolution == Domain.Enums.ScriptCommentResolution.Fixed && c.ResolvedInVersionId != null)
+            .GroupBy(c => c.ResolvedInVersionId!.Value).ToDictionary(g => g.Key, g => g.Count());
+
+        return Result<IReadOnlyList<ScriptVersionSummaryDto>>.Success(versions.Select(v => Summary(v, names) with
+        {
+            RestoredFromVersionNumber = v.RestoredFromVersionId is { } from && numbers.TryGetValue(from, out var n) ? n : null,
+            OpenCommentCount = open.GetValueOrDefault(v.Id),
+            ResolvedCommentCount = fixedIn.GetValueOrDefault(v.Id)
+        }).ToList());
     }
 
     public async Task<Result<ScriptVersionDetailDto>> Handle(GetScriptVersionQuery q, CancellationToken ct)
     {
-        if (await DenyAsync(q.ChapterId, q.UserId, ct) is { } deny)
-            return Result<ScriptVersionDetailDto>.Failure(deny.Error, deny.Code);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadSubmitted, ct);
+        if (!access.IsSuccess) return Result<ScriptVersionDetailDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var v = await _db.ScriptVersions.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == q.VersionId && x.ChapterId == q.ChapterId, ct);
         if (v is null) return Result<ScriptVersionDetailDto>.Failure("Phiên bản không tồn tại.", ResultErrorCodes.NotFound);
+        if (!access.Value!.CanRead(v))
+            return Result<ScriptVersionDetailDto>.Failure(
+                "Phiên bản này Writer chưa gửi duyệt, chỉ Writer xem được.", ResultErrorCodes.Forbidden);
 
         var names = await NamesAsync([v.AuthorUserId], ct);
         return Result<ScriptVersionDetailDto>.Success(
@@ -273,23 +303,11 @@ public sealed class ScriptVersionQueryHandlers :
 
     public async Task<Result<ScriptWorkingCopyDto>> Handle(GetScriptWorkingCopyQuery q, CancellationToken ct)
     {
-        if (await DenyAsync(q.ChapterId, q.UserId, ct) is { } deny)
-            return Result<ScriptWorkingCopyDto>.Failure(deny.Error, deny.Code);
+        var access = await ScriptReviewAccess.CheckAsync(_db, _auth, q.ChapterId, q.UserId, ScriptReviewAction.ReadLive, ct);
+        if (!access.IsSuccess) return Result<ScriptWorkingCopyDto>.Failure(access.ErrorMessage!, access.ErrorCode);
 
         var (rows, hash, lineCount) = await ScriptSnapshotBuilder.BuildAsync(_db, q.ChapterId, ct);
         return Result<ScriptWorkingCopyDto>.Success(new ScriptWorkingCopyDto(hash, lineCount, rows));
-    }
-
-    private async Task<(string Error, string Code)?> DenyAsync(Guid chapterId, Guid userId, CancellationToken ct)
-    {
-        var workspaceId = await _db.Chapters.AsNoTracking()
-            .Where(c => c.Id == chapterId)
-            .Join(_db.Series, c => c.SeriesId, s => s.Id, (c, s) => (Guid?)s.WorkspaceId)
-            .FirstOrDefaultAsync(ct);
-        if (workspaceId is null) return ($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
-        return await _auth.GetMemberRoleAsync(userId, workspaceId.Value, ct) is null
-            ? ("Bạn không phải thành viên của Workspace này.", ResultErrorCodes.Forbidden)
-            : null;
     }
 
     private async Task<Dictionary<Guid, string>> NamesAsync(IEnumerable<Guid> ids, CancellationToken ct)
@@ -300,5 +318,5 @@ public sealed class ScriptVersionQueryHandlers :
 
     private static ScriptVersionSummaryDto Summary(ScriptVersion v, IReadOnlyDictionary<Guid, string> names) => new(
         v.Id, v.VersionNumber, v.Message, v.AuthorUserId, names.GetValueOrDefault(v.AuthorUserId),
-        v.CreatedAt, v.LineCount, v.ContentHash, v.SubmittedAt);
+        v.CreatedAt, v.LineCount, v.ContentHash, v.SubmittedAt, v.Source);
 }

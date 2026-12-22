@@ -1,3 +1,4 @@
+using PanelForge.Application.Features.Assignments.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -41,6 +42,8 @@ public sealed class UpdateCanvasSettingsCommandHandler
             return Result<bool>.Failure($"Page {command.PageId} không tồn tại.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
+        if (await WorkScopeGuard.AwaitingReviewAsync(_dbContext, page.ChapterId, page.Id, cancellationToken) is { } pending)
+            return Result<bool>.Failure(pending.Message, pending.Code);
 
         if (!Enum.TryParse<LayoutFormat>(command.LayoutFormat, ignoreCase: true, out var layoutFormat))
         {

@@ -1,5 +1,4 @@
 using FluentAssertions;
-using PanelForge.Application.Features.Notifications.Commands.SendAssignmentReminders;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
@@ -15,7 +14,6 @@ namespace PanelForge.UnitTests.Application.Notifications;
 public class AssignmentReminderTests
 {
     private static readonly DateTime Now = new(2026, 10, 7, 9, 0, 0, DateTimeKind.Utc);
-    private static readonly TimeSpan Lead = TimeSpan.FromHours(24);
 
     private readonly PanelForgeDbContext _db = InMemoryDb.Create();
     private readonly DomainSeries _series;
@@ -48,7 +46,7 @@ public class AssignmentReminderTests
     }
 
     private Task<int> RunAsync(DateTime? at = null) =>
-        new SendAssignmentRemindersCommandHandler(_db).Handle(new SendAssignmentRemindersCommand(Lead, at ?? Now), default);
+        AttentionTestScan.Run(_db, at ?? Now);
 
     [Fact]
     public async Task DueWithinLead_NotifiesAssigneeOnce()
@@ -72,16 +70,27 @@ public class AssignmentReminderTests
     }
 
     [Fact]
-    public async Task Overdue_NotifiesAssigneeAndAssignerOnce_AndIgnoresVeryOldOnes()
+    public async Task Overdue_NotifiesAssigneeAndAssignerOnce_IncludingLongOverdueLots()
     {
         var (recent, _) = Job(Now.AddHours(-3));
-        Job(Now.AddDays(-30));
+        var (old, _) = Job(Now.AddDays(-30));
 
-        (await RunAsync()).Should().Be(2);
+        (await RunAsync()).Should().Be(5);
         (await RunAsync()).Should().Be(0);
 
-        _db.Notifications.Should().OnlyContain(n => n.Message.Contains(recent.Id.ToString()) && n.Type == NotificationType.AssignmentOverdue);
-        _db.Notifications.Select(n => n.UserId).Should().BeEquivalentTo([_artist, _assigner]);
+        _db.Notifications.Count(n => n.Message.Contains(old.Id.ToString())).Should().Be(3);
+        _db.Notifications.Where(n => n.Message.Contains(recent.Id.ToString())).Should().OnlyContain(n => n.Type == NotificationType.AssignmentOverdue);
+        _db.Notifications.Where(n => n.Message.Contains(recent.Id.ToString())).Select(n => n.UserId).Should().BeEquivalentTo([_artist, _assigner]);
+    }
+
+    [Fact]
+    public async Task LongOverdue_RenotifiesAtInterval()
+    {
+        var (lot, _) = Job(Now.AddDays(-30));
+        (await RunAsync()).Should().Be(3);
+        (await RunAsync(Now.AddHours(24).AddTicks(-1))).Should().Be(0);
+        (await RunAsync(Now.AddHours(24))).Should().Be(3);
+        _db.AttentionItems.Should().ContainSingle(i => i.SubjectId == lot.Id && i.NotifyCount == 2);
     }
 
     [Fact]
@@ -97,7 +106,7 @@ public class AssignmentReminderTests
     }
 
     [Fact]
-    public async Task ChangedDueDate_RemindsAgain()
+    public async Task ChangedDueDateWithinLead_HasSameOpenItem()
     {
         var (lot, _) = Job(Now.AddHours(5));
         await RunAsync();
@@ -105,7 +114,8 @@ public class AssignmentReminderTests
         lot.UpdateDetails(lot.Brief, Now.AddHours(8));
         await _db.SaveChangesAsync();
 
-        (await RunAsync()).Should().Be(1);
+        (await RunAsync()).Should().Be(0);
+        _db.AttentionItems.Should().ContainSingle(i => i.SubjectId == lot.Id && i.NotifyCount == 1);
     }
 
     [Theory]
@@ -114,7 +124,8 @@ public class AssignmentReminderTests
     [InlineData(StageTaskStatus.Approved)]
     public async Task FinishedOrWaitingForReview_IsNotReminded(StageTaskStatus status)
     {
-        var (_, cell) = Job(Now.AddHours(2));
+        var (lot, cell) = Job(Now.AddHours(2));
+        (await RunAsync()).Should().Be(1);
         cell.Start(prerequisitesApproved: true);
         cell.Submit(null, isApprovalGate: true);
         if (status >= StageTaskStatus.UnderReview) cell.OpenReview(Guid.NewGuid());
@@ -122,6 +133,9 @@ public class AssignmentReminderTests
         await _db.SaveChangesAsync();
 
         (await RunAsync()).Should().Be(0);
+        _db.AttentionItems.Should().ContainSingle(i => i.Resolution == "auto" && i.ResolvedAt == Now);
+        cell.Status.Should().Be(status);
+        lot.Status.Should().Be(StageTaskLotStatus.Active);
     }
 
     [Fact]
@@ -154,18 +168,21 @@ public class AssignmentReminderTests
     }
 
     [Fact]
-    public async Task ChangeRequest_Overdue_NotifiesResponsibleUserOnce()
+    public async Task ChangeRequest_Overdue_NotifiesResponsibleAndEditor_ThenProducer()
     {
-        var cr = ChangeRequest.CreateForStageTask(Guid.NewGuid(), _chapter.Id, _artist, Guid.NewGuid(),
+        var editor = Guid.NewGuid();
+        var cr = ChangeRequest.CreateForStageTask(Guid.NewGuid(), _chapter.Id, _artist, editor,
             "Chỉnh sửa bubble thoại trang 3", dueDate: Now.AddHours(-4));
         _db.ChangeRequests.Add(cr);
         await _db.SaveChangesAsync();
 
-        (await RunAsync()).Should().Be(1);
+        (await RunAsync()).Should().Be(2);
         (await RunAsync()).Should().Be(0);
 
-        _db.Notifications.Should().ContainSingle(n =>
-            n.UserId == _artist && n.AssignmentId == cr.WorkItemId && n.Type == NotificationType.ChangeRequestOverdue && n.ChapterId == _chapter.Id);
+        _db.Notifications.Should().OnlyContain(n => n.Type == NotificationType.ChangeRequestOverdue && n.ChapterId == _chapter.Id);
+        _db.Notifications.Select(n => n.UserId).Should().BeEquivalentTo([_artist, editor]);
+
+        (await RunAsync(Now.AddHours(24))).Should().Be(3, "quá hạn thêm 24 giờ thì Producer (chủ Studio) cũng nhận");
     }
 
     [Fact]
@@ -191,10 +208,12 @@ public class AssignmentReminderTests
         await _db.SaveChangesAsync();
 
         Task<int> RunAs(Guid user) =>
-            new SendAssignmentRemindersCommandHandler(_db).Handle(new SendAssignmentRemindersCommand(Lead, Now, user), default);
+            AttentionTestScan.Run(_db, Now, user);
 
         (await RunAs(writer)).Should().Be(0, "không phải Producer của workspace này");
         (await RunAs(Guid.NewGuid())).Should().Be(0, "không thuộc workspace");
         (await RunAs(producer)).Should().Be(1);
+        (await RunAs(writer)).Should().Be(0);
+        _db.AttentionItems.Should().ContainSingle(i => i.ResolvedAt == null);
     }
 }

@@ -11,7 +11,7 @@ public static class ConflictResultExtensions
 {
     public static IActionResult? ConflictOrNull<T>(this ControllerBase controller, Result<T> result) => result.ErrorCode switch
     {
-        ResultErrorCodes.Conflict or ResultErrorCodes.ChapterReadOnly or ResultErrorCodes.PageApproved =>
+        ResultErrorCodes.Conflict or ResultErrorCodes.ChapterReadOnly or ResultErrorCodes.PageAwaitingReview or ResultErrorCodes.PageApproved or ResultErrorCodes.ChapterPageLimit =>
             controller.Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
         // Ngoài phạm vi việc được giao (WorkScopeGuard)
         ResultErrorCodes.Forbidden =>

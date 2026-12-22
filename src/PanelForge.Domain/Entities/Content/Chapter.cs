@@ -16,6 +16,22 @@ public class Chapter : BaseEntity
     public string? CoverImageSha256 { get; private set; }
     public long VersionVector { get; private set; } = 0;
 
+    /// <summary>PG-2 (spec V3 §14): trần số trang một chương.</summary>
+    public const int MaxPageCount = 100;
+    public const int DefaultTargetPageCount = 20;
+    /// <summary>PG-3: số trang mục tiêu, 1–100, sửa được tới Gate 1. Dùng cho tiến độ viết "x trên y trang" và cảnh báo PG-4.</summary>
+    public int TargetPageCount { get; private set; } = DefaultTargetPageCount;
+
+    /// <summary>T1 (spec V3 §7.7): thứ tự trong dòng thời gian truyện, khác số chương khi có hồi tưởng. Null = chưa đặt.</summary>
+    public int? InStoryOrder { get; private set; }
+    public const int StoryTimeLabelMaxLength = 100;
+    /// <summary>T1: nhãn thời gian tự do, vd "Mùa đông năm thứ 3".</summary>
+    public string? StoryTimeLabel { get; private set; }
+    /// <summary>COL-04: chương nguồn trong Series viết riêng mà chương này được nhập từ đó; null = chương của Studio.</summary>
+    public Guid? SourceChapterId { get; private set; }
+    /// <summary>xmin, chỉ đọc: token cho các lệnh lớp cốt truyện trên chương. Không phải concurrency token của EF.</summary>
+    public uint RowVersion { get; private set; }
+
     /// <summary>E-02: chương mới là PreProduction (đang viết kịch bản); Gate 1 chuyển sang InProduction.</summary>
     public ChapterStatus Status { get; private set; } = ChapterStatus.PreProduction;
     public DateTime? PublishedAt { get; private set; }
@@ -60,18 +76,71 @@ public class Chapter : BaseEntity
         Guid seriesId,
         decimal chapterNumber,
         string? title = null,
-        DateOnly? targetReleaseDate = null)
+        DateOnly? targetReleaseDate = null,
+        int targetPageCount = DefaultTargetPageCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chapterNumber);
+        ValidateTargetPageCount(targetPageCount);
 
         return new Chapter
         {
             SeriesId = seriesId,
             ChapterNumber = chapterNumber,
             Title = title?.Trim(),
-            TargetReleaseDate = targetReleaseDate
+            TargetReleaseDate = targetReleaseDate,
+            TargetPageCount = targetPageCount
         };
     }
+
+    /// <summary>COL-04: chép chương sang Series khác (Draft, PreProduction), giữ dấu chương nguồn.</summary>
+    public Chapter CopyTo(Guid seriesId)
+    {
+        var copy = Create(seriesId, ChapterNumber, Title, targetPageCount: TargetPageCount);
+        copy.Outline = Outline;
+        copy.InStoryOrder = InStoryOrder;
+        copy.StoryTimeLabel = StoryTimeLabel;
+        copy.SourceChapterId = Id;
+        return copy;
+    }
+
+    /// <summary>PG-3: đổi số trang mục tiêu, chỉ khi chưa qua Gate 1.</summary>
+    public void SetTargetPageCount(int targetPageCount)
+    {
+        ValidateTargetPageCount(targetPageCount);
+        if (targetPageCount == TargetPageCount) return;
+        RequireStatus(ChapterStatus.PreProduction, "đổi số trang mục tiêu");
+        TargetPageCount = targetPageCount;
+    }
+
+    /// <summary>T1: đặt thứ tự và nhãn thời gian trong truyện; nhãn rỗng = bỏ nhãn.</summary>
+    public void SetStoryTime(int? inStoryOrder, string? storyTimeLabel)
+    {
+        storyTimeLabel = string.IsNullOrWhiteSpace(storyTimeLabel) ? null : storyTimeLabel.Trim();
+        if (storyTimeLabel?.Length > StoryTimeLabelMaxLength)
+            throw new ArgumentException($"Nhãn thời gian tối đa {StoryTimeLabelMaxLength} ký tự.", nameof(storyTimeLabel));
+        InStoryOrder = inStoryOrder;
+        StoryTimeLabel = storyTimeLabel;
+    }
+
+    private static void ValidateTargetPageCount(int targetPageCount)
+    {
+        if (targetPageCount is < 1 or > MaxPageCount)
+            throw new ArgumentOutOfRangeException(nameof(targetPageCount), targetPageCount,
+                $"Số trang mục tiêu phải từ 1 đến {MaxPageCount}.");
+    }
+
+    /// <summary>PG-2: lỗi khi chương sẽ có quá <see cref="MaxPageCount"/> trang; null nếu hợp lệ.</summary>
+    public static string? PageLimitError(int pageCount) =>
+        pageCount > MaxPageCount ? $"Chương tối đa {MaxPageCount} trang, không thêm được trang thứ {pageCount}." : null;
+
+    /// <summary>PG-4: cảnh báo mềm khi số trang lệch quá ±20% mục tiêu (mục tiêu 20 → ngoài 16–24); null nếu trong biên.</summary>
+    public string? PageCountWarning(int pageCount) =>
+        pageCount * 5 < TargetPageCount * 4 || pageCount * 5 > TargetPageCount * 6
+            ? $"Chương có {pageCount} trang, mục tiêu {TargetPageCount} trang."
+            : null;
+
+    /// <summary>X1 / D3: Producer xoá mọi chương trống chưa qua Gate 1; Writer chỉ xoá chương do mình tạo.</summary>
+    public bool CanBeDeletedBy(Guid userId, bool isProducer) => isProducer || CreatedBy == userId.ToString();
 
     public void UpdateDetails(string? title, DateOnly? targetReleaseDate, string? outline = null)
     {

@@ -8,9 +8,6 @@ using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.Admin.Commands.UpdateWorkspaceQuota;
 using PanelForge.Application.Features.Payments.Models;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherRevenue;
-using PanelForge.Application.Features.Quotas.Commands.ApproveQuotaIncreaseRequest;
-using PanelForge.Application.Features.Quotas.Commands.SubmitQuotaIncreaseRequest;
-using PanelForge.Application.Features.Quotas.Commands.UpdateWorkspaceResources;
 using PanelForge.Application.Features.StudioResources.Commands.AllocateStudioResources;
 using PanelForge.Application.Features.StudioResources.Commands.PurchaseStudioResources;
 using PanelForge.Application.Features.StudioResources.Common;
@@ -292,31 +289,6 @@ public class StudioResourcePoolTests
         bought.Value.Resources.Tokens.Should().Be(new TokenPoolDto(3_000_000, 0, 3_000_000));
     }
 
-    // Admin đổi hạn mức Studio của Producer có kho: phải nằm trong kho, không tặng thêm ngoài phần đã mua.
-    [Fact]
-    public async Task AdminUpdateResources_OnPooledStudio_CannotExceedPool_OrSetStudioTokens()
-    {
-        await BuyPackage();
-        var studio = (await Create("A", 2 * Gb)).Value!;
-        var handler = new UpdateWorkspaceResourcesCommandHandler(_db, _defaults);
-
-        var tooMuch = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 6 * Gb, null, null, "Tăng"), default);
-        var unlimited = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 0, null, null, "Bỏ giới hạn"), default);
-        var studioTokens = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, null, 1_000_000, null, "Token riêng"), default);
-        var withinPool = await handler.Handle(
-            new UpdateWorkspaceResourcesCommand(studio.Id, _admin.Id, 5 * Gb, null, null, "Dùng hết kho"), default);
-
-        tooMuch.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
-        unlimited.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
-        studioTokens.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
-        studioTokens.ErrorMessage.Should().Be(StudioResourceLedger.SharedTokenPoolMessage);
-        withinPool.IsSuccess.Should().BeTrue(withinPool.ErrorMessage);
-        (await Resources()).Storage.Should().Be(new ResourceBudgetDto(5 * Gb, 5 * Gb, 0));
-    }
-
     [Fact]
     public async Task AdminUpdateQuota_OnPooledStudio_CannotExceedPool()
     {
@@ -327,38 +299,6 @@ public class StudioResourcePoolTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
         (await _db.StudioWorkspaces.SingleAsync(w => w.Id == studio.Id)).StorageQuotaBytes.Should().Be(2 * Gb);
-    }
-
-    [Fact]
-    public async Task ApproveIncrease_OnPooledStudio_BeyondPool_IsRejectedAndRequestStaysPending()
-    {
-        await BuyPackage();
-        var studio = (await Create("A", 2 * Gb)).Value!;
-        var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(_db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(studio.Id, _producer.Id, QuotaResourceType.Storage, 10 * Gb, "Thêm bộ mới"), default);
-        submitted.IsSuccess.Should().BeTrue(submitted.ErrorMessage);
-
-        var approved = await new ApproveQuotaIncreaseRequestCommandHandler(_db).Handle(
-            new ApproveQuotaIncreaseRequestCommand(submitted.Value!.Id, _admin.Id, 10 * Gb, null), default);
-
-        approved.ErrorCode.Should().Be(ResultErrorCodes.InsufficientStudioResources);
-        _db.ChangeTracker.Clear();
-        (await _db.QuotaIncreaseRequests.SingleAsync()).Status.Should().Be(QuotaIncreaseRequestStatus.Pending);
-        (await _db.StudioWorkspaces.SingleAsync(w => w.Id == studio.Id)).StorageQuotaBytes.Should().Be(2 * Gb);
-    }
-
-    [Fact]
-    public async Task TokenIncreaseRequest_OnPooledStudio_IsRejected_OwnerBuysMoreInstead()
-    {
-        await BuyPackage();
-        var studio = (await Create("A", 2 * Gb)).Value!;
-
-        var submitted = await new SubmitQuotaIncreaseRequestCommandHandler(_db).Handle(
-            new SubmitQuotaIncreaseRequestCommand(studio.Id, _producer.Id, QuotaResourceType.AiTokens, 5_000_000, "Thêm token"), default);
-
-        submitted.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        submitted.ErrorMessage.Should().Be(StudioResourceLedger.SharedTokenPoolMessage);
-        _db.QuotaIncreaseRequests.Should().BeEmpty();
     }
 
     [Fact]
