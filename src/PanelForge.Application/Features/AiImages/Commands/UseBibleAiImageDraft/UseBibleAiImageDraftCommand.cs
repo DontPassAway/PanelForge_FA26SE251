@@ -1,4 +1,5 @@
 using MediatR;
+using PanelForge.Application.Features.AiImages.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -15,13 +16,13 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiImages.Commands.UseBibleAiImageDraft;
 
 /// <summary>
-/// Plan 19 AIIMG-02: Editor "Dùng" một Model Sheet AI = nộp ảnh làm bản vẽ Concept cho bản đang hiển thị của mục Bible (như Artist nộp
+/// Artist "Dùng" một Model Sheet AI = nộp ảnh làm bản vẽ Concept cho đúng biến thể đã chọn (như Artist nộp
 /// concept, sự kiện ConceptSubmitted ghi rõ nguồn AI). Ảnh được chép vào kho Bible theo SHA-256 (BR-04, file không ghi đè). Canon chỉ
 /// khoá khi một Editor KHÁC xác nhận (BR-06, luật sẵn có của ConfirmBibleEntryRevision). Bản đã khoá Canon → 409: Writer tạo bản Thay thế.
 /// Mục chưa có bản nào → tạo bản đầu kèm ảnh (nội dung lấy từ định nghĩa của Writer).
 /// </summary>
 public sealed record UseBibleAiImageDraftCommand(
-    Guid SeriesId, Guid DraftId, Guid UserId, int? ExpectedVersionNumber = null, string? Note = null)
+    Guid SeriesId, Guid DraftId, Guid UserId, int? ExpectedVersionNumber = null, string? Note = null, Guid? TargetRevisionId = null)
     : IRequest<Result<BibleEntryRevisionDto>>;
 
 public sealed class UseBibleAiImageDraftCommandHandler : IRequestHandler<UseBibleAiImageDraftCommand, Result<BibleEntryRevisionDto>>
@@ -51,8 +52,8 @@ public sealed class UseBibleAiImageDraftCommandHandler : IRequestHandler<UseBibl
         if (draft.BibleEntryId is not { } entryId) return Fail("Nháp này là ảnh panel, không áp vào Bible.", ResultErrorCodes.Validation);
         if (draft.Status != AiImageDraftStatus.Ready)
             return Fail($"Nháp đang ở trạng thái {draft.Status}, không dùng được.", ResultErrorCodes.Conflict);
-        if (await _auth.GetSeriesMemberRoleAsync(cmd.UserId, draft.SeriesId, ct) != WorkspaceRole.Editor)
-            return Fail("Chỉ Editor của Series dùng được ảnh AI (Q45).", ResultErrorCodes.Forbidden);
+        if (!await BibleConceptAccess.IsArtistAsync(_auth, cmd.UserId, draft.SeriesId, ct))
+            return Fail("Chỉ Artist được nộp Model Sheet.", ResultErrorCodes.Forbidden);
         var level = await _db.Series.AsNoTracking().Where(s => s.Id == draft.SeriesId).Select(s => s.AiImageLevel).FirstOrDefaultAsync(ct);
         if (level == AiImageLevel.Off) return Fail("AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.AiDisabled);
 
@@ -61,10 +62,19 @@ public sealed class UseBibleAiImageDraftCommandHandler : IRequestHandler<UseBibl
         var entry = bibleId is null ? null : await _db.BibleEntries.Include(e => e.Revisions).ThenInclude(r => r.Events)
             .FirstOrDefaultAsync(e => e.Id == entryId && e.SeriesBibleId == bibleId.Value, ct);
         if (entry is null) return Fail("Mục Bible của nháp không còn tồn tại.", ResultErrorCodes.NotFound);
-        var target = entry.GetDisplayRevision();
+        var targetId = AiImageDraftRules.BibleTarget(draft);
+        if (cmd.TargetRevisionId.HasValue && cmd.TargetRevisionId != targetId)
+            return Fail("Biến thể không khớp với nháp.", ResultErrorCodes.Conflict);
+        var target = entry.Revisions.FirstOrDefault(r => r.Id == targetId);
+        if (targetId.HasValue && target == null) return Fail("Không tìm thấy biến thể.", ResultErrorCodes.NotFound);
+        if (!targetId.HasValue && entry.GetDisplayRevision() != null)
+            return Fail("Mục đã có phiên bản mới. Hãy sinh lại.", ResultErrorCodes.Conflict);
+        if (!BibleConceptAccess.CanSubmit(entry, target, cmd.UserId))
+            return Fail("Thiết kế đã giao cho Artist khác.", ResultErrorCodes.Forbidden);
         if (target is { IsLocked: true })
             return Fail($"Bản v{target.VersionNumber} đã khoá Canon. Muốn đổi thiết kế, Writer tạo bản Thay thế trước.", ResultErrorCodes.Conflict);
-        if (cmd.ExpectedVersionNumber is { } expected && expected != (target?.VersionNumber ?? 0))
+        if ((target != null && !entry.LatestRevisionPerStage().Contains(target))
+            || (cmd.ExpectedVersionNumber is { } expected && expected != (target?.VersionNumber ?? 0)))
             return Fail("Mục Bible vừa có bản mới. Tải lại rồi chọn lại.", ResultErrorCodes.Conflict);
 
         // Chép ảnh vào kho Bible theo SHA (cùng URL với ảnh tải tay nên Q20 lấy lại được SHA từ URL)

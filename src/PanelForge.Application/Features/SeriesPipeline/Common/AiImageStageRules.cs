@@ -36,6 +36,14 @@ public static class AiImageStageRules
             ? $"Công cụ \"{Label(tool)}\" đang tạm tắt (chưa đạt ngưỡng chất lượng), chưa gắn vào bước được."
             : null;
 
+    public static AiImageTool ToolForStage(string slug) => slug switch
+    {
+        "pencil" => AiImageTool.TextToImage,
+        "ink" => AiImageTool.LineArt,
+        "color" => AiImageTool.FlatColor,
+        _ => AiImageTool.None
+    };
+
     public static string Label(AiImageTool tool) => tool switch
     {
         AiImageTool.TextToImage => "Tạo ảnh từ chữ",
@@ -50,12 +58,10 @@ public static class AiImageStageRules
     {
         foreach (var stage in stages)
         {
-            switch (stage.Slug)
+            if (stage.Slug is "pencil" or "thumbnail" or "ink" or "color" or "letter" or "lettering")
             {
-                case "pencil" or "thumbnail": stage.SetAiImage(AiImageTool.TextToImage, false); break;
-                case "ink": stage.SetAiImage(AiImageTool.LineArt, true); break;
-                case "color": stage.SetAiImage(AiImageTool.FlatColor, true); break;
-                case "letter" or "lettering": stage.SetAiImage(AiImageTool.None, true); break;
+                var tool = stage.Slug == "thumbnail" ? AiImageTool.TextToImage : ToolForStage(stage.Slug);
+                stage.SetAiImage(tool, tool != AiImageTool.TextToImage);
             }
             if (disabledTools?.Contains(stage.AiImageTool) == true) stage.SetAiImage(AiImageTool.None, stage.AiPixelsInFinal);
         }

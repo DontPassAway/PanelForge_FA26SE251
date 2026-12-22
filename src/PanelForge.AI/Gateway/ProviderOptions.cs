@@ -8,8 +8,8 @@ public sealed class ProviderOptions
     public string GeminiOpenAiEndpoint { get; set; } = "https://generativelanguage.googleapis.com/v1beta/openai/";
     public string GeminiModelsUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta/models/";
 
-    /// <summary>Timeout cho MỘT lần gọi model.</summary>
-    public int CallTimeoutSeconds { get; set; } = 60;
+    /// <summary>Timeout cho MỘT lần gọi model (NFR-03: ≤ 30 s).</summary>
+    public int CallTimeoutSeconds { get; set; } = 30;
     /// <summary>Số lần thử lại (không tính lần đầu) khi lỗi tạm thời (timeout, 408/429/5xx).</summary>
     public int MaxRetries { get; set; } = 3;
     public int RetryBaseDelaySeconds { get; set; } = 4;

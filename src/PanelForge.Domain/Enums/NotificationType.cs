@@ -93,7 +93,7 @@ public enum NotificationType
     AiPageReturned = 44,
     /// <summary>Gửi Editor đã nộp khi Producer duyệt cả chương ảnh AI.</summary>
     AiChapterApproved = 45,
-    /// <summary>Gửi Producer của Studio khi Editor tự khoá Canon cho Model Sheet do AI sinh.</summary>
+    /// <summary>Giữ mã để đọc thông báo cũ. Không còn phát thông báo này.</summary>
     BibleCanonSelfLocked = 46,
     /// <summary>Gửi Producer khi Editor rút chương ảnh AI đã nộp về để chỉnh sửa.</summary>
     AiChapterReopened = 47,

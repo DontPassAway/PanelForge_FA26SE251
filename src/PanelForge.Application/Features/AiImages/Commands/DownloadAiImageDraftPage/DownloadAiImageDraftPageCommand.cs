@@ -11,7 +11,7 @@ using PanelForge.Domain.Entities.Ai;
 namespace PanelForge.Application.Features.AiImages.Commands.DownloadAiImageDraftPage;
 
 /// <summary>
-/// "Tải cả trang" (KE_HOACH_AI_SINH_ANH mục 6, 7; TASK-425.35): gói ZIP ảnh nháp do Editor chọn trên MỘT trang.
+/// "Tải cả trang" (KE_HOACH_AI_SINH_ANH mục 6, 7; TASK-425.35): gói ZIP ảnh nháp theo panel do Artist được giao ô chọn trên MỘT trang.
 /// Mỗi ảnh qua đúng điều kiện và nhãn AI của "Tải PNG gốc" và được ghi một lượt tải, nên lần tải lên kế tiếp của người
 /// này ở trang + bước đó mang nguồn AI. Tất cả hoặc không: một nháp không tải được thì không trả gói, không ghi lượt nào.
 /// </summary>
@@ -51,6 +51,8 @@ public sealed class DownloadAiImageDraftPageCommandHandler : IRequestHandler<Dow
                 return Result<AssetDownloadDto>.Failure($"Nháp {id}: {loaded.ErrorMessage}", loaded.ErrorCode, new { draftId = id });
             if (loaded.Value!.Draft.PageId != cmd.PageId)
                 return Result<AssetDownloadDto>.Failure($"Nháp {id} không thuộc trang này.", ResultErrorCodes.Validation, new { draftId = id });
+            if (loaded.Value.Draft.PanelId is null)
+                return Result<AssetDownloadDto>.Failure($"Nháp {id} là nháp cả trang, hãy tải trực tiếp.", ResultErrorCodes.Validation, new { draftId = id });
             files.Add(loaded.Value);
         }
         if (files.GroupBy(f => f.Draft.PanelId).Any(g => g.Count() > 1))

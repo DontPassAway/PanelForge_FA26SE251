@@ -72,7 +72,7 @@ public sealed record PublicSeriesDetailDto(
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
-/// <param name="Search">Tìm theo tên Series (không phân biệt hoa thường).</param>
+/// <param name="Search">Tìm theo tên hoặc tóm tắt Series (không phân biệt hoa thường).</param>
 /// <param name="Genre">Lọc chính xác theo thể loại.</param>
 /// <param name="Language">GAP-05: chỉ trả Series có ít nhất một chương đã lên Catalog ở ngôn ngữ này (null = mọi ngôn ngữ).</param>
 public sealed record GetPublicCatalogQuery(
@@ -90,13 +90,15 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
         var pageSize = Math.Clamp(q.PageSize, 1, 50);
         var now = DateTime.UtcNow; // chương lên lịch (PublishedAt tương lai) chưa lộ ra cho Reader
 
+        // Apply the workspace visibility rule before counting and paging, just as the projection does.
         var query = _dbContext.Series.AsNoTracking()
+            .Where(s => !s.Workspace.IsDeleted)
             .Where(s => s.Chapters.Any(c => c.Status == ChapterStatus.HandedOffAndPublished && c.PublishedAt <= now));
 
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
             var search = q.Search.Trim().ToLower();
-            query = query.Where(s => s.Title.ToLower().Contains(search));
+            query = query.Where(s => s.Title.ToLower().Contains(search) || (s.Synopsis != null && s.Synopsis.ToLower().Contains(search)));
         }
 
         if (!string.IsNullOrWhiteSpace(q.Genre))

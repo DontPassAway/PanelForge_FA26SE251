@@ -28,7 +28,7 @@ public sealed record StartChapterProductionCommand(
 /// <summary>
 /// Gate 1 (Kiên chốt 2026-12-09): chỉ kiểm Bible, đóng băng kịch bản và chuyển chương PreProduction → InProduction.
 /// Gate 1 không giao việc; Producer giao người và hạn trên Lưới V3 sau đó. Lưới được sinh ngay để có ô mà giao.
-/// Series bật AI sinh ảnh (Q45) thì không sinh lưới vì Editor làm ảnh trên AI Studio và ô trống sẽ chặn duyệt chương.
+/// Series bật AI vẽ ảnh cũng có lưới (chốt 2026-12-18): Artist phải giữ ô mới dùng được AI vẽ trang.
 /// </summary>
 public sealed class StartChapterProductionCommandHandler
     : IRequestHandler<StartChapterProductionCommand, Result<StartChapterProductionResultDto>>
@@ -139,9 +139,9 @@ public sealed class StartChapterProductionCommandHandler
                 var warnings = ScriptPoolRules.Gate1Warnings(
                     await ScriptPoolRules.CrewGapsAsync(_db, chapter.SeriesId, tct), openCommentCount, chapter, chapter.Pages.Count);
 
-                var series = await _db.Series.AsNoTracking()
+                var workspaceId = await _db.Series.AsNoTracking()
                     .Where(s => s.Id == chapter.SeriesId)
-                    .Select(s => new { s.WorkspaceId, s.AiImageLevel })
+                    .Select(s => s.WorkspaceId)
                     .SingleAsync(tct);
 
                 // Reuse D12's submitted-version hash check and freeze implementation.
@@ -157,16 +157,11 @@ public sealed class StartChapterProductionCommandHandler
                 foreach (var comment in pendingComments)
                     comment.MarkUnresolvedAtFreeze();
 
-                var taskCount = 0;
-                if (series.AiImageLevel != AiImageLevel.DraftPerStep)
-                {
-                    // Từ đây đã ghi DB: lỗi phải ném ra để transaction rollback (ExecuteInTransactionAsync commit cả khi trả Fail).
-                    var generated = await new GenerateStageTasksCommandHandler(_db)
-                        .Handle(new GenerateStageTasksCommand(chapter.Id, cmd.UserId), tct);
-                    if (!generated.IsSuccess)
-                        throw new Gate1AbortException(generated.ErrorMessage!, generated.ErrorCode ?? ResultErrorCodes.Conflict);
-                    taskCount = generated.Value!.Total;
-                }
+                // Từ đây đã ghi DB: lỗi phải ném ra để transaction rollback (ExecuteInTransactionAsync commit cả khi trả Fail).
+                var generated = await new GenerateStageTasksCommandHandler(_db)
+                    .Handle(new GenerateStageTasksCommand(chapter.Id, cmd.UserId), tct);
+                if (!generated.IsSuccess)
+                    throw new Gate1AbortException(generated.ErrorMessage!, generated.ErrorCode ?? ResultErrorCodes.Conflict);
 
                 // WQ2: arc chứa chương đang Planned chuyển Active cùng transaction.
                 var arcIds = await _db.StoryArcChapters.Where(l => l.ChapterId == chapter.Id).Select(l => l.StoryArcId).ToListAsync(tct);
@@ -177,12 +172,12 @@ public sealed class StartChapterProductionCommandHandler
                     "START_CHAPTER_PRODUCTION",
                     nameof(Chapter),
                     chapter.Id.ToString(),
-                    series.WorkspaceId,
+                    workspaceId,
                     cmd.UserId,
                     changesJson: JsonSerializer.Serialize(new
                     {
                         ChapterStatus = ChapterStatus.InProduction.ToString(),
-                        TaskCount = taskCount,
+                        TaskCount = generated.Value!.Total,
                         OutOfOrderChapterNumbers = outOfOrder,
                         OutOfOrderReason = outOfOrder.Count > 0 ? reason : null,
                         ActivatedArcIds = activatedArcIds

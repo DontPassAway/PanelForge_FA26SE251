@@ -30,7 +30,8 @@ public sealed record UpdateSeriesCommand(
     SeriesColorMode? ColorMode = null,
     int? ColorFirstPageCount = null,
     ReaderLayout? ReaderLayout = null,
-    bool? AiEnabled = null
+    bool? AiEnabled = null,
+    int? AiTriesPerPageStage = null
 ) : IRequest<Result<SeriesDto>>;
 
 public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCommand, Result<SeriesDto>>
@@ -44,10 +45,6 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
 
     public async Task<Result<SeriesDto>> Handle(UpdateSeriesCommand command, CancellationToken cancellationToken)
     {
-        // STY-15 (spec V3 §6.3 X12): DraftPerStep ẩn tới khi làm chế độ AI; Series cũ đang ở mức này vẫn đọc được.
-        if (command.AiImageLevel == AiImageLevel.DraftPerStep)
-            return Result<SeriesDto>.Failure("Chế độ AI tạo bản nháp từng bước chưa mở.", ResultErrorCodes.Validation);
-
         var series = await _dbContext.Series
             .Include(s => s.Chapters)
             .FirstOrDefaultAsync(s => s.Id == command.SeriesId, cancellationToken);
@@ -69,6 +66,9 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             return Result<SeriesDto>.Failure(
                 "Series đã có chương nên không đổi được hướng đọc.", ResultErrorCodes.Conflict);
 
+        if (command.AiTriesPerPageStage is < 1 or > 50)
+            return Result<SeriesDto>.Failure("Giới hạn lượt AI phải từ 1 đến 50.", ResultErrorCodes.Validation);
+
         try
         {
             series.UpdateDetails(
@@ -84,6 +84,7 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             if (command.IsCompleted is { } completed) series.SetCompleted(completed);
             if (command.AllowSoloCreatorReview is { } allowSolo) series.SetAllowSoloCreatorReview(allowSolo);
             if (command.AiEnabled is { } aiEnabled) series.SetAiEnabled(aiEnabled);
+            if (command.AiTriesPerPageStage is { } tries) series.SetAiTriesPerPageStage(tries);
             if (command.AiImageLevel is { } aiLevel) series.SetAiImageLevel(aiLevel);
             if (command.AiReviewMode is { } aiReview) series.SetAiReviewMode(aiReview);
             if (command.ResetAiImageModelPin) series.ClearAiImageModelPin();
@@ -133,7 +134,8 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             OriginAuthorName: series.OriginAuthorUserId is { } authorId
                 ? await _dbContext.Users.Where(u => u.Id == authorId).Select(u => u.FullName).FirstOrDefaultAsync(cancellationToken)
                 : null,
-            CanEditBasics: true
+            CanEditBasics: true,
+            AiTriesPerPageStage: series.AiTriesPerPageStage
         ));
     }
 

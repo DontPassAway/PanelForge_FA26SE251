@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.StudioResources.Common;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Enums;
@@ -90,18 +91,23 @@ public sealed class AiUsageService : IAiUsageService
         _ => "Workspace không còn đủ hạn mức token AI cho lượt này. Vui lòng tiếp tục bằng thao tác thủ công."
     };
 
-    public async Task ReleaseReservedTokensAsync(Guid workspaceId, long tokens, CancellationToken cancellationToken = default)
+    public async Task ReleaseReservedTokensAsync(Guid workspaceId, long tokens, CancellationToken cancellationToken = default, DateTime? reservedAtUtc = null)
     {
         if (tokens <= 0) return;
+        var reset = false;
         for (var attempt = 0; ; attempt++)
         {
             var config = await _dbContext.WorkspaceAiConfigs
                 .FirstOrDefaultAsync(c => c.WorkspaceId == workspaceId, cancellationToken);
             if (config is null) return;
 
-            // Sang tháng mới thì bộ đếm theo tháng đã về 0, phần giữ chỗ của tháng trước không còn để trả.
+            var now = DateTime.UtcNow;
+            reset |= ResetIfNewMonth(config, now);
+            // Sang tháng mới thì bộ đếm theo tháng đã về 0, phần giữ chỗ của tháng trước không còn để trả
+            // (kể cả khi request khác đã reset tháng trước đó).
             // Token dùng kho chung không reset theo tháng nên luôn trả, cả ở Studio lẫn ở kho.
-            if (!ResetIfNewMonth(config) || config.IsPrepaidTokenBudget) config.SettleReservedTokens(tokens, 0);
+            var currentMonth = reservedAtUtc is { } reservedAt ? AiMonth.IsSameMonth(reservedAt, now) : !reset;
+            if (config.IsPrepaidTokenBudget || currentMonth) config.SettleReservedTokens(tokens, 0);
             var pool = config.IsPrepaidTokenBudget
                 ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken)
                 : null;
@@ -140,18 +146,23 @@ public sealed class AiUsageService : IAiUsageService
             isFallback: entry.IsFallback);
 
         _dbContext.AiUsageRecords.Add(record);
-        var pool = config is { IsPrepaidTokenBudget: true }
-            ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, entry.WorkspaceId, cancellationToken)
-            : null;
 
         // OPS-03: hai lượt AI xong cùng lúc không làm mất token của nhau (xmin): đụng nhau thì đọc lại rồi cộng lại
+        StudioResourcePool? pool = null;
+        var reset = false;
         for (var attempt = 0; ; attempt++)
         {
             if (config is not null)
             {
-                ResetIfNewMonth(config);
-                var used = entry.Status == AiUsageStatus.Succeeded ? record.TotalTokens : 0;
-                if (entry.ReservedTokens > 0)
+                pool ??= config.IsPrepaidTokenBudget
+                    ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, entry.WorkspaceId, cancellationToken)
+                    : null;
+                var now = DateTime.UtcNow;
+                reset |= ResetIfNewMonth(config, now);
+                var used = entry.Status == AiUsageStatus.Succeeded || entry.ChargeActualTokens ? record.TotalTokens : 0;
+                // Bước dự phòng hoặc request khác có thể đã reset tháng trước khi quyết toán.
+                var currentMonth = entry.ReservedAtUtc is { } reservedAt ? AiMonth.IsSameMonth(reservedAt, now) : !reset;
+                if (entry.ReservedTokens > 0 && (config.IsPrepaidTokenBudget || currentMonth))
                     config.SettleReservedTokens(entry.ReservedTokens, used);
                 else
                     config.RecordUsage(used);
@@ -187,9 +198,9 @@ public sealed class AiUsageService : IAiUsageService
     }
 
     /// <summary>Hạn mức là theo tháng (UC-02): sang tháng mới (giờ VN, AiMonth) thì đưa UsedTokensCurrentMonth về 0.</summary>
-    private static bool ResetIfNewMonth(WorkspaceAiConfig config)
+    private static bool ResetIfNewMonth(WorkspaceAiConfig config, DateTime? now = null)
     {
-        if (WorkspaceAiConfig.IsCountedThisMonth(config.LastResetAt, config.CreatedAt, DateTime.UtcNow)) return false;
+        if (WorkspaceAiConfig.IsCountedThisMonth(config.LastResetAt, config.CreatedAt, now ?? DateTime.UtcNow)) return false;
 
         config.ResetMonthlyUsage();
         return true;

@@ -262,7 +262,10 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                 var current = refs.Where(r => r.PipelineStageId == stage.Id && r.PanelId == panel.Key).MaxBy(r => r.VersionNumber);
                 if (current?.AssetId == source.AssetId) continue;
                 var reference = AssetReference.Create(source.AssetId, workspaceId, cell.ChapterId, cell.PageId!.Value, stage.Id,
-                    (current?.VersionNumber ?? 0) + 1, current?.LayerType ?? source.LayerType, source.FileName, userId, panel.Key);
+                    (current?.VersionNumber ?? 0) + 1, current?.LayerType ?? source.LayerType, source.FileName, userId, panel.Key,
+                    source.SourceAiSuggestionId, source.SourceAiImageDraftId, source.AiDownloadDraftIds, source.AiDownloadDeclined);
+                reference.InheritAiDeclarations(source);
+                if (source.AiDraftHashChecked) reference.MarkAiDraftHashChecked();
                 reference.CreatedBy = userId.ToString();
                 _db.AssetReferences.Add(reference);
             }

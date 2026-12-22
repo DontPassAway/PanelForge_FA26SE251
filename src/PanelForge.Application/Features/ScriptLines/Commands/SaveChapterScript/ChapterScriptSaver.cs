@@ -262,9 +262,10 @@ internal static class ChapterScriptSaver
             if (wanted.Id is { } id && existingMap.TryGetValue(id, out var line))
             {
                 var textBefore = ScriptLineRules.LetteringText(line);
-                if (line.Text != text || line.Kind != wanted.Kind || line.SpeakerLabel != speakerLabel)
+                var narration = wanted.NarrationMode ?? line.NarrationMode;
+                if (line.Text != text || line.Kind != wanted.Kind || line.SpeakerLabel != speakerLabel || line.NarrationMode != narration)
                 {
-                    line.UpdateContent(null, null, line.NarrationMode, wanted.Kind, speakerLabel, text);
+                    line.UpdateContent(null, null, narration, wanted.Kind, speakerLabel, text);
                 }
                 ApplySfxHint(line, wanted.Sfx);
                 line.Reorder(order);
@@ -274,7 +275,7 @@ internal static class ChapterScriptSaver
             }
 
             var created = ScriptLine.Create(
-                chapterId, order, null, null, wanted.Id, NarrationMode.Present, wanted.Kind, speakerLabel, text);
+                chapterId, order, null, null, wanted.Id, wanted.NarrationMode ?? NarrationMode.Present, wanted.Kind, speakerLabel, text);
             ApplySfxHint(created, wanted.Sfx);
             created.AssignToPanel(panelId);
             db.ScriptLines.Add(created);

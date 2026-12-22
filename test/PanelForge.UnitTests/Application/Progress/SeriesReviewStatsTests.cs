@@ -1,5 +1,7 @@
 using FluentAssertions;
 using PanelForge.Application.Features.Progress.Queries.GetSeriesReviewStats;
+using PanelForge.Application.Features.TaskGrid.Queries.GetTaskGridReviewQueue;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
@@ -98,38 +100,45 @@ public class SeriesReviewStatsTests
     }
 
     [Fact]
-    public async Task ReviewStats_CountsOnlyGridCellsAtApprovalGateStages()
+    public async Task ReviewStats_CountsEnabledSubmittedAndInReviewCells_MatchingReviewQueue()
     {
-        // Quyết định 2026-11-29: cổng Editor là Pencil + Letter; ô Ink đã nộp từ trước khi bỏ cổng không còn là việc chờ duyệt
+        // Ô Submitted/UnderReview ở công đoạn đang bật đều là việc chờ Editor; công đoạn đã tắt (IsEnabled = false) thì không tính.
         var pencil = PipelineStage.Create(Guid.NewGuid(), "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
         var ink = PipelineStage.Create(pencil.PipelineDefinitionId, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
-        _db.PipelineStages.AddRange(pencil, ink);
+        var disabled = PipelineStage.Create(pencil.PipelineDefinitionId, "Color", "color", 3, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
+        disabled.SetEnabled(false);
+        _db.PipelineStages.AddRange(pencil, ink, disabled);
         StageTask Submitted(PipelineStage stage)
         {
             var cell = StageTask.Create(_series.Id, _chapter.Id, stage.Id, Guid.NewGuid());
             cell.AssignTo(Guid.NewGuid(), prerequisitesApproved: true);
             cell.Start(prerequisitesApproved: true);
-            cell.Submit(null, isApprovalGate: true); // ô Ink: nộp lúc Ink còn là cổng
+            cell.Submit(null, isApprovalGate: true);
             return cell;
         }
         var reviewing = Submitted(pencil);
         reviewing.OpenReview(_editor);
-        _db.StageTasks.AddRange(Submitted(pencil), reviewing, Submitted(ink));
+        _db.StageTasks.AddRange(Submitted(pencil), reviewing, Submitted(ink), Submitted(disabled));
         await _db.SaveChangesAsync();
 
         var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+        var queue = await new GetTaskGridReviewQueueQueryHandler(_db).Handle(
+            new GetTaskGridReviewQueueQuery(_series.WorkspaceId, _series.Id), default);
 
         var c = result.Value!.Chapters.Should().ContainSingle().Subject;
-        (c.WaitingReview, c.InReview).Should().Be((1, 1));
+        (c.WaitingReview, c.InReview).Should().Be((2, 1));
+        c.WaitingReview.Should().Be(queue.Value!.Count(x => x.Status == StageTaskStatus.Submitted));
+        c.InReview.Should().Be(queue.Value!.Count(x => x.Status == StageTaskStatus.UnderReview));
     }
 
     [Fact]
     public async Task ReviewStats_CountsCellsHeldForAiAtNonGateStages()
     {
-        // TASK-425.25, luật 2: ô Ink (không cổng) bị giữ duyệt vì có ảnh AI vẫn là việc chờ Editor; ô Ink cũ không có AI thì không
+        // Luật 2 (quyết định 2026-12-17): mọi ô Submitted/UnderReview ở công đoạn không cổng đều đang chờ Editor
+        // (kể cả khi khai DeclineDownloadedAi hoặc nháp AI đã bị bỏ), khớp GetTaskGridReviewQueueQuery.
         var ink = PipelineStage.Create(Guid.NewGuid(), "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
         _db.PipelineStages.Add(ink);
-        Guid usedPage = Guid.NewGuid(), downloadedPage = Guid.NewGuid(), manualPage = Guid.NewGuid();
+        Guid usedPage = Guid.NewGuid(), downloadedPage = Guid.NewGuid(), manualPage = Guid.NewGuid(), discardedDraftPage = Guid.NewGuid();
         StageTask Held(Guid pageId)
         {
             var cell = StageTask.Create(_series.Id, _chapter.Id, ink.Id, pageId);
@@ -140,7 +149,13 @@ public class SeriesReviewStatsTests
         }
         var reviewing = Held(downloadedPage);
         reviewing.OpenReview(_editor);
-        _db.StageTasks.AddRange(Held(usedPage), reviewing, Held(manualPage));
+        _db.StageTasks.AddRange(Held(usedPage), reviewing, Held(manualPage), Held(discardedDraftPage));
+        var discardedDraft = AiImageDraft.CreateForPage(_series.WorkspaceId, _series.Id, _chapter.Id, discardedDraftPage, ink.Id,
+            AiImageTool.LineArt, _artist, null, "p", "page-line-art@1", "[]", "[]", null, null, "Gemini", "m", "{}", "h");
+        discardedDraft.Start(Guid.NewGuid());
+        discardedDraft.MarkReady(Guid.NewGuid(), "sha", "Gemini", "m");
+        discardedDraft.Discard(_artist);
+        _db.AiImageDrafts.Add(discardedDraft);
         _db.AssetReferences.AddRange(
             AssetReference.Create(Guid.NewGuid(), _series.WorkspaceId, _chapter.Id, usedPage, ink.Id, 1, null, "ai.png", _artist,
                 sourceAiImageDraftId: Guid.NewGuid()),
@@ -151,9 +166,13 @@ public class SeriesReviewStatsTests
         await _db.SaveChangesAsync();
 
         var result = await new GetSeriesReviewStatsQueryHandler(_db).Handle(new GetSeriesReviewStatsQuery(_series.Id), default);
+        var queue = await new GetTaskGridReviewQueueQueryHandler(_db).Handle(
+            new GetTaskGridReviewQueueQuery(_series.WorkspaceId, _series.Id), default);
 
         var c = result.Value!.Chapters.Should().ContainSingle().Subject;
-        (c.WaitingReview, c.InReview).Should().Be((1, 1), "khai báo không dùng ảnh AI đã tải thì không tính");
+        (c.WaitingReview, c.InReview).Should().Be((3, 1));
+        c.WaitingReview.Should().Be(queue.Value!.Count(x => x.Status == StageTaskStatus.Submitted));
+        c.InReview.Should().Be(queue.Value!.Count(x => x.Status == StageTaskStatus.UnderReview));
     }
 
     [Fact]

@@ -6,6 +6,7 @@ namespace PanelForge.Application.Features.Assets.Models;
 /// Một phiên bản artwork của Page ở một Stage. <see cref="Reused"/> chỉ có nghĩa ở response upload:
 /// true = nội dung đã có trong Workspace nên không lưu thêm byte nào (BR-13).
 /// </summary>
+/// <param name="InputFreshness">Trạng thái đầu vào bước trước của artwork sinh từ nháp AI: <c>Current</c> | <c>Outdated</c> | <c>Unknown</c>. <c>null</c> nghĩa là artwork vẽ tay, nháp không có đầu vào bước trước, hoặc endpoint không tính.</param>
 public sealed record AssetReferenceDto(
     Guid Id,
     Guid AssetId,
@@ -31,13 +32,14 @@ public sealed record AssetReferenceDto(
     DateTime? AiMarkClearedAt = null,
     bool? AiBackgroundKept = null,  // khai báo "giữ nền AI" lúc nộp bước vẽ cuối (TASK-425.29); null = chưa hỏi
     Guid? AiBackgroundAnsweredByUserId = null,
-    DateTime? AiBackgroundAnsweredAt = null)
+    DateTime? AiBackgroundAnsweredAt = null,
+    string? InputFreshness = null)
 {
-    public static AssetReferenceDto From(AssetReference r, Asset a, bool reused = false) => new(
+    public static AssetReferenceDto From(AssetReference r, Asset a, bool reused = false, string? inputFreshness = null) => new(
         r.Id, r.AssetId, r.ChapterId, r.PageId, r.PipelineStageId, r.VersionNumber, r.LayerType, r.FileName,
         a.ContentType, a.SizeBytes, a.Sha256, reused, r.UploadedByUserId, r.CreatedAt, r.PanelId, r.SourceAiSuggestionId, r.SourceAiImageDraftId,
         r.AiDownloadDraftIds, r.AiDownloadDeclined, r.HasAiLineage, r.AiMarkClearedByUserId, r.AiMarkClearedAt,
-        r.AiBackgroundKept, r.AiBackgroundAnsweredByUserId, r.AiBackgroundAnsweredAt);
+        r.AiBackgroundKept, r.AiBackgroundAnsweredByUserId, r.AiBackgroundAnsweredAt, inputFreshness);
 }
 
 /// <summary>Link tải ngắn hạn: <c>Url</c> là đường dẫn tương đối của API, hết hạn lúc <c>ExpiresAtUtc</c> (BR-16).</summary>

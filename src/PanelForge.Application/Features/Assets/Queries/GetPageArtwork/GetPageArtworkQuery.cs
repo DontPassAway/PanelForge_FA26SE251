@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.Assets.Models;
 
 namespace PanelForge.Application.Features.Assets.Queries.GetPageArtwork;
@@ -30,8 +31,10 @@ public sealed class GetPageArtworkQueryHandler
         var assetIds = refs.Select(r => r.AssetId).Distinct().ToList();
         var assets = (await _db.Assets.AsNoTracking().Where(a => assetIds.Contains(a.Id)).ToListAsync(ct))
             .ToDictionary(a => a.Id);
+        var freshness = await AiImageProvenanceRules.ComputeInputFreshnessAsync(_db, refs, ct);
 
-        var items = refs.Select(r => AssetReferenceDto.From(r, assets[r.AssetId])).ToList();
+        var items = refs.Select(r => AssetReferenceDto.From(
+            r, assets[r.AssetId], inputFreshness: freshness.GetValueOrDefault(r.Id))).ToList();
         return Result<IReadOnlyList<AssetReferenceDto>>.Success(items);
     }
 }

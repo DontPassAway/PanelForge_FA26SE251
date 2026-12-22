@@ -21,13 +21,13 @@ namespace PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 
 /// <summary>
 /// Xếp một job nháp ảnh AI cho panel (TASK-425.5/6/8/9/13). Kiểm hết quyền và luật TRƯỚC khi vào hàng đợi: mức AI của Series,
-/// panel thuộc Series (BR-03), Chapter sửa được (BR-12), người gọi là Editor của Series (Q45), AI bật + quota ảnh + giới hạn hàng đợi
+/// panel thuộc Series (BR-03), Chapter sửa được (BR-12), người gọi là Artist được giao, AI bật + giới hạn hàng đợi
 /// theo người và Series.
 /// Prompt, template và Bible revision được chốt và lưu ngay (BR-10). Lưu nháp trước khi trả để tải lại trang không mất.
 /// <paramref name="ParentDraftId"/> khác null = "Sinh lại kèm yêu cầu": giữ mục đích/kiểu của nháp gốc.
 /// <paramref name="EditedPrompt"/>: phần prompt người dùng đã sửa (ràng buộc khoá vẫn do server ghép). <paramref name="DryRun"/> = chỉ
 /// trả prompt sẽ dùng (xem trước), không lưu, không xếp hàng, không kiểm quota.
-/// <paramref name="DiscardOldest"/>: panel đã đủ <see cref="AiImageDraftRules.MaxPendingPerPanel"/> nháp ở bước này thì Editor đồng ý
+/// <paramref name="DiscardOldest"/>: panel đã đủ <see cref="AiImageDraftRules.MaxPendingPerPanel"/> nháp ở bước này thì Artist đồng ý
 /// bỏ bản chờ duyệt cũ nhất (TASK-425.30); không gửi thì trả <see cref="ResultErrorCodes.AiDraftLimit"/> để báo trước.
 /// </summary>
 public sealed record CreateAiImageDraftCommand(
@@ -67,20 +67,16 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
         if (series.AiImageLevel == AiImageLevel.Off)
             return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
-        var seriesRole = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
-        if (seriesRole is null)
-            return Fail("Bạn không thuộc Series này.", ResultErrorCodes.Forbidden);
-        // Q45 (Plan 19): chỉ Editor sinh ảnh thuần (đủ màu, không chữ) cho panel trên màn AI Studio, không cần giữ ô Artist.
-        // Artist vẽ tay; Producer duyệt ảnh nên không tự sinh (BR-06).
-        if (seriesRole != WorkspaceRole.Editor)
-            return Fail("Chỉ Editor của Series sinh được ảnh AI (Q45).", ResultErrorCodes.Forbidden);
-
         // BR-03: panel → page → chapter thuộc Series trên route
         var panel = await _db.Panels.AsNoTracking().FirstOrDefaultAsync(p => p.Id == cmd.PanelId, ct);
         var page = panel is null ? null : await _db.Pages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == panel.PageId, ct);
         var chapter = page is null ? null
             : await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == page.ChapterId && c.SeriesId == series.Id, ct);
         if (panel is null || page is null || chapter is null) return Fail("Panel không thuộc Series này.", ResultErrorCodes.NotFound);
+        if (await AiImageDraftRules.EditorTargetStageAsync(_db, series.Id, ct) is not { } stage)
+            return Fail("Series chưa có bước vẽ nào đang bật để gắn ảnh AI.", ResultErrorCodes.Conflict);
+        if (await AiPageDraftRules.AssignmentAsync(_db, _auth, chapter, series.WorkspaceId, stage.Id, page.Id, cmd.UserId,
+            AiPageDraftRules.CreateStates, ct) is { } denied) return Fail(denied.Message, denied.Code);
         if (!chapter.IsContentEditable)
             return Fail($"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc).", ResultErrorCodes.Conflict);
         // Plan 19 §6.8: ảnh panel đọc kịch bản đã chốt, nên chỉ sinh sau Gate 1 như luồng thường (Artist chỉ vẽ khi chương InProduction).
@@ -89,8 +85,6 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
                 "Chương chưa bắt đầu sản xuất: kịch bản cần được duyệt và Producer chốt Gate 1 trước khi sinh ảnh.",
                 ResultErrorCodes.AiChapterNotStarted,
                 new { chapterStatus = chapter.Status.ToString(), scriptStatus = chapter.ScriptStatus.ToString() });
-        if ((await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct)).State != AiChapterSubmissionState.Editing)
-            return Fail(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
 
         AiImageDraft? parent = null;
         if (cmd.ParentDraftId is { } parentId)
@@ -105,9 +99,6 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         var purpose = parent?.Purpose ?? cmd.Purpose;
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();
 
-        // Ảnh gắn vào bước vẽ bật cuối cùng để FinalArtwork đọc ra bản cuối. Luôn Tạo ảnh từ chữ, ảnh hoàn chỉnh.
-        if (await AiImageDraftRules.EditorTargetStageAsync(_db, series.Id, ct) is not { } stage)
-            return Fail("Series chưa có bước vẽ nào đang bật để gắn ảnh AI.", ResultErrorCodes.Conflict);
         const AiImageTool tool = AiImageTool.TextToImage;
         if (!_settings.IsImageToolEnabled(tool))
             return Fail($"Công cụ \"{AiImageStageRules.Label(tool)}\" đang tạm tắt (chưa đạt ngưỡng chất lượng).", ResultErrorCodes.AiDisabled);
@@ -149,25 +140,15 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             purpose == AiImageDraftPurpose.Draft ? stage.Id : null, tool, purpose, backgroundOnly, cmd.UserId, instruction,
             prompt, template, JsonSerializer.Serialize(bibleIds), JsonSerializer.Serialize(characters.Select(c => c.EntryId)),
             null, parent?.Id, provider, model, previous?.Id, AiImageDraftRules.ContentFingerprint(scene, characters));
+        var config = await _db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, ct);
+        var terms = AiPageDraftRules.BlockedTerms(config?.ImageBlockedTerms ?? [], instruction, editedPrompt);
+        if (terms.Length > 0) return Result<AiImageDraftDto>.Failure("Lời dặn chứa từ bị cấm.", ResultErrorCodes.AiBlockedTerms, terms);
         if (cmd.DryRun)
         {
             var (p, m) = ThumbnailRules.ResolveProvider(_settings);
             return Result<AiImageDraftDto>.Success(AiImageDraftDto.From(NewDraft(p ?? _settings.ImageProvider, m)));
         }
-
-        // ── Cổng rẻ trước khi vào hàng đợi; worker kiểm lại đầy đủ (quota token, credential) lúc chạy ──
-        var config = await _db.WorkspaceAiConfigs.AsNoTracking().FirstOrDefaultAsync(c => c.WorkspaceId == series.WorkspaceId, ct);
-        if (config is null)
-            return Fail("Studio chưa có cấu hình AI.", ResultErrorCodes.AiDisabled);
-        var pendingInWorkspace = await _db.AiImageDrafts.AsNoTracking().CountAsync(d => d.WorkspaceId == series.WorkspaceId
-            && (d.Status == AiImageDraftStatus.Queued || d.Status == AiImageDraftStatus.Running), ct);
-        if (!config.HasImageQuotaFor(pendingInWorkspace + 1))
-            return Fail($"Workspace đã dùng hết quota ảnh tháng này ({config.UsedImagesCurrentMonth}/{config.MonthlyImageQuota}, đang chờ {pendingInWorkspace}).",
-                ResultErrorCodes.AiQuotaExceeded);
-        // TASK-425.34: model theo API ảnh của Studio / model ghim của Series (worker chọn lại lúc chạy, có thể sang model dự phòng)
-        var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Image, ct);
-        if (!route.IsSuccess) return Fail(route.ErrorMessage!, route.ErrorCode!);
-        var chosen = AiImageModels.Choose(route.Value!, series);
+        var chosen = await AiPageDraftRules.ChooseAsync(_db, _keyProtector, series, ct);
         if (!chosen.IsSuccess) return Fail(chosen.ErrorMessage!, chosen.ErrorCode!);
         var (provider, model) = (chosen.Value!.Provider, chosen.Value.Model);
 
@@ -181,7 +162,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         if (inSeries >= AiImageDraftRules.MaxQueuedPerSeries)
             return Fail($"Series đang có {inSeries} ảnh chờ sinh (tối đa {AiImageDraftRules.MaxQueuedPerSeries}). Chờ xong rồi thử lại.", ResultErrorCodes.AiQuotaExceeded);
 
-        // TASK-425.30: tối đa 3 nháp còn sống mỗi panel ở bước này; đủ thì báo trước, Editor đồng ý thì bỏ bản chờ duyệt cũ nhất
+        // TASK-425.30: tối đa 3 nháp còn sống mỗi panel ở bước này; đủ thì báo trước, Artist đồng ý thì bỏ bản chờ duyệt cũ nhất
         // (trừ nháp gốc đang sinh lại, để còn so). ponytail: hai yêu cầu cùng lúc có thể vượt 3 một bản; khoá theo panel nếu cần
         if (purpose == AiImageDraftPurpose.Draft)
         {

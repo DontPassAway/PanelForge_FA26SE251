@@ -9,6 +9,7 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Bible.Common;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Application.Features.TaskGrid.Common;
@@ -20,6 +21,8 @@ using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiImages.Common;
+
+internal sealed record ApprovedPriorPageInput(Guid? ReferenceId, IReadOnlyList<Guid> SourceReferenceIds, string? Reason);
 
 /// <summary>
 /// Luật dùng chung của nháp ảnh AI (KE_HOACH_AI_SINH_ANH mục 4, 7, 10, 11, 12): giới hạn hàng đợi, ghép prompt theo template
@@ -71,14 +74,33 @@ internal static class AiImageDraftRules
     public static bool MustBeMonochrome(AiImageTool tool, string promptTemplate) => tool switch
     {
         AiImageTool.LineArt => true,
-        AiImageTool.TextToImage => promptTemplate.StartsWith("text-to-image@1", StringComparison.Ordinal)
+        AiImageTool.TextToImage => promptTemplate == AiPageContent.TemplateFor(tool)
+                                   || promptTemplate.StartsWith("page-text-to-image@", StringComparison.Ordinal)
+                                   || promptTemplate.StartsWith("patch-text-to-image@", StringComparison.Ordinal)
+                                   || promptTemplate.StartsWith("text-to-image@1", StringComparison.Ordinal)
                                    || promptTemplate.StartsWith("text-to-image@2-sketch", StringComparison.Ordinal)
                                    || promptTemplate.StartsWith("text-to-image@2-ink", StringComparison.Ordinal),
         _ => false
     };
 
+    public static bool MustBeMonochrome(AiImageDraftKind kind, AiImageTool tool, string promptTemplate) =>
+        MustBeMonochrome(tool, promptTemplate)
+        || (kind is AiImageDraftKind.Page or AiImageDraftKind.Patch && tool == AiImageTool.TextToImage);
+
     /// <summary>Tỉ lệ điểm ảnh có màu trên ngưỡng này = ảnh màu (giấy ngả vàng, nét ngả nâu của phác chì vẫn dưới ngưỡng).</summary>
     public const double MaxMonochromeColorFraction = 0.05;
+
+    /// <summary>
+    /// Tỉ lệ rộng/cao của khung panel để ảnh sinh ra đúng hình khung (không có thì Gemini ra ảnh vuông). Khung chưa đặt trên trang
+    /// (không có diện tích) → null: để model tự chọn, không đoán theo khung mặc định.
+    /// </summary>
+    public static double? PanelAspectRatio(string boundingBox, int pageWidthPx, int pageHeightPx)
+    {
+        if (!PanelForge.Domain.Services.PanelOverlap.HasArea(boundingBox)) return null;
+        var box = PanelForge.Application.Features.Chapters.Common.PanelBox.Parse(boundingBox, pageWidthPx, pageHeightPx);
+        var ratio = box.Width / box.Height;
+        return double.IsFinite(ratio) && ratio > 0 ? ratio : null;
+    }
 
     public sealed record CharacterContext(Guid EntryId, string Name, string? Description, Guid? RevisionId,
         BibleEntryCategory Category = BibleEntryCategory.Character);
@@ -172,6 +194,9 @@ internal static class AiImageDraftRules
         return sb.ToString().Trim();
     }
 
+    public static Guid? BibleTarget(AiImageDraft draft) =>
+        JsonSerializer.Deserialize<Guid[]>(draft.BibleRevisionIdsJson) is [var id, ..] ? id : null;
+
     /// <summary>Template Model Sheet Bible (Plan 19 AIIMG-02); đổi nội dung <see cref="BuildModelSheet"/> / <see cref="ModelSheetConstraints"/> thì tăng số.</summary>
     public const string ModelSheetTemplate = "bible-model-sheet@1";
 
@@ -228,7 +253,8 @@ internal static class AiImageDraftRules
     private static string Clip(string s, int max) => (s = s.Trim()).Length <= max ? s : s[..max];
 
     /// <summary>Mô tả cảnh: prompt ảnh đã duyệt của Artist Agent (ImagePrompt mới nhất của chương); chưa có thì hướng dẫn của panel.</summary>
-    public static async Task<SceneContext> LoadSceneAsync(IPanelForgeDbContext db, Panel panel, CancellationToken ct)
+    public static async Task<SceneContext> LoadSceneAsync(IPanelForgeDbContext db, Panel panel, CancellationToken ct,
+        bool includePageScript = false)
     {
         var chapterId = await db.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstAsync(ct);
         var revision = await db.ContentRevisions.AsNoTracking()
@@ -236,13 +262,14 @@ internal static class AiImageDraftRules
             .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
         var panelPrompt = revision is null ? null
             : AiContentValidator.TryParse<ArtistPromptSet>(revision.PayloadJson, out _)?.Panels.FirstOrDefault(p => p.PanelId == panel.Id);
-        if (panelPrompt is not null) return new SceneContext(panelPrompt.Prompt, panelPrompt.ReferenceIds, revision!.Id);
+        if (panelPrompt is not null && !includePageScript)
+            return new SceneContext(panelPrompt.Prompt, panelPrompt.ReferenceIds, revision!.Id);
 
         // Plan 19 §6.8: Series AI không chạy Artist Agent nên thường không có ImagePrompt. Đọc kịch bản đã chốt của panel và mục Bible
         // có mặt trong panel như bàn Artist (GetPanelBibleQuery): người nói + liên kết bôi đen, bỏ mục đám đông.
         var lines = await db.ScriptLines.AsNoTracking().Where(l => l.PanelId == panel.Id).OrderBy(l => l.LineOrder)
             .Select(l => new { l.Id, l.Kind, l.SpeakerLabel, l.Text }).ToListAsync(ct);
-        if (lines.Count == 0) return new SceneContext(panel.Direction, [], null);
+        if (lines.Count == 0 && panelPrompt is null) return new SceneContext(panel.Direction, [], null);
 
         var script = new StringBuilder();
         foreach (var l in lines.Where(l => l.Kind != ScriptLineKind.Sfx && !string.IsNullOrWhiteSpace(l.Text)))
@@ -264,6 +291,7 @@ internal static class AiImageDraftRules
             .Select(l => SpeakerResolver.NormalizeSpeaker(l.SpeakerLabel)).Where(s => s.Length > 0).Distinct().ToList();
         var linked = await db.ScriptLineBibleLinks.AsNoTracking().Where(k => lineIds.Contains(k.ScriptLineId))
             .Select(k => k.BibleEntryId).Distinct().ToListAsync(ct);
+        if (panelPrompt != null) linked.AddRange(panelPrompt.ReferenceIds);
         var candidates = await db.BibleEntries.AsNoTracking()
             .Where(e => e.SeriesBible.SeriesId == ids.SeriesId
                 && (e.Category == BibleEntryCategory.Character || e.Category == BibleEntryCategory.Location || e.Category == BibleEntryCategory.Prop)
@@ -276,7 +304,8 @@ internal static class AiImageDraftRules
         // Nhân vật trước (ảnh sheet bị giới hạn số lượng), rồi địa điểm, đạo cụ
         var entryIds = candidates.Where(e => crowdAtBind.TryGetValue(e.Id, out var crowd) ? !crowd : !e.IsCrowd)
             .OrderBy(e => e.Category).ThenBy(e => e.Name).Select(e => e.Id).ToList();
-        return new SceneContext(panel.Direction, entryIds, null, script.Length == 0 ? null : script.ToString().Trim());
+        return new SceneContext(panelPrompt?.Prompt ?? panel.Direction, entryIds, panelPrompt == null ? null : revision!.Id,
+            script.Length == 0 ? null : script.ToString().Trim());
     }
 
     /// <summary>
@@ -317,28 +346,49 @@ internal static class AiImageDraftRules
         var stageNames = await db.PipelineStages.AsNoTracking().Where(s => stageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
         var panelIds = drafts.Select(d => d.PanelId).Distinct().ToList();
         var panels = await db.Panels.AsNoTracking().Where(p => panelIds.Contains(p.Id)).ToListAsync(ct);
-        var currentInput = new Dictionary<(Guid Panel, Guid Stage), Guid?>();
+        var currentInput = new Dictionary<(Guid? Panel, Guid Page, Guid Stage), Guid?>();
         var fingerprints = new Dictionary<(Guid Panel, bool Background), string>();
+        var pageFingerprints = new Dictionary<Guid, string>();
+        var pageInputs = new Dictionary<(Guid, Guid), ApprovedPriorPageInput>();
 
         foreach (var d in drafts)
         {
             var pending = d.Status is AiImageDraftStatus.Queued or AiImageDraftStatus.Running or AiImageDraftStatus.Ready;
             var input = inputs.FirstOrDefault(i => i.Id == d.InputAssetReferenceId);
             bool? inputCurrent = null;
-            if (d.PanelTarget is not { } at) continue;
-            if (input is not null && pending && d.PipelineStageId is { } stageId)
+            if (d.ChapterId is not { } chapterId || d.PageId is not { } pageId) continue;
+            if (pending && d.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch
+                && d.PipelineStageId is { } pageStage && d.Tool is AiImageTool.LineArt or AiImageTool.FlatColor)
             {
-                if (!currentInput.TryGetValue((at.Panel, stageId), out var cur))
-                    currentInput[(at.Panel, stageId)] = cur =
-                        (await ApprovedPriorInputAsync(db, at.Chapter, at.Page, at.Panel, stageId, ct))?.Id;
-                inputCurrent = cur == input.Id;
+                if (!pageInputs.TryGetValue((pageId, pageStage), out var prior))
+                    pageInputs[(pageId, pageStage)] = prior = await ResolveApprovedPriorPageInputAsync(db, chapterId, pageId, pageStage, ct);
+                inputCurrent = MatchesPageInput(d, prior);
+            }
+            else if (pending && d.PipelineStageId is { } stageId && d.InputAssetReferenceId is { } inputId
+                && (d.PanelId is null || input is not null))
+            {
+                var key = (d.PanelId, pageId, stageId);
+                if (!currentInput.TryGetValue(key, out var cur))
+                    currentInput[key] = cur = d.PanelId is { } panelId
+                        ? (await ApprovedPriorInputAsync(db, chapterId, pageId, panelId, stageId, ct))?.Id
+                        : (await ResolveApprovedPriorPageInputAsync(db, chapterId, pageId, stageId, ct)).ReferenceId;
+                inputCurrent = cur == inputId;
             }
             bool? contentChanged = null;
-            if (pending && d.ContentFingerprint is not null && panels.FirstOrDefault(p => p.Id == d.PanelId) is { } panel)
+            if (pending && d.PanelId is not null && d.ContentFingerprint is not null && panels.FirstOrDefault(p => p.Id == d.PanelId) is { } panel)
             {
                 if (!fingerprints.TryGetValue((panel.Id, d.BackgroundOnly), out var now))
                     fingerprints[(panel.Id, d.BackgroundOnly)] = now =
-                        await CurrentContentFingerprintAsync(db, panel, at.Chapter, d.BackgroundOnly, ct);
+                        await CurrentContentFingerprintAsync(db, panel, chapterId, d.BackgroundOnly, ct);
+                contentChanged = now != d.ContentFingerprint;
+            }
+            if (pending && d.Kind is AiImageDraftKind.Page or AiImageDraftKind.Patch && d.ContentFingerprint != null)
+            {
+                if (!pageFingerprints.TryGetValue(pageId, out var now))
+                {
+                    var pagePanels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId).ToListAsync(ct);
+                    pageFingerprints[pageId] = now = (await AiPageContent.LoadAsync(db, d.SeriesId, chapterId, pagePanels, ct)).ContentFingerprint();
+                }
                 contentChanged = now != d.ContentFingerprint;
             }
             result[d.Id] = new AiImageDraftFreshness(input is null ? null : stageNames.GetValueOrDefault(input.PipelineStageId),
@@ -362,7 +412,7 @@ internal static class AiImageDraftRules
     }
 
     /// <summary>Mô tả của đúng bản Bible hiệu lực (biến thể "Lúc nhỏ" khác mô tả hiện tại của mục), như GetPanelBibleQuery.</summary>
-    private static string? SnapshotDescription(BibleEntryRevision? revision)
+    internal static string? SnapshotDescription(BibleEntryRevision? revision)
     {
         if (string.IsNullOrWhiteSpace(revision?.SnapshotJson)) return null;
         try
@@ -379,53 +429,195 @@ internal static class AiImageDraftRules
         }
     }
 
-    /// <summary>
-    /// Ảnh character sheet theo ĐÚNG Bible revision đã chốt lúc tạo nháp (không chọn lại), nên ảnh tham chiếu khớp truy vết.
-    /// Đọc qua <see cref="BibleImageReader"/> (không tải URL ngoài).
-    /// </summary>
-    public static async Task<List<ImageReference>> LoadSheetsAsync(IPanelForgeDbContext db, IAssetStorage storage, Guid seriesId,
-        IReadOnlyList<Guid> entryIds, IReadOnlyList<Guid> revisionIds, int max, CancellationToken ct)
+    public static bool MatchesPageInput(AiImageDraft draft, ApprovedPriorPageInput current) =>
+        current.Reason is null && current.ReferenceId == draft.InputAssetReferenceId
+        && current.SourceReferenceIds.SequenceEqual(JsonSerializer.Deserialize<Guid[]>(draft.InputSourceReferenceIdsJson) ?? []);
+
+    internal sealed record SheetSource(Guid EntryId, Guid? RevisionId, IReadOnlyList<int> PanelNumbers);
+    internal sealed record MissingSheet(SheetSource Source, string Reason);
+    internal sealed record SheetResult(List<ImageReference> References, List<MissingSheet> Missing);
+
+    /// <summary>Đọc đúng từng cặp mục và biến thể đã chốt, gộp các khung dùng chung một ảnh.</summary>
+    public static async Task<SheetResult> LoadSheetsAsync(IPanelForgeDbContext db, IAssetStorage storage, Guid seriesId,
+        IReadOnlyList<SheetSource> sources, int max, bool requireCanon, CancellationToken ct)
     {
-        var result = new List<ImageReference>();
-        if (max <= 0 || entryIds.Count == 0) return result;
-        var entries = await db.BibleEntries.AsNoTracking().Where(e => entryIds.Contains(e.Id))
-            .Select(e => new { e.Id, e.Name, e.ReferenceImageUrl }).ToListAsync(ct);
+        var result = new SheetResult([], []);
+        if (sources.Count == 0 || (!requireCanon && max <= 0)) return result;
+        var pairs = sources.GroupBy(s => (s.EntryId, s.RevisionId))
+            .Select(g => new SheetSource(g.Key.EntryId, g.Key.RevisionId,
+                g.SelectMany(s => s.PanelNumbers).Distinct().Order().ToList())).ToList();
+        var entryIds = pairs.Select(s => s.EntryId).Distinct().ToList();
+        var revisionIds = pairs.Where(s => s.RevisionId.HasValue).Select(s => s.RevisionId!.Value).ToList();
+        var query = db.BibleEntries.AsNoTracking().Where(e => entryIds.Contains(e.Id));
+        if (requireCanon)
+            query = query.Where(e => db.SeriesBibles.Any(b => b.SeriesId == seriesId && b.Id == e.SeriesBibleId));
+        var entries = await query.Select(e => new { e.Id, e.Name, e.ReferenceImageUrl }).ToDictionaryAsync(e => e.Id, ct);
         var revisions = await db.BibleEntryRevisions.AsNoTracking().Where(r => revisionIds.Contains(r.Id))
-            .Select(r => new { r.BibleEntryId, r.ConceptImageUrl }).ToListAsync(ct);
-        foreach (var id in entryIds.Distinct())
+            .Select(r => new { r.Id, r.BibleEntryId, r.StageName, r.ReviewStatus, r.ConceptImageUrl })
+            .ToDictionaryAsync(r => r.Id, ct);
+
+        foreach (var source in pairs)
         {
-            if (result.Count == max) break;
-            var entry = entries.FirstOrDefault(e => e.Id == id);
-            if (entry is null) continue;
-            var url = revisions.FirstOrDefault(r => r.BibleEntryId == id)?.ConceptImageUrl;
-            var bytes = await BibleImageReader.ReadAsync(db, storage, seriesId, string.IsNullOrWhiteSpace(url) ? entry.ReferenceImageUrl : url, ct);
+            if (result.References.Count >= max)
+            {
+                if (!requireCanon) break;
+                result.Missing.Add(new(source, "Vượt giới hạn số ảnh tham chiếu."));
+                continue;
+            }
+            if (!entries.TryGetValue(source.EntryId, out var entry))
+            {
+                if (requireCanon) result.Missing.Add(new(source, "Không tìm thấy mục Bible trong bộ truyện."));
+                continue;
+            }
+            var revision = source.RevisionId is { } id ? revisions.GetValueOrDefault(id) : null;
+            if (revision?.BibleEntryId != entry.Id) revision = null;
+            if (requireCanon && revision?.ReviewStatus != BibleRevisionStatus.CanonLocked)
+            {
+                result.Missing.Add(new(source, $"{entry.Name}: không có đúng biến thể đã khoá Canon."));
+                continue;
+            }
+            var url = revision?.ConceptImageUrl;
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                if (requireCanon)
+                {
+                    result.Missing.Add(new(source, $"{entry.Name}: biến thể đã khoá chưa có ảnh concept."));
+                    continue;
+                }
+                url = entry.ReferenceImageUrl;
+            }
+            byte[]? bytes;
+            try { bytes = await BibleImageReader.ReadAsync(db, storage, seriesId, url, ct); }
+            catch (Exception ex) when (requireCanon && ex is IOException or HttpRequestException)
+            {
+                result.Missing.Add(new(source, $"{entry.Name}: không đọc được kho ảnh concept."));
+                continue;
+            }
             var mime = bytes is { Length: > 0 and <= MaxReferenceBytes } ? AssetRules.DetectImageContentType(bytes) : null;
-            if (mime is not null) result.Add(new ImageReference(entry.Name, mime, Convert.ToBase64String(bytes!)));
+            if (mime is null)
+            {
+                if (requireCanon) result.Missing.Add(new(source, $"{entry.Name}: không đọc được ảnh concept hợp lệ."));
+                continue;
+            }
+            var label = entry.Name;
+            if (revision is not null && pairs.Count(p => p.EntryId == entry.Id) > 1) label += $" ({revision.StageName})";
+            if (source.PanelNumbers.Count > 0) label += $" – khung {string.Join(", ", source.PanelNumbers)}";
+            result.References.Add(new ImageReference(label, mime, Convert.ToBase64String(bytes!)));
         }
         return result;
     }
 
-    /// <summary>
-    /// Luật 3 (mục 4): công cụ biến đổi chỉ lấy bản ĐÃ DUYỆT của bước đang bật ngay trước, cho đúng panel (hoặc cả trang nếu
-    /// bước trước làm theo trang). null = bước trước chưa duyệt hoặc chưa có ảnh.
-    /// </summary>
+    private const string MissingPrior = "Không xác định được bản đã duyệt của bước trước";
+
+    // Chỉ đọc metadata. Không dùng trạng thái của lần nộp cũ sau khi ô bị mở lại.
+    private static async Task<(List<AssetReference> References, string? Reason)> ApprovedPriorReferencesAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid stageId, CancellationToken ct)
+    {
+        var stage = await db.PipelineStages.AsNoTracking().FirstOrDefaultAsync(s => s.Id == stageId, ct);
+        if (stage is null) return ([], $"{MissingPrior}: không tìm thấy công đoạn.");
+        var pipeline = await db.PipelineStages.AsNoTracking()
+            .Where(s => s.PipelineDefinitionId == stage.PipelineDefinitionId).ToListAsync(ct);
+        var artists = StageDependencies.DirectPrerequisites(stage, pipeline)
+            .Where(s => s.AllowedRole == WorkspaceRole.Artist).ToList();
+        if (artists is not [var prior])
+            return ([], $"{MissingPrior}: cần đúng một công đoạn Artist liền trước.");
+
+        // Ô riêng của trang, kể cả khi đã mở lại, được xét trước ô chung cả chương.
+        var cell = await db.StageTasks.AsNoTracking()
+            .Where(t => t.ChapterId == chapterId && t.PipelineStageId == prior.Id && (t.PageId == pageId || t.PageId == null))
+            .OrderBy(t => t.PageId == null)
+            .Select(t => new { t.Id, t.Status, t.IsInputOutdated, t.CurrentSubmissionId }).FirstOrDefaultAsync(ct);
+        if (cell is not { Status: StageTaskStatus.Approved, IsInputOutdated: false, CurrentSubmissionId: { } submissionId })
+            return ([], $"{MissingPrior}: ô chưa được duyệt hoặc đầu vào đã cũ.");
+
+        var ids = await db.StageTaskSubmissions.AsNoTracking()
+            .Where(s => s.Id == submissionId && s.StageTaskId == cell.Id && s.ChapterId == chapterId
+                        && s.Status == SubmissionStatus.Approved)
+            .Select(s => s.ArtworkReferenceIds).FirstOrDefaultAsync(ct);
+        if (ids is not { Count: > 0 }) return ([], $"{MissingPrior}: lần nộp hiện tại chưa được duyệt hoặc không có ảnh.");
+
+        var refs = await db.AssetReferences.AsNoTracking()
+            .Where(r => ids.Contains(r.Id) && r.ChapterId == chapterId && r.PageId == pageId && r.PipelineStageId == prior.Id)
+            .ToListAsync(ct);
+        var whole = refs.Where(r => r.PanelId == null).ToList();
+        if (whole.Count > 1) return ([], $"{MissingPrior}: có nhiều ảnh cả trang.");
+        if (whole.Count == 1) return (whole, null);
+        return (refs.GroupBy(r => r.PanelId).Select(g => g.MaxBy(r => r.VersionNumber)!).ToList(), null);
+    }
+
+    /// <summary>Nháp panel chỉ cần bản cả trang hoặc ảnh của chính panel đó.</summary>
     public static async Task<AssetReference?> ApprovedPriorInputAsync(
         IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid panelId, Guid stageId, CancellationToken ct)
     {
-        var stage = await db.PipelineStages.AsNoTracking().FirstOrDefaultAsync(s => s.Id == stageId, ct);
-        if (stage is null) return null;
-        var prior = await db.PipelineStages.AsNoTracking()
-            .Where(s => s.PipelineDefinitionId == stage.PipelineDefinitionId && s.StageOrder < stage.StageOrder && s.IsEnabled)
-            .OrderByDescending(s => s.StageOrder).FirstOrDefaultAsync(ct);
-        if (prior is null) return null;
+        var (refs, _) = await ApprovedPriorReferencesAsync(db, chapterId, pageId, stageId, ct);
+        if (refs is [{ PanelId: null } whole]) return whole;
+        var part = refs.Find(r => r.PanelId == panelId);
+        return part is not null && await db.Panels.AsNoTracking()
+            .AnyAsync(p => p.Id == panelId && p.PageId == pageId && !p.IsDeleted, ct) ? part : null;
+    }
 
-        var approved = await db.StageTasks.AsNoTracking().AnyAsync(t => t.ChapterId == chapterId && t.PageId == pageId
-            && t.PipelineStageId == prior.Id && t.Status == StageTaskStatus.Approved, ct);
-        if (!approved) return null;
+    public static async Task<ApprovedPriorPageInput> ResolveApprovedPriorPageInputAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid pageId, Guid stageId, CancellationToken ct)
+    {
+        var (refs, reason) = await ApprovedPriorReferencesAsync(db, chapterId, pageId, stageId, ct);
+        if (reason is not null) return new(null, [], reason);
+        if (refs is [{ PanelId: null } whole]) return new(whole.Id, [whole.Id], null);
 
-        return await db.AssetReferences.AsNoTracking()
-            .Where(r => r.PageId == pageId && r.PipelineStageId == prior.Id && (r.PanelId == panelId || r.PanelId == null))
-            .OrderBy(r => r.PanelId == null ? 1 : 0).ThenByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
+        var panels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId && !p.IsDeleted)
+            .OrderBy(p => p.ReadingOrder).Select(p => p.Id).ToListAsync(ct);
+        var byPanel = refs.ToDictionary(r => r.PanelId!.Value, r => r.Id);
+        if (panels.Count == 0 || !panels.All(byPanel.ContainsKey))
+            return new(null, [], $"{MissingPrior}: chưa có đủ ảnh cho mọi panel của trang.");
+        return new(null, panels.Select(id => byPanel[id]).ToList(), null);
+    }
+
+    /// <summary>Worker đọc đúng các ảnh đã chọn. Không gửi trang ghép thiếu khung cho AI.</summary>
+    public static async Task<ExportPageImage> BuildApprovedPriorPageInputAsync(
+        IPanelForgeDbContext db, IAssetStorage storage, IPageLetteringCompositor compositor,
+        Guid pageId, ApprovedPriorPageInput input, CancellationToken ct)
+    {
+        if (input.Reason is not null || input.SourceReferenceIds.Count == 0)
+            throw new InvalidOperationException(input.Reason ?? MissingPrior);
+        var page = await db.Pages.AsNoTracking().Where(p => p.Id == pageId)
+            .Select(p => new { p.PageNumber, p.WidthPx, p.HeightPx }).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException(MissingPrior);
+        var sources = await (
+            from r in db.AssetReferences.AsNoTracking()
+            where r.PageId == pageId && input.SourceReferenceIds.Contains(r.Id)
+            join a in db.Assets.AsNoTracking() on r.AssetId equals a.Id
+            select new { r.Id, r.PanelId, a.StorageKey, a.ContentType }).ToDictionaryAsync(r => r.Id, ct);
+        if (sources.Count != input.SourceReferenceIds.Count) throw new InvalidOperationException(MissingPrior);
+
+        async Task<byte[]> ReadAsync(string key)
+        {
+            await using var stream = await storage.OpenReadAsync(key, ct)
+                ?? throw new FileNotFoundException("Không tìm thấy tệp ảnh đã duyệt của bước trước.");
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer, ct);
+            if (buffer.Length == 0) throw new InvalidDataException("Tệp ảnh đã duyệt của bước trước bị rỗng.");
+            return buffer.ToArray();
+        }
+
+        if (input.ReferenceId is { } id)
+        {
+            var whole = sources[id];
+            return new(page.PageNumber, await ReadAsync(whole.StorageKey), whole.ContentType);
+        }
+
+        var panels = await db.Panels.AsNoTracking().Where(p => p.PageId == pageId && !p.IsDeleted)
+            .OrderBy(p => p.PanelNumber).Select(p => new { p.Id, p.BoundingBox }).ToListAsync(ct);
+        var parts = sources.Values.ToDictionary(r => r.PanelId!.Value);
+        if (panels.Count != parts.Count || panels.Any(p => !parts.ContainsKey(p.Id)))
+            throw new InvalidOperationException(MissingPrior);
+        int width = page.WidthPx > 0 ? page.WidthPx : 1200, height = page.HeightPx > 0 ? page.HeightPx : 1800;
+        var layers = new List<PagePanelLayer>();
+        foreach (var panel in panels)
+        {
+            var box = PanelBox.Parse(panel.BoundingBox, width, height);
+            layers.Add(new PagePanelLayer(await ReadAsync(parts[panel.Id].StorageKey),
+                box.X, box.Y, box.Width, box.Height, box.Corners, box.Borderless));
+        }
+        return compositor.ComposePanels(page.PageNumber, width, height, layers);
     }
 
     /// <summary>

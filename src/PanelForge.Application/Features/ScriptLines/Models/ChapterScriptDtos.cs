@@ -11,13 +11,15 @@ public sealed record ScriptLineSfxHint(string? FontFamily, SfxSizeLevel? SizeLev
 }
 
 /// <param name="Id">Id client cho dòng mới (giữ nguyên làm Id dòng) hoặc Id dòng đã có; bỏ trống = server cấp.</param>
+/// <param name="NarrationMode">Ngoại lệ trần thuật của dòng (BR-15, TASK-442); null = giữ của dòng cũ / mặc định của cảnh với dòng mới.</param>
 public sealed record ScriptTreeLine(
     Guid? Id,
     ScriptLineKind Kind,
     string? SpeakerLabel,
     string? Text,
     IReadOnlyList<ScriptLineRefInput>? Refs = null,
-    ScriptLineSfxHint? Sfx = null);
+    ScriptLineSfxHint? Sfx = null,
+    NarrationMode? NarrationMode = null);
 
 /// <param name="CastRevisions">null = giữ nguyên phiên bản Bible của panel; [] = gỡ hết.</param>
 public sealed record ScriptTreePanel(

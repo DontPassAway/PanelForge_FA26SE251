@@ -36,7 +36,8 @@ public sealed record SeriesDto(
     /// <summary>COL-07: tên Writer nguyên tác của Series CoProduced.</summary>
     string? OriginAuthorName = null,
     /// <summary>COL-16: người gọi sửa được tên, giới thiệu, ảnh của Series.</summary>
-    bool CanEditBasics = false
+    bool CanEditBasics = false,
+    int AiTriesPerPageStage = 5
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -98,7 +99,8 @@ public sealed record SeriesDetailDto(
     /// <summary>COL-07: tên Writer nguyên tác của Series CoProduced.</summary>
     string? OriginAuthorName = null,
     /// <summary>COL-16: người gọi sửa được tên, giới thiệu, ảnh của Series.</summary>
-    bool CanEditBasics = false
+    bool CanEditBasics = false,
+    int AiTriesPerPageStage = 5
 );
 
 public sealed record CreateSeriesRequest(
@@ -136,5 +138,6 @@ public sealed record UpdateSeriesRequest(
     /// <summary>Kiểu hiển thị cho người đọc; null = giữ nguyên.</summary>
     ReaderLayout? ReaderLayout = null,
     /// <summary>Plan 28 Q8: bật/tắt AI cho Series; null = giữ nguyên.</summary>
-    bool? AiEnabled = null
+    bool? AiEnabled = null,
+    int? AiTriesPerPageStage = null
 );
