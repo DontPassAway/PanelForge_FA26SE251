@@ -23,7 +23,17 @@ public sealed class GetWorkspaceAiConfigQueryHandler(IPanelForgeDbContext db)
 
             config = WorkspaceAiConfig.Create(request.WorkspaceId);
             db.WorkspaceAiConfigs.Add(config);
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex, "ix_workspace_ai_configs_workspace_id"))
+            {
+                // Request khác vừa tạo cấu hình của Studio này: bỏ bản ghi đang thêm và đọc lại bản đó.
+                db.DiscardChanges();
+                config = await db.WorkspaceAiConfigs.FirstOrDefaultAsync(c => c.WorkspaceId == request.WorkspaceId, ct);
+                if (config == null) throw;
+            }
         }
 
         return Result<WorkspaceAiConfigDto>.Success(await ToDtoAsync(db, config, ct));
