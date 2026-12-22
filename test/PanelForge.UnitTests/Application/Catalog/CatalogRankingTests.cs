@@ -454,7 +454,7 @@ public class CatalogRankingTests
         var writer = PanelForge.Domain.Entities.Identity.User.Create("origin@test.com", "Lan Nguyên Tác");
         _db.Users.Add(writer);
         var source = DomainSeries.Create(Guid.NewGuid(), "Bến đò", ReadingDirection.RightToLeft, "Synopsis", "Fantasy");
-        var co = DomainSeries.CreateCoProduced(source, _studio.Id, writer.Id);
+        var co = DomainSeries.CreateCoProduced(source, _studio.Id, writer.Id, source.ReadingDirection);
         _db.Series.Add(co);
         _db.SaveChanges();
         HistoryMarker(_now.AddDays(-30));

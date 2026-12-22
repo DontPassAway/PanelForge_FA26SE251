@@ -35,7 +35,7 @@ public class SeriesBasicsEditTests
     {
         var source = DomainSeries.Create(Guid.NewGuid(), "Nguyên tác", ReadingDirection.RightToLeft);
         var series = coProduced
-            ? DomainSeries.CreateCoProduced(source, _studio.Id, _writer.Id)
+            ? DomainSeries.CreateCoProduced(source, _studio.Id, _writer.Id, source.ReadingDirection)
             : DomainSeries.Create(_studio.Id, "Của Studio", ReadingDirection.RightToLeft);
         _db.Series.Add(series);
         _db.SeriesMembers.Add(SeriesMember.Create(series.Id, _writer.Id, WorkspaceRole.Writer));
@@ -101,7 +101,8 @@ public class SeriesBasicsEditTests
 
         created.Value!.Genre.Should().BeEmpty();
         created.Value.ChaptersCount.Should().Be(0);
-        DomainSeries.CreateCoProduced(_db.Series.Single(s => s.Id == created.Value.Id), _studio.Id, _writer.Id).Genre.Should().BeEmpty();
+        DomainSeries.CreateCoProduced(
+            _db.Series.Single(s => s.Id == created.Value.Id), _studio.Id, _writer.Id, ReadingDirection.LeftToRight).Genre.Should().BeEmpty();
     }
 
     [Theory]

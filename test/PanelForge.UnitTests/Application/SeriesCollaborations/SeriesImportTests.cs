@@ -101,8 +101,9 @@ public class SeriesImportTests
         (await new SeriesCollaborationCommandHandlers(_db).Handle(new ProposeSeriesCollaborationCommand(
             _seriesId, _writer.Id, "producer@test.com", [_chapter1], true), default)).Value!.Id;
 
-    private Task<Result<SeriesCollaborationDto>> Accept(Guid id, Guid? userId = null, IPageRepository? pages = null) =>
-        Import(pages).Handle(new AcceptSeriesCollaborationCommand(id, userId ?? _producer.Id), default);
+    private Task<Result<SeriesCollaborationDto>> Accept(
+        Guid id, Guid? userId = null, IPageRepository? pages = null, ReadingDirection? direction = ReadingDirection.RightToLeft) =>
+        Import(pages).Handle(new AcceptSeriesCollaborationCommand(id, userId ?? _producer.Id, direction), default);
 
     private Task<Result<SentChapterDto>> Send(Guid chapterId, Guid? userId = null) =>
         Import().Handle(new SendChapterToStudioCommand(_seriesId, chapterId, userId ?? _writer.Id), default);
@@ -159,6 +160,31 @@ public class SeriesImportTests
         (await _db.AuditLogs.AnyAsync(a => a.Action == "SERIES_COLLABORATION_ACCEPTED" && a.WorkspaceId == _studio.Id)).Should().BeTrue();
         (await _db.Notifications.AnyAsync(n => n.UserId == _writer.Id && n.Type == NotificationType.CollaborationAccepted)).Should().BeTrue();
         _uow.ExecutionCount.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(ReadingDirection.LeftToRight)]
+    [InlineData(ReadingDirection.RightToLeft)]
+    public async Task Accept_UsesProducersReadingDirection_AndLeavesSourceUnchanged(ReadingDirection chosen)
+    {
+        var sourceDirection = (await _db.Series.AsNoTracking().SingleAsync(s => s.Id == _seriesId)).ReadingDirection;
+
+        var result = await Accept(await Propose(), direction: chosen);
+
+        (await _db.Series.AsNoTracking().SingleAsync(s => s.Id == result.Value!.StudioSeriesId)).ReadingDirection.Should().Be(chosen);
+        (await _db.Series.AsNoTracking().SingleAsync(s => s.Id == _seriesId)).ReadingDirection.Should().Be(sourceDirection);
+    }
+
+    [Fact]
+    public async Task Accept_WithoutReadingDirection_IsRejected_AndImportsNothing()
+    {
+        var id = await Propose();
+
+        var result = await Accept(id, direction: null);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await _db.SeriesCollaborations.AsNoTracking().SingleAsync(c => c.Id == id)).Status.Should().Be(SeriesCollaborationStatus.Pending);
+        (await _db.Series.CountAsync(s => s.SourceSeriesId == _seriesId)).Should().Be(0);
     }
 
     [Fact]

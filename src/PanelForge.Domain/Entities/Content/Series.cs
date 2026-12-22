@@ -105,10 +105,12 @@ public class Series : BaseEntity
         };
     }
 
-    /// <summary>COL-04: Series CoProduced trong Studio, chép phần chữ của nguyên tác (không ảnh, không thiết lập AI).</summary>
-    public static Series CreateCoProduced(Series source, Guid studioWorkspaceId, Guid originAuthorUserId)
+    /// <summary>COL-04: Series CoProduced trong Studio, chép phần chữ của nguyên tác (không ảnh, không thiết lập AI).
+    /// Hướng đọc do Producer chọn khi nhận, không lấy từ nguyên tác (COL-19).</summary>
+    public static Series CreateCoProduced(
+        Series source, Guid studioWorkspaceId, Guid originAuthorUserId, ReadingDirection readingDirection)
     {
-        var series = Create(studioWorkspaceId, source.Title, source.ReadingDirection, source.Synopsis,
+        var series = Create(studioWorkspaceId, source.Title, readingDirection, source.Synopsis,
             source.Genre, source.Format, readerLayout: source.ReaderLayout);
         series.Logline = source.Logline;
         series.Teaser = source.Teaser;

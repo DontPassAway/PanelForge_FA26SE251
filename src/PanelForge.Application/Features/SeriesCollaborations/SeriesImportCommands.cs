@@ -25,7 +25,8 @@ namespace PanelForge.Application.Features.SeriesCollaborations;
 /// nguyên tác (arc, tuyến, Bible dạng chữ, mọi chương đã có kịch bản lưu), mỗi chương thành v1 Import đã gửi duyệt; Writer vào
 /// Studio và ê-kíp Series với vai Writer. Bản gốc không đổi (COL-03).
 /// </summary>
-public sealed record AcceptSeriesCollaborationCommand(Guid CollaborationId, Guid UserId) : IRequest<Result<SeriesCollaborationDto>>;
+public sealed record AcceptSeriesCollaborationCommand(Guid CollaborationId, Guid UserId, ReadingDirection? ReadingDirection)
+    : IRequest<Result<SeriesCollaborationDto>>;
 
 /// <summary>Spec V3 §15.1 bước 8 (COL-12): chủ nguyên tác gửi thêm một chương sang Series CoProduced; mỗi chương gửi một lần.</summary>
 public sealed record SendChapterToStudioCommand(Guid SourceSeriesId, Guid ChapterId, Guid UserId) : IRequest<Result<SentChapterDto>>;
@@ -45,6 +46,9 @@ public sealed class SeriesImportCommandHandlers(
 
     public async Task<Result<SeriesCollaborationDto>> Handle(AcceptSeriesCollaborationCommand cmd, CancellationToken ct)
     {
+        if (cmd.ReadingDirection is not { } direction || !Enum.IsDefined(direction))
+            return Result<SeriesCollaborationDto>.Failure("Hãy chọn hướng đọc trước khi nhận series.", ResultErrorCodes.Validation);
+
         var accepted = await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
             var collaboration = await db.SeriesCollaborations.FirstOrDefaultAsync(c => c.Id == cmd.CollaborationId, token);
@@ -54,7 +58,7 @@ public sealed class SeriesImportCommandHandlers(
             if (collaboration.Status != SeriesCollaborationStatus.Pending)
                 return Result<SeriesCollaboration>.Failure("Đề nghị không còn chờ xử lý.", ResultErrorCodes.Conflict);
 
-            await ImportSeriesAsync(collaboration, cmd.UserId, token);
+            await ImportSeriesAsync(collaboration, cmd.UserId, direction, token);
             return Result<SeriesCollaboration>.Success(collaboration);
         }, ct);
 
@@ -146,13 +150,14 @@ public sealed class SeriesImportCommandHandlers(
         return map;
     }
 
-    private async Task ImportSeriesAsync(SeriesCollaboration collaboration, Guid producerId, CancellationToken ct)
+    private async Task ImportSeriesAsync(
+        SeriesCollaboration collaboration, Guid producerId, ReadingDirection direction, CancellationToken ct)
     {
         var writerId = collaboration.ProposedByUserId;
         var studioId = collaboration.StudioWorkspaceId;
         var source = await db.Series.AsNoTracking().FirstAsync(s => s.Id == collaboration.SourceSeriesId, ct);
 
-        var series = DomainSeries.CreateCoProduced(source, studioId, writerId);
+        var series = DomainSeries.CreateCoProduced(source, studioId, writerId, direction);
         series.CreatedBy = producerId.ToString();
         var template = await db.PipelineTemplates
             .Include(t => t.Stages)

@@ -51,3 +51,5 @@ public sealed record ProposeSeriesCollaborationRequest(
     Guid? StudioWorkspaceId = null);
 
 public sealed record DeclineSeriesCollaborationRequest(string Reason);
+
+public sealed record AcceptSeriesCollaborationRequest(ReadingDirection? ReadingDirection);
