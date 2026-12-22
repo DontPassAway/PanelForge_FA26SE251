@@ -96,7 +96,7 @@ public class Series : BaseEntity
         {
             WorkspaceId = workspaceId,
             Title = title.Trim(),
-            Synopsis = synopsis?.Trim(),
+            Synopsis = string.IsNullOrWhiteSpace(synopsis) ? null : synopsis.Trim(),
             ReadingDirection = readingDirection,
             ReaderLayout = readerLayout,
             Genre = genre?.Trim() ?? "",
@@ -266,7 +266,7 @@ public class Series : BaseEntity
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         Title = title.Trim();
         if (storyArc != null) StoryArc = string.IsNullOrWhiteSpace(storyArc) ? null : storyArc.Trim();
-        Synopsis = synopsis?.Trim();
+        Synopsis = string.IsNullOrWhiteSpace(synopsis) ? null : synopsis.Trim();
         ReadingDirection = readingDirection;
         if (readerLayout is { } layout) ReaderLayout = layout;
         if (!string.IsNullOrWhiteSpace(genre)) Genre = genre.Trim();

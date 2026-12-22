@@ -105,6 +105,27 @@ public class SeriesBasicsEditTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  \n ")]
+    public async Task BlankSynopsis_IsStoredAsNull_OnCreateAndEdit(string? blank)
+    {
+        var ws = await new CreatePersonalWorkspaceCommandHandler(_db).Handle(new CreatePersonalWorkspaceCommand(_writer.Id), default);
+        var created = await new CreateSeriesCommandHandler(_db).Handle(
+            new CreateSeriesCommand(ws.Value!.Id, _writer.Id, "Naruto", Synopsis: blank), default);
+        var series = _db.Series.Single(s => s.Id == created.Value!.Id);
+        series.Synopsis.Should().BeNull();
+
+        await Rename(series);
+        series.Synopsis.Should().Be("Giới thiệu mới");
+        var cleared = await new UpdateSeriesCommandHandler(_db).Handle(
+            new UpdateSeriesCommand(series.Id, _writer.Id, "Naruto", blank, series.ReadingDirection), default);
+
+        cleared.IsSuccess.Should().BeTrue(cleared.ErrorMessage);
+        series.Synopsis.Should().BeNull();
+    }
+
+    [Theory]
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]
     [InlineData(false, false, false)]

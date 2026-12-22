@@ -92,7 +92,7 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 workspaceId: command.WorkspaceId,
                 title: command.Title,
                 readingDirection: readingDir,
-                synopsis: string.IsNullOrWhiteSpace(command.Synopsis) ? null : command.Synopsis.Trim(),
+                synopsis: command.Synopsis,
                 genre: command.Genre ?? "",
                 format: command.Format ?? "B5 Tankōbon (600 DPI)",
                 releaseScheduleJson: null,
