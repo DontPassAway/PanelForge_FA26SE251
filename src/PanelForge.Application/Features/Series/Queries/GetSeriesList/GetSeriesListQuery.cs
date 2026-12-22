@@ -96,7 +96,9 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 isOwnerOrProducer
                     || (s.Workspace != null && s.Workspace.Kind == WorkspaceKind.Personal && s.Workspace.OwnerId == query.UserId)
                     || (s.OwnershipMode == SeriesOwnershipMode.CoProduced && s.OriginAuthorUserId == query.UserId),
-                s.AiTriesPerPageStage
+                s.AiTriesPerPageStage,
+                // Bản SQL của Series.IsReadingDirectionLocked
+                s.OwnershipMode == SeriesOwnershipMode.CoProduced ? s.Chapters.Any(c => c.IsScriptFrozen) : s.Chapters.Any()
             ))
             .ToListAsync(cancellationToken);
 

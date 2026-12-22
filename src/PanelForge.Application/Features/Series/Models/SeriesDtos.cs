@@ -37,7 +37,8 @@ public sealed record SeriesDto(
     string? OriginAuthorName = null,
     /// <summary>COL-16: người gọi sửa được tên, giới thiệu, ảnh của Series.</summary>
     bool CanEditBasics = false,
-    int AiTriesPerPageStage = 5
+    int AiTriesPerPageStage = 5,
+    bool ReadingDirectionLocked = false
 );
 
 public sealed record SeriesChapterSummaryDto(

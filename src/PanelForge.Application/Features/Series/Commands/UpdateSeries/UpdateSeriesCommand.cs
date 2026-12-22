@@ -62,9 +62,11 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
 
         // Hướng đọc quyết định thứ tự khung, bố cục chữ và bản xuất của mọi trang đã làm; đổi giữa chừng làm các trang cũ đọc ngược.
-        if (command.ReadingDirection != series.ReadingDirection && series.Chapters.Count > 0)
+        if (command.ReadingDirection != series.ReadingDirection && series.IsReadingDirectionLocked)
             return Result<SeriesDto>.Failure(
-                "Series đã có chương nên không đổi được hướng đọc.", ResultErrorCodes.Conflict);
+                series.OwnershipMode == SeriesOwnershipMode.CoProduced
+                    ? "Series đã có chương vào sản xuất nên không đổi được hướng đọc."
+                    : "Series đã có chương nên không đổi được hướng đọc.", ResultErrorCodes.Conflict);
 
         if (command.AiTriesPerPageStage is < 1 or > 50)
             return Result<SeriesDto>.Failure("Giới hạn lượt AI phải từ 1 đến 50.", ResultErrorCodes.Validation);
@@ -135,7 +137,8 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
                 ? await _dbContext.Users.Where(u => u.Id == authorId).Select(u => u.FullName).FirstOrDefaultAsync(cancellationToken)
                 : null,
             CanEditBasics: true,
-            AiTriesPerPageStage: series.AiTriesPerPageStage
+            AiTriesPerPageStage: series.AiTriesPerPageStage,
+            ReadingDirectionLocked: series.IsReadingDirectionLocked
         ));
     }
 

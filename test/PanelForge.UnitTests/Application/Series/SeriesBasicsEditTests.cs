@@ -92,4 +92,39 @@ public class SeriesBasicsEditTests
         series.Title.Should().Be("Nguyên tác");
         series.Genre.Should().Be("Action");
     }
+
+    [Fact]
+    public async Task PersonalSeries_CreatedWithTitleOnly_LeavesGenreBlankThroughImport()
+    {
+        var ws = await new CreatePersonalWorkspaceCommandHandler(_db).Handle(new CreatePersonalWorkspaceCommand(_writer.Id), default);
+        var created = await new CreateSeriesCommandHandler(_db).Handle(new CreateSeriesCommand(ws.Value!.Id, _writer.Id, "Naruto"), default);
+
+        created.Value!.Genre.Should().BeEmpty();
+        created.Value.ChaptersCount.Should().Be(0);
+        DomainSeries.CreateCoProduced(_db.Series.Single(s => s.Id == created.Value.Id), _studio.Id, _writer.Id).Genre.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    public async Task Producer_ChangesReadingDirection_OnlyOnImportedSeriesBeforeProduction(bool coProduced, bool started, bool allowed)
+    {
+        var series = StudioSeries(coProduced);
+        var chapter = Chapter.Create(series.Id, 1, "Chương 1");
+        if (started)
+        {
+            chapter.SubmitScript(_writer.Id);
+            chapter.StartProduction(_producer.Id, null);
+        }
+        _db.Chapters.Add(chapter);
+        await _db.SaveChangesAsync();
+
+        var result = await new UpdateSeriesCommandHandler(_db).Handle(new UpdateSeriesCommand(
+            series.Id, _producer.Id, series.Title, null, ReadingDirection.LeftToRight), default);
+
+        result.IsSuccess.Should().Be(allowed);
+        series.ReadingDirection.Should().Be(allowed ? ReadingDirection.LeftToRight : ReadingDirection.RightToLeft);
+        if (!allowed) result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
 }

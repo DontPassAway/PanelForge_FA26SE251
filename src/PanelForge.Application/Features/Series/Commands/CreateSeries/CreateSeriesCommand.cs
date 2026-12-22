@@ -93,7 +93,7 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 title: command.Title,
                 readingDirection: readingDir,
                 synopsis: string.IsNullOrWhiteSpace(command.Synopsis) ? null : command.Synopsis.Trim(),
-                genre: string.IsNullOrWhiteSpace(command.Genre) ? "Shonen Manga" : command.Genre.Trim(),
+                genre: command.Genre ?? "",
                 format: command.Format ?? "B5 Tankōbon (600 DPI)",
                 releaseScheduleJson: null,
                 readerLayout: readerLayout

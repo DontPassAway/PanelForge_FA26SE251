@@ -22,6 +22,7 @@ public class Series : BaseEntity
     public string? StoryArc { get; private set; }
     public ReadingDirection ReadingDirection { get; private set; }
     public ReaderLayout ReaderLayout { get; private set; }
+    /// <summary>Chuỗi rỗng = chưa chọn (Series Writer tạo ở không gian viết riêng chỉ có tên).</summary>
     public string Genre { get; private set; } = "Action";
     public string Format { get; private set; } = "Manga";
     public string? ReleaseScheduleJson { get; private set; }
@@ -98,7 +99,7 @@ public class Series : BaseEntity
             Synopsis = synopsis?.Trim(),
             ReadingDirection = readingDirection,
             ReaderLayout = readerLayout,
-            Genre = string.IsNullOrWhiteSpace(genre) ? "Action" : genre.Trim(),
+            Genre = genre?.Trim() ?? "",
             Format = string.IsNullOrWhiteSpace(format) ? "Manga" : format.Trim(),
             ReleaseScheduleJson = releaseScheduleJson?.Trim()
         };
@@ -120,6 +121,13 @@ public class Series : BaseEntity
         series.OriginAuthorUserId = originAuthorUserId;
         return series;
     }
+
+    /// <summary>
+    /// Có chương thì hướng đọc đã định thứ tự khung nên khoá. Series nhập từ Writer luôn có chương ngay khi vào Studio, nên chỉ
+    /// khoá khi một chương đã qua Gate 1 (COL-19). Cần nạp <see cref="Chapters"/>.
+    /// </summary>
+    public bool IsReadingDirectionLocked =>
+        OwnershipMode == SeriesOwnershipMode.CoProduced ? Chapters.Any(c => c.IsScriptFrozen) : Chapters.Count > 0;
 
     /// <summary>MK-3 / X9: nhắc Producer khi chương ở Kho kịch bản quá N ngày; 0 là tắt.</summary>
     public int ScriptPoolReminderDays { get; private set; } = DefaultScriptPoolReminderDays;
