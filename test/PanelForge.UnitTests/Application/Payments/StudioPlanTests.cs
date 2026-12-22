@@ -11,10 +11,12 @@ using PanelForge.Application.Features.StudioPlans.Commands.SaveStudioPlan;
 using PanelForge.Application.Features.StudioPlans.Models;
 using PanelForge.Application.Features.StudioPlans.Queries.GetAdminStudioPlans;
 using PanelForge.Application.Features.StudioPlans.Queries.GetStudioPlans;
+using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
+using PanelForge.Infrastructure.Persistence.Seeders;
 using PanelForge.UnitTests.Common;
 using Xunit;
 
@@ -231,76 +233,68 @@ public class StudioPlanTests
         _db.PaymentTransactions.Should().BeEmpty();
     }
 
-    // ─── OPS-43: gói Miễn phí và gói mua thêm ────────────────────────────────────
+    // ─── Q67: gói mở Studio 0đ đã ngừng cấp; OPS-43: gói mua thêm ────────────────
 
-    [Fact]
-    public async Task FreeOpenStudioPlan_IsAllowed_ButFreeTopUpIsNot()
+    /// <summary>Gói 0đ tạo trước Q67: domain không cho tạo nữa nên đặt giá thẳng qua EF như dòng cũ trong DB.</summary>
+    private async Task<Guid> SeedLegacyFreePlan()
     {
-        (await Save(Plan("Miễn phí", 0))).IsSuccess.Should().BeTrue();
+        var id = await CreatePlan(Plan("Miễn phí", 1_000, 1 * Gb, 200_000, sortOrder: 0));
+        var plan = await _db.StudioPlans.SingleAsync(p => p.Id == id);
+        _db.Entry(plan).Property(p => p.PriceVnd).CurrentValue = 0;
+        await _db.SaveChangesAsync();
+        return id;
+    }
 
-        var topUp = await Save(Plan("Token miễn phí", 0, kind: StudioPlanKind.TopUp));
+    [Theory]
+    [InlineData(StudioPlanKind.OpenStudio, true)]
+    [InlineData(StudioPlanKind.OpenStudio, false)]
+    [InlineData(StudioPlanKind.TopUp, true)]
+    public async Task Create_FreePlan_IsValidationError(StudioPlanKind kind, bool isActive)
+    {
+        var result = await Save(Plan("Miễn phí", 0, kind: kind, isActive: isActive));
 
-        topUp.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        topUp.ErrorMessage.Should().Contain("gói mua thêm");
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        _db.StudioPlans.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ClaimFreePlan_OnceWithoutWallet_GrantsStudio_AddsResources_AndWritesNoTransaction()
+    public async Task Update_PaidPlanToFree_IsValidationError()
     {
-        var id = await CreatePlan(Plan("Miễn phí", 0, 1 * Gb, 200_000));
+        var id = await CreatePlan(Plan());
+
+        (await Save(Plan(priceVnd: 0, isActive: false), id)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+    }
+
+    [Fact]
+    public async Task Update_LegacyFreePlan_CanOnlyBeHiddenOrPriced()
+    {
+        var id = await SeedLegacyFreePlan();
+
+        (await Save(Plan("Miễn phí", 0), id)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Save(Plan("Miễn phí", 0, isActive: false), id)).IsSuccess.Should().BeTrue();
+        (await Save(Plan("Dùng thử", 10_000), id)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Purchase_LegacyFreePlan_IsRefused_AndGrantsNothing()
+    {
+        var id = await SeedLegacyFreePlan();
 
         var result = await Purchase(_reader.Id, id, 0);
 
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value!.OpenedStudio.Should().BeTrue();
-        result.Value.OrderCode.Should().BeEmpty();
-        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).CanCreateStudio.Should().BeTrue();
-        var pool = await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id);
-        pool.StorageBytes.Should().Be(1 * Gb);
-        pool.Tokens.Should().Be(200_000);
-        _db.PaymentTransactions.Should().BeEmpty();
-        _db.AuditLogs.Single(a => a.Action == "STUDIO_PLAN_FREE_CLAIMED").EntityId.Should().Be(id.ToString());
-
-        var again = await Purchase(_reader.Id, id, 0);
-
-        again.ErrorCode.Should().Be(ResultErrorCodes.AlreadyOwned);
-        (await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id)).Tokens.Should().Be(200_000);
-    }
-
-    [Fact]
-    public async Task ClaimFreePlan_AfterBuyingPaidPlan_IsAlreadyOwned()
-    {
-        var paid = await CreatePlan(Plan("Cơ bản", 50_000));
-        var free = await CreatePlan(Plan("Miễn phí", 0, sortOrder: 0));
-        FundWallet(_reader.Id, 50_000m);
-        (await Purchase(_reader.Id, paid, 50_000)).IsSuccess.Should().BeTrue();
-
-        (await Purchase(_reader.Id, free, 0)).ErrorCode.Should().Be(ResultErrorCodes.AlreadyOwned);
-    }
-
-    [Fact]
-    public async Task ClaimFreePlan_AfterAdminRevokedStudioRight_IsAlreadyOwned_AndAddsNothing()
-    {
-        var free = await CreatePlan(Plan("Miễn phí", 0, Gb, 200_000));
-        (await Purchase(_reader.Id, free, 0)).IsSuccess.Should().BeTrue();
-        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).RevokeStudioCreation();
-        await _db.SaveChangesAsync();
-
-        var again = await Purchase(_reader.Id, free, 0);
-
-        again.ErrorCode.Should().Be(ResultErrorCodes.AlreadyOwned);
+        result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        result.ErrorMessage.Should().Contain("ngừng cấp");
         (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).CanCreateStudio.Should().BeFalse();
-        (await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id)).Tokens.Should().Be(200_000);
+        _db.StudioResourcePools.Should().BeEmpty();
+        _db.AuditLogs.Should().NotContain(a => a.Action == "STUDIO_PLAN_FREE_CLAIMED");
     }
 
     [Fact]
-    public async Task ClaimFreePlan_AfterAdminMadeItPaid_IsPriceChanged()
+    public async Task DefaultCatalog_HasNoFreePlan()
     {
-        var id = await CreatePlan(Plan("Miễn phí", 0));
-        await Save(Plan("Miễn phí", 10_000), id);
+        await StudioPlanCatalogSeeder.SeedAsync(_db);
 
-        (await Purchase(_reader.Id, id, 0)).ErrorCode.Should().Be(ResultErrorCodes.PriceChanged);
-        (await _db.Users.SingleAsync(u => u.Id == _reader.Id)).CanCreateStudio.Should().BeFalse();
+        _db.StudioPlans.Should().NotBeEmpty().And.OnlyContain(p => p.PriceVnd > 0);
     }
 
     [Fact]
@@ -319,10 +313,10 @@ public class StudioPlanTests
     [Fact]
     public async Task TopUp_ForStudioOwner_AddsToPool_WithoutReopeningStudio()
     {
-        var free = await CreatePlan(Plan("Miễn phí", 0, 1 * Gb, 200_000));
+        var starter = await CreatePlan(Plan(storageBytes: 1 * Gb, aiTokens: 200_000));
         var topUp = await CreatePlan(Plan("Combo", 50_000, 3 * Gb, 2_000_000, kind: StudioPlanKind.TopUp));
-        (await Purchase(_reader.Id, free, 0)).IsSuccess.Should().BeTrue();
-        FundWallet(_reader.Id, 60_000m);
+        FundWallet(_reader.Id, 160_000m);
+        (await Purchase(_reader.Id, starter, 100_000)).IsSuccess.Should().BeTrue();
 
         var result = await Purchase(_reader.Id, topUp, 50_000);
 
@@ -332,24 +326,21 @@ public class StudioPlanTests
         var pool = await _db.StudioResourcePools.SingleAsync(p => p.OwnerId == _reader.Id);
         pool.StorageBytes.Should().Be(4 * Gb);
         pool.Tokens.Should().Be(2_200_000);
-        (await _db.PaymentTransactions.SingleAsync()).StudioPlanId.Should().Be(topUp);
+        _db.PaymentTransactions.Select(t => t.StudioPlanId).Should().BeEquivalentTo(new Guid?[] { starter, topUp });
     }
 
     [Fact]
-    public async Task Catalog_AndAdmin_ExposeKind_AndAdminCountsFreeClaims()
+    public async Task Catalog_HidesLegacyFreePlan_WhileAdminStillCountsItsClaims()
     {
-        var free = await CreatePlan(Plan("Miễn phí", 0));
+        var free = await SeedLegacyFreePlan();
         await CreatePlan(Plan("+5 GB", 20_000, 5 * Gb, 0, kind: StudioPlanKind.TopUp));
-        var other = User.Create("other@pf.test", "Oanh Other");
-        _db.Users.Add(other);
+        _db.AuditLogs.Add(AuditLog.Create(action: "STUDIO_PLAN_FREE_CLAIMED", entityName: nameof(StudioPlan),
+            entityId: free.ToString(), userId: _reader.Id));
         await _db.SaveChangesAsync();
-        (await Purchase(_reader.Id, free, 0)).IsSuccess.Should().BeTrue();
-        (await Purchase(other.Id, free, 0)).IsSuccess.Should().BeTrue();
 
-        (await PublicPlans()).Select(p => (p.Name, p.Kind)).Should().Equal(
-            ("Miễn phí", StudioPlanKind.OpenStudio), ("+5 GB", StudioPlanKind.TopUp));
+        (await PublicPlans()).Select(p => (p.Name, p.Kind)).Should().Equal(("+5 GB", StudioPlanKind.TopUp));
         var admin = await new GetAdminStudioPlansQueryHandler(_db).Handle(new GetAdminStudioPlansQuery(), default);
-        admin.Value!.Plans.Single(p => p.Id == free).PurchaseCount.Should().Be(2);
+        admin.Value!.Plans.Single(p => p.Id == free).PurchaseCount.Should().Be(1);
     }
 
     [Theory]

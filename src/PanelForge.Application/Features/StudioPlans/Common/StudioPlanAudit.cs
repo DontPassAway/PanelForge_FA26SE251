@@ -5,6 +5,9 @@ public static class StudioPlanAudit
 {
     public const string Purchased = "STUDIO_PLAN_PURCHASED";
 
-    /// <summary>Nhận gói mở Studio Miễn phí (OPS-43). EntityId là id gói vì không có giao dịch Ví.</summary>
+    /// <summary>
+    /// Lượt nhận gói mở Studio Miễn phí trước 2026-12-22 (OPS-43, ngừng cấp theo Q67). Không còn chỗ nào ghi mới,
+    /// giữ để màn Admin đọc lịch sử. EntityId là id gói vì không có giao dịch Ví.
+    /// </summary>
     public const string FreePlanClaimed = "STUDIO_PLAN_FREE_CLAIMED";
 }

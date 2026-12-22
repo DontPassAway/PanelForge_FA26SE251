@@ -108,9 +108,9 @@ public class StudioResourcePoolTests
     }
 
     [Fact]
-    public async Task FreePlanPool_SmallerThanPolicy_DefaultShareIsPoolRemainder()
+    public async Task Pool_SmallerThanPolicy_DefaultShareIsPoolRemainder()
     {
-        await BuyPackage(maxStudios: 1, priceVnd: 0, name: "Miễn phí", storageBytes: Gb, aiTokens: 200_000);
+        await BuyPackage(maxStudios: 1, storageBytes: Gb, aiTokens: 200_000);
 
         var before = await Resources();
         before.SuggestedStorageBytes.Should().Be(Gb, "gợi ý không vượt kho còn lại");

@@ -6,7 +6,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Infrastructure.Persistence.Seeders;
 
 /// <summary>
-/// Danh mục gói Studio mặc định (OPS-43, Kiên chốt 2026-12-08): bậc giá Miễn phí (1 Studio), 50.000đ (3 Studio), 100.000đ (5 Studio) cho gói mở Studio,
+/// Danh mục gói Studio mặc định (OPS-43; bỏ gói Miễn phí theo Q67, 2026-12-22): bậc giá 50.000đ (3 Studio), 100.000đ (5 Studio) cho gói mở Studio,
 /// cùng ba gói mua thêm. Token trong gói dành cho AI kịch bản. Chỉ chèn gói còn thiếu theo Id cố định, nên gói Admin
 /// đã sửa hoặc ẩn không bị ghi đè, gói cũ trong DB giữ nguyên để Admin tự ẩn. Người tạo là Admin seed, hoặc Admin
 /// đầu tiên; chưa có Admin thì bỏ qua và chạy lại ở lần khởi động sau (changed_by_user_id có FK tới users).
@@ -22,8 +22,7 @@ public static class StudioPlanCatalogSeeder
 
     private static readonly SeedPlan[] Plans =
     [
-        new(Guid.Parse("5a3c0000-0000-4000-8000-000000000001"), StudioPlanKind.OpenStudio, "Miễn phí",
-            "Mở 1 Studio để thử. Token dùng cho AI kịch bản.", 0, 1 * Gb, 200_000, 1, false, 10),
+        // Id ...0001 từng là gói Miễn phí: không dùng lại, DB cũ còn dòng đó và audit lượt nhận trỏ tới.
         new(Guid.Parse("5a3c0000-0000-4000-8000-000000000002"), StudioPlanKind.OpenStudio, "Cơ bản",
             "Mở tối đa 3 Studio. Token dùng cho AI kịch bản.", 50_000, 5 * Gb, 1_000_000, 3, true, 20),
         new(Guid.Parse("5a3c0000-0000-4000-8000-000000000003"), StudioPlanKind.OpenStudio, "Nâng cao",

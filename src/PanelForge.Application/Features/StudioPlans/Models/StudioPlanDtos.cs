@@ -57,7 +57,7 @@ public sealed record PurchaseStudioPlanRequest(int ExpectedPriceVnd);
 
 /// <param name="OpenedStudio">true khi lần mua này cấp quyền tạo Studio (lần mua đầu).</param>
 /// <param name="MaxStudios">Số Studio được tạo sau lần mua này (null = không giới hạn).</param>
-/// <param name="OrderCode">Mã giao dịch Ví; rỗng khi nhận gói Miễn phí (không có giao dịch).</param>
+/// <param name="OrderCode">Mã giao dịch Ví.</param>
 public sealed record PurchaseStudioPlanResponse(
     Guid PlanId,
     string PlanName,
