@@ -20,6 +20,8 @@
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.10.1" />
     <!-- Retry + circuit breaker + timeout cho gọi HTTP sang Backend (và Polly cho LlmGateway). -->
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.10.0" />
+    <!-- Ghim bản vá GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89 (gói gián tiếp kéo về 10.0.12). -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
