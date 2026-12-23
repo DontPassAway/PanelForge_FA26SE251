@@ -15,6 +15,7 @@ namespace PanelForge.Application.Features.AiImages.Queries.GetPanelAiVersionGrap
 /// AiMarkClearedAt = Editor đã gỡ dấu khi duyệt, cũng là Manual).
 /// Cạnh: Draft.ParentDraftId (sinh lại), Draft.UsedAssetReferenceId → Version, Draft.InputAssetReferenceId / PreviousPanelAssetReferenceId
 /// (đầu vào khác bước / panel trước), Version.SourceDraftId ← Draft. Sha256 giống nhau = cùng một ảnh.
+/// IsWholePage = ảnh cả trang chứ không phải ảnh riêng của khung; PatchPanelNumber = nháp vá khung nào (ảnh vẫn là cả trang).
 /// </summary>
 public sealed record AiVersionNodeDto(
     Guid Id, string Kind, Guid? PipelineStageId, int? VersionNumber, string Source, AiImageTool? Tool, AiImageDraftStatus? Status,
@@ -23,19 +24,25 @@ public sealed record AiVersionNodeDto(
     Guid? PreviousPanelAssetReferenceId = null, Guid? SourceDraftId = null, Guid? SourceAiSuggestionId = null,
     IReadOnlyList<Guid>? AiDownloadDraftIds = null, bool AiDownloadDeclined = false,
     Guid? AiMarkClearedByUserId = null, DateTime? AiMarkClearedAt = null, bool? AiBackgroundKept = null,
-    string? Instruction = null);
+    string? Instruction = null, bool IsWholePage = false, int? PatchPanelNumber = null);
 
 /// <summary>
 /// Một bước của pipeline: dòng version (thủ công lẫn từ AI) và dòng nháp AI song song. ApprovedPriorVersionId = bản đã duyệt
-/// của bước trước để làm lớp chồng; CurrentVersionId = version hiện hành của khung ở bước này.
+/// của bước trước để làm lớp chồng; CurrentVersionId = version hiện hành của khung ở bước này
+/// (có ảnh cả trang thì là ảnh cả trang, cùng quy tắc với FinalArtwork và ApprovedPriorInputAsync).
 /// </summary>
 public sealed record AiVersionStageDto(
     Guid StageId, string Name, int StageOrder, AiImageTool AiImageTool, bool AiPixelsInFinal,
     Guid? ApprovedPriorVersionId, Guid? CurrentVersionId,
     IReadOnlyList<AiVersionNodeDto> Versions, IReadOnlyList<AiVersionNodeDto> Drafts);
 
-/// <summary>Ảnh tham khảo (không gắn bước) nằm riêng ở <see cref="References"/>.</summary>
-public sealed record AiVersionGraphDto(Guid PanelId, Guid PageId, IReadOnlyList<AiVersionStageDto> Stages, IReadOnlyList<AiVersionNodeDto> References);
+/// <summary>
+/// Ảnh tham khảo (không gắn bước) nằm riêng ở <see cref="References"/>. BoundingBox + kích thước trang để giao diện cắt phần của khung
+/// từ ảnh cả trang.
+/// </summary>
+public sealed record AiVersionGraphDto(
+    Guid PanelId, Guid PageId, int PanelNumber, string BoundingBox, int PageWidthPx, int PageHeightPx,
+    IReadOnlyList<AiVersionStageDto> Stages, IReadOnlyList<AiVersionNodeDto> References);
 
 /// <summary>Đồ thị version AI đầy đủ của một panel qua các bước (TASK-425.14, KE_HOACH mục 7 và mục 12 bậc 7).</summary>
 public sealed record GetPanelAiVersionGraphQuery(Guid SeriesId, Guid PanelId, Guid UserId) : IRequest<Result<AiVersionGraphDto>>;
@@ -59,7 +66,7 @@ public sealed class GetPanelAiVersionGraphQueryHandler : IRequestHandler<GetPane
                            join pg in _db.Pages.AsNoTracking() on p.PageId equals pg.Id
                            join c in _db.Chapters.AsNoTracking() on pg.ChapterId equals c.Id
                            where p.Id == q.PanelId && c.SeriesId == q.SeriesId
-                           select new { p.Id, p.PageId, ChapterId = c.Id, c.SeriesId }).FirstOrDefaultAsync(ct);
+                           select new { p.Id, p.PageId, p.PanelNumber, p.BoundingBox, pg.WidthPx, pg.HeightPx, ChapterId = c.Id, c.SeriesId }).FirstOrDefaultAsync(ct);
         if (panel is null) return AiRunHelpers.Fail<AiVersionGraphDto>("Panel không thuộc Series này.", ResultErrorCodes.NotFound);
 
         var pipelineId = await _db.Series.AsNoTracking().Where(s => s.Id == q.SeriesId).Select(s => s.PipelineDefinitionId).FirstOrDefaultAsync(ct);
@@ -70,18 +77,24 @@ public sealed class GetPanelAiVersionGraphQueryHandler : IRequestHandler<GetPane
                               join a in _db.Assets.AsNoTracking() on r.AssetId equals a.Id
                               where r.PageId == panel.PageId && (r.PanelId == panel.Id || r.PanelId == null)
                               select new { r, a.Sha256 }).ToListAsync(ct);
-        var drafts = await _db.AiImageDrafts.AsNoTracking().Where(d => d.PanelId == panel.Id).OrderBy(d => d.CreatedAt).ToListAsync(ct);
+        // Nháp của khung và nháp cả trang (gồm nháp vá): "AI vẽ trang" tạo nháp không gắn khung
+        var drafts = await _db.AiImageDrafts.AsNoTracking()
+            .Where(d => d.PanelId == panel.Id || (d.PageId == panel.PageId && d.PanelId == null))
+            .OrderBy(d => d.CreatedAt).ToListAsync(ct);
+        var panelNumbers = await _db.Panels.AsNoTracking().Where(p => p.PageId == panel.PageId)
+            .ToDictionaryAsync(p => p.Id, p => p.PanelNumber, ct);
 
         AiVersionNodeDto Draft(PanelForge.Domain.Entities.Ai.AiImageDraft d) => new(
             d.Id, "Draft", d.PipelineStageId, null, "AiDraft", d.Tool, d.Status, d.Sha256, d.RequestedByUserId, d.CreatedAt, false,
             d.ParentDraftId, d.UsedAssetReferenceId, d.InputAssetReferenceId, d.PreviousPanelAssetReferenceId,
-            Instruction: d.Instruction);
+            Instruction: d.Instruction, IsWholePage: d.PanelId is null,
+            PatchPanelNumber: d.PatchPanelId is { } patched && panelNumbers.TryGetValue(patched, out var number) ? number : null);
 
         var result = new List<AiVersionStageDto>();
         foreach (var stage in stages)
         {
             var mine = versions.Where(v => v.r.PipelineStageId == stage.Id)
-                .OrderBy(v => v.r.PanelId == null ? 1 : 0).ThenByDescending(v => v.r.VersionNumber).ToList();
+                .OrderBy(v => v.r.PanelId == null ? 0 : 1).ThenByDescending(v => v.r.VersionNumber).ToList();
             var currentId = mine.FirstOrDefault()?.r.Id;
             var stageDrafts = drafts.Where(d => d.PipelineStageId == stage.Id).ToList();
             if (mine.Count == 0 && stageDrafts.Count == 0) continue;
@@ -96,10 +109,11 @@ public sealed class GetPanelAiVersionGraphQueryHandler : IRequestHandler<GetPane
                     SourceDraftId: v.r.SourceAiImageDraftId, SourceAiSuggestionId: v.r.SourceAiSuggestionId,
                     AiDownloadDraftIds: v.r.AiDownloadDraftIds, AiDownloadDeclined: v.r.AiDownloadDeclined,
                     AiMarkClearedByUserId: v.r.AiMarkClearedByUserId, AiMarkClearedAt: v.r.AiMarkClearedAt,
-                    AiBackgroundKept: v.r.AiBackgroundKept)).ToList(),
+                    AiBackgroundKept: v.r.AiBackgroundKept, IsWholePage: v.r.PanelId is null)).ToList(),
                 stageDrafts.Select(Draft).ToList()));
         }
-        return Result<AiVersionGraphDto>.Success(new AiVersionGraphDto(panel.Id, panel.PageId, result,
+        return Result<AiVersionGraphDto>.Success(new AiVersionGraphDto(
+            panel.Id, panel.PageId, panel.PanelNumber, panel.BoundingBox, panel.WidthPx, panel.HeightPx, result,
             drafts.Where(d => d.PipelineStageId is null).Select(Draft).ToList()));
     }
 }
