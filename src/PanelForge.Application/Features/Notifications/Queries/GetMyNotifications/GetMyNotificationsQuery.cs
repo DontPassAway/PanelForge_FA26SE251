@@ -22,6 +22,12 @@ public sealed record NotificationDto(
     bool IsCompleted = false,
     /// <summary>Lúc bỏ vào thùng rác; null khi chưa xoá.</summary>
     DateTime? DeletedAt = null,
+    /// <summary>Thông báo Ví của độc giả: mã đơn để mở đúng đơn trong Lịch sử nạp (TASK-43).</summary>
+    string? OrderCode = null,
+    /// <summary>Thông báo Tập mới: ngôn ngữ ấn bản để mở đúng bản đọc (TASK-43).</summary>
+    string? Language = null,
+    /// <summary>Số tiền giao dịch Ví (VND).</summary>
+    decimal? AmountVnd = null,
     string? DeepLink = null);
 
 public sealed record NotificationListDto(
@@ -90,7 +96,7 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
                 .ToDictionaryAsync(s => s.Id, s => $"/workspaces/{s.WorkspaceId}/series/{s.Id}/story", ct);
         var items = rows.Select(n => new NotificationDto(
             n.Id, n.Type, n.Title, n.Message, n.AssignmentId, n.ChapterId, n.ReadAt, n.CreatedAt, n.SeriesId, n.BibleEntryId,
-            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null,
+            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null, n.OrderCode, n.Language, n.AmountVnd,
             n.Type is NotificationType.StoryEdited or NotificationType.StoryCommentAdded && n.SeriesId is Guid series
                 ? storyLinks.GetValueOrDefault(series) : null)).ToList();
 

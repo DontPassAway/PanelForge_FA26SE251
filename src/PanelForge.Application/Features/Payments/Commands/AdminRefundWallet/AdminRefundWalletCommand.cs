@@ -8,6 +8,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Notifications.Reader;
 
 namespace PanelForge.Application.Features.Payments.Commands.AdminRefundWallet;
 
@@ -145,9 +146,9 @@ public sealed class AdminRefundWalletCommandHandler
             bankAccountName: "Hoàn tiền bởi Quản trị viên");
         tx.Approve(command.AdminUserId, DateTime.UtcNow);
         _db.PaymentTransactions.Add(tx);
+        if (ReaderNotifications.ForWallet(tx) is { } notice) _db.Notifications.Add(notice); // TASK-43
 
         wallet.AddBalance(command.AmountVnd);
-        _db.Notifications.Add(Notification.RefundCredited(command.TargetUserId, refundCode, command.AmountVnd));
         exception?.Resolve(command.AdminUserId, reason, refundCode);
 
         _db.AuditLogs.Add(AuditLog.Create(

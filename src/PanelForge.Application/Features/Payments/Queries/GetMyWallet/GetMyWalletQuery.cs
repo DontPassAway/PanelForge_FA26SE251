@@ -25,7 +25,18 @@ public sealed class GetMyWalletQueryHandler : IRequestHandler<GetMyWalletQuery, 
         {
             wallet = ReaderWallet.Create(q.UserId, 0m);
             _db.ReaderWallets.Add(wallet);
-            await _db.SaveChangesAsync(ct);
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex, "ix_reader_wallets_user_id"))
+            {
+                // Request khác của cùng người dùng vừa tạo Ví: bỏ bản ghi đang thêm và đọc lại Ví đó.
+                _db.DiscardChanges();
+                wallet = await _db.ReaderWallets
+                    .FirstOrDefaultAsync(w => w.UserId == q.UserId && !w.IsDeleted, ct);
+                if (wallet == null) throw;
+            }
         }
 
         var unlockedChapterIds = await _db.ChapterEntitlements

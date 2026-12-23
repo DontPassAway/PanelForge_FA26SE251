@@ -128,5 +128,20 @@ public enum NotificationType
     /// <summary>Gửi Artist khi thiết kế Bible sắp đến hạn, thêm Editor khi quá hạn (UHC-S8).</summary>
     BibleDesignDue = 65,
     /// <summary>Gửi Producer khi chương chưa bắt đầu sản xuất nằm yên quá lâu (UHC-S9).</summary>
-    PreProductionIdle = 66
+    PreProductionIdle = 66,
+
+    // ─── Độc giả (app Mobile, TASK-43) ───────────────────────────────────────
+
+    /// <summary>Gửi người theo dõi bộ truyện khi ấn bản họ đọc của một tập mới lên Catalog (SeriesId, ChapterId, Language).</summary>
+    NewEpisode = 67,
+    /// <summary>Đơn nạp Ví đã được xác nhận, tiền đã vào Ví (OrderCode, AmountVnd).</summary>
+    WalletTopupApproved = 68,
+    /// <summary>Đơn nạp Ví bị từ chối (OrderCode, AmountVnd).</summary>
+    WalletTopupRejected = 69,
+    /// <summary>Đơn nạp Ví VietQR quá hạn thanh toán mà chưa nhận được tiền (OrderCode, AmountVnd).</summary>
+    WalletTopupExpired = 70,
+    /// <summary>Quản trị viên hoàn tiền vào Ví (OrderCode, AmountVnd).</summary>
+    WalletRefunded = 71,
+    /// <summary>Thông báo hệ thống do Admin gửi mọi người dùng (bảo trì, đổi điều khoản...).</summary>
+    SystemAnnouncement = 72
 }

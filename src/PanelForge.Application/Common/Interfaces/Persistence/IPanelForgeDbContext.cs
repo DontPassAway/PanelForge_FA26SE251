@@ -69,6 +69,8 @@ public interface IPanelForgeDbContext
     DbSet<AttentionItem> AttentionItems { get; }
     Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications, CancellationToken ct);
     DbSet<Notification> Notifications { get; }
+    DbSet<ReaderNotificationPreference> ReaderNotificationPreferences { get; }
+    DbSet<PushDevice> PushDevices { get; }
     DbSet<ChangeRequest> ChangeRequests { get; }
     DbSet<ConsistencyFinding> ConsistencyFindings { get; }
     DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks { get; }

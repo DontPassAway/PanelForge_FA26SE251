@@ -105,6 +105,7 @@ public static class DependencyInjection
         services.AddSingleton<ITotpService, OtpNetTotpService>();
         services.AddSingleton<IReadHeartbeatBuffer, ReadHeartbeatBuffer>();
         services.AddSingleton<IExternalIdentityVerifier, FirebaseIdentityVerifier>();
+        services.AddSingleton<IPushSender, FcmPushSender>();
 
         // Google Play Billing: xác thực purchaseToken với Google Play Developer API trước khi cộng Ví.
         services.AddHttpClient<ISepayTransactionsClient, SepayTransactionsClient>();

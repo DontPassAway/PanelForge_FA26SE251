@@ -120,6 +120,8 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     }
 
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<ReaderNotificationPreference> ReaderNotificationPreferences => Set<ReaderNotificationPreference>();
+    public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<ChangeRequest> ChangeRequests => Set<ChangeRequest>();
     public DbSet<ConsistencyFinding> ConsistencyFindings => Set<ConsistencyFinding>();
     public DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks => Set<PanelForge.Domain.Entities.Preview.PreviewLink>();

@@ -12,7 +12,9 @@ using PanelForge.Application.Features.Payments.Commands.ReportTransactionIssue;
 using PanelForge.Application.Features.Payments.Commands.UnlockChapter;
 using PanelForge.Application.Features.Payments.Commands.VerifyGooglePlayPurchase;
 using PanelForge.Application.Features.Payments.Models;
+using PanelForge.Application.Features.Payments.Queries.GetMyPurchases;
 using PanelForge.Application.Features.Payments.Queries.GetMyWallet;
+using PanelForge.Application.Features.Payments.Queries.GetMyWalletOrders;
 using PanelForge.Application.Features.Payments.Queries.GetTransactionStatus;
 
 namespace PanelForge.API.Controllers;
@@ -54,6 +56,36 @@ public class WalletController : ControllerBase
         if (userId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
 
         var result = await _mediator.Send(new GetMyWalletQuery(userId, page, pageSize), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
+    }
+
+    /// <summary>
+    /// GET /api/wallet/orders
+    /// Đơn nạp / hoàn tiền vào Ví của độc giả, mọi trạng thái (Chờ thanh toán / Thành công / Bị từ chối / Hết hạn).
+    /// </summary>
+    [HttpGet("orders")]
+    [ProducesResponseType(typeof(IReadOnlyList<WalletOrderDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyOrders(CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new GetMyWalletOrdersQuery(userId), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
+    }
+
+    /// <summary>
+    /// GET /api/wallet/purchases
+    /// Tập đã mua (theo ấn bản ngôn ngữ) của độc giả, mới nhất trước.
+    /// </summary>
+    [HttpGet("purchases")]
+    [ProducesResponseType(typeof(IReadOnlyList<PurchasedEpisodeDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyPurchases(CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == Guid.Empty) return Unauthorized(new { message = "Chưa xác thực người dùng." });
+
+        var result = await _mediator.Send(new GetMyPurchasesQuery(userId), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : BadRequest(new { message = result.ErrorMessage });
     }
 

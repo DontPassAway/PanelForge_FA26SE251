@@ -202,7 +202,7 @@ public class SePayWebhookTests
         (await _db.ReaderWallets.SingleAsync()).BalanceVnd.Should().Be(20000);
         (await _db.PaymentExceptions.CountAsync(e => e.Reason == PaymentExceptionReason.Overpaid
             && e.AmountVnd == 3000 && e.UserId == _readerId)).Should().Be(expectedExceptions);
-        (await _db.Notifications.CountAsync(n => n.UserId == _readerId && n.Type == NotificationType.WalletTopupCredited)).Should().Be(1);
+        (await _db.Notifications.CountAsync(n => n.UserId == _readerId && n.Type == NotificationType.WalletTopupApproved)).Should().Be(1);
         (await _db.Notifications.CountAsync(n => n.UserId == _readerId && n.Type == NotificationType.PaymentExceptionRecorded)).Should().Be(expectedExceptions);
     }
 
