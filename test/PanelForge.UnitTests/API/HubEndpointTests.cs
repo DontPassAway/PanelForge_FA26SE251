@@ -13,6 +13,7 @@ using PanelForge.API.Hubs;
 
 namespace PanelForge.UnitTests.API;
 
+[Collection(TimingSensitiveCollection.Name)]
 public class HubEndpointTests
 {
     [Fact]
