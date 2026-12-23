@@ -11,6 +11,7 @@ using Xunit;
 
 namespace PanelForge.UnitTests.Ai;
 
+[Collection(TimingSensitiveCollection.Name)]
 public class GatewayTests
 {
     private sealed class FailingClient : IChatClient
