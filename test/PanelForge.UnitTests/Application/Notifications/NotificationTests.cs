@@ -136,6 +136,33 @@ public class NotificationTests
     }
 
     [Fact]
+    public async Task MarkUnread_ClearsReadTime()
+    {
+        var n = Add(_me);
+        n.MarkRead();
+
+        var result = await new MarkNotificationUnreadCommandHandler(_db.Object)
+            .Handle(new MarkNotificationUnreadCommand(_me, n.Id), CancellationToken.None);
+
+        result.Value.Should().Be(1);
+        n.ReadAt.Should().BeNull();
+        _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MarkUnread_BelongingToSomeoneElse_IsNotFound_AndUntouched()
+    {
+        var theirs = Add(_other);
+        theirs.MarkRead();
+
+        var result = await new MarkNotificationUnreadCommandHandler(_db.Object)
+            .Handle(new MarkNotificationUnreadCommand(_me, theirs.Id), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        theirs.ReadAt.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task MarkAll_MarksOnlyMyUnread()
     {
         var a = Add(_me);
