@@ -23,6 +23,7 @@ using DomainSeries = PanelForge.Domain.Entities.Content.Series;
 namespace PanelForge.UnitTests.Integration;
 
 /// <summary>Migration, SQL của các truy vấn /api/account và khoá giữa làm mới token với thu hồi phiên, trên Postgres thật.</summary>
+[Collection(PostgresCollection.Name)]
 public class AccountSecurityPostgresTests
 {
     [Fact]

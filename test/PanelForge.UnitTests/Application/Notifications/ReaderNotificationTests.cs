@@ -162,8 +162,9 @@ public class ReaderNotificationTests
     [Fact]
     public async Task NotificationList_ExposesOrderCodeAndLanguage()
     {
+        var chapter = AddChapter(1, _t0);
         _db.Notifications.Add(Notification.Create(_reader, NotificationType.WalletRefunded, "Hoàn", "Đã hoàn", orderCode: "REF1", amountVnd: 1000m));
-        _db.Notifications.Add(Notification.Create(_reader, NotificationType.NewEpisode, "S", "Tập 1", chapterId: Guid.NewGuid(), seriesId: _series.Id, language: "EN"));
+        _db.Notifications.Add(Notification.Create(_reader, NotificationType.NewEpisode, "S", "Tập 1", chapterId: chapter.Id, seriesId: _series.Id, language: "EN"));
         _db.SaveChanges();
 
         var list = await new GetMyNotificationsQueryHandler(_db).Handle(new GetMyNotificationsQuery(_reader), default);

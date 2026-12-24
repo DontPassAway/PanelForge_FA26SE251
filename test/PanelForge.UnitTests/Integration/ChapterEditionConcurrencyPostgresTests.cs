@@ -21,6 +21,7 @@ namespace PanelForge.UnitTests.Integration;
 /// một ấn bản (hoặc phát hành và mở lại, HP-07) đồng thời: đúng một lần lưu thắng, lần còn lại nhận DbUpdateConcurrencyException → 409.
 /// Chạy local: đặt PANELFORGE_TEST_POSTGRES (xem PostgresTestConnection).
 /// </summary>
+[Collection(PostgresCollection.Name)]
 public class ChapterEditionConcurrencyPostgresTests
 {
     [Fact]

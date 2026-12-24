@@ -22,6 +22,7 @@ using Xunit;
 
 namespace PanelForge.UnitTests.Integration;
 
+[Collection(PostgresCollection.Name)]
 public sealed class AiImageSettlementPostgresTests
 {
     // Tạm dừng ngay sau TakeReservation, trước UPDATE. Không khoá dòng thì vòng quét lấy được cùng khoản giữ.

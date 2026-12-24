@@ -13,6 +13,7 @@ using PanelForge.Infrastructure.Persistence;
 
 namespace PanelForge.UnitTests.Integration;
 
+[Collection(PostgresCollection.Name)]
 public class AiPageDraftMigrationPostgresTests
 {
     private const string Previous = "20261211060340_RemoveTranslationRouteAndQuota";

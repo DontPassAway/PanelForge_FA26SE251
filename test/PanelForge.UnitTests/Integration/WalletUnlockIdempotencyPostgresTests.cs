@@ -19,6 +19,7 @@ namespace PanelForge.UnitTests.Integration;
 /// RDR-13 (BR-33.5): nhiều request mở khóa cùng một ấn bản chạy song song trên Postgres thật → chỉ trừ tiền một lần,
 /// một quyền đọc, một giao dịch; mọi request đều nhận 200.
 /// </summary>
+[Collection(PostgresCollection.Name)]
 public class WalletUnlockIdempotencyPostgresTests
 {
     [Fact]
