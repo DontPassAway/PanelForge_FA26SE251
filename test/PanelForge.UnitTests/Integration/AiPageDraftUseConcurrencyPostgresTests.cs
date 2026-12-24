@@ -21,6 +21,7 @@ using Xunit;
 
 namespace PanelForge.UnitTests.Integration;
 
+[Collection(PostgresCollection.Name)]
 public sealed class AiPageDraftUseConcurrencyPostgresTests
 {
     private sealed class SaveBarrier : SaveChangesInterceptor

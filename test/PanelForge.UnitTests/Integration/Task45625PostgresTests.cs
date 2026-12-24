@@ -28,6 +28,7 @@ namespace PanelForge.UnitTests.Integration;
 /// (4) Dùng nháp vá lấy version = bản nền + 1 nên bản cả trang chen vào giữa thành xung đột unique (409), không bị che mất.
 /// Chạy local: đặt PANELFORGE_TEST_POSTGRES (xem PostgresTestConnection).
 /// </summary>
+[Collection(PostgresCollection.Name)]
 public sealed class Task45625PostgresTests
 {
     private static async Task WithDbAsync(Func<DbContextOptions<PanelForgeDbContext>, Task> body)

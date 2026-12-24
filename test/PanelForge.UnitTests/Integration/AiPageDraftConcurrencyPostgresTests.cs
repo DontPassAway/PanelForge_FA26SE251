@@ -64,6 +64,7 @@ internal sealed record PageSeed(SeriesEntity Series, Chapter Chapter, Page Page,
     }
 }
 
+[Collection(PostgresCollection.Name)]
 public sealed class AiPageDraftConcurrencyPostgresTests
 {
     // Không có khoá: cả hai request tới SaveChanges trước khi một bên commit. Có khoá: chỉ một bên tới đây.

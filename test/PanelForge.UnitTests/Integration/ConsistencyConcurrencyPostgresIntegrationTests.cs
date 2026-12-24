@@ -16,6 +16,7 @@ namespace PanelForge.UnitTests.Integration;
 /// Postgres thật, InMemory bỏ qua cả hai. Mỗi test dùng một database tạm riêng rồi xoá.
 /// Chạy local: đặt PANELFORGE_TEST_POSTGRES (xem PostgresTestConnection).
 /// </summary>
+[Collection(PostgresCollection.Name)]
 public class ConsistencyConcurrencyPostgresIntegrationTests
 {
     [Fact]

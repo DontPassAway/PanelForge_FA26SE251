@@ -23,6 +23,7 @@ namespace PanelForge.UnitTests.Integration;
 /// REL-12 GAP-01/03/05/06/07 trên Postgres thật: kiểm migration và mọi truy vấn LINQ mới dịch được sang SQL
 /// (InMemory không phát hiện lỗi dịch truy vấn).
 /// </summary>
+[Collection(PostgresCollection.Name)]
 public class MultilingualPublishingPostgresIntegrationTests
 {
     private static async Task AdminSqlAsync(string sql)

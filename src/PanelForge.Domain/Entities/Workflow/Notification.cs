@@ -94,6 +94,9 @@ public class Notification : BaseEntity
     /// <summary>Idempotent: giữ nguyên thời điểm đọc đầu tiên.</summary>
     public void MarkRead() => ReadAt ??= DateTime.UtcNow;
 
+    /// <summary>Đưa về chưa đọc để người nhận xem lại sau.</summary>
+    public void MarkUnread() => ReadAt = null;
+
     /// <summary>Bỏ vào thùng rác (soft-delete của BaseEntity); khôi phục được bằng <see cref="Restore"/>.</summary>
     public void MoveToTrash()
     {
