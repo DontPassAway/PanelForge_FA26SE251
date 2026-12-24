@@ -82,6 +82,7 @@ public class ApiSecurityRatchetTests
     [
         "AuthController.RevokeSession",            // lọc t.UserId == người gọi && t.SessionId
         "NotificationsController.MarkRead",        // lọc n.UserId == người gọi; của người khác coi như không tồn tại
+        "NotificationsController.MarkUnread",      // lọc n.UserId == người gọi; của người khác coi như không tồn tại
         "NotificationsController.Restore",         // TrashNotificationCommand lọc x.UserId == người gọi
         "NotificationsController.Trash",           // TrashNotificationCommand lọc x.UserId == người gọi
         "UsersController.GetById",                 // controller: chỉ chính mình hoặc Admin, còn lại 403
