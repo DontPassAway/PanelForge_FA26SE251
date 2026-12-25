@@ -49,7 +49,9 @@ internal static class OpenJsonExport
             .Select(c => new { c.SeriesId, c.ChapterNumber, c.Title, SeriesTitle = c.Series.Title, c.Series.ReadingDirection, c.Series.ReaderLayout })
             .FirstAsync(ct);
 
-        var snapshot = await SnapshotOfAsync(db, job.ChapterId, job.ChapterVersion, ct)
+        var snapshot = (job.ChapterSnapshotId is { } editionSnapshotId
+                           ? await db.ChapterSnapshots.AsNoTracking().FirstOrDefaultAsync(s => s.Id == editionSnapshotId, ct)
+                           : await SnapshotOfAsync(db, job.ChapterId, job.ChapterVersion, ct))
                        ?? throw new InvalidOperationException("Chương chưa có bản duyệt (snapshot) nên chưa xuất JSON được.");
         if (AiContentValidator.Sha256(snapshot.ManifestJson) != snapshot.ManifestHash)
             throw new InvalidOperationException("Manifest của bản duyệt không khớp hash đã lưu, không xuất được.");
@@ -73,6 +75,7 @@ internal static class OpenJsonExport
                 id = snapshot.Id,
                 snapshot.SnapshotNumber,
                 snapshot.ChapterVersion,
+                snapshot.LanguageCode,
                 snapshot.CreatedByUserId,
                 snapshot.CreatedAt,
                 snapshot.ManifestHash,
@@ -90,7 +93,8 @@ internal static class OpenJsonExport
         };
 
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(document, Indented));
-        return ($"{info.SeriesTitle} - Chuong {info.ChapterNumber} - provenance.json",
+        var language = job.ChapterSnapshotId is null ? "" : $" - {snapshot.LanguageCode}";
+        return ($"{info.SeriesTitle} - Chuong {info.ChapterNumber}{language} - provenance.json",
             new ExportFile(bytes, "application/json", "json"));
     }
 }

@@ -25,10 +25,13 @@ internal sealed class PreviewLinkConfiguration : IEntityTypeConfiguration<Previe
         builder.Property(l => l.RevokeReason).HasColumnName("revoke_reason").HasColumnType("varchar(200)");
         builder.Property(l => l.CreatedByUserId).HasColumnName("created_by_user_id").HasColumnType("uuid").IsRequired();
         builder.Property(l => l.SnapshotArtworkIds).HasColumnName("snapshot_artwork_ids").HasColumnType("uuid[]").IsRequired();
+        builder.Property(l => l.ChapterSnapshotId).HasColumnName("chapter_snapshot_id").HasColumnType("uuid");
+        builder.HasIndex(l => l.ChapterSnapshotId).HasDatabaseName("ix_preview_links_chapter_snapshot_id");
         builder.Property(l => l.ChapterVersion).HasColumnName("chapter_version").HasColumnType("bigint").IsRequired();
         builder.Property(l => l.CreatedAt).HasColumnName("created_at").HasColumnType("timestamptz").IsRequired();
         builder.Property(l => l.UpdatedAt).HasColumnName("updated_at").HasColumnType("timestamptz");
         builder.HasOne<Chapter>().WithMany().HasForeignKey(l => l.ChapterId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<ChapterSnapshot>().WithMany().HasForeignKey(l => l.ChapterSnapshotId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

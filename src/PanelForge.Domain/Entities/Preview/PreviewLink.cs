@@ -20,6 +20,8 @@ public class PreviewLink : BaseEntity
     public Guid CreatedByUserId { get; private set; }
     /// <summary>AssetReference của từng trang (bản ở stage cuối, mới nhất) lúc tạo link.</summary>
     public List<Guid> SnapshotArtworkIds { get; private set; } = [];
+    /// <summary>Snapshot của ấn bản dịch mà link cho xem (BR-34). Null = bản gốc.</summary>
+    public Guid? ChapterSnapshotId { get; private set; }
     /// <summary>Chapter.VersionVector lúc tạo link.</summary>
     public long ChapterVersion { get; private set; }
 
@@ -27,7 +29,8 @@ public class PreviewLink : BaseEntity
 
     public static PreviewLink Create(
         Guid chapterId, Guid workspaceId, string recipientEmail, string tokenHash, DateTime expiresAt,
-        Guid createdByUserId, IEnumerable<Guid> snapshotArtworkIds, long chapterVersion)
+        Guid createdByUserId, IEnumerable<Guid> snapshotArtworkIds, long chapterVersion,
+        Guid? chapterSnapshotId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(recipientEmail);
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenHash);
@@ -43,6 +46,7 @@ public class PreviewLink : BaseEntity
             CreatedByUserId = createdByUserId,
             SnapshotArtworkIds = snapshotArtworkIds.Distinct().ToList(),
             ChapterVersion = chapterVersion,
+            ChapterSnapshotId = chapterSnapshotId,
             CreatedAt = DateTime.UtcNow
         };
     }

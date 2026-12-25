@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.PreviewLinks.Common;
 using PanelForge.Application.Features.PreviewLinks.Models;
 
@@ -57,8 +58,9 @@ public sealed class OpenPreviewCommandHandler : IRequestHandler<OpenPreviewComma
                 panels[p.Id].OrderBy(x => x.PanelNumber).Select(x => new PreviewPanelDto(x.Id, x.PanelNumber, x.BoundingBox)).ToList()))
             .ToList();
 
+        var language = (await EditionSnapshot.LanguagesAsync(_db, [link.ChapterSnapshotId], ct)).Values.FirstOrDefault();
         return Result<PreviewChapterDto>.Success(new PreviewChapterDto(
             chapter.Id, series.Title, chapter.ChapterNumber, chapter.Title, series.ReadingDirection,
-            link.RecipientEmail, $"Bản xem thử – {link.RecipientEmail} – không chia sẻ", link.ExpiresAt, link.ChapterVersion, items, series.ReaderLayout));
+            link.RecipientEmail, $"Bản xem thử – {link.RecipientEmail} – không chia sẻ", link.ExpiresAt, link.ChapterVersion, items, series.ReaderLayout, language));
     }
 }

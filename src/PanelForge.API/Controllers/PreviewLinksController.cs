@@ -38,7 +38,7 @@ public sealed class PreviewLinksController : ControllerBase
     public async Task<IActionResult> Create(Guid chapterId, [FromBody] CreatePreviewLinkRequest body, CancellationToken ct)
     {
         var result = await _mediator.Send(
-            new CreatePreviewLinkCommand(chapterId, GetCurrentUserId(), body.RecipientEmail, body.ExpiresInHours), ct);
+            new CreatePreviewLinkCommand(chapterId, GetCurrentUserId(), body.RecipientEmail, body.ExpiresInHours, body.LanguageCode), ct);
         return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : Error(result);
     }
 

@@ -49,7 +49,14 @@ public sealed class GetPreviewImageQueryHandler : IRequestHandler<GetPreviewImag
         // Dựng cả trang từ mọi artwork của trang này trong snapshot (ảnh cả trang, hoặc ghép ảnh từng Panel) + lớp chữ
         var pageId = await _db.AssetReferences.AsNoTracking().Where(r => r.Id == claims!.AssetReferenceId)
             .Select(r => r.PageId).FirstAsync(ct);
-        var image = await PageImageBuilder.BuildAsync(_db, _storage, _pages, _compositor, pageId, link!.SnapshotArtworkIds, ct);
+        // BR-34: link của ấn bản dịch dựng theo snapshot của chính ấn bản đó
+        var snapshot = link!.ChapterSnapshotId is { } snapshotId
+            ? await _db.ChapterSnapshots.AsNoTracking().FirstAsync(s => s.Id == snapshotId, ct)
+            : null;
+        var image = snapshot is not null
+            ? await EditionSnapshot.BuildPageAsync(
+                _db, _storage, _pages, _compositor, snapshot, EditionSnapshot.ReadManifest(snapshot), pageId, ct)
+            : await PageImageBuilder.BuildAsync(_db, _storage, _pages, _compositor, pageId, link.SnapshotArtworkIds, ct);
         if (image is null)
             return Result<AssetDownloadDto>.Failure("Không tìm thấy ảnh.", ResultErrorCodes.NotFound);
 

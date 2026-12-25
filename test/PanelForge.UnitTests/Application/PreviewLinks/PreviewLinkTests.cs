@@ -1,7 +1,11 @@
 using FluentAssertions;
+using Moq;
 using PanelForge.Application.Common;
+using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.Chapters.Commands.ReopenChapter;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.PreviewLinks.Commands;
 using PanelForge.Application.Features.PreviewLinks.Common;
 using PanelForge.Application.Features.PreviewLinks.Models;
@@ -79,10 +83,10 @@ public class PreviewLinkTests
             Db.SaveChanges();
         }
 
-        public async Task<(Guid Id, string Token)> CreateLink(int? hours = null)
+        public async Task<(Guid Id, string Token)> CreateLink(int? hours = null, string? language = null)
         {
             var r = await new CreatePreviewLinkCommandHandler(Db).Handle(
-                new CreatePreviewLinkCommand(Chapter.Id, ProducerId, "Editor@Publisher.com", hours), default);
+                new CreatePreviewLinkCommand(Chapter.Id, ProducerId, "Editor@Publisher.com", hours, language), default);
             r.IsSuccess.Should().BeTrue(r.ErrorMessage);
             return (r.Value!.Id, r.Value.Token);
         }
@@ -298,6 +302,95 @@ public class PreviewLinkTests
         dto.RevokeReason.Should().Be("Chương được mở lại");
         dto.AccessCount.Should().Be(1);
         (await f.Open(token)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+    }
+
+    // ── BR-34 / REL-08: xem thử ấn bản dịch ──
+
+    /// <summary>Ấn bản en đã nghiệm thu, ghim canvas version 5 của trang 1 với lớp chữ tiếng Anh.</summary>
+    private static async Task<(ChapterEdition Edition, Guid SnapshotId, Mock<IPageRepository> Pages)> ApprovedEnglishEdition(Fixture f)
+    {
+        f.Page1.AddElement("SPEECH_BALLOON", 100, 120, 300, 200, 2, f.ProducerId, "Đi thôi!");
+        f.Page1.BranchTranslationLayer("en", f.ProducerId);
+        var balloon = f.Page1.ActiveTranslationLayer("en").Single();
+        f.Page1.UpsertTranslationElement("en", balloon.ElementId, balloon.ElementType, balloon.X, balloon.Y, balloon.Width,
+            balloon.Height, balloon.Rotation, balloon.ZIndex, "Let's go!", balloon.Style, null, f.ProducerId);
+        var pages = new Mock<IPageRepository>();
+        pages.Setup(r => r.GetStreamVersionAsync(f.Page1.Id, It.IsAny<CancellationToken>())).ReturnsAsync(5);
+        pages.Setup(r => r.GetAtVersionAsync(f.Page1.Id, 5, It.IsAny<CancellationToken>())).ReturnsAsync(f.Page1);
+        var snapshot = await ChapterSnapshotBuilder.CreateAsync(f.Db, pages.Object, f.Chapter, f.ProducerId, default, "en");
+        f.Db.ChapterSnapshots.Add(snapshot);
+        var edition = ChapterEdition.Create(f.Chapter.Id, "en");
+        edition.Approve(snapshot.Id, f.ProducerId);
+        f.Db.ChapterEditions.Add(edition);
+        await f.Db.SaveChangesAsync();
+        return (edition, snapshot.Id, pages);
+    }
+
+    [Fact]
+    public async Task TranslatedEdition_LinkShowsItsSnapshot_WithTranslatedLettering()
+    {
+        var f = new Fixture();
+        var asset = Asset.Create(f.Chapter.Id, new string('a', 64), 1, "image/png");
+        var art = AssetReference.Create(asset.Id, Guid.NewGuid(), f.Chapter.Id, f.Page1.Id, f.InkV2.PipelineStageId, 3, null, "p1v3.png", f.ProducerId);
+        f.Db.Assets.Add(asset);
+        f.Db.AssetReferences.Add(art);
+        await f.Db.SaveChangesAsync();
+        var (_, snapshotId, pages) = await ApprovedEnglishEdition(f);
+
+        var (id, token) = await f.CreateLink(language: "en");
+
+        var link = f.Db.PreviewLinks.Single(l => l.Id == id);
+        link.ChapterSnapshotId.Should().Be(snapshotId);
+        link.SnapshotArtworkIds.Should().Contain(art.Id);
+        (await f.Open(token)).Value!.LanguageCode.Should().Be("en");
+        (await new GetPreviewLinksQueryHandler(f.Db).Handle(new GetPreviewLinksQuery(f.Chapter.Id), default))
+            .Value!.Single().LanguageCode.Should().Be("en");
+
+        var storage = new Mock<IAssetStorage>();
+        storage.Setup(s => s.OpenReadAsync(asset.StorageKey, It.IsAny<CancellationToken>())).ReturnsAsync(() => new MemoryStream([7]));
+        IReadOnlyList<ExportLetteringElement>? drawn = null;
+        var compositor = new Mock<IPageLetteringCompositor>();
+        compositor.Setup(c => c.Compose(It.IsAny<ExportPageImage>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<ExportLetteringElement>>()))
+            .Callback((ExportPageImage _, int _, int _, IReadOnlyList<ExportLetteringElement> e) => drawn = e)
+            .Returns((ExportPageImage image, int _, int _, IReadOnlyList<ExportLetteringElement> _) => image);
+        var image = await new GetPreviewImageQueryHandler(f.Db, f.Signer, storage.Object, pages.Object, compositor.Object)
+            .Handle(new GetPreviewImageQuery(f.Signer.Create(art.Id, id, TimeSpan.Zero), null), default);
+
+        image.IsSuccess.Should().BeTrue(image.ErrorMessage);
+        drawn.Should().ContainSingle().Which.Text.Should().Be("Let's go!");
+        pages.Verify(p => p.GetAsync(f.Page1.Id, It.IsAny<CancellationToken>()), Times.Never); // không đọc canvas đang sửa
+    }
+
+    [Fact]
+    public async Task TranslatedEdition_UnknownLanguage_MissingOrUnapprovedEdition_IsRejected()
+    {
+        var f = new Fixture();
+        var (edition, _, _) = await ApprovedEnglishEdition(f);
+        Task<Result<CreatedPreviewLinkDto>> Create(string language) => new CreatePreviewLinkCommandHandler(f.Db).Handle(
+            new CreatePreviewLinkCommand(f.Chapter.Id, f.ProducerId, "a@b.com", null, language), default);
+
+        (await Create("xx")).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Create("ja")).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        edition.Reopen();
+        await f.Db.SaveChangesAsync();
+        (await Create("en")).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        f.Db.PreviewLinks.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReopenEdition_RevokesLinksOfThatEditionOnly()
+    {
+        var f = new Fixture();
+        await ApprovedEnglishEdition(f);
+        var (original, _) = await f.CreateLink();
+        var (english, token) = await f.CreateLink(language: "en");
+
+        (await new ReopenEditionCommandHandler(f.Db).Handle(
+            new ReopenEditionCommand(f.Chapter.Id, "en", f.ProducerId, "Sửa bản dịch"), default)).IsSuccess.Should().BeTrue();
+
+        (await f.Open(token)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        f.Db.PreviewLinks.Single(l => l.Id == english).RevokeReason.Should().Be("Ấn bản được mở lại");
+        f.Db.PreviewLinks.Single(l => l.Id == original).IsRevoked.Should().BeFalse();
     }
 
     // ── 5.7 / 3.7: phản hồi "cần sửa" → trả ô lưới về làm lại ──

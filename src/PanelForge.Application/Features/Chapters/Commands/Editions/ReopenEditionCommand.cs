@@ -60,6 +60,13 @@ public sealed class ReopenEditionCommandHandler
 
         edition.Reopen();
 
+        // BR-17: như mở lại chương, link xem thử của bản cũ bị thu hồi; link của bản gốc và ấn bản khác giữ nguyên
+        var editionLinks = await _db.PreviewLinks
+            .Where(l => l.ChapterId == chapter.Id && l.RevokedAt == null
+                        && _db.ChapterSnapshots.Any(s => s.Id == l.ChapterSnapshotId && s.LanguageCode == normLang))
+            .ToListAsync(ct);
+        foreach (var link in editionLinks) link.Revoke(cmd.UserId, "Ấn bản được mở lại");
+
         var review = ChapterReview.Create(
             chapter.Id,
             ChapterReviewAction.ProducerReopened,

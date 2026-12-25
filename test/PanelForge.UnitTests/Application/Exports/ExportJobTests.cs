@@ -165,8 +165,8 @@ public class ExportJobTests
     private static string AssetRulesHash(byte[] bytes, Guid a, Guid b) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData([.. bytes, .. a.ToByteArray(), .. b.ToByteArray()])).ToLowerInvariant();
 
-    private Task<Result<PanelForge.Application.Features.Exports.Models.ExportJobDto>> Create(string code = "PDF") =>
-        new CreateExportJobCommandHandler(_db, _renderer).Handle(new CreateExportJobCommand(_chapter.Id, _producerId, code), default);
+    private Task<Result<PanelForge.Application.Features.Exports.Models.ExportJobDto>> Create(string code = "PDF", string? language = null) =>
+        new CreateExportJobCommandHandler(_db, _renderer).Handle(new CreateExportJobCommand(_chapter.Id, _producerId, code, language), default);
 
     private Task<bool> ProcessNext() =>
         new ProcessNextExportJobCommandHandler(_db, _storage, _renderer, _pageRepo.Object, _lettering, _sender.Object,
@@ -485,5 +485,109 @@ public class ExportJobTests
         layers[1].Should().Match<PagePanelLayer>(l => l.X == 60 && l.Y == 720 && l.Width == 528 && l.Height == 516);
         _pageRepo.Verify(r => r.GetAtVersionAsync(page3.Id, 5, It.IsAny<CancellationToken>()), Times.Once);
         _pageRepo.Verify(r => r.GetAsync(page3.Id, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ── BR-34 / REL-05: xuất theo ấn bản dịch ──
+
+    /// <summary>
+    /// Bản gốc duyệt với ảnh [1], [2]; sau đó trang 1 có ảnh mới [3] và ấn bản en được nghiệm thu, ghim canvas version 5
+    /// có lớp chữ tiếng Anh.
+    /// </summary>
+    private async Task<(ChapterSnapshot Original, ChapterSnapshot English, ChapterEdition Edition)> ApprovedEnglishEdition()
+    {
+        var original = await AddSnapshot();
+        AddArtwork(_page1, _ink, 2, [3]);
+        _page1.AddElement("SPEECH_BALLOON", 100, 120, 300, 200, 2, _producerId, "Đi thôi!");
+        _page1.BranchTranslationLayer("en", _producerId);
+        var balloon = _page1.ActiveTranslationLayer("en").Single();
+        _page1.UpsertTranslationElement("en", balloon.ElementId, balloon.ElementType, balloon.X, balloon.Y, balloon.Width,
+            balloon.Height, balloon.Rotation, balloon.ZIndex, "Let's go!", balloon.Style, null, _producerId);
+        _pageRepo.Setup(r => r.GetStreamVersionAsync(_page1.Id, It.IsAny<CancellationToken>())).ReturnsAsync(5);
+        _pageRepo.Setup(r => r.GetAtVersionAsync(_page1.Id, 5, It.IsAny<CancellationToken>())).ReturnsAsync(_page1);
+        _db.SaveChanges();
+        var english = await AddSnapshot(languageCode: ContentLanguages.English);
+        var edition = ChapterEdition.Create(_chapter.Id, "en");
+        edition.Approve(english.Id, _producerId);
+        _db.ChapterEditions.Add(edition);
+        _db.SaveChanges();
+        return (original, english, edition);
+    }
+
+    [Fact]
+    public async Task TranslatedEdition_IsRenderedFromItsOwnSnapshot_WithTranslatedLettering()
+    {
+        var (_, english, _) = await ApprovedEnglishEdition();
+
+        var r = await Create("PDF", " EN ");
+
+        r.IsSuccess.Should().BeTrue(r.ErrorMessage);
+        r.Value!.LanguageCode.Should().Be("en");
+        r.Value.PageCount.Should().Be(2);
+        _db.ExportJobs.Single().ChapterSnapshotId.Should().Be(english.Id);
+
+        (await ProcessNext()).Should().BeTrue();
+
+        var job = _db.ExportJobs.Single();
+        job.Status.Should().Be(ExportJobStatus.Completed, job.Error);
+        _storage.Files[job.ResultStorageKey!].Should().Equal(3, 2); // ảnh ấn bản en chụp, không phải ảnh [1] của bản gốc
+        _lettering.Calls[1].Should().ContainSingle().Which.Text.Should().Be("Let's go!");
+        job.ResultFileName.Should().Be("Đèn biển - Chuong 2 - en.pdf");
+        // Lớp chữ dựng từ version đã ghim, kể cả trang chưa có event (-1): không đọc canvas đang sửa
+        _pageRepo.Verify(p => p.GetAtVersionAsync(_page1.Id, 5, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+
+        var listed = await new GetExportJobsQueryHandler(_db).Handle(new GetExportJobsQuery(_chapter.Id), default);
+        listed.Value!.Single().LanguageCode.Should().Be("en");
+    }
+
+    [Fact]
+    public async Task TranslatedEdition_QueuedJobKeepsItsSnapshot_WhenEditionIsApprovedAgain()
+    {
+        var (_, english, edition) = await ApprovedEnglishEdition();
+        (await Create("OPEN_JSON", "en")).IsSuccess.Should().BeTrue();
+        edition.Reopen();
+        var second = await AddSnapshot(languageCode: ContentLanguages.English);
+        edition.Approve(second.Id, _producerId);
+        _db.SaveChanges();
+
+        await ProcessNext();
+
+        var job = _db.ExportJobs.Single();
+        job.Status.Should().Be(ExportJobStatus.Completed, job.Error);
+        job.ResultFileName.Should().Be("Đèn biển - Chuong 2 - en - provenance.json");
+        using var doc = JsonDocument.Parse(_storage.Files[job.ResultStorageKey!]);
+        doc.RootElement.GetProperty("snapshot").GetProperty("id").GetGuid().Should().Be(english.Id);
+        doc.RootElement.GetProperty("snapshot").GetProperty("languageCode").GetString().Should().Be("en");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("vi")]
+    public async Task OriginalLanguage_ExportsOriginalSnapshot_AsBefore(string? language)
+    {
+        await ApprovedEnglishEdition();
+
+        var r = await Create("PDF", language);
+
+        r.IsSuccess.Should().BeTrue(r.ErrorMessage);
+        r.Value!.LanguageCode.Should().BeNull();
+        _db.ExportJobs.Single().ChapterSnapshotId.Should().BeNull();
+        (await ProcessNext()).Should().BeTrue();
+        _storage.Files[_db.ExportJobs.Single().ResultStorageKey!].Should().Equal(1, 2);
+        _db.ExportJobs.Single().ResultFileName.Should().Be("Đèn biển - Chuong 2.pdf");
+    }
+
+    [Fact]
+    public async Task TranslatedEdition_UnknownLanguage_MissingOrUnapprovedEdition_IsRejected()
+    {
+        var (_, _, edition) = await ApprovedEnglishEdition();
+
+        (await Create("PDF", "xx")).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await Create("PDF", "ja")).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
+        edition.Reopen(); // vẫn còn CurrentSnapshotId cũ, nhưng chưa nghiệm thu lại
+        _db.SaveChanges();
+        var draft = await Create("PDF", "en");
+        draft.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        draft.ErrorMessage.Should().Contain("Draft");
+        _db.ExportJobs.Should().BeEmpty();
     }
 }
