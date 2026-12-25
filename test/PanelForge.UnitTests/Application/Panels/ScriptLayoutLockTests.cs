@@ -18,6 +18,7 @@ using PanelForge.Application.Features.Panels.Common;
 using PanelForge.Application.Features.Panels.Models;
 using PanelForge.Application.Features.Panels.Services;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
@@ -217,5 +218,41 @@ public class ScriptLayoutLockTests
         (await ReorderPage(_producerId)).IsSuccess.Should().BeTrue();
         (await AssignLines(_producerId)).IsSuccess.Should().BeTrue();
         _line.PanelId.Should().Be(_panels[0].Id);
+    }
+
+    /// <summary>ASG-04: dựng lại bố cục cũng là đổi toạ độ khung; chỉ khung thật sự đổi mới bị ghi vào phạm vi xem lại.</summary>
+    [Fact]
+    public async Task ReplaceLayout_AfterPencilApproved_MarksInkOutdated_ForChangedPanelsOnly()
+    {
+        PassGate1();
+        var def = PipelineDefinition.Create(Guid.NewGuid(), "Pipeline", seriesId: _chapter.SeriesId);
+        var pencilStage = PipelineStage.Create(def.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        var inkStage = PipelineStage.Create(def.Id, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist);
+        var pencilLot = StageTaskLot.Create(_chapter.SeriesId, _chapter.Id, pencilStage.Id, _artistId, WorkspaceRole.Artist, _producerId, null, null);
+        var inkLot = StageTaskLot.Create(_chapter.SeriesId, _chapter.Id, inkStage.Id, _artistId, WorkspaceRole.Artist, _producerId, null, null);
+        var pencil = StageTask.Create(_chapter.SeriesId, _chapter.Id, pencilStage.Id, _page.Id);
+        pencil.AssignTo(pencilLot.Id, prerequisitesApproved: true);
+        pencil.Start(prerequisitesApproved: true);
+        pencil.Submit(null, isApprovalGate: false);
+        var ink = StageTask.Create(_chapter.SeriesId, _chapter.Id, inkStage.Id, _page.Id);
+        ink.AssignTo(inkLot.Id, prerequisitesApproved: true);
+        ink.Start(prerequisitesApproved: true);
+        _db.AddRange(def, pencilStage, inkStage, pencilLot, inkLot, pencil, ink);
+        await _db.SaveChangesAsync();
+
+        (await ReplaceLayout(_producerId, 1, 2, 3)).IsSuccess.Should().BeTrue();
+        ink.IsInputOutdated.Should().BeFalse("bố cục y nguyên");
+
+        var result = await new ReplacePageLayoutCommandHandler(_db, _pages.Object, new PageLayoutReplacer(_db, _pages.Object, new PassThroughUnitOfWork()))
+            .Handle(new ReplacePageLayoutCommand(_page.Id, _producerId,
+            [
+                new CreatePanelRequest { PanelNumber = 1, BoundingBox = """{"x":0.1,"y":0.1,"w":0.5,"h":0.3}""" },
+                new CreatePanelRequest { PanelNumber = 2, BoundingBox = "{}" },
+                new CreatePanelRequest { PanelNumber = 3, BoundingBox = "{}" }
+            ]), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        ink.IsInputOutdated.Should().BeTrue();
+        ink.FlaggedPanelIds.Should().Equal(_db.Panels.Single(p => p.PageId == _page.Id && p.PanelNumber == 1).Id);
     }
 }
