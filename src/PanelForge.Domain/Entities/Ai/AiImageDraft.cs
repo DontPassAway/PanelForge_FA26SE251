@@ -1,10 +1,16 @@
+using System.Text.Json;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Domain.Entities.Ai;
 
+public sealed record AiImageCheckIssue(string Code, string Message, Guid? PanelId = null);
+
+public sealed record AiImageCheckResult(
+    IReadOnlyList<AiImageCheckIssue> BlockingErrors, IReadOnlyList<AiImageCheckIssue> Warnings);
+
 /// <summary>
-/// Nháp ảnh AI cho một panel (KE_HOACH_AI_SINH_ANH mục 7, 10). Không phải version artwork: chỉ khi người bấm "Dùng" mới tạo
+/// Nháp ảnh AI cho panel, trang, vùng vá hoặc Bible. Chỉ khi người bấm "Dùng" mới tạo
 /// AssetReference mới có <c>SourceAiImageDraftId</c>. Prompt, template và Bible revision được chốt lúc tạo (truy vết, BR-10);
 /// worker nền chỉ gọi provider và lưu ảnh. Bản ghi không xoá: Bỏ / Dùng là trạng thái cuối.
 /// </summary>
@@ -12,14 +18,27 @@ public class AiImageDraft : BaseEntity
 {
     public Guid WorkspaceId { get; private set; }
     public Guid SeriesId { get; private set; }
-    /// <summary>Chapter / Page / Panel của nháp panel; cả ba null = nháp Model Sheet cho mục Bible (<see cref="BibleEntryId"/>, Plan 19 AIIMG-02).</summary>
+    public AiImageDraftKind Kind { get; private set; }
+    public string? GeometrySnapshotJson { get; private set; }
+    public string? LayoutHash { get; private set; }
+    public string? CanvasTransformJson { get; private set; }
+    public string? CheckResultJson { get; private set; }
+    public AiImageCheckResult? CheckResult => CheckResultJson is null ? null
+        : JsonSerializer.Deserialize<AiImageCheckResult>(CheckResultJson, JsonSerializerOptions.Web);
+    public Guid? BaseReferenceId { get; private set; }
+    public Guid? PatchPanelId { get; private set; }
+    public string InputSourceReferenceIdsJson { get; private set; } = "[]";
+    public long ReservedTokens { get; private set; }
+    public bool ReservationSettled { get; private set; } = true;
+    public bool CountsTowardTryLimit { get; private set; }
+
     public Guid? ChapterId { get; private set; }
     public Guid? PageId { get; private set; }
     public Guid? PanelId { get; private set; }
-    /// <summary>Mục Bible mà nháp Model Sheet sinh ảnh cho; null = nháp panel.</summary>
+    /// <summary>Mục Bible mà nháp Model Sheet sinh ảnh cho.</summary>
     public Guid? BibleEntryId { get; private set; }
 
-    /// <summary>Chỗ của nháp panel; null = nháp Model Sheet Bible.</summary>
+    /// <summary>Chỉ có ở nháp panel.</summary>
     public (Guid Chapter, Guid Page, Guid Panel)? PanelTarget =>
         ChapterId is { } c && PageId is { } p && PanelId is { } n ? (c, p, n) : null;
     /// <summary>Bước đang làm khi tạo nháp; null = ảnh tham khảo (không gắn bước).</summary>
@@ -73,7 +92,17 @@ public class AiImageDraft : BaseEntity
         AiImageTool tool, AiImageDraftPurpose purpose, bool backgroundOnly, Guid requestedByUserId, string? instruction,
         string prompt, string promptTemplate, string bibleRevisionIdsJson, string referenceEntryIdsJson,
         Guid? inputAssetReferenceId, Guid? parentDraftId, string provider, string model, Guid? previousPanelAssetReferenceId = null,
-        string? contentFingerprint = null, int? seed = null)
+        string? contentFingerprint = null, int? seed = null) =>
+        CreateCore(workspaceId, seriesId, chapterId, pageId, panelId, pipelineStageId, tool, purpose, backgroundOnly,
+            requestedByUserId, instruction, prompt, promptTemplate, bibleRevisionIdsJson, referenceEntryIdsJson,
+            inputAssetReferenceId, parentDraftId, provider, model, previousPanelAssetReferenceId, contentFingerprint, seed);
+
+    private static AiImageDraft CreateCore(
+        Guid workspaceId, Guid seriesId, Guid chapterId, Guid pageId, Guid? panelId, Guid? pipelineStageId,
+        AiImageTool tool, AiImageDraftPurpose purpose, bool backgroundOnly, Guid requestedByUserId, string? instruction,
+        string prompt, string promptTemplate, string bibleRevisionIdsJson, string referenceEntryIdsJson,
+        Guid? inputAssetReferenceId, Guid? parentDraftId, string provider, string model, Guid? previousPanelAssetReferenceId,
+        string? contentFingerprint, int? seed)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         ArgumentException.ThrowIfNullOrWhiteSpace(promptTemplate);
@@ -81,6 +110,7 @@ public class AiImageDraft : BaseEntity
 
         return new AiImageDraft
         {
+            Kind = panelId.HasValue ? AiImageDraftKind.Panel : AiImageDraftKind.Page,
             WorkspaceId = workspaceId,
             SeriesId = seriesId,
             ChapterId = chapterId,
@@ -107,6 +137,46 @@ public class AiImageDraft : BaseEntity
         };
     }
 
+    public static AiImageDraft CreateForPage(
+        Guid workspaceId, Guid seriesId, Guid chapterId, Guid pageId, Guid pipelineStageId, AiImageTool tool,
+        Guid requestedByUserId, string? instruction, string prompt, string promptTemplate, string bibleRevisionIdsJson,
+        string referenceEntryIdsJson, Guid? inputAssetReferenceId, Guid? parentDraftId, string provider, string model,
+        string geometrySnapshotJson, string layoutHash, IReadOnlyList<Guid>? inputSourceReferenceIds = null,
+        string? contentFingerprint = null, int? seed = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(chapterId, Guid.Empty);
+        ArgumentOutOfRangeException.ThrowIfEqual(pageId, Guid.Empty);
+        ArgumentOutOfRangeException.ThrowIfEqual(pipelineStageId, Guid.Empty);
+        ArgumentException.ThrowIfNullOrWhiteSpace(geometrySnapshotJson);
+        ArgumentException.ThrowIfNullOrWhiteSpace(layoutHash);
+        var draft = CreateCore(workspaceId, seriesId, chapterId, pageId, null, pipelineStageId, tool,
+            AiImageDraftPurpose.Draft, false, requestedByUserId, instruction, prompt, promptTemplate, bibleRevisionIdsJson,
+            referenceEntryIdsJson, inputAssetReferenceId, parentDraftId, provider, model, null, contentFingerprint, seed);
+        draft.GeometrySnapshotJson = geometrySnapshotJson;
+        draft.LayoutHash = layoutHash;
+        draft.InputSourceReferenceIdsJson = JsonSerializer.Serialize(inputSourceReferenceIds ?? []);
+        draft.CountsTowardTryLimit = true;
+        return draft;
+    }
+
+    public static AiImageDraft CreateForPatch(
+        Guid workspaceId, Guid seriesId, Guid chapterId, Guid pageId, Guid pipelineStageId, Guid baseReferenceId,
+        Guid patchPanelId, AiImageTool tool, Guid requestedByUserId, string? instruction, string prompt,
+        string promptTemplate, string bibleRevisionIdsJson, string referenceEntryIdsJson, Guid? inputAssetReferenceId,
+        Guid? parentDraftId, string provider, string model, string geometrySnapshotJson, string layoutHash,
+        IReadOnlyList<Guid>? inputSourceReferenceIds = null, string? contentFingerprint = null, int? seed = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(baseReferenceId, Guid.Empty);
+        ArgumentOutOfRangeException.ThrowIfEqual(patchPanelId, Guid.Empty);
+        var draft = CreateForPage(workspaceId, seriesId, chapterId, pageId, pipelineStageId, tool, requestedByUserId,
+            instruction, prompt, promptTemplate, bibleRevisionIdsJson, referenceEntryIdsJson, inputAssetReferenceId,
+            parentDraftId, provider, model, geometrySnapshotJson, layoutHash, inputSourceReferenceIds, contentFingerprint, seed);
+        draft.Kind = AiImageDraftKind.Patch;
+        draft.BaseReferenceId = baseReferenceId;
+        draft.PatchPanelId = patchPanelId;
+        return draft;
+    }
+
     /// <summary>
     /// Nháp Model Sheet cho mục Bible (Plan 19 AIIMG-02, Q45): chỉ Editor sinh; không gắn Chapter / Page / Panel / bước nên không có
     /// AiWorkflowRun (run bắt buộc gắn Chapter). Truy vết nằm ở chính nháp (prompt, template, model, SHA) và bản Bible tạo khi Dùng.
@@ -123,6 +193,7 @@ public class AiImageDraft : BaseEntity
             WorkspaceId = workspaceId,
             SeriesId = seriesId,
             BibleEntryId = bibleEntryId,
+            Kind = AiImageDraftKind.Bible,
             Tool = AiImageTool.TextToImage,
             Purpose = AiImageDraftPurpose.Draft,
             Status = AiImageDraftStatus.Queued,
@@ -151,9 +222,33 @@ public class AiImageDraft : BaseEntity
         StartedAt = DateTime.UtcNow;
     }
 
-    public void MarkReady(Guid assetId, string sha256, string provider, string model)
+    public void HoldReservation(long tokens)
+    {
+        if (Status is not (AiImageDraftStatus.Queued or AiImageDraftStatus.Running))
+            throw new InvalidOperationException($"Nháp đang ở {Status}, không giữ chỗ token được.");
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tokens);
+        if (ReservedTokens != 0) throw new InvalidOperationException("Nháp đã giữ chỗ token.");
+        ReservedTokens = tokens;
+        ReservationSettled = false;
+    }
+
+    public long TakeReservation()
+    {
+        if (ReservationSettled) return 0;
+        ReservationSettled = true;
+        return ReservedTokens;
+    }
+
+    public void ExcludeFromTryLimit() => CountsTowardTryLimit = false;
+
+    public void CountReturnedImage() => CountsTowardTryLimit = true;
+
+    public void MarkReady(Guid assetId, string sha256, string provider, string model,
+        AiImageCheckResult? checkResult = null, string? canvasTransformJson = null)
     {
         if (Status != AiImageDraftStatus.Running) throw new InvalidOperationException($"Nháp đang ở {Status}.");
+        CheckResultJson = checkResult is null ? null : JsonSerializer.Serialize(checkResult, JsonSerializerOptions.Web);
+        CanvasTransformJson = canvasTransformJson;
         Status = AiImageDraftStatus.Ready;
         AssetId = assetId;
         Sha256 = sha256;
@@ -185,6 +280,7 @@ public class AiImageDraft : BaseEntity
     public void MarkUsed(Guid assetReferenceId, Guid userId)
     {
         if (Status != AiImageDraftStatus.Ready) throw new InvalidOperationException($"Nháp đang ở {Status}, không dùng được.");
+        if (CheckResult is { BlockingErrors.Count: > 0 }) throw new InvalidOperationException("Nháp có lỗi chặn.");
         Status = AiImageDraftStatus.Used;
         UsedAssetReferenceId = assetReferenceId;
         DecidedByUserId = userId;
@@ -204,6 +300,7 @@ public class AiImageDraft : BaseEntity
     {
         if (Status is not (AiImageDraftStatus.Ready or AiImageDraftStatus.Queued or AiImageDraftStatus.Failed))
             throw new InvalidOperationException($"Nháp đang ở {Status}, không bỏ được.");
+        if (Status == AiImageDraftStatus.Queued) ExcludeFromTryLimit();
         Status = AiImageDraftStatus.Discarded;
         DecidedByUserId = userId;
         DecidedAt = DateTime.UtcNow;

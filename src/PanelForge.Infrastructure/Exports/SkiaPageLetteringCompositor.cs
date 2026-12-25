@@ -187,7 +187,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
             }
         }
 
-        using var font = new SKFont(Typeface(style), style.FontSize) { Subpixel = true };
+        using var font = NewFont(Typeface(style), style.FontSize);
         var glyphs = style.HasGlyphEffects;
         var maxScale = glyphs ? GlyphMaxScale(style) : 1;
         var layout = LayoutBalloon(el.Text.Trim(), style, ap.Shape, w, h, (s, size) =>
@@ -304,7 +304,7 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
     /// <summary>Chú thích SFX giữ gốc: một dòng, căn giữa quanh điểm neo, viền trắng mỏng để đọc được trên tranh.</summary>
     private static void DrawGloss(SKCanvas canvas, ExportGloss g)
     {
-        using var font = new SKFont(Typeface(g.FontFamily, false, false), g.FontSize) { Subpixel = true };
+        using var font = NewFont(Typeface(g.FontFamily, false, false), g.FontSize);
         var baseline = (float)(g.Y - font.Metrics.Ascent);
         using var halo = new SKPaint
         {
@@ -563,6 +563,10 @@ public sealed class SkiaPageLetteringCompositor : IPageLetteringCompositor
         var c = SKColor.TryParse(hex, out var parsed) ? parsed : SKColors.Black;
         return c.WithAlpha((byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255));
     }
+
+    /// <summary>Tắt hinting: FreeType (Linux) chỉnh nét theo lưới điểm ảnh làm chữ rộng ra, lệch với Windows và bản xem trước.</summary>
+    private static SKFont NewFont(SKTypeface typeface, float size) =>
+        new(typeface, size) { Subpixel = true, Hinting = SKFontHinting.None };
 
     private static SKTypeface Typeface(TextStyle s) => Typeface(s.FontFamily, s.Bold, s.Italic);
 

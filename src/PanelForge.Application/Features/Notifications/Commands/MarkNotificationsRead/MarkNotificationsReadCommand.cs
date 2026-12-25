@@ -8,6 +8,29 @@ namespace PanelForge.Application.Features.Notifications.Commands.MarkNotificatio
 /// <summary>Đánh dấu đã đọc một thông báo (NotificationId) hoặc tất cả của người gọi (NotificationId = null). Trả số thông báo vừa đổi.</summary>
 public sealed record MarkNotificationsReadCommand(Guid UserId, Guid? NotificationId = null) : IRequest<Result<int>>;
 
+/// <summary>Đưa một thông báo của người gọi về chưa đọc. Trả 1 nếu vừa đổi, 0 nếu vốn chưa đọc.</summary>
+public sealed record MarkNotificationUnreadCommand(Guid UserId, Guid NotificationId) : IRequest<Result<int>>;
+
+public sealed class MarkNotificationUnreadCommandHandler : IRequestHandler<MarkNotificationUnreadCommand, Result<int>>
+{
+    private readonly IPanelForgeDbContext _db;
+
+    public MarkNotificationUnreadCommandHandler(IPanelForgeDbContext db) => _db = db;
+
+    public async Task<Result<int>> Handle(MarkNotificationUnreadCommand cmd, CancellationToken ct)
+    {
+        var notification = await _db.Notifications
+            .FirstOrDefaultAsync(n => n.Id == cmd.NotificationId && n.UserId == cmd.UserId, ct);
+        if (notification is null)
+            return Result<int>.Failure($"Thông báo {cmd.NotificationId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (notification.ReadAt is null) return Result<int>.Success(0);
+
+        notification.MarkUnread();
+        await _db.SaveChangesAsync(ct);
+        return Result<int>.Success(1);
+    }
+}
+
 public sealed class MarkNotificationsReadCommandHandler : IRequestHandler<MarkNotificationsReadCommand, Result<int>>
 {
     private readonly IPanelForgeDbContext _db;

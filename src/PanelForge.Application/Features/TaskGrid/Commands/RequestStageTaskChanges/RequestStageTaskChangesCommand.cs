@@ -52,6 +52,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
 {
     /// <summary>ASG-12: màn duyệt không gửi hạn sửa thì yêu cầu sửa vẫn có hạn, bằng hạn gợi ý +2 ngày.</summary>
     public const int DefaultReworkDays = 2;
+    private const string ClaimedByOtherMessage = "Ô này đang do người khác duyệt.";
 
     private readonly IPanelForgeDbContext _db;
     private readonly IPageRepository _pages;
@@ -162,7 +163,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             var refIds = pending?.ArtworkReferenceIds ?? [];
             var aiPanels = (await _db.AssetReferences.AsNoTracking().Where(r => refIds.Contains(r.Id)).ToListAsync(ct))
                 .Where(r => r.HasAiLineage).Select(r => r.PanelId).ToHashSet();
-            if (deviated.FirstOrDefault(i => !aiPanels.Contains(i.PanelId)) is { } notAi)
+            if (!aiPanels.Contains(null) && deviated.FirstOrDefault(i => !aiPanels.Contains(i.PanelId)) is { } notAi)
                 return Fail($"Bản nộp của khung {notAi.PanelId} không có ảnh AI; lý do \"lệch bước trước\" chỉ dùng cho bản có AI.",
                     ResultErrorCodes.Validation);
         }
@@ -199,6 +200,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                 return Fail("Ô này không ở trạng thái chờ duyệt.", ResultErrorCodes.Conflict);
             if (HolderOf(task) == cmd.UserId)
                 return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+            if (ClaimedByOther(task)) return Fail(ClaimedByOtherMessage, ResultErrorCodes.Conflict);
         }
 
         // ── Q35 / BR-39: Mỗi mục sinh đúng 1 ChangeRequest cho panelId đó ──
@@ -287,8 +289,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             var submission = await TaskGridRules.PendingSubmissionAsync(_db, cell, ct);
             if (HolderOf(cell) == cmd.UserId || submission?.SubmittedByUserId == cmd.UserId)
                 return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
-            if (cell.Status == StageTaskStatus.UnderReview && cell.ReviewerUserId is { } reviewer && reviewer != cmd.UserId)
-                return Fail("Ô này đang do người khác duyệt.", ResultErrorCodes.Conflict);
+            if (ClaimedByOther(cell)) return Fail(ClaimedByOtherMessage, ResultErrorCodes.Conflict);
             try
             {
                 if (cell.Status == StageTaskStatus.Submitted) cell.OpenReview(cmd.UserId);
@@ -300,6 +301,9 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             Notify(cell);
             return null;
         }
+
+        bool ClaimedByOther(StageTask cell) =>
+            cell.Status == StageTaskStatus.UnderReview && cell.ReviewerUserId is { } reviewer && reviewer != cmd.UserId;
 
         void Notify(StageTask cell)
         {

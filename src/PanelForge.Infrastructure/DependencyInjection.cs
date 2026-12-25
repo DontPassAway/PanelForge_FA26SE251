@@ -105,6 +105,7 @@ public static class DependencyInjection
         services.AddSingleton<ITotpService, OtpNetTotpService>();
         services.AddSingleton<IReadHeartbeatBuffer, ReadHeartbeatBuffer>();
         services.AddSingleton<IExternalIdentityVerifier, FirebaseIdentityVerifier>();
+        services.AddSingleton<IPushSender, FcmPushSender>();
 
         // Google Play Billing: xác thực purchaseToken với Google Play Developer API trước khi cộng Ví.
         services.AddHttpClient<ISepayTransactionsClient, SepayTransactionsClient>();
@@ -127,6 +128,7 @@ public static class DependencyInjection
         services.AddSingleton<IChapterExportRenderer, PanelForge.Infrastructure.Exports.SkiaChapterExportRenderer>();
         services.AddSingleton<IImageThumbnailer, PanelForge.Infrastructure.Exports.SkiaImageThumbnailer>();
         services.AddSingleton<IPageLetteringCompositor, PanelForge.Infrastructure.Exports.SkiaPageLetteringCompositor>();
+        services.AddSingleton<IPageFrameRenderer, PanelForge.Infrastructure.Exports.SkiaPageFrameRenderer>();
 
         // ── AI Configuration & Security (UC-02, NFR-03) ────────────────────────
         // TASK-352: khi deploy đặt DataProtection__KeysPath (volume) để khoá giải mã API key AI / link asset

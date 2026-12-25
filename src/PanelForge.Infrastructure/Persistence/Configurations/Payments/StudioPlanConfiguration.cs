@@ -10,7 +10,7 @@ internal sealed class StudioPlanConfiguration : IEntityTypeConfiguration<StudioP
     {
         builder.ToTable("studio_plans", t =>
         {
-            // OPS-43: chỉ gói mở Studio được giá 0đ; gói mua thêm vẫn phải có giá.
+            // Giá 0đ chỉ còn cho dòng gói Miễn phí cũ (OPS-43); StudioPlan chặn tạo mới từ Q67, nên không siết ràng buộc này.
             t.HasCheckConstraint("ck_studio_plans_price_valid", "price_vnd > 0 OR (price_vnd = 0 AND kind = 'OpenStudio')");
             t.HasCheckConstraint("ck_studio_plans_max_studios",
                 "(kind = 'OpenStudio' AND max_studios BETWEEN 1 AND 100) OR (kind = 'TopUp' AND max_studios IS NULL)");

@@ -21,6 +21,7 @@ using Xunit;
 
 namespace PanelForge.UnitTests.Integration;
 
+[Collection(PostgresCollection.Name)]
 public class BibleWorkflowPostgresIntegrationTests
 {
     private static readonly string AdminConn = PostgresTestConnection.Admin;

@@ -76,11 +76,11 @@ public class SeriesCommandTests
         result.Value.WorkspaceId.Should().Be(workspaceId);
     }
 
-    /// <summary>Q45 (Plan 19): Producer bật AI sinh ảnh ngay trong modal tạo Series, chỉ khi Studio đã bật AI.</summary>
+    /// <summary>TASK-445: key ảnh do Admin cấu hình toàn hệ thống, Producer bật AI sinh ảnh khi tạo Series mà không cần Studio có cấu hình AI riêng.</summary>
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task CreateSeries_WithAiImageOn_RequiresStudioAi(bool studioAiEnabled, bool expectSuccess)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CreateSeries_WithAiImageOn_DoesNotNeedStudioAiConfig(bool studioAiEnabled)
     {
         var workspaceId = Guid.NewGuid();
         var userId = Guid.NewGuid();
@@ -102,11 +102,10 @@ public class SeriesCommandTests
         _dbContextMock.Setup(db => db.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
         var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
-            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.SuggestOnly), CancellationToken.None);
+            new CreateSeriesCommand(workspaceId, userId, "AI Series", AiImageLevel: AiImageLevel.DraftPerStep), CancellationToken.None);
 
-        result.IsSuccess.Should().Be(expectSuccess, result.ErrorMessage);
-        if (expectSuccess) result.Value!.AiImageLevel.Should().Be(AiImageLevel.SuggestOnly);
-        else result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.AiDisabled);
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
     }
 
     /// <summary>
@@ -257,8 +256,8 @@ public class SeriesCommandTests
         stages.Single(s => s.Slug == "review").Track.Should().BeNull();
         stages.Single(s => s.Slug == "review").AllowedRole.Should().Be(WorkspaceRole.Editor);
         stages.Single(s => s.Slug == "review").IsApprovalGate.Should().BeTrue();
-        // Quyết định 2026-11-28: chỉ Gate 2 theo trang + Gate 3 chốt chương; Review cấp chương tắt mặc định
-        stages.Single(s => s.Slug == "review").IsEnabled.Should().BeFalse();
+        // fe9aaf75: bật lại Review cấp chương (Producer giao hoặc tự duyệt)
+        stages.Single(s => s.Slug == "review").IsEnabled.Should().BeTrue();
         // Quyết định 2026-11-29: Editor duyệt Pencil (trước Ink) và Letter (trang ghép, bước cuối); Ink không có cổng
         stages.Where(s => s.Slug is "pencil" or "letter").Should().OnlyContain(s => s.IsApprovalGate);
         stages.Single(s => s.Slug == "ink").IsApprovalGate.Should().BeFalse();
@@ -295,35 +294,6 @@ public class SeriesCommandTests
         // Assert
         result.IsSuccess.Should().BeFalse();
         result.ErrorMessage.Should().Contain("Producer");
-    }
-
-    /// <summary>STY-15 (spec V3 §6.3 X12): DraftPerStep bị ẩn, tạo hay sửa Series với mức này trả Validation (400).</summary>
-    [Fact]
-    public async Task CreateSeries_WithDraftPerStep_IsRejected()
-    {
-        var result = await new CreateSeriesCommandHandler(_dbContextMock.Object).Handle(
-            new CreateSeriesCommand(Guid.NewGuid(), Guid.NewGuid(), "AI Series", AiImageLevel: AiImageLevel.DraftPerStep),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
-    }
-
-    [Fact]
-    public async Task UpdateSeries_WithDraftPerStep_IsRejected_ButLegacySeriesStaysReadable()
-    {
-        var series = Series.Create(Guid.NewGuid(), "Legacy", ReadingDirection.LeftToRight);
-        series.SetAiImageLevel(AiImageLevel.DraftPerStep);
-        _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { series }));
-
-        var result = await new UpdateSeriesCommandHandler(_dbContextMock.Object).Handle(
-            new UpdateSeriesCommand(series.Id, Guid.NewGuid(), "Legacy", null, ReadingDirection.LeftToRight,
-                AiImageLevel: AiImageLevel.DraftPerStep),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
-        series.AiImageLevel.Should().Be(AiImageLevel.DraftPerStep);
     }
 
     [Fact]

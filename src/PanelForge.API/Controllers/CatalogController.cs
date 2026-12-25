@@ -39,6 +39,7 @@ public class CatalogController : ControllerBase
     /// <summary>
     /// GET /api/catalog/series — danh sách Series có ít nhất một chương Published. <c>?lang=</c> (GAP-05) chỉ giữ Series
     /// đã có chương lên Catalog ở ngôn ngữ đó; mỗi Series trả <c>availableLanguages</c> và <c>originalLanguage</c>.
+    /// <c>?status=all|ongoing|completed</c> lọc trạng thái; <c>?sort=updated|views|newest</c> chọn thứ tự (mặc định updated).
     /// </summary>
     [HttpGet("series")]
     [ProducesResponseType(typeof(PagedResult<PublicSeriesDto>), StatusCodes.Status200OK)]
@@ -48,9 +49,12 @@ public class CatalogController : ControllerBase
         [FromQuery] int pageIndex = 1,
         [FromQuery] int pageSize = 20,
         [FromQuery] string? lang = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? sort = null,
         CancellationToken cancellationToken = default)
     {
-        var result = await _mediator.Send(new GetPublicCatalogQuery(search, genre, pageIndex, pageSize, lang), cancellationToken);
+        var result = await _mediator.Send(
+            new GetPublicCatalogQuery(search, genre, pageIndex, pageSize, lang, status, sort), cancellationToken);
         return result.IsSuccess
             ? Ok(result.Value)
             : BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode });

@@ -173,18 +173,23 @@ public class AssignmentReminderTests
     }
 
     [Fact]
-    public async Task ChangeRequest_Overdue_NotifiesResponsibleUserOnce()
+    public async Task ChangeRequest_Overdue_NotifiesResponsibleAndEditor_ThenProducer()
     {
-        var cr = ChangeRequest.CreateForStageTask(Guid.NewGuid(), _chapter.Id, _artist, Guid.NewGuid(),
+        var editor = Guid.NewGuid();
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, editor, WorkspaceRole.Member));
+        _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, editor, WorkspaceRole.Editor));
+        var cr = ChangeRequest.CreateForStageTask(Guid.NewGuid(), _chapter.Id, _artist, editor,
             "Chỉnh sửa bubble thoại trang 3", dueDate: Now.AddHours(-4));
         _db.ChangeRequests.Add(cr);
         await _db.SaveChangesAsync();
 
-        (await RunAsync()).Should().Be(1);
+        (await RunAsync()).Should().Be(2);
         (await RunAsync()).Should().Be(0);
 
-        _db.Notifications.Should().ContainSingle(n =>
-            n.UserId == _artist && n.AssignmentId == cr.WorkItemId && n.Type == NotificationType.ChangeRequestOverdue && n.ChapterId == _chapter.Id);
+        _db.Notifications.Should().OnlyContain(n => n.Type == NotificationType.ChangeRequestOverdue && n.ChapterId == _chapter.Id);
+        _db.Notifications.Select(n => n.UserId).Should().BeEquivalentTo([_artist, editor]);
+
+        (await RunAsync(Now.AddHours(24))).Should().Be(3, "quá hạn thêm 24 giờ thì Producer (chủ Studio) cũng nhận");
     }
 
     [Fact]

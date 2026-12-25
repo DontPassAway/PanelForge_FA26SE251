@@ -120,6 +120,8 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     }
 
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<ReaderNotificationPreference> ReaderNotificationPreferences => Set<ReaderNotificationPreference>();
+    public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<ChangeRequest> ChangeRequests => Set<ChangeRequest>();
     public DbSet<ConsistencyFinding> ConsistencyFindings => Set<ConsistencyFinding>();
     public DbSet<PanelForge.Domain.Entities.Preview.PreviewLink> PreviewLinks => Set<PanelForge.Domain.Entities.Preview.PreviewLink>();
@@ -179,6 +181,13 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
             ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM chapters WHERE id = {chapterId} FOR UPDATE", cancellationToken)
             : Task.CompletedTask;
 
+    public async Task LockAiImageDraftAsync(AiImageDraft draft, CancellationToken cancellationToken = default)
+    {
+        if (Database.IsRelational())
+            await Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM ai_image_drafts WHERE id = {draft.Id} FOR UPDATE", cancellationToken);
+        await Entry(draft).ReloadAsync(cancellationToken);
+    }
+
     public void DiscardChanges()
     {
         foreach (var entry in ChangeTracker.Entries().ToList())
@@ -197,9 +206,10 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
         }
     }
 
+    // NO KEY UPDATE: không chặn các INSERT có khoá ngoại tới studio_workspaces (ai_usage_records, ai_workflow_runs...).
     public Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default) =>
         Database.IsRelational()
-            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR UPDATE", cancellationToken)
+            ? Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM studio_workspaces WHERE id = {workspaceId} FOR NO KEY UPDATE", cancellationToken)
             : Task.CompletedTask;
 
     // NO KEY UPDATE: không chặn các INSERT có khoá ngoại tới users (ví, bình luận, lượt đọc...).

@@ -7,7 +7,7 @@ on:
   pull_request:
     branches: [ "main", "dev" ]
   push:
-    branches: [ "main", "dev", "deploy", "trungkien" ]
+    branches: [ "main", "dev", "deploy", "trungkien", "tam" ]
   schedule:
     - cron: '0 2 * * 1'
   workflow_dispatch:

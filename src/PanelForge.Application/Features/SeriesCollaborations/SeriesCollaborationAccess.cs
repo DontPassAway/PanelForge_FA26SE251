@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Collaboration;
+using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.SeriesCollaborations;
@@ -18,6 +20,31 @@ internal static class SeriesCollaborationAccess
     public static Task<bool> IsProducerOfAsync(IPanelForgeDbContext db, Guid userId, Guid studioWorkspaceId, CancellationToken ct) =>
         ProducerStudioIds(db, userId).AnyAsync(id => id == studioWorkspaceId, ct);
 
+    /// <summary>Series phía Studio của hợp tác đang chạy, khi người gọi là chủ nguyên tác trong không gian viết riêng.</summary>
+    public static async Task<Result<Guid>> OwnedActiveStudioSeriesAsync(
+        IPanelForgeDbContext db, Guid sourceSeriesId, Guid userId, CancellationToken ct)
+    {
+        var source = await db.Series.AsNoTracking()
+            .Where(s => s.Id == sourceSeriesId)
+            .Select(s => new { s.Workspace.Kind, s.Workspace.OwnerId })
+            .FirstOrDefaultAsync(ct);
+        if (source is null) return Result<Guid>.Failure("Series không tồn tại.", ResultErrorCodes.NotFound);
+        if (source.Kind != WorkspaceKind.Personal || source.OwnerId != userId)
+            return Result<Guid>.Failure("Chỉ chủ Series trong không gian viết riêng được gửi chương sang Studio.", ResultErrorCodes.Forbidden);
+
+        var studioSeriesId = await db.SeriesCollaborations.AsNoTracking()
+            .Where(c => c.SourceSeriesId == sourceSeriesId && c.Status == SeriesCollaborationStatus.Active)
+            .Select(c => c.StudioSeriesId)
+            .FirstOrDefaultAsync(ct);
+        return studioSeriesId is { } id
+            ? Result<Guid>.Success(id)
+            : Result<Guid>.Failure("Series này chưa có hợp tác đang chạy với Studio.", ResultErrorCodes.Conflict);
+    }
+
+    /// <summary>COL-12: chương đi sang Studio khi đã có bản kịch bản lưu.</summary>
+    public static IQueryable<Chapter> ImportableChapters(IPanelForgeDbContext db) =>
+        db.Chapters.Where(c => c.Status != ChapterStatus.Archived && db.ScriptVersions.Any(v => v.ChapterId == c.Id));
+
     public static async Task<IReadOnlyList<SeriesCollaborationDto>> ToDtosAsync(
         IPanelForgeDbContext db, IReadOnlyList<SeriesCollaboration> items, CancellationToken ct)
     {
@@ -32,6 +59,12 @@ internal static class SeriesCollaborationAccess
         var chapters = await db.Chapters.AsNoTracking().Where(c => chapterIds.Contains(c.Id))
             .ToDictionaryAsync(c => c.Id, c => new { c.ChapterNumber, c.Title }, ct);
 
+        var pendingIds = items.Where(c => c.Status == SeriesCollaborationStatus.Pending).Select(c => c.SourceSeriesId).Distinct().ToList();
+        var importChapters = await ImportableChapters(db).Where(c => pendingIds.Contains(c.SeriesId))
+            .GroupBy(c => c.SeriesId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var importEntries = await db.BibleEntries.Where(e => pendingIds.Contains(e.SeriesBible.SeriesId))
+            .GroupBy(e => e.SeriesBible.SeriesId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+
         return items.Select(c => new SeriesCollaborationDto(
                 c.Id, c.SourceSeriesId, series.GetValueOrDefault(c.SourceSeriesId) ?? string.Empty,
                 c.StudioWorkspaceId, studios.GetValueOrDefault(c.StudioWorkspaceId) ?? string.Empty,
@@ -43,7 +76,9 @@ internal static class SeriesCollaborationAccess
                         : new SeriesCollaborationSampleDto(s.ChapterId, 0, null, s.ScriptVersionId))
                     .OrderBy(s => s.ChapterNumber)
                     .ToList(),
-                c.StudioSeriesId))
+                c.StudioSeriesId,
+                c.Status == SeriesCollaborationStatus.Pending ? importChapters.GetValueOrDefault(c.SourceSeriesId) : null,
+                c.Status == SeriesCollaborationStatus.Pending ? importEntries.GetValueOrDefault(c.SourceSeriesId) : null))
             .ToList();
     }
 }

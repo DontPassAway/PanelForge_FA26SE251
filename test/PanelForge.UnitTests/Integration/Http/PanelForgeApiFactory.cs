@@ -34,6 +34,7 @@ public sealed class PanelForgeApiFactory : WebApplicationFactory<Program>, IAsyn
         builder.UseSetting("JwtSettings:ExpiryMinutes", "30");
         builder.UseSetting("Firebase:ProjectId", ""); // không khởi tạo Firebase thật dù máy dev có appsettings
         builder.UseSetting("Seed:Demo", "false");
+        builder.UseSetting("Swagger:Enabled", "true"); // ngoài Development Swagger tắt mặc định; test cần swagger.json
 
         // Worker nền (export, nhắc hạn, AI sweeper...) poll DB liên tục: tắt để test ổn định.
         builder.ConfigureTestServices(services =>

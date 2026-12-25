@@ -9,6 +9,7 @@ using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Notifications.Reader;
 
 namespace PanelForge.Application.Features.Payments.Commands.VerifyGooglePlayPurchase;
 
@@ -164,9 +165,9 @@ public sealed class VerifyGooglePlayPurchaseCommandHandler
             bankAccountName: "Google Play Billing");
         tx.Approve(command.UserId, DateTime.UtcNow);
         _db.PaymentTransactions.Add(tx);
+        if (ReaderNotifications.ForWallet(tx) is { } notice) _db.Notifications.Add(notice); // TASK-43
 
         wallet.AddBalance(amountVnd);
-        _db.Notifications.Add(Notification.TopupCredited(command.UserId, orderCode, amountVnd));
 
         _db.AuditLogs.Add(AuditLog.Create(
             action: "GOOGLE_PLAY_TOPUP",

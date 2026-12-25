@@ -100,7 +100,8 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
                 ? await _dbContext.Users.Where(u => u.Id == authorId).Select(u => u.FullName).FirstOrDefaultAsync(cancellationToken)
                 : null,
             CanEditBasics: query.UserId is { } editorId
-                && await SeriesEditAccess.LevelAsync(_dbContext, series, editorId, cancellationToken) != SeriesEditLevel.None
+                && await SeriesEditAccess.LevelAsync(_dbContext, series, editorId, cancellationToken) != SeriesEditLevel.None,
+            AiTriesPerPageStage: series.AiTriesPerPageStage
         );
 
         return Result<SeriesDetailDto>.Success(detail);

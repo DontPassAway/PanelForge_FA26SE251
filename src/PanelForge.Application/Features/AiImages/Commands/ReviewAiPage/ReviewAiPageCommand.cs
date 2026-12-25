@@ -5,6 +5,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
+using PanelForge.Application.Features.AiImages.Commands.AiChapterSubmissions;
 using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Domain.Entities.Ai;
@@ -55,6 +56,8 @@ public sealed class ReviewAiPageCommandHandler : IRequestHandler<ReviewAiPageCom
             return Fail("AI sinh ảnh đang tắt cho Series này.", ResultErrorCodes.AiDisabled);
         if (chapter.Status != ChapterStatus.InProduction)
             return Fail($"Chương đang ở trạng thái {chapter.Status}; chỉ duyệt ảnh AI khi chương đang sản xuất.", ResultErrorCodes.Conflict);
+        if (await AiChapterSubmissionAccess.GridDeniedReasonAsync(_db, chapter.Id, ct) is { } grid)
+            return Fail(grid, ResultErrorCodes.Conflict);
 
         var submission = await AiChapterSubmissionRules.EvaluateAsync(_db, chapter.Id, ct);
         if (submission.State == AiChapterSubmissionState.Editing)

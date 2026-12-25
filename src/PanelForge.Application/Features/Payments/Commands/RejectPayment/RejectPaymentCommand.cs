@@ -4,6 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Payments.Common;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Notifications.Reader;
 
 namespace PanelForge.Application.Features.Payments.Commands.RejectPayment;
 
@@ -36,6 +37,7 @@ public sealed class RejectPaymentCommandHandler : IRequestHandler<RejectPaymentC
             return Result<string>.Failure($"Giao dịch đã ở trạng thái {tx.Status}, không thể từ chối.", ResultErrorCodes.Validation);
 
         tx.Reject(command.ProducerUserId, command.Reason);
+        if (ReaderNotifications.ForWallet(tx) is { } notice) _db.Notifications.Add(notice); // TASK-43 (đơn nạp Ví)
         await _db.SaveChangesAsync(ct);
 
         return Result<string>.Success($"Đã từ chối giao dịch {tx.OrderCode}.");

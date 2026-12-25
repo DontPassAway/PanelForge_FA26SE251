@@ -108,9 +108,9 @@ public class StudioResourcePoolTests
     }
 
     [Fact]
-    public async Task FreePlanPool_SmallerThanPolicy_DefaultShareIsPoolRemainder()
+    public async Task Pool_SmallerThanPolicy_DefaultShareIsPoolRemainder()
     {
-        await BuyPackage(maxStudios: 1, priceVnd: 0, name: "Miễn phí", storageBytes: Gb, aiTokens: 200_000);
+        await BuyPackage(maxStudios: 1, storageBytes: Gb, aiTokens: 200_000);
 
         var before = await Resources();
         before.SuggestedStorageBytes.Should().Be(Gb, "gợi ý không vượt kho còn lại");
@@ -326,7 +326,8 @@ public class StudioResourcePoolTests
         second.Summary.PackageSales!.Sum(x => x.RevenueVnd).Should().Be(170_000m);
         var extra = (await handler.Handle(range with { PackageType = "StudioResources" }, default)).Value!;
         extra.Summary.TotalRevenueVnd.Should().Be(70_000m);
-        (await handler.Handle(range with { PackageType = "ChapterUnlock" }, default)).IsSuccess.Should().BeFalse();
+        // Admin rebuild: lọc theo mọi loại giao dịch hợp lệ; sổ nền tảng không có doanh thu mở chương.
+        (await handler.Handle(range with { PackageType = "ChapterUnlock" }, default)).Value!.Summary.TotalRevenueVnd.Should().Be(0m);
         (await handler.Handle(range with { To = range.From }, default)).IsSuccess.Should().BeFalse();
     }
 }

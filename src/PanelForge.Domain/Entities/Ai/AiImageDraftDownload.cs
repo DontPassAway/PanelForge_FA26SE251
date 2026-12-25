@@ -12,7 +12,7 @@ public class AiImageDraftDownload : BaseEntity
     public Guid WorkspaceId { get; private set; }
     public Guid DraftId { get; private set; }
     public Guid PageId { get; private set; }
-    public Guid PanelId { get; private set; }
+    public Guid? PanelId { get; private set; }
     public Guid PipelineStageId { get; private set; }
     public Guid UserId { get; private set; }
     /// <summary>Version artwork đã ghi lượt tải này (dấu nguồn AI hoặc dấu "từng tải AI"); null = chưa có lần tải lên nào sau đó.</summary>
@@ -24,8 +24,8 @@ public class AiImageDraftDownload : BaseEntity
     {
         WorkspaceId = draft.WorkspaceId,
         DraftId = draft.Id,
-        PageId = draft.PageId ?? throw new InvalidOperationException("Nháp Model Sheet Bible không gắn panel."),
-        PanelId = draft.PanelId ?? throw new InvalidOperationException("Nháp Model Sheet Bible không gắn panel."),
+        PageId = draft.PageId ?? throw new InvalidOperationException("Nháp Model Sheet Bible không gắn với trang, không tạo lượt tải artwork được."),
+        PanelId = draft.PanelId,
         PipelineStageId = draft.PipelineStageId
             ?? throw new InvalidOperationException("Ảnh tham khảo không có bước, không tải ảnh gốc được."),
         UserId = userId,

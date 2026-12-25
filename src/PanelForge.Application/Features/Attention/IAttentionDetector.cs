@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -28,7 +29,13 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
 {
     public DateTime Now { get; } = now;
     public AttentionOptions Options { get; } = options;
+    public bool IsPlatformScan => producerId == null;
     public DateTime DueThrough => Now.AddHours(Options.LeadHours);
+
+    private List<Guid>? admins;
+    public async Task<IReadOnlyList<Guid>> AdminsAsync(CancellationToken ct) =>
+        admins ??= await db.Users.Where(u => u.Role == SystemRole.Admin && u.IsActive)
+            .Select(u => u.Id).ToListAsync(ct);
     public IQueryable<Guid> WorkspaceIds => db.StudioWorkspaces.Where(w => producerId == null ||
         w.OwnerId == producerId || db.WorkspaceMembers.Any(m => m.WorkspaceId == w.Id && m.UserId == producerId
             && m.Role == WorkspaceRole.Producer && m.Status == WorkspaceMemberStatus.Active)).Select(w => w.Id);
@@ -61,5 +68,16 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
         if (!activeUsers.TryGetValue(seriesId, out var users))
             activeUsers.Add(seriesId, users = await SeriesRoles.ActiveUserIdsAsync(db, workspaceId, seriesId, ct));
         return users;
+    }
+
+    public DateTime ReviewQueueCutoff => Now.AddHours(-Options.ReviewQueueHours);
+
+    /// <summary>UHC-S2: bài chờ duyệt quá N giờ thì nhắc người duyệt, quá 2N thì thêm Producer.</summary>
+    public async Task<IReadOnlyList<Guid>> ReviewQueueRecipientsAsync(Guid workspaceId, Guid seriesId, Guid? submitterId,
+        DateTime waitingSince, CancellationToken ct)
+    {
+        var users = await AssignmentRules.ReviewerUserIdsAsync(db, workspaceId, seriesId, submitterId ?? Guid.Empty, ct);
+        if (waitingSince <= Now.AddHours(-2 * Options.ReviewQueueHours)) users.AddRange(await ProducersAsync(workspaceId, ct));
+        return users.Distinct().ToList();
     }
 }

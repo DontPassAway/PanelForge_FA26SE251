@@ -52,10 +52,6 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
 
     public async Task<Result<SeriesDto>> Handle(CreateSeriesCommand command, CancellationToken cancellationToken)
     {
-        // STY-15 (spec V3 §6.3 X12): DraftPerStep ẩn tới khi làm chế độ AI; Series cũ đang ở mức này vẫn đọc được.
-        if (command.AiImageLevel == AiImageLevel.DraftPerStep)
-            return Result<SeriesDto>.Failure("Chế độ AI tạo bản nháp từng bước chưa mở.", ResultErrorCodes.Validation);
-
         // 1. Kiểm tra Workspace có tồn tại không
         var workspace = await _dbContext.StudioWorkspaces.AsNoTracking()
             .Where(w => w.Id == command.WorkspaceId)
@@ -88,11 +84,6 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
         if (!Enum.IsDefined(readingDir) || !Enum.IsDefined(readerLayout))
             return Result<SeriesDto>.Failure("Hướng đọc hoặc kiểu hiển thị không hợp lệ.", ResultErrorCodes.Validation);
 
-        // Q45: Producer bật AI sinh ảnh ở cấp Series ngay khi tạo, chỉ khi Studio đã bật AI
-        if (command.AiImageLevel != AiImageLevel.Off
-            && !await _dbContext.WorkspaceAiConfigs.AnyAsync(c => c.WorkspaceId == command.WorkspaceId, cancellationToken))
-            return Result<SeriesDto>.Failure("Studio chưa có cấu hình AI nên chưa bật được AI sinh ảnh cho Series.", ResultErrorCodes.AiDisabled);
-
         // 4. Tạo Series entity
         DomainSeries series;
         try
@@ -101,8 +92,8 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
                 workspaceId: command.WorkspaceId,
                 title: command.Title,
                 readingDirection: readingDir,
-                synopsis: string.IsNullOrWhiteSpace(command.Synopsis) ? null : command.Synopsis.Trim(),
-                genre: string.IsNullOrWhiteSpace(command.Genre) ? "Shonen Manga" : command.Genre.Trim(),
+                synopsis: command.Synopsis,
+                genre: command.Genre ?? "",
                 format: command.Format ?? "B5 Tankōbon (600 DPI)",
                 releaseScheduleJson: null,
                 readerLayout: readerLayout

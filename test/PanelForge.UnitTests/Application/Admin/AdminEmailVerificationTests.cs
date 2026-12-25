@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.Auth.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Admin.Commands.ConfirmUserEmailByAdmin;
 using PanelForge.Application.Features.Admin.Commands.ResendUserVerificationByAdmin;

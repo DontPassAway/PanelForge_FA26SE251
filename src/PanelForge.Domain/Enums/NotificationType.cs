@@ -93,7 +93,7 @@ public enum NotificationType
     AiPageReturned = 44,
     /// <summary>Gửi Editor đã nộp khi Producer duyệt cả chương ảnh AI.</summary>
     AiChapterApproved = 45,
-    /// <summary>Gửi Producer của Studio khi Editor tự khoá Canon cho Model Sheet do AI sinh.</summary>
+    /// <summary>Giữ mã để đọc thông báo cũ. Không còn phát thông báo này.</summary>
     BibleCanonSelfLocked = 46,
     /// <summary>Gửi Producer khi Editor rút chương ảnh AI đã nộp về để chỉnh sửa.</summary>
     AiChapterReopened = 47,
@@ -115,10 +115,42 @@ public enum NotificationType
     WalletTopupCredited = 57,
     WalletRefundCredited = 58,
     PaymentExceptionRecorded = 59,
+    /// <summary>Gửi Editor đang giữ khoá duyệt quá lâu, rồi Producer (UHC-S1).</summary>
+    ReviewLockHeld = 60,
+    /// <summary>Gửi người duyệt khi bài nộp chờ quá lâu, rồi Producer (UHC-S2, S7, S8).</summary>
+    ReviewQueueStale = 61,
+    /// <summary>Gửi Producer và Publisher khi chương có nguy cơ trễ ngày phát hành (UHC-S6).</summary>
+    ReleaseAtRisk = 62,
+    /// <summary>Gửi người dịch khi ấn bản sắp đến hạn (UHC-S7).</summary>
+    EditionDue = 63,
+    /// <summary>Gửi người dịch, người giao và Producer khi ấn bản quá hạn (UHC-S7).</summary>
+    EditionOverdue = 64,
+    /// <summary>Gửi Artist khi thiết kế Bible sắp đến hạn, thêm Editor khi quá hạn (UHC-S8).</summary>
+    BibleDesignDue = 65,
+    /// <summary>Gửi Producer khi chương chưa bắt đầu sản xuất nằm yên quá lâu (UHC-S9).</summary>
+    PreProductionIdle = 66,
+
+    // ─── Độc giả (app Mobile, TASK-43) ───────────────────────────────────────
+
+    /// <summary>Gửi người theo dõi bộ truyện khi ấn bản họ đọc của một tập mới lên Catalog (SeriesId, ChapterId, Language).</summary>
+    NewEpisode = 67,
+    /// <summary>Đơn nạp Ví đã được xác nhận, tiền đã vào Ví (OrderCode, AmountVnd).</summary>
+    WalletTopupApproved = 68,
+    /// <summary>Đơn nạp Ví bị từ chối (OrderCode, AmountVnd).</summary>
+    WalletTopupRejected = 69,
+    /// <summary>Đơn nạp Ví VietQR quá hạn thanh toán mà chưa nhận được tiền (OrderCode, AmountVnd).</summary>
+    WalletTopupExpired = 70,
+    /// <summary>Quản trị viên hoàn tiền vào Ví (OrderCode, AmountVnd).</summary>
+    WalletRefunded = 71,
+    /// <summary>Thông báo hệ thống do Admin gửi mọi người dùng (bảo trì, đổi điều khoản...).</summary>
+    SystemAnnouncement = 72,
+
+    // ─── Người rời Studio/Series (UHC-02) ─────────────────────────────────────
+
     /// <summary>UHC-P3/P4/P5: người rời Studio hoặc Series để lại việc chưa giao; gửi Producer và Owner.</summary>
-    MemberWorkUnassigned = 70,
+    MemberWorkUnassigned = 73,
     /// <summary>UHC-P1: Editor bị gỡ hoặc đổi vai, ô đang giữ để duyệt về lại hàng đợi; gửi Producer và Owner.</summary>
-    ReviewLockReleased = 71,
+    ReviewLockReleased = 74,
     /// <summary>UHC-08: ô bị yêu cầu sửa nhưng người nộp đã rời, chờ Producer giao người; gửi Producer và Owner.</summary>
-    ReworkNeedsAssignee = 72
+    ReworkNeedsAssignee = 75
 }

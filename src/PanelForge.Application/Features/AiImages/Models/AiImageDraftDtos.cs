@@ -51,7 +51,16 @@ public sealed record AiImageDraftDto(
     int? Seed = null,
     // Plan 19 AIIMG-02: nháp Model Sheet cho mục Bible và bản Bible tạo ra khi Dùng
     Guid? BibleEntryId = null,
-    Guid? UsedBibleRevisionId = null)
+    Guid? UsedBibleRevisionId = null,
+    AiImageDraftKind Kind = AiImageDraftKind.Panel,
+    AiImageCheckResult? CheckResult = null,
+    int? TriesUsed = null,
+    int? TriesLimit = null,
+    long? EstimatedTokens = null,
+    bool CountsTowardTryLimit = false,
+    Guid? BaseReferenceId = null,
+    Guid? PatchPanelId = null,
+    Guid? ChangeRequestId = null)
 {
     public static AiImageDraftDto From(AiImageDraft d, int? queuePosition = null,
         AiImageDraftFreshness? freshness = null) => new(
@@ -62,7 +71,11 @@ public sealed record AiImageDraftDto(
         d.Status == AiImageDraftStatus.Queued ? queuePosition : null, d.PreviousPanelAssetReferenceId,
         Split(d.Prompt).Editable, Split(d.Prompt).Locked,
         freshness?.InputStageName, freshness?.InputVersionNumber, freshness?.InputIsCurrent, freshness?.ContentChanged, d.Seed,
-        d.BibleEntryId, d.UsedBibleRevisionId);
+        d.BibleEntryId, d.UsedBibleRevisionId, d.Kind, d.CheckResult, CountsTowardTryLimit: d.CountsTowardTryLimit,
+        BaseReferenceId: d.BaseReferenceId, PatchPanelId: d.PatchPanelId,
+        ChangeRequestId: d.Kind == AiImageDraftKind.Patch
+            ? PanelForge.Application.Features.AiImages.Common.PageDraftSnapshot.ReadChangeRequestId(d.GeometrySnapshotJson)
+            : null);
 
     private static (string Editable, string Locked) Split(string prompt)
     {
@@ -109,8 +122,21 @@ public sealed record UseAiImageDraftRequest(bool AcceptOutdatedContent = false);
 public sealed record RegenerateAiImageDraftRequest(string? Instruction = null, bool DiscardOldest = false, string? EditedPrompt = null,
     bool UseParentAsReference = false);
 
-/// <summary>Body tạo nháp Model Sheet cho mục Bible (Plan 19 AIIMG-02). Instruction = mô tả thêm của Editor (góc nhìn, trang phục...).</summary>
-public sealed record CreateBibleAiImageDraftRequest(string? Instruction = null, Guid? ParentDraftId = null);
+/// <summary>Body tạo nháp Model Sheet cho mục Bible (Plan 19 AIIMG-02). Instruction = mô tả thêm của Artist (góc nhìn, trang phục...).</summary>
+public sealed record CreateBibleAiImageDraftRequest(string? Instruction = null, Guid? ParentDraftId = null, Guid? TargetRevisionId = null);
 
 /// <summary>Body "Dùng" nháp Model Sheet: nộp ảnh làm Concept cho bản Bible hiện hành (Editor khác khoá Canon, BR-06).</summary>
-public sealed record UseBibleAiImageDraftRequest(int? ExpectedVersionNumber = null, string? Note = null);
+public sealed record UseBibleAiImageDraftRequest(int? ExpectedVersionNumber = null, string? Note = null, Guid? TargetRevisionId = null);
+
+public sealed record CreateAiPageDraftRequest(Guid StageId, string? Instruction = null);
+public sealed record CreateAiPatchDraftRequest(Guid ChangeRequestId, Guid PanelId);
+public sealed record AiPageBlock(string Code, string Message, IReadOnlyList<Guid>? PanelIds = null,
+    Guid? EntryId = null, Guid? RevisionId = null, string? EntryName = null, string? VariantName = null,
+    IReadOnlyList<string>? Terms = null);
+public sealed record AiPageEstimateDto(long EstimatedTokens, long ReservedTokens, long? RemainingTokens,
+    int TriesUsed, int TriesLimit, IReadOnlyList<AiPageBlock> Reasons)
+{
+    public bool CanGenerate => Reasons.Count == 0;
+    public IEnumerable<AiPageBlock> MissingVariants => Reasons.Where(r => r.Code == PanelForge.Application.Common.ResultErrorCodes.AiSheetMissing);
+    public IEnumerable<Guid> InvalidPanelIds => Reasons.SelectMany(r => r.PanelIds ?? []).Distinct();
+}

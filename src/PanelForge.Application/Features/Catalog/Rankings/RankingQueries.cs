@@ -146,7 +146,7 @@ internal static class RankingDetails
             return new RankingEntryDto(
                 RankingTypes.Chapter, e.Rank, metric, e.Reads, e.Reads, Movement(e),
                 c.SeriesId, c.SeriesTitle, GetPublicSeriesCoverQueryHandler.CoverUrl(c.SeriesId, c.SeriesCover),
-                c.StudioName, [c.Genre], PublicationStatuses.Of(c.IsCompleted), null,
+                c.StudioName, GenresOf(c.Genre), PublicationStatuses.Of(c.IsCompleted), null,
                 c.Id, c.ChapterNumber, c.Title, GetPublicChapterCoverQueryHandler.CoverUrl(c.Id, c.CoverImageSha256),
                 c.PublishedAt, c.OriginAuthorName);
         }).ToList();
@@ -176,10 +176,12 @@ internal static class RankingDetails
 
         return rows.ToDictionary(r => r.Id, r => new SeriesCard(
             r.Id, r.Title, GetPublicSeriesCoverQueryHandler.CoverUrl(r.Id, r.CoverImageSha256), r.StudioName,
-            [r.Genre], PublicationStatuses.Of(r.IsCompleted),
+            GenresOf(r.Genre), PublicationStatuses.Of(r.IsCompleted),
             r.Latest is null ? null : new RankingChapterRefDto(r.Latest.Id, r.Latest.ChapterNumber, r.Latest.Title, r.Latest.PublishedAt),
             r.OriginAuthorName));
     }
+
+    private static IReadOnlyList<string> GenresOf(string genre) => genre == "" ? [] : [genre];
 
     private static RankingMovementDto Movement(RankedEntry e) => new(e.Movement, e.PreviousRank, e.RankDelta);
 }
@@ -426,7 +428,7 @@ public sealed class GetCatalogGenresQueryHandler : IRequestHandler<GetCatalogGen
         var now = DateTime.UtcNow;
         var publicSeriesIds = RankingEngine.PublicChapters(_db, now, null).Select(c => c.SeriesId);
         var rows = await _db.Series.AsNoTracking()
-            .Where(s => publicSeriesIds.Contains(s.Id))
+            .Where(s => publicSeriesIds.Contains(s.Id) && s.Genre != "")
             .GroupBy(s => s.Genre)
             .Select(g => new { Genre = g.Key, Count = g.Count() })
             .ToListAsync(ct);

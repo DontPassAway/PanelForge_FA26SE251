@@ -9,6 +9,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Payments.Common;
 using PanelForge.Domain.Entities.Payments;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Notifications.Reader;
 
 namespace PanelForge.Application.Features.Payments.Commands.ProcessSePayWebhook;
 
@@ -126,7 +127,9 @@ public sealed partial class ProcessSePayWebhookCommandHandler
             return Done(SePayWebhookOutcome.IgnoredAmountTooLow, p, orderCode);
         }
 
-        if (await _db.PaymentExceptions.AnyAsync(e => e.ProviderReference == reference, ct))
+        // Đối soát có thể đã ghi "thiếu" trước khi webhook tới: ca đó còn mở thì vẫn cộng tiền, Admin đã xử lý rồi thì thôi.
+        var recorded = await _db.PaymentExceptions.FirstOrDefaultAsync(e => e.ProviderReference == reference, ct);
+        if (recorded is { AwaitsWebhook: false })
             return Done(SePayWebhookOutcome.IgnoredAlreadyProcessed, p, orderCode);
 
         if (manuallyApproved)
@@ -145,8 +148,12 @@ public sealed partial class ProcessSePayWebhookCommandHandler
         if (p.TransferAmount > tx.AmountVnd)
         {
             var excess = p.TransferAmount - tx.AmountVnd;
-            AddException(orderCode, tx.UserId, excess, PaymentExceptionReason.Overpaid, reference,
+            RecordException(recorded, orderCode, tx.UserId, excess, PaymentExceptionReason.Overpaid, reference,
                 p.ReferenceCode, p.AccountNumber ?? p.SubAccount, $"Chuyển dư {excess:N0} VNĐ.");
+        }
+        else
+        {
+            recorded?.Resolve(null, $"Webhook SePay tới sau đối soát, đã khớp đơn {orderCode}.");
         }
         await _db.SaveChangesAsync(ct);
 
@@ -174,18 +181,21 @@ public sealed partial class ProcessSePayWebhookCommandHandler
         string details,
         CancellationToken ct)
     {
-        var exists = await _db.PaymentExceptions.AnyAsync(e => e.ProviderReference == providerReference, ct);
-        if (exists) return;
+        var recorded = await _db.PaymentExceptions.FirstOrDefaultAsync(e => e.ProviderReference == providerReference, ct);
+        if (recorded is { AwaitsWebhook: false }) return;
 
-        AddException(orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details);
+        RecordException(recorded, orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details);
         await _db.SaveChangesAsync(ct);
     }
 
-    private void AddException(string orderCode, Guid? userId, decimal amountVnd, PaymentExceptionReason reason,
+    private void RecordException(PaymentException? recorded, string orderCode, Guid? userId, decimal amountVnd, PaymentExceptionReason reason,
         string providerReference, string? bankReferenceCode, string? bankAccountNo, string details)
     {
-        _db.PaymentExceptions.Add(PaymentException.Create(
-            orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details));
+        if (recorded is null)
+            _db.PaymentExceptions.Add(PaymentException.Create(
+                orderCode, userId, amountVnd, reason, providerReference, bankReferenceCode, bankAccountNo, details));
+        else
+            recorded.Reclassify(orderCode, userId, amountVnd, reason, bankAccountNo, details);
         if (userId is { } owner)
             _db.Notifications.Add(Notification.PaymentUnderReview(owner, orderCode, amountVnd));
     }

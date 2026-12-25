@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using PanelForge.Application.Features.Assets.Common;
 
 namespace PanelForge.Application.Features.AiImages.Common;
 
@@ -10,7 +11,7 @@ namespace PanelForge.Application.Features.AiImages.Common;
 /// PanelForge (nhận theo <see cref="Marker"/>), XMP khác trong file giữ nguyên — nên Strip(Embed(x)) == Strip(x), và file gốc
 /// trong kho (không có nhãn) khôi phục được đúng hash để nhận ra "tải lên lại nguyên ảnh AI" (TASK-425.27).
 /// File hỏng hoặc định dạng khác (WebP...) trả nguyên.
-/// ponytail: WebP chưa gắn nhãn (cần chuyển VP8/VP8L sang VP8X để có chunk XMP); thêm khi ảnh nháp / phát hành dùng WebP
+/// WebP chỉ gắn nhãn trên bản phát hành đã lọc metadata để không đổi hợp đồng Strip của file nội bộ.
 /// </summary>
 public static class AiContentLabel
 {
@@ -44,6 +45,44 @@ public static class AiContentLabel
             : image;
     }
 
+    internal static byte[] Embed(byte[] image, string digitalSourceType, bool publicPage)
+    {
+        if (!publicPage || AssetRules.DetectImageContentType(image) != "image/webp")
+            return Embed(image, digitalSourceType);
+        if (AssetRules.TryReadImageSize(image) is not { Width: > 0, Height: > 0 } size
+            || PageImageMetadata.WebpChunkSize(image.AsSpan(12)) < 14) return image;
+
+        var chunks = image.AsSpan(12);
+        while (!chunks.IsEmpty)
+        {
+            int total = PageImageMetadata.WebpChunkSize(chunks);
+            if (total == 0 || chunks.StartsWith("XMP "u8)) return image;
+            chunks = chunks[total..];
+        }
+
+        var extended = image.AsSpan(12, 4).SequenceEqual("VP8X"u8);
+        var packet = Encoding.UTF8.GetBytes(Packet(digitalSourceType));
+        var result = new byte[image.Length + (extended ? 0 : 18) + 8 + packet.Length + (packet.Length & 1)];
+        if (extended) image.CopyTo(result, 0);
+        else
+        {
+            image.AsSpan(0, 12).CopyTo(result);
+            "VP8X"u8.CopyTo(result.AsSpan(12));
+            result[16] = 10;
+            if (image[15] == 'L') result[20] = (byte)(image[24] & 0x10); // alpha VP8L
+            BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(24), (ushort)(size.Width - 1));
+            BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(27), (ushort)(size.Height - 1));
+            image.AsSpan(12).CopyTo(result.AsSpan(30));
+        }
+        result[20] |= 4;
+        var chunk = result.AsSpan(image.Length + (extended ? 0 : 18));
+        "XMP "u8.CopyTo(chunk);
+        BinaryPrimitives.WriteInt32LittleEndian(chunk[4..], packet.Length);
+        packet.CopyTo(chunk[8..]);
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(4), result.Length - 8);
+        return result;
+    }
+
     /// <summary>Gỡ nhãn PanelForge; file không có nhãn (hoặc không đọc được) trả nguyên.</summary>
     public static byte[] Strip(byte[] image) =>
         IsPng(image) ? RewritePng(image, null) ?? image
@@ -53,7 +92,23 @@ public static class AiContentLabel
     /// <summary>Digital Source Type trong nhãn PanelForge của file; null nếu không có nhãn.</summary>
     public static string? Read(byte[] image)
     {
-        if (Strip(image).Length == image.Length) return null;
+        if (AssetRules.DetectImageContentType(image) == "image/webp")
+        {
+            var chunks = image.AsSpan(12);
+            while (chunks.Length > 0)
+            {
+                int total = PageImageMetadata.WebpChunkSize(chunks);
+                if (total == 0) return null;
+                if (chunks.StartsWith("XMP "u8)) return ReadPacket(chunks[8..total]);
+                chunks = chunks[total..];
+            }
+            return null;
+        }
+        return Strip(image).Length == image.Length ? null : ReadPacket(image);
+    }
+
+    private static string? ReadPacket(ReadOnlySpan<byte> image)
+    {
         var text = Encoding.UTF8.GetString(image);
         var i = text.IndexOf(Marker, StringComparison.Ordinal);
         const string attr = "Iptc4xmpExt:DigitalSourceType=\"";
@@ -99,6 +154,11 @@ public static class AiContentLabel
         // iTXt: keyword \0, cờ nén 0, phương pháp 0, ngôn ngữ "" \0, từ khoá dịch "" \0, văn bản UTF-8
         var header = PngXmpPrefix.Concat(new byte[] { 0, 0, 0, 0 }).ToArray();
         var typeAndData = Encoding.ASCII.GetBytes("iTXt").Concat(header).Concat(packet).ToArray();
+        WritePngChunk(output, typeAndData);
+    }
+
+    internal static void WritePngChunk(Stream output, ReadOnlySpan<byte> typeAndData)
+    {
         Span<byte> buf = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(buf, (uint)(typeAndData.Length - 4));
         output.Write(buf);
@@ -139,7 +199,7 @@ public static class AiContentLabel
         return output.ToArray();
     }
 
-    private static void WriteJpegApp1(Stream output, byte[] payload)
+    internal static void WriteJpegApp1(Stream output, byte[] payload)
     {
         Span<byte> head = stackalloc byte[4];
         head[0] = 0xFF;

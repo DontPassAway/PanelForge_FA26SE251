@@ -34,8 +34,8 @@ public static class DemoProductionSeeder
 
     private static readonly string[] PanelBoxes =
     [
-        """{"x":40,"y":40,"width":720,"height":540,"pageWidthPx":800,"pageHeightPx":1200}""",
-        """{"x":40,"y":620,"width":720,"height":540,"pageWidthPx":800,"pageHeightPx":1200}""",
+        """{"x":40,"y":40,"width":720,"height":540,"unit":"px","pageWidthPx":800,"pageHeightPx":1200}""",
+        """{"x":40,"y":620,"width":720,"height":540,"unit":"px","pageWidthPx":800,"pageHeightPx":1200}""",
     ];
 
     /// <summary>Mỗi trang hai khung; mỗi khung một dòng kịch bản (Kind, người nói, nội dung).</summary>

@@ -144,10 +144,15 @@ builder.Services.AddHostedService<AiRunSweeper>();
 
 // ── UC-14: nhắc người nhận việc sắp đến hạn / quá hạn ─────────────────────────────────
 builder.Services.AddHostedService<AttentionScanWorker>();
+// TASK-43: Tập mới cho người theo dõi, đơn nạp quá hạn, push cho độc giả.
+builder.Services.AddHostedService<PanelForge.API.Common.ReaderNotificationWorker>();
 
 // ── UC-12 / UC-14: chạy bản xuất chương (CBZ, PDF, ảnh trang, webtoon) ────────────────
 builder.Services.AddHostedService<ExportWorker>();
 builder.Services.AddHostedService<PanelForge.API.Common.ReadHeartbeatFlushWorker>();
+
+// ── TASK-425.11: chạy nền job nháp ảnh AI (hàng đợi công bằng) ───────────────────────
+builder.Services.AddHostedService<AiImageDraftWorker>();
 
 // ── Swagger ───────────────────────────────────────────────────────────────────
 builder.Services.AddEndpointsApiExplorer();
@@ -313,6 +318,10 @@ using (var scope = app.Services.CreateScope())
             scope.ServiceProvider.GetRequiredService<IAssetStorage>());
         if (comics > 0)
             app.Logger.LogInformation("DemoComicSeeder: đã seed {Count} bộ truyện hoàn thành.", comics);
+        var showcase = await DemoComicSeeder.SeedShowcaseAsync(db, scope.ServiceProvider.GetRequiredService<IPageRepository>(),
+            scope.ServiceProvider.GetRequiredService<IAssetStorage>());
+        if (showcase > 0)
+            app.Logger.LogInformation("DemoComicSeeder: đã seed Studio Bình Minh với {Count} bộ truyện.", showcase);
     }
 
     // Sau DevUserSeeder để DB dev mới có Admin seed làm người tạo gói.

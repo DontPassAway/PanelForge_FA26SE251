@@ -54,7 +54,7 @@ public static class ChapterLockGate
             await db.StageTasks.CountAsync(t => t.ChapterId == chapter.Id && t.IsInputOutdated && t.Status != StageTaskStatus.Cancelled, ct);
         Block("IMPACT_FLAGS", impactFlags, $"Còn {impactFlags} cờ ảnh hưởng ⚑ chưa quyết định Keep/Rework, chưa thể duyệt Chapter.");
 
-        // Q45 (Plan 19 §2.6): chương AI không dùng lưới thì cổng là Producer duyệt ảnh AI từng trang (thay cho duyệt ô lưới)
+        // Q45 (Plan 19 §2.6): chương AI cũ chưa có lưới thì cổng là Producer duyệt ảnh AI từng trang. Chương mới luôn có lưới.
         var aiSeries = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId)
             .Select(s => s.AiImageLevel).FirstOrDefaultAsync(ct) == AiImageLevel.DraftPerStep;
         if (aiSeries && !usesGrid)
@@ -62,7 +62,7 @@ public static class ChapterLockGate
             // Plan 19 §6: Editor rút chương về chỉnh sửa thì Producer chưa duyệt chương được, kể cả khi mọi trang còn "Đã duyệt"
             var submission = await AiChapterSubmissionRules.EvaluateAsync(db, chapter.Id, ct);
             Block("AI_CHAPTER_NOT_SUBMITTED", submission.State == AiChapterSubmissionState.Editing ? 1 : 0,
-                "Editor chưa nộp chương ảnh AI (hoặc đã rút về để chỉnh sửa), chưa thể duyệt Chapter.");
+                "Chương chưa có lưới việc, chưa thể duyệt Chapter. Producer tạo lưới việc rồi giao việc cho Artist và Letterer.");
             var aiPages = await AiPageReviewRules.EvaluateAsync(db, chapter.SeriesId, chapter.Id, ct);
             var notApproved = aiPages.Where(p => p.State != AiPageState.Approved).Select(p => p.PageNumber).ToList();
             Block("AI_PAGES_NOT_APPROVED", notApproved.Count,

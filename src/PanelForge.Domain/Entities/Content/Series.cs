@@ -22,6 +22,7 @@ public class Series : BaseEntity
     public string? StoryArc { get; private set; }
     public ReadingDirection ReadingDirection { get; private set; }
     public ReaderLayout ReaderLayout { get; private set; }
+    /// <summary>Chuỗi rỗng = chưa chọn (Series Writer tạo ở không gian viết riêng chỉ có tên).</summary>
     public string Genre { get; private set; } = "Action";
     public string Format { get; private set; } = "Manga";
     public string? ReleaseScheduleJson { get; private set; }
@@ -38,6 +39,7 @@ public class Series : BaseEntity
     public bool AllowSoloCreatorReview { get; private set; }
     /// <summary>Plan 28 Q8: Producer bật/tắt AI (viết, dịch, gợi ý) cho riêng Series này. Mặc định bật.</summary>
     public bool AiEnabled { get; private set; } = true;
+    public int AiTriesPerPageStage { get; private set; } = 5;
     /// <summary>Mức AI sinh ảnh của Series (Tắt / Chỉ gợi ý / Nháp theo bước); Producer đặt, mặc định Tắt.</summary>
     public AiImageLevel AiImageLevel { get; private set; } = AiImageLevel.Off;
     /// <summary>Bài nộp có ảnh AI ở bước không cổng duyệt: giữ chờ duyệt (mặc định) hay cho qua kèm dấu (TASK-425.22).</summary>
@@ -94,19 +96,21 @@ public class Series : BaseEntity
         {
             WorkspaceId = workspaceId,
             Title = title.Trim(),
-            Synopsis = synopsis?.Trim(),
+            Synopsis = string.IsNullOrWhiteSpace(synopsis) ? null : synopsis.Trim(),
             ReadingDirection = readingDirection,
             ReaderLayout = readerLayout,
-            Genre = string.IsNullOrWhiteSpace(genre) ? "Action" : genre.Trim(),
+            Genre = genre?.Trim() ?? "",
             Format = string.IsNullOrWhiteSpace(format) ? "Manga" : format.Trim(),
             ReleaseScheduleJson = releaseScheduleJson?.Trim()
         };
     }
 
-    /// <summary>COL-04: Series CoProduced trong Studio, chép phần chữ của nguyên tác (không ảnh, không thiết lập AI).</summary>
-    public static Series CreateCoProduced(Series source, Guid studioWorkspaceId, Guid originAuthorUserId)
+    /// <summary>COL-04: Series CoProduced trong Studio, chép phần chữ của nguyên tác (không ảnh, không thiết lập AI).
+    /// Hướng đọc do Producer chọn khi nhận, không lấy từ nguyên tác (COL-19).</summary>
+    public static Series CreateCoProduced(
+        Series source, Guid studioWorkspaceId, Guid originAuthorUserId, ReadingDirection readingDirection)
     {
-        var series = Create(studioWorkspaceId, source.Title, source.ReadingDirection, source.Synopsis,
+        var series = Create(studioWorkspaceId, source.Title, readingDirection, source.Synopsis,
             source.Genre, source.Format, readerLayout: source.ReaderLayout);
         series.Logline = source.Logline;
         series.Teaser = source.Teaser;
@@ -119,6 +123,13 @@ public class Series : BaseEntity
         series.OriginAuthorUserId = originAuthorUserId;
         return series;
     }
+
+    /// <summary>
+    /// Có chương thì hướng đọc đã định thứ tự khung nên khoá. Series nhập từ Writer luôn có chương ngay khi vào Studio, nên chỉ
+    /// khoá khi một chương đã qua Gate 1 (COL-19). Cần nạp <see cref="Chapters"/>.
+    /// </summary>
+    public bool IsReadingDirectionLocked =>
+        OwnershipMode == SeriesOwnershipMode.CoProduced ? Chapters.Any(c => c.IsScriptFrozen) : Chapters.Count > 0;
 
     /// <summary>MK-3 / X9: nhắc Producer khi chương ở Kho kịch bản quá N ngày; 0 là tắt.</summary>
     public int ScriptPoolReminderDays { get; private set; } = DefaultScriptPoolReminderDays;
@@ -161,6 +172,14 @@ public class Series : BaseEntity
         SeriesColorMode.ColorFirstPages => pageNumber <= (ColorFirstPageCount ?? 0),
         _ => true
     };
+
+    public void SetAiTriesPerPageStage(int value)
+    {
+        if (value is < 1 or > 50) throw new ArgumentOutOfRangeException(nameof(value));
+        if (AiTriesPerPageStage == value) return;
+        AiTriesPerPageStage = value;
+        UpdatedAt = DateTime.UtcNow;
+    }
 
     public void SetAiImageLevel(AiImageLevel level)
     {
@@ -249,7 +268,7 @@ public class Series : BaseEntity
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         Title = title.Trim();
         if (storyArc != null) StoryArc = string.IsNullOrWhiteSpace(storyArc) ? null : storyArc.Trim();
-        Synopsis = synopsis?.Trim();
+        Synopsis = string.IsNullOrWhiteSpace(synopsis) ? null : synopsis.Trim();
         ReadingDirection = readingDirection;
         if (readerLayout is { } layout) ReaderLayout = layout;
         if (!string.IsNullOrWhiteSpace(genre)) Genre = genre.Trim();

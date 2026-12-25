@@ -48,6 +48,11 @@ builder.Services.AddHttpClient<BackendClient>((sp, client) =>
 
 var app = builder.Build();
 
+if (app.Services.GetRequiredService<IOptions<ImageGenOptions>>().Value.UseFakeGenerator)
+    app.Logger.LogWarning(app.Environment.IsDevelopment()
+        ? "Đang dùng gateway sinh ảnh giả lập. Ảnh và số token chỉ là dữ liệu demo."
+        : "Bỏ qua ImageGen:UseFakeGenerator vì môi trường không phải Development.");
+
 if (string.IsNullOrEmpty(app.Configuration["AiService:ServiceKey"]))
     app.Logger.LogWarning("Chưa cấu hình AiService:ServiceKey (user-secrets): mọi request giao job sẽ bị từ chối.");
 
@@ -111,8 +116,7 @@ app.MapPost("/images/generate", async (ImageGenRequest req, HttpContext http, Im
 {
     if (!KeyOk(http)) return Results.Json(new AiRunAck(false, "UNAUTHORIZED", "Khoá dịch vụ không hợp lệ."), statusCode: 401);
     if (req.SchemaVersion != AiProtocol.SchemaVersion || string.IsNullOrWhiteSpace(req.Model)
-        || string.IsNullOrWhiteSpace(req.Prompt) || req.Prompt.Length > ImageGenRequest.MaxPromptChars || req.References.Count > ImageGenRequest.MaxReferences
-        || string.IsNullOrWhiteSpace(req.ApiKey)
+        || string.IsNullOrWhiteSpace(req.Prompt) || req.Prompt.Length > ImageGenRequest.MaxPromptChars || !factory.AcceptsInput(req)
         || factory.Create(req.Provider) is not { } generator)
         return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request sinh ảnh không hợp lệ."), statusCode: 400);
 

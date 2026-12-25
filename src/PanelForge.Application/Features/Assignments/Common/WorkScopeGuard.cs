@@ -41,8 +41,10 @@ internal static class WorkScopeGuard
         var series = await db.Series.AsNoTracking().Where(s => s.Id == seriesId)
             .Select(s => new { s.WorkspaceId, s.AiImageLevel }).FirstOrDefaultAsync(ct);
         var workspaceId = series?.WorkspaceId ?? Guid.Empty;
-        // Plan 19 §6: chương ảnh AI đã nộp thì khoá cả lớp chữ tới khi Editor bấm "Chỉnh sửa"
+        // Plan 19 §6, chỉ còn cho chương AI cũ chưa có lưới: đã nộp thì khoá cả lớp chữ tới khi Editor bấm "Chỉnh sửa".
+        // Chương có lưới chỉ theo luật lưới, kể cả khi còn dòng nộp từ luồng cũ.
         if (series is { AiImageLevel: not AiImageLevel.Off }
+            && !await UsesGridAsync(db, chapterId.Value, ct)
             && (await AiChapterSubmissionRules.EvaluateAsync(db, chapterId.Value, ct)).State != AiChapterSubmissionState.Editing)
             return new WorkScopeDenial(AiChapterSubmissionRules.SubmittedMessage, ResultErrorCodes.AiChapterSubmitted);
         // BC-03: trang đã duyệt thì không ai sửa thẳng, kể cả người từng giữ ô; trả 409 để giao diện chỉ lối mở lại trang

@@ -95,7 +95,10 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 _dbContext.Users.Where(u => u.Id == s.OriginAuthorUserId).Select(u => u.FullName).FirstOrDefault(),
                 isOwnerOrProducer
                     || (s.Workspace != null && s.Workspace.Kind == WorkspaceKind.Personal && s.Workspace.OwnerId == query.UserId)
-                    || (s.OwnershipMode == SeriesOwnershipMode.CoProduced && s.OriginAuthorUserId == query.UserId)
+                    || (s.OwnershipMode == SeriesOwnershipMode.CoProduced && s.OriginAuthorUserId == query.UserId),
+                s.AiTriesPerPageStage,
+                // Bản SQL của Series.IsReadingDirectionLocked
+                s.OwnershipMode == SeriesOwnershipMode.CoProduced ? s.Chapters.Any(c => c.IsScriptFrozen) : s.Chapters.Any()
             ))
             .ToListAsync(cancellationToken);
 

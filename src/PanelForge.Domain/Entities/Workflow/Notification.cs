@@ -21,15 +21,23 @@ public class Notification : BaseEntity
     public Guid? BibleEntryId { get; private set; }
     public DateTime? ReadAt { get; private set; }
 
+    /// <summary>Ngôn ngữ ấn bản (thông báo Tập mới) để app mở đúng bản đọc.</summary>
+    public string? Language { get; private set; }
+
+    /// <summary>Mã đơn Ví (thông báo giao dịch) để app mở đúng đơn trong Lịch sử nạp.</summary>
+    public string? OrderCode { get; private set; }
+
+    /// <summary>Số tiền của giao dịch Ví (VND).</summary>
+    public decimal? AmountVnd { get; private set; }
+
+    /// <summary>Lúc đã xử lý push (đã gửi, hoặc bỏ qua vì tùy chọn / không có thiết bị / quá cũ); null = chưa xử lý.</summary>
+    public DateTime? PushHandledAt { get; private set; }
+
     private Notification() { }
 
     public static Notification TopupCredited(Guid userId, string orderCode, decimal amount) =>
         Create(userId, NotificationType.WalletTopupCredited, "Nạp Ví thành công",
             $"Đã cộng {amount:N0} VNĐ vào Ví cho đơn {orderCode}.");
-
-    public static Notification RefundCredited(Guid userId, string orderCode, decimal amount) =>
-        Create(userId, NotificationType.WalletRefundCredited, "Đã hoàn tiền vào Ví",
-            $"Đã hoàn {amount:N0} VNĐ vào Ví (mã {orderCode}).");
 
     public static Notification PaymentUnderReview(Guid userId, string orderCode, decimal amount) =>
         Create(userId, NotificationType.PaymentExceptionRecorded, "Giao dịch cần đối soát",
@@ -43,7 +51,10 @@ public class Notification : BaseEntity
         Guid? assignmentId = null,
         Guid? chapterId = null,
         Guid? seriesId = null,
-        Guid? bibleEntryId = null)
+        Guid? bibleEntryId = null,
+        string? language = null,
+        string? orderCode = null,
+        decimal? amountVnd = null)
     {
         if (userId == Guid.Empty) throw new ArgumentException("Thông báo phải có người nhận.", nameof(userId));
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
@@ -59,9 +70,15 @@ public class Notification : BaseEntity
             ChapterId = chapterId,
             SeriesId = seriesId,
             BibleEntryId = bibleEntryId,
+            Language = string.IsNullOrWhiteSpace(language) ? null : language.Trim().ToLowerInvariant(),
+            OrderCode = string.IsNullOrWhiteSpace(orderCode) ? null : orderCode.Trim(),
+            AmountVnd = amountVnd,
             CreatedAt = DateTime.UtcNow
         };
     }
+
+    /// <summary>Idempotent: đánh dấu đã xử lý push một lần.</summary>
+    public void MarkPushHandled(DateTime at) => PushHandledAt ??= at;
 
     /// <summary>Gộp sự kiện mới vào thông báo chưa đọc: thay nội dung, đưa lên đầu danh sách (MK-5, MK-7).</summary>
     public void Refresh(string title, string message, DateTime now)
@@ -76,6 +93,9 @@ public class Notification : BaseEntity
 
     /// <summary>Idempotent: giữ nguyên thời điểm đọc đầu tiên.</summary>
     public void MarkRead() => ReadAt ??= DateTime.UtcNow;
+
+    /// <summary>Đưa về chưa đọc để người nhận xem lại sau.</summary>
+    public void MarkUnread() => ReadAt = null;
 
     /// <summary>Bỏ vào thùng rác (soft-delete của BaseEntity); khôi phục được bằng <see cref="Restore"/>.</summary>
     public void MoveToTrash()

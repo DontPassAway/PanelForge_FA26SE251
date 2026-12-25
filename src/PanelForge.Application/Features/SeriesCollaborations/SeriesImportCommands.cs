@@ -22,10 +22,11 @@ namespace PanelForge.Application.Features.SeriesCollaborations;
 
 /// <summary>
 /// Spec V3 §15.1 bước 6: Producer của Studio nhận đề nghị. Trong một giao dịch: tạo Series CoProduced, chép phần chữ của
-/// nguyên tác (arc, tuyến, Bible dạng chữ, mọi chương chưa lưu trữ), mỗi chương thành v1 Import đã gửi duyệt; Writer vào
+/// nguyên tác (arc, tuyến, Bible dạng chữ, mọi chương đã có kịch bản lưu), mỗi chương thành v1 Import đã gửi duyệt; Writer vào
 /// Studio và ê-kíp Series với vai Writer. Bản gốc không đổi (COL-03).
 /// </summary>
-public sealed record AcceptSeriesCollaborationCommand(Guid CollaborationId, Guid UserId) : IRequest<Result<SeriesCollaborationDto>>;
+public sealed record AcceptSeriesCollaborationCommand(Guid CollaborationId, Guid UserId, ReadingDirection? ReadingDirection)
+    : IRequest<Result<SeriesCollaborationDto>>;
 
 /// <summary>Spec V3 §15.1 bước 8 (COL-12): chủ nguyên tác gửi thêm một chương sang Series CoProduced; mỗi chương gửi một lần.</summary>
 public sealed record SendChapterToStudioCommand(Guid SourceSeriesId, Guid ChapterId, Guid UserId) : IRequest<Result<SentChapterDto>>;
@@ -45,6 +46,9 @@ public sealed class SeriesImportCommandHandlers(
 
     public async Task<Result<SeriesCollaborationDto>> Handle(AcceptSeriesCollaborationCommand cmd, CancellationToken ct)
     {
+        if (cmd.ReadingDirection is not { } direction || !Enum.IsDefined(direction))
+            return Result<SeriesCollaborationDto>.Failure("Hãy chọn hướng đọc trước khi nhận series.", ResultErrorCodes.Validation);
+
         var accepted = await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
             var collaboration = await db.SeriesCollaborations.FirstOrDefaultAsync(c => c.Id == cmd.CollaborationId, token);
@@ -54,7 +58,7 @@ public sealed class SeriesImportCommandHandlers(
             if (collaboration.Status != SeriesCollaborationStatus.Pending)
                 return Result<SeriesCollaboration>.Failure("Đề nghị không còn chờ xử lý.", ResultErrorCodes.Conflict);
 
-            await ImportSeriesAsync(collaboration, cmd.UserId, token);
+            await ImportSeriesAsync(collaboration, cmd.UserId, direction, token);
             return Result<SeriesCollaboration>.Success(collaboration);
         }, ct);
 
@@ -67,24 +71,13 @@ public sealed class SeriesImportCommandHandlers(
     {
         static Result<SentChapterDto> Fail(string message, string code) => Result<SentChapterDto>.Failure(message, code);
 
-        var source = await db.Series.AsNoTracking()
-            .Where(s => s.Id == cmd.SourceSeriesId)
-            .Select(s => new { s.Id, s.Workspace.Kind, s.Workspace.OwnerId })
-            .FirstOrDefaultAsync(ct);
-        if (source is null) return Fail("Series không tồn tại.", ResultErrorCodes.NotFound);
-        if (source.Kind != WorkspaceKind.Personal || source.OwnerId != cmd.UserId)
-            return Fail("Chỉ chủ Series trong không gian viết riêng được gửi chương sang Studio.", ResultErrorCodes.Forbidden);
+        var access = await SeriesCollaborationAccess.OwnedActiveStudioSeriesAsync(db, cmd.SourceSeriesId, cmd.UserId, ct);
+        if (!access.IsSuccess) return Fail(access.ErrorMessage!, access.ErrorCode!);
+        var targetId = access.Value;
 
         var chapter = await db.Chapters.AsNoTracking()
-            .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId && c.SeriesId == source.Id && c.Status != ChapterStatus.Archived, ct);
+            .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId && c.SeriesId == cmd.SourceSeriesId && c.Status != ChapterStatus.Archived, ct);
         if (chapter is null) return Fail("Không tìm thấy chương.", ResultErrorCodes.NotFound);
-
-        var studioSeriesId = await db.SeriesCollaborations.AsNoTracking()
-            .Where(c => c.SourceSeriesId == source.Id && c.Status == SeriesCollaborationStatus.Active)
-            .Select(c => c.StudioSeriesId)
-            .FirstOrDefaultAsync(ct);
-        if (studioSeriesId is not { } targetId)
-            return Fail("Series này chưa có hợp tác đang chạy với Studio.", ResultErrorCodes.Conflict);
         if (await db.Chapters.AnyAsync(c => c.SeriesId == targetId && c.SourceChapterId == chapter.Id, ct))
             return Fail("Chương này đã được gửi sang Studio.", ResultErrorCodes.Conflict);
         if (!await db.ScriptVersions.AnyAsync(v => v.ChapterId == chapter.Id, ct))
@@ -100,19 +93,7 @@ public sealed class SeriesImportCommandHandlers(
                     .Where(s => s.Id == targetId)
                     .Select(s => new { s.WorkspaceId, BibleId = s.Bible!.Id })
                     .FirstAsync(token);
-                // Mục Bible chép lúc nhận giữ tên chuẩn hoá; mục Writer thêm sau đó không có bản trong Studio nên bỏ liên kết
-                var sourceEntries = await db.BibleEntries.AsNoTracking()
-                    .Where(e => e.SeriesBible.SeriesId == source.Id)
-                    .Select(e => new { e.Id, e.NormalizedName })
-                    .ToListAsync(token);
-                var targetEntries = await db.BibleEntries.AsNoTracking()
-                    .Where(e => e.SeriesBibleId == target.BibleId)
-                    .Select(e => new { e.Id, e.NormalizedName })
-                    .ToListAsync(token);
-                var entryMap = sourceEntries
-                    .Join(targetEntries, s => s.NormalizedName, t => t.NormalizedName, (s, t) => (s.Id, TargetId: t.Id))
-                    .DistinctBy(x => x.Id)
-                    .ToDictionary(x => x.Id, x => x.TargetId);
+                var entryMap = await BringUsedEntriesAsync(chapter.Id, cmd.SourceSeriesId, target.BibleId, token);
 
                 var copy = await CopyChapterAsync(chapter, targetId, entryMap, [], token);
                 await db.SaveChangesAsync(token);
@@ -126,15 +107,57 @@ public sealed class SeriesImportCommandHandlers(
         {
             return Fail("Chương này đã được gửi sang Studio.", ResultErrorCodes.Conflict);
         }
+        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex, "ix_bible_entries_series_bible_id_normalized_name"))
+        {
+            return Fail("Series Bible trong Studio vừa thay đổi. Hãy gửi lại.", ResultErrorCodes.Conflict);
+        }
     }
 
-    private async Task ImportSeriesAsync(SeriesCollaboration collaboration, Guid producerId, CancellationToken ct)
+    /// <summary>
+    /// COL-18: ghép mục Bible của nguyên tác với mục cùng tên trong Studio; mục chương dùng (người nói hoặc liên kết ở dòng)
+    /// mà Studio chưa có thì chép phần chữ. Mục Studio đã có giữ nguyên.
+    /// </summary>
+    private async Task<Dictionary<Guid, Guid>> BringUsedEntriesAsync(
+        Guid sourceChapterId, Guid sourceSeriesId, Guid targetBibleId, CancellationToken ct)
+    {
+        var studioEntries = await db.BibleEntries.AsNoTracking()
+            .Where(e => e.SeriesBibleId == targetBibleId)
+            .ToDictionaryAsync(e => e.NormalizedName, e => e.Id, ct);
+        var sourceEntries = await db.BibleEntries.AsNoTracking()
+            .Include(e => e.Revisions)
+            .Where(e => e.SeriesBible.SeriesId == sourceSeriesId)
+            .ToListAsync(ct);
+        var lines = await db.ScriptLines.AsNoTracking().Where(l => l.ChapterId == sourceChapterId).ToListAsync(ct);
+        var lineIds = lines.Select(l => l.Id).ToList();
+        var linkedIds = (await db.ScriptLineBibleLinks.AsNoTracking()
+            .Where(k => lineIds.Contains(k.ScriptLineId)).Select(k => k.BibleEntryId).ToListAsync(ct)).ToHashSet();
+        var speakers = SpeakerResolver.ExtractSpeakerCandidates(lines).Select(c => c.NormalizedName).ToHashSet();
+
+        var map = new Dictionary<Guid, Guid>();
+        foreach (var entry in sourceEntries)
+        {
+            if (studioEntries.TryGetValue(entry.NormalizedName, out var existingId))
+            {
+                map[entry.Id] = existingId;
+                continue;
+            }
+            var isSpeaker = entry.Category == BibleEntryCategory.Character && speakers.Contains(entry.NormalizedName);
+            if (!isSpeaker && !linkedIds.Contains(entry.Id)) continue;
+            var copy = entry.CopyTextTo(targetBibleId);
+            db.BibleEntries.Add(copy);
+            map[entry.Id] = copy.Id;
+        }
+        return map;
+    }
+
+    private async Task ImportSeriesAsync(
+        SeriesCollaboration collaboration, Guid producerId, ReadingDirection direction, CancellationToken ct)
     {
         var writerId = collaboration.ProposedByUserId;
         var studioId = collaboration.StudioWorkspaceId;
         var source = await db.Series.AsNoTracking().FirstAsync(s => s.Id == collaboration.SourceSeriesId, ct);
 
-        var series = DomainSeries.CreateCoProduced(source, studioId, writerId);
+        var series = DomainSeries.CreateCoProduced(source, studioId, writerId, direction);
         series.CreatedBy = producerId.ToString();
         var template = await db.PipelineTemplates
             .Include(t => t.Stages)
@@ -160,8 +183,8 @@ public sealed class SeriesImportCommandHandlers(
             entryMap[entry.Id] = copy.Id;
         }
 
-        var sourceChapters = await db.Chapters.AsNoTracking()
-            .Where(c => c.SeriesId == source.Id && c.Status != ChapterStatus.Archived)
+        var sourceChapters = await SeriesCollaborationAccess.ImportableChapters(db).AsNoTracking()
+            .Where(c => c.SeriesId == source.Id)
             .OrderBy(c => c.ChapterNumber)
             .ToListAsync(ct);
         var copies = new Dictionary<Guid, Chapter>();

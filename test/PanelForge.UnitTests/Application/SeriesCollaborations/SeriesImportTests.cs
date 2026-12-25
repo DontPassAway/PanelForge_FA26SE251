@@ -101,8 +101,9 @@ public class SeriesImportTests
         (await new SeriesCollaborationCommandHandlers(_db).Handle(new ProposeSeriesCollaborationCommand(
             _seriesId, _writer.Id, "producer@test.com", [_chapter1], true), default)).Value!.Id;
 
-    private Task<Result<SeriesCollaborationDto>> Accept(Guid id, Guid? userId = null, IPageRepository? pages = null) =>
-        Import(pages).Handle(new AcceptSeriesCollaborationCommand(id, userId ?? _producer.Id), default);
+    private Task<Result<SeriesCollaborationDto>> Accept(
+        Guid id, Guid? userId = null, IPageRepository? pages = null, ReadingDirection? direction = ReadingDirection.RightToLeft) =>
+        Import(pages).Handle(new AcceptSeriesCollaborationCommand(id, userId ?? _producer.Id, direction), default);
 
     private Task<Result<SentChapterDto>> Send(Guid chapterId, Guid? userId = null) =>
         Import().Handle(new SendChapterToStudioCommand(_seriesId, chapterId, userId ?? _writer.Id), default);
@@ -159,6 +160,31 @@ public class SeriesImportTests
         (await _db.AuditLogs.AnyAsync(a => a.Action == "SERIES_COLLABORATION_ACCEPTED" && a.WorkspaceId == _studio.Id)).Should().BeTrue();
         (await _db.Notifications.AnyAsync(n => n.UserId == _writer.Id && n.Type == NotificationType.CollaborationAccepted)).Should().BeTrue();
         _uow.ExecutionCount.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(ReadingDirection.LeftToRight)]
+    [InlineData(ReadingDirection.RightToLeft)]
+    public async Task Accept_UsesProducersReadingDirection_AndLeavesSourceUnchanged(ReadingDirection chosen)
+    {
+        var sourceDirection = (await _db.Series.AsNoTracking().SingleAsync(s => s.Id == _seriesId)).ReadingDirection;
+
+        var result = await Accept(await Propose(), direction: chosen);
+
+        (await _db.Series.AsNoTracking().SingleAsync(s => s.Id == result.Value!.StudioSeriesId)).ReadingDirection.Should().Be(chosen);
+        (await _db.Series.AsNoTracking().SingleAsync(s => s.Id == _seriesId)).ReadingDirection.Should().Be(sourceDirection);
+    }
+
+    [Fact]
+    public async Task Accept_WithoutReadingDirection_IsRejected_AndImportsNothing()
+    {
+        var id = await Propose();
+
+        var result = await Accept(id, direction: null);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await _db.SeriesCollaborations.AsNoTracking().SingleAsync(c => c.Id == id)).Status.Should().Be(SeriesCollaborationStatus.Pending);
+        (await _db.Series.CountAsync(s => s.SourceSeriesId == _seriesId)).Should().Be(0);
     }
 
     [Fact]
@@ -252,5 +278,115 @@ public class SeriesImportTests
         var unsaved = NewChapter(5);
 
         (await Send(unsaved)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+    }
+
+    private BibleEntry AddSourceEntry(string name, string description, BibleEntryCategory category = BibleEntryCategory.Character)
+    {
+        var bible = _db.SeriesBibles.Single(b => b.SeriesId == _seriesId);
+        var entry = BibleEntry.Create(bible.Id, category, name, description);
+        entry.AddRevision("Khởi tạo", "{}", $"hash-{name}", _writer.Id, isInitialVersion: true);
+        _db.BibleEntries.Add(entry);
+        _db.SaveChanges();
+        return entry;
+    }
+
+    private ScriptLine AddLine(Guid chapterId, int order, string? speaker, string text)
+    {
+        var line = ScriptLine.Create(chapterId, order,
+            kind: speaker is null ? ScriptLineKind.Action : ScriptLineKind.Dialogue, speakerLabel: speaker, text: text);
+        _db.ScriptLines.Add(line);
+        _db.SaveChanges();
+        return line;
+    }
+
+    // WST-1 (COL-12)
+    [Fact]
+    public async Task Accept_LeavesChapterWithoutSavedScriptBehind_AndItCanBeSentLater()
+    {
+        var empty = NewChapter(4);
+
+        var studioSeriesId = (await Accept(await Propose())).Value!.StudioSeriesId;
+
+        (await _db.Chapters.AsNoTracking().Where(c => c.SeriesId == studioSeriesId).Select(c => c.SourceChapterId).ToListAsync())
+            .Should().BeEquivalentTo(new Guid?[] { _chapter1, _chapter2 });
+        SaveVersion(empty);
+        var sent = await Send(empty);
+        sent.IsSuccess.Should().BeTrue(sent.ErrorMessage);
+    }
+
+    // WST-2 (COL-18)
+    [Fact]
+    public async Task SendToStudio_CopiesTextEntriesTheChapterUses_OnlyWhenStudioLacksThem()
+    {
+        var studioSeriesId = (await Accept(await Propose())).Value!.StudioSeriesId!.Value;
+        var studioLan = await _db.BibleEntries.AsNoTracking().SingleAsync(e => e.SeriesBible.SeriesId == studioSeriesId);
+        AddSourceEntry("Hạ Vy", "Cô lái đò");
+        var dock = AddSourceEntry("Bến sông", "Bến cũ", BibleEntryCategory.Location);
+        AddSourceEntry("Không dùng", "Chưa xuất hiện");
+        _db.BibleEntries.Single(e => e.Id == _entryId).UpdateDetails("Writer sửa ở bản gốc", "{}", null);
+        var later = NewChapter(4);
+        AddLine(later, 1, "Hạ Vy", "Qua sông không?");
+        var action = AddLine(later, 2, null, "Bến sông vắng");
+        _db.ScriptLineBibleLinks.Add(ScriptLineBibleLink.Create(action.Id, dock.Id, "Bến sông"));
+        AddLine(later, 3, "Lan", "Có");
+        SaveVersion(later);
+
+        var sent = await Send(later);
+
+        sent.IsSuccess.Should().BeTrue(sent.ErrorMessage);
+        var entries = await _db.BibleEntries.AsNoTracking().Include(e => e.Revisions)
+            .Where(e => e.SeriesBible.SeriesId == studioSeriesId).ToListAsync();
+        entries.Select(e => e.Name).Should().BeEquivalentTo("Lan", "Hạ Vy", "Bến sông");
+        var vy = entries.Single(e => e.Name == "Hạ Vy");
+        vy.IsStub.Should().BeFalse();
+        vy.Description.Should().Be("Cô lái đò");
+        vy.Revisions.Should().OnlyContain(r => r.ReviewStatus == BibleRevisionStatus.Draft);
+        entries.Single(e => e.Name == "Lan").Description.Should().Be(studioLan.Description, "mục Studio đã có giữ bản của Studio");
+        var dockCopy = entries.Single(e => e.Name == "Bến sông");
+        var lineIds = await _db.ScriptLines.Where(l => l.ChapterId == sent.Value!.StudioChapterId).Select(l => l.Id).ToListAsync();
+        (await _db.ScriptLineBibleLinks.AnyAsync(k => lineIds.Contains(k.ScriptLineId) && k.BibleEntryId == dockCopy.Id)).Should().BeTrue();
+    }
+
+    // WST-3
+    [Fact]
+    public async Task StudioChapters_ReportStatePerChapter_ToTheOwnerOnly()
+    {
+        var empty = NewChapter(4);
+        var queries = new SeriesCollaborationQueryHandlers(_db);
+        Task<Result<IReadOnlyList<StudioChapterStateDto>>> States(Guid userId) =>
+            queries.Handle(new GetStudioChapterStatesQuery(_seriesId, userId), default);
+
+        (await States(_writer.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "chưa có hợp tác Active");
+        await Accept(await Propose());
+        var later = NewChapter(5);
+        SaveVersion(later);
+
+        (await States(_producer.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        var states = (await States(_writer.Id)).Value!;
+        states.Select(s => (s.ChapterId, s.State)).Should().Equal(
+            (_chapter1, StudioChapterState.InStudio), (_chapter2, StudioChapterState.InStudio),
+            (empty, StudioChapterState.NoScript), (later, StudioChapterState.Ready));
+        states[0].StudioChapterId.Should().NotBeNull();
+
+        await Send(later);
+        (await States(_writer.Id)).Value!.Last().State.Should().Be(StudioChapterState.InStudio);
+    }
+
+    // WST-4
+    [Fact]
+    public async Task Inbox_CountsWhatAcceptWillImport_OnlyWhilePending()
+    {
+        NewChapter(4);
+        var id = await Propose();
+        var queries = new SeriesCollaborationQueryHandlers(_db);
+        async Task<SeriesCollaborationDto> Item() =>
+            (await queries.Handle(new GetStudioCollaborationInboxQuery(_studio.Id, _producer.Id), default)).Value!.Single();
+
+        var pending = await Item();
+        pending.ImportChapterCount.Should().Be(2);
+        pending.ImportBibleEntryCount.Should().Be(1);
+
+        await Accept(id);
+        (await Item()).ImportChapterCount.Should().BeNull();
     }
 }

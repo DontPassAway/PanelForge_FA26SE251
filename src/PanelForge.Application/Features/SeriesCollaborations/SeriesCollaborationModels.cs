@@ -21,7 +21,20 @@ public sealed record SeriesCollaborationDto(
     DateTime? RespondedAt,
     IReadOnlyList<SeriesCollaborationSampleDto> Samples,
     /// <summary>Series CoProduced trong Studio; có từ lúc Active (COL-04).</summary>
-    Guid? StudioSeriesId = null);
+    Guid? StudioSeriesId = null,
+    /// <summary>Số chương và mục Bible sẽ nhập nếu chấp nhận; chỉ số đếm, chỉ khi Pending (COL-02).</summary>
+    int? ImportChapterCount = null,
+    int? ImportBibleEntryCount = null);
+
+public enum StudioChapterState
+{
+    NoScript = 1,
+    Ready = 2,
+    InStudio = 3
+}
+
+public sealed record StudioChapterStateDto(
+    Guid ChapterId, decimal ChapterNumber, string? Title, StudioChapterState State, Guid? StudioChapterId);
 
 /// <summary>Email Producer ứng với nhiều Studio: client gửi lại kèm <c>studioWorkspaceId</c> chọn từ danh sách này.</summary>
 public sealed record CollaborationStudioOptionDto(Guid Id, string Name);
@@ -38,3 +51,5 @@ public sealed record ProposeSeriesCollaborationRequest(
     Guid? StudioWorkspaceId = null);
 
 public sealed record DeclineSeriesCollaborationRequest(string Reason);
+
+public sealed record AcceptSeriesCollaborationRequest(ReadingDirection? ReadingDirection);

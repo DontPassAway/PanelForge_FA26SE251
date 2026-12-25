@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.AiAgents.Common;
+using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -24,6 +25,9 @@ public sealed record SnapshotCastItem(
 public sealed record SnapshotPanelVariant(
     Guid PanelId, Guid BibleEntryId, Guid RevisionId, string? ModelSheetSha256);
 
+/// <summary>Công đoạn có dấu AI trong bản đã duyệt (không lộ model, prompt, tên người).</summary>
+public sealed record SnapshotAiStage(string Slug, string Name);
+
 public sealed record SnapshotManifest(
     Guid ChapterId,
     long ChapterVersion,
@@ -32,7 +36,10 @@ public sealed record SnapshotManifest(
     IReadOnlyList<SnapshotCastItem> Cast,
     IReadOnlyList<SnapshotPanelVariant> PanelVariants,
     IReadOnlyList<Guid>? ScriptRevisionIds = null,
-    IReadOnlyList<Guid>? BibleRevisionIds = null);
+    IReadOnlyList<Guid>? BibleRevisionIds = null,
+    IReadOnlyList<SnapshotAiStage>? AiStages = null,
+    IReadOnlyList<Guid>? AiFinalPageIds = null,
+    bool? TranslationAiAssisted = null);
 
 /// <summary>
 /// CF4 / 4.1: dựng <see cref="ChapterSnapshot"/> cho chương. Handler gọi rồi Add vào DbContext để lưu cùng SaveChanges với thay đổi
@@ -143,7 +150,45 @@ internal static class ChapterSnapshotBuilder
         // Gồm cả bản Bible gắn riêng từng Panel (biến thể), không chỉ cast cấp chương
         var bibleRevisionIds = cast.Select(c => c.BoundRevisionId).Concat(variants.Select(v => v.RevisionId)).Distinct().ToList();
 
-        // 6. Số snapshot tăng dần + hash manifest
+        // 6. Nhãn AI đóng băng theo bản đã duyệt (chỉ công đoạn từ lần nộp Approved + cờ dịch AI đúng CanvasStreamVersion)
+        var stageArtworks = await AiImageProvenanceRules.SelectStageArtworksAsync(
+            db, pageIds, AiImageProvenanceRules.StageArtworkScope.ApprovedOnly, ct);
+        var aiStages = stageArtworks
+            .Where(x => x.HasAi)
+            .GroupBy(x => x.PipelineStageId)
+            .Select(g => g.First())
+            .OrderBy(x => x.StageOrder)
+            .Select(x => new SnapshotAiStage(x.StageSlug, x.StageName))
+            .ToList();
+        var aiFinalPageIds = stageArtworks
+            .Where(x => x.HasAiInFinal)
+            .Select(x => x.PageId)
+            .Distinct()
+            .ToList();
+
+        var originalLanguage = db.Series is null
+            ? ContentLanguages.Original
+            : ContentLanguages.Normalize(await db.Series.AsNoTracking()
+                .Where(s => s.Id == chapter.SeriesId)
+                .Select(s => s.OriginalLanguage)
+                .FirstOrDefaultAsync(ct)) ?? ContentLanguages.Original;
+        var normalizedLang = string.IsNullOrWhiteSpace(languageCode) ? null : ContentLanguages.Normalize(languageCode);
+        var translationAiAssisted = false;
+        if (normalizedLang is not null && !string.Equals(normalizedLang, originalLanguage, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var sp in snapshotPages.Where(p => p.CanvasStreamVersion > 0))
+            {
+                var pageAtVersion = await pages.GetAtVersionAsync(sp.PageId, sp.CanvasStreamVersion, ct);
+                if (pageAtVersion?.ActiveTranslationLayer(normalizedLang)
+                        .Any(e => e.ProviderUsed is not null && e.EffectiveDisposition == TranslationDisposition.Translated) == true)
+                {
+                    translationAiAssisted = true;
+                    break;
+                }
+            }
+        }
+
+        // 7. Số snapshot tăng dần + hash manifest
         var next = (await db.ChapterSnapshots.Where(s => s.ChapterId == chapter.Id)
             .MaxAsync(s => (int?)s.SnapshotNumber, ct) ?? 0) + 1;
         var manifest = new SnapshotManifest(
@@ -154,7 +199,10 @@ internal static class ChapterSnapshotBuilder
             cast,
             variants,
             ScriptRevisionIds: [],
-            BibleRevisionIds: bibleRevisionIds);
+            BibleRevisionIds: bibleRevisionIds,
+            AiStages: aiStages,
+            AiFinalPageIds: aiFinalPageIds,
+            TranslationAiAssisted: translationAiAssisted);
 
         var json = AiJson.Serialize(manifest);
 

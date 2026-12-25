@@ -64,9 +64,7 @@ public sealed class SeriesController : ControllerBase
             Synopsis: body.Synopsis,
             Genre: body.Genre,
             StoryArc: body.StoryArc,
-            // AI sinh ảnh tách sang nhánh feature/ai-image (2026-12-09): Series mới luôn tắt.
-            // DraftPerStep vẫn chuyển vào để handler trả 400 (STY-15, spec V3 §6.3 X12).
-            AiImageLevel: body.AiImageLevel == AiImageLevel.DraftPerStep ? AiImageLevel.DraftPerStep : AiImageLevel.Off,
+            AiImageLevel: body.AiImageLevel,
             ColorMode: body.ColorMode,
             ColorFirstPageCount: body.ColorFirstPageCount,
             ReaderLayout: body.ReaderLayout
@@ -137,6 +135,9 @@ public sealed class SeriesController : ControllerBase
     [ProducesResponseType(typeof(SeriesDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(401)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(409)]
     public async Task<IActionResult> UpdateSeries(
         [FromRoute] Guid seriesId,
         [FromBody] UpdateSeriesRequest body,
@@ -154,13 +155,14 @@ public sealed class SeriesController : ControllerBase
             StoryArc: body.StoryArc,
             IsCompleted: body.IsCompleted,
             AllowSoloCreatorReview: body.AllowSoloCreatorReview,
-            AiImageLevel: body.AiImageLevel == AiImageLevel.DraftPerStep ? AiImageLevel.DraftPerStep : null,
-            AiReviewMode: null,
-            ResetAiImageModelPin: false,
+            AiImageLevel: body.AiImageLevel,
+            AiReviewMode: body.AiReviewMode,
+            ResetAiImageModelPin: body.ResetAiImageModelPin,
             ColorMode: body.ColorMode,
             ColorFirstPageCount: body.ColorFirstPageCount,
             ReaderLayout: body.ReaderLayout,
-            AiEnabled: body.AiEnabled
+            AiEnabled: body.AiEnabled,
+            AiTriesPerPageStage: body.AiTriesPerPageStage
         );
 
         var result = await _mediator.Send(command, cancellationToken);

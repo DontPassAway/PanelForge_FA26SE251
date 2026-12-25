@@ -45,6 +45,16 @@ public sealed class NotificationsController : ControllerBase
         return result.IsSuccess ? Ok(new { marked = result.Value }) : NotFound(new { error = result.ErrorMessage });
     }
 
+    /// <summary>POST /api/notifications/{id}/unread — đưa một thông báo về chưa đọc.</summary>
+    [HttpPost("{id:guid}/unread")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> MarkUnread(Guid id, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new MarkNotificationUnreadCommand(GetCurrentUserId(), id), ct);
+        return result.IsSuccess ? Ok(new { changed = result.Value }) : NotFound(new { error = result.ErrorMessage });
+    }
+
     /// <summary>DELETE /api/notifications/{id} — bỏ thông báo vào thùng rác (khôi phục được).</summary>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status200OK)]

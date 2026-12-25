@@ -22,6 +22,12 @@ public sealed record NotificationDto(
     bool IsCompleted = false,
     /// <summary>Lúc bỏ vào thùng rác; null khi chưa xoá.</summary>
     DateTime? DeletedAt = null,
+    /// <summary>Thông báo Ví của độc giả: mã đơn để mở đúng đơn trong Lịch sử nạp (TASK-43).</summary>
+    string? OrderCode = null,
+    /// <summary>Thông báo Tập mới: ngôn ngữ ấn bản để mở đúng bản đọc (TASK-43).</summary>
+    string? Language = null,
+    /// <summary>Số tiền giao dịch Ví (VND).</summary>
+    decimal? AmountVnd = null,
     string? DeepLink = null);
 
 public sealed record NotificationListDto(
@@ -62,7 +68,15 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
         var pageSize = Math.Clamp(q.PageSize, 1, MaxPageSize);
 
         // Bỏ global filter để đọc được thùng rác; lọc IsDeleted tường minh cho cả hai chiều.
-        var all = _db.Notifications.AsNoTracking().IgnoreQueryFilters().Where(n => n.UserId == q.UserId);
+        // IgnoreQueryFilters tắt filter của cả Chapter/Series/Workspace trong truy vấn con, nên lọc IsDeleted tường minh:
+        // thông báo của chương, bộ truyện hay Studio đã xoá thì ẩn (FE không tra chi tiết chương đã xoá, không còn 404/403).
+        var all = _db.Notifications.AsNoTracking().IgnoreQueryFilters()
+            .Where(n => n.UserId == q.UserId)
+            .Where(n => n.ChapterId == null || _db.Chapters.Any(c => c.Id == n.ChapterId && !c.IsDeleted
+                && _db.Series.Any(s => s.Id == c.SeriesId && !s.IsDeleted
+                    && _db.StudioWorkspaces.Any(w => w.Id == s.WorkspaceId && !w.IsDeleted))))
+            .Where(n => n.SeriesId == null || _db.Series.Any(s => s.Id == n.SeriesId && !s.IsDeleted
+                && _db.StudioWorkspaces.Any(w => w.Id == s.WorkspaceId && !w.IsDeleted)));
         var unreadCount = await all.CountAsync(n => !n.IsDeleted && n.ReadAt == null, ct);
 
         var scoped = all.Where(n => n.IsDeleted == q.Trashed);
@@ -82,7 +96,7 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
                 .ToDictionaryAsync(s => s.Id, s => $"/workspaces/{s.WorkspaceId}/series/{s.Id}/story", ct);
         var items = rows.Select(n => new NotificationDto(
             n.Id, n.Type, n.Title, n.Message, n.AssignmentId, n.ChapterId, n.ReadAt, n.CreatedAt, n.SeriesId, n.BibleEntryId,
-            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null,
+            completed.Contains(n.Id), n.IsDeleted ? n.DeletedAt : null, n.OrderCode, n.Language, n.AmountVnd,
             n.Type is NotificationType.StoryEdited or NotificationType.StoryCommentAdded && n.SeriesId is Guid series
                 ? storyLinks.GetValueOrDefault(series) : null)).ToList();
 

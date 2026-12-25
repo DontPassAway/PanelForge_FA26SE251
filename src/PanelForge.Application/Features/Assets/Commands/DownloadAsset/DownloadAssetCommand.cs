@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Assets.Models;
 using PanelForge.Domain.Entities.Assets;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Assets.Commands.DownloadAsset;
 
@@ -64,8 +65,9 @@ public sealed class DownloadAssetCommandHandler : IRequestHandler<DownloadAssetC
                 return Result<AssetDownloadDto>.Failure("Không tìm thấy nội dung artwork.", ResultErrorCodes.NotFound);
             if (reference.HasAiLineage || reference.AiBackgroundKept == true)
             {
-                // TASK-425.19: version có dòng AI mang nhãn IPTC trong file: dùng nguyên ảnh AI = "do AI sinh", tải lên sau khi
-                // tải ảnh AI về = "ảnh ghép có AI". File trong kho giữ nguyên (BR-13), chỉ bản trả về có nhãn
+                // TASK-425.19 / TASK-456.13: version có dòng AI mang nhãn IPTC trong file: dùng nguyên nháp Page/Panel = "do AI sinh",
+                // nháp Patch chỉ mang "do AI sinh" nếu bản nền lần ngược BaseReferenceId cũng là ảnh AI dùng nguyên; còn lại = "ảnh ghép có AI".
+                // File trong kho giữ nguyên (BR-13), chỉ bản trả về có nhãn.
                 byte[] bytes;
                 await using (stream)
                 {
@@ -73,8 +75,8 @@ public sealed class DownloadAssetCommandHandler : IRequestHandler<DownloadAssetC
                     await stream.CopyToAsync(buffer, ct);
                     bytes = buffer.ToArray();
                 }
-                stream = new MemoryStream(AiContentLabel.Embed(bytes, reference.IsAiSourced
-                    ? AiContentLabel.TrainedAlgorithmicMedia : AiContentLabel.CompositeWithTrainedAlgorithmicMedia), writable: false);
+                var label = await ResolveIptcLabelAsync(reference, ct);
+                stream = new MemoryStream(AiContentLabel.Embed(bytes, label), writable: false);
             }
             download = new AssetDownloadDto(stream, asset.ContentType, reference.FileName);
         }
@@ -107,5 +109,24 @@ public sealed class DownloadAssetCommandHandler : IRequestHandler<DownloadAssetC
 
         await _storage.SaveAsync(key, bytes, new AssetObjectInfo("image/webp", new Dictionary<string, string>()), ct);
         return new AssetDownloadDto(new MemoryStream(bytes, writable: false), "image/webp", thumbName);
+    }
+
+    private async Task<string> ResolveIptcLabelAsync(AssetReference reference, CancellationToken ct)
+    {
+        if (!reference.IsAiSourced) return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
+        if (reference.SourceAiSuggestionId is not null) return AiContentLabel.TrainedAlgorithmicMedia;
+        if (reference.SourceAiImageDraftId is not { } draftId || _db.AiImageDrafts is null)
+            return AiContentLabel.TrainedAlgorithmicMedia;
+
+        var draft = await _db.AiImageDrafts.AsNoTracking()
+            .Where(d => d.Id == draftId)
+            .Select(d => new { d.Kind, d.BaseReferenceId })
+            .FirstOrDefaultAsync(ct);
+        if (draft is null || draft.Kind is AiImageDraftKind.Page or AiImageDraftKind.Panel)
+            return AiContentLabel.TrainedAlgorithmicMedia;
+        if (draft.Kind != AiImageDraftKind.Patch)
+            return AiContentLabel.CompositeWithTrainedAlgorithmicMedia;
+
+        return await AiImageProvenanceRules.PatchBaseLabelAsync(_db, draft.BaseReferenceId, reference.Id, ct);
     }
 }

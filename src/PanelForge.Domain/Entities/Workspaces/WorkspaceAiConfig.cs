@@ -83,15 +83,19 @@ public class WorkspaceAiConfig : BaseEntity
     /// </summary>
     public bool TryReserveTokens(long tokens)
     {
-        if (!HasTokensFor(tokens)) return false;
+        if (!HasTokensFor(tokens, DateTime.UtcNow)) return false;
         if (tokens <= 0) return true;
         UsedTokensCurrentMonth += tokens;
         UpdatedAt = DateTime.UtcNow;
         return true;
     }
 
-    private bool HasTokensFor(long tokens)
-        => HasQuotaRemaining() && (IsPrepaidTokenBudget || tokens <= 0 || MonthlyTokenQuota <= 0 || UsedTokensCurrentMonth + tokens <= MonthlyTokenQuota);
+    public long? RemainingTokens(DateTime now) =>
+        IsPrepaidTokenBudget || MonthlyTokenQuota <= 0 ? null :
+        Math.Max(0, MonthlyTokenQuota - (IsCountedThisMonth(LastResetAt, CreatedAt, now) ? UsedTokensCurrentMonth : 0));
+
+    private bool HasTokensFor(long tokens, DateTime utcNow)
+        => RemainingTokens(utcNow) is not { } left || left > 0 && left >= tokens;
 
     /// <summary>
     /// Mở một lượt gọi AI: kiểm token, lượt/tháng và lượt/phút rồi mới ghi cả ba cùng lúc, nên lượt bị từ chối
@@ -99,7 +103,7 @@ public class WorkspaceAiConfig : BaseEntity
     /// </summary>
     public AiRequestDecision TryStartRequest(long reserveTokens, DateTime utcNow)
     {
-        if (!HasTokensFor(reserveTokens)) return AiRequestDecision.TokenQuotaExceeded;
+        if (!HasTokensFor(reserveTokens, utcNow)) return AiRequestDecision.TokenQuotaExceeded;
         if (MonthlyRequestQuota > 0 && UsedRequestsCurrentMonth >= MonthlyRequestQuota)
             return AiRequestDecision.MonthlyRequestQuotaExceeded;
 
