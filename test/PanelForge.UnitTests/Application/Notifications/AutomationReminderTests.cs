@@ -97,16 +97,17 @@ public class AutomationReminderTests
     [Fact]
     public async Task G3_NudgesOwnerOnce_WhenEveryCellApproved()
     {
-        _db.Pages.Add(Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300));
-        var cell = StageTask.Create(_chapter.SeriesId, _chapter.Id, _stageId, null);
-        _db.StageTasks.Add(cell);
+        // BR-12: trang phải có ô cấp Trang trong lô Artist/Letterer thì Gate 3 mới tính là đã có việc.
+        var page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);
+        var lot = StageTaskLot.Create(_chapter.SeriesId, _chapter.Id, _stageId, _artist, WorkspaceRole.Artist, _assigner, null, null);
+        var cell = StageTask.Create(_chapter.SeriesId, _chapter.Id, _stageId, page.Id);
+        cell.AssignTo(lot.Id, true);
+        _db.AddRange(page, lot, cell);
         _db.SaveChanges();
 
         await TaskGridAutomation.NudgeChapterLockAsync(_db, _chapter, default);
         _db.Notifications.Should().BeEmpty("còn ô chưa duyệt");
 
-        var lot = Guid.NewGuid();
-        cell.AssignTo(lot, true);
         cell.Start(true);
         cell.Submit(null, isApprovalGate: false);
         _db.SaveChanges();
