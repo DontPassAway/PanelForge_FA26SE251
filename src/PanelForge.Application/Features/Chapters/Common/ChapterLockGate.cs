@@ -70,12 +70,10 @@ public static class ChapterLockGate
         }
         else
         {
-            // Trang chưa từng được giao cho Artist/Letterer thì không có lượt duyệt Gate 2 nào. Đang để cảnh báo vì luồng cũ
-            // vẫn cho phép duyệt chương không qua giao việc; chuyển thành Block khi Gate 1 tự giao Page (P1-02).
+            // BR-12: Gate 3 cần 100% trang Approved. Trang chưa từng được giao cho Artist/Letterer thì chưa có lượt duyệt Gate 2 nào.
             var unassignedPages = await PagesWithoutProductionWorkAsync(db, chapter.Id, ct);
-            if (unassignedPages.Count > 0)
-                items.Add(new("PAGES_WITHOUT_WORK", false, unassignedPages.Count,
-                    $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa qua duyệt Gate 2."));
+            Block("PAGES_WITHOUT_WORK", unassignedPages.Count,
+                $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa qua duyệt Gate 2, chưa thể duyệt Chapter.");
         }
 
         // Cảnh báo (không chặn Approve): script chưa đóng băng, đề xuất AI còn chờ quyết định (sẽ không Accept được sau khi duyệt)

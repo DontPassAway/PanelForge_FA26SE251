@@ -46,6 +46,7 @@ public class EditionHandoverTests
         _db.Chapters.Add(_chapter);
         _page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
         _db.Pages.Add(_page);
+        TestGrid.AddApprovedCell(_db, _chapter, _page, _producerId);
         _en = ChapterEdition.Create(_chapter.Id, "en");
         _db.ChapterEditions.Add(_en);
         _db.SaveChanges();

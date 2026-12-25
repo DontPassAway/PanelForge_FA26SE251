@@ -8,9 +8,11 @@ using PanelForge.Application.Features.Chapters.Commands.ApproveChapter;
 using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
+using PanelForge.UnitTests.Common;
 using Xunit;
 
 namespace PanelForge.UnitTests.Integration;
@@ -133,10 +135,13 @@ public class ChapterApprovalConcurrencyPostgresTests
                 var chapter = Chapter.Create(series.Id, 1m, "Chương 1");
                 chapter.SubmitScript(producer.Id);
                 chapter.StartProduction(producer.Id, null);
-                // Một trang, không lưới/yêu cầu sửa/kịch bản: cổng duyệt chương (ChapterLockGate) không có mục Blocking
+                // Một trang đã có ô vẽ duyệt xong: cổng duyệt chương (ChapterLockGate) không có mục Blocking
                 var page = Page.CreateNew(chapter.Id, 1, default, 1200, 1800, 300);
                 var asset = Asset.Create(workspace.Id, new string('a', 64), 1024, "image/png");
                 db.AddRange(producer, workspace, series, chapter, page, asset);
+                var pipeline = PipelineDefinition.CreateDefaultMangaPipeline(workspace.Id, series.Id);
+                db.Add(pipeline);
+                TestGrid.AddApprovedCell(db, chapter, page, producer.Id, pipeline.Stages.First().Id, artistId: producer.Id);
                 await db.SaveChangesAsync();
                 seed = new Seed(workspace.Id, chapter.Id, page.Id, asset.Id, producer.Id, chapter.VersionVector);
             }

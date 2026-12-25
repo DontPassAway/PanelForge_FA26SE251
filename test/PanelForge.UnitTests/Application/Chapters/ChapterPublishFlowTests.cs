@@ -57,6 +57,7 @@ public class ChapterPublishFlowTests
 
         _page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
         _db.Pages.Add(_page);
+        TestGrid.AddApprovedCell(_db, _chapter, _page, _producerId);
 
         _db.SaveChanges();
     }
@@ -194,22 +195,28 @@ public class ChapterPublishFlowTests
     }
 
     [Fact]
-    public async Task LockGate_PageWithoutProductionWork_IsWarningOnly()
+    public async Task LockGate_PageWithoutProductionWork_BlocksApproval_BR12()
     {
+        _db.Pages.Add(Page.CreateNew(_chapter.Id, 2, default, 1200, 1800, 300));
+        await _db.SaveChangesAsync();
+
         var gate = await new PanelForge.Application.Features.Chapters.Queries.GetChapterLockGate.GetChapterLockGateQueryHandler(_db)
             .Handle(new(_chapter.Id), default);
 
-        gate.Value!.CanApprove.Should().BeTrue();
-        gate.Value.Items.Should().Contain(i => i.Code == "PAGES_WITHOUT_WORK" && !i.Blocking && i.Count == 1);
+        gate.Value!.CanApprove.Should().BeFalse();
+        gate.Value.Items.Should().Contain(i => i.Code == "PAGES_WITHOUT_WORK" && i.Blocking && i.Count == 1);
+        (await Approve()).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
     }
 
     [Fact]
     public async Task LockGate_PageAssignedOnTaskGrid_CountsAsHavingWork()
     {
+        var page2 = Page.CreateNew(_chapter.Id, 2, default, 1200, 1800, 300);
+        _db.Pages.Add(page2);
         var stageId = Guid.NewGuid();
         var lot = StageTaskLot.Create(_chapter.SeriesId, _chapter.Id, stageId, Guid.NewGuid(), WorkspaceRole.Artist,
             Guid.NewGuid(), null, null);
-        var task = StageTask.Create(_chapter.SeriesId, _chapter.Id, stageId, _page.Id);
+        var task = StageTask.Create(_chapter.SeriesId, _chapter.Id, stageId, page2.Id);
         task.AssignTo(lot.Id);
         _db.AddRange(lot, task);
         await _db.SaveChangesAsync();
