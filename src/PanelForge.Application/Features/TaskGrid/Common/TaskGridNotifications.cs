@@ -67,9 +67,20 @@ internal static class TaskGridNotifications
         producerId, NotificationType.AssignmentOverdue, $"{EscalatedTitlePrefix} {hours} giờ",
         $"Hạn {lot.DueDate:yyyy-MM-dd HH:mm} UTC · lô {lot.Id}. Gia hạn, chia lại hoặc nhắc người làm.", chapterId: lot.ChapterId);
 
+    public const string StaleTitleSuffix = ": có ô bị ngâm";
+
+    /// <summary>Mã lô trong nội dung nhắc hạn (<see cref="LotDue"/>, <see cref="LotEscalated"/>); null khi không có.</summary>
+    public static Guid? LotIdOf(string message)
+    {
+        const string marker = "· lô ";
+        var at = message.IndexOf(marker, StringComparison.Ordinal);
+        return at >= 0 && message.Length >= at + marker.Length + 36 && Guid.TryParse(message.AsSpan(at + marker.Length, 36), out var id)
+            ? id : null;
+    }
+
     /// <summary>R3 vòng ô: ô đã có người và đủ tiền đề nhưng quá lâu chưa bắt đầu. Nội dung cố định theo chương để không báo lặp.</summary>
     public static Notification CellsStale(Guid producerId, Guid chapterId, decimal chapterNumber, int hours) => Notification.Create(
-        producerId, NotificationType.AssignmentUpdated, $"Chương {chapterNumber}: có ô bị ngâm",
+        producerId, NotificationType.AssignmentUpdated, $"Chương {chapterNumber}{StaleTitleSuffix}",
         $"Có ô đã giao và đủ điều kiện quá {hours} giờ mà chưa bắt đầu. Mở lưới giao việc để nhắc hoặc giao lại.", chapterId: chapterId);
 
     /// <summary>G3: mọi ô đã duyệt, không còn gì chặn; Producer vẫn tự bấm chốt chương.</summary>
