@@ -3,6 +3,7 @@ using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Exports.Models;
 
+/// <param name="LanguageCode">Ngôn ngữ ấn bản dịch được xuất; null = bản gốc.</param>
 public sealed record ExportJobDto(
     Guid Id,
     Guid ChapterId,
@@ -18,13 +19,15 @@ public sealed record ExportJobDto(
     DateTime CreatedAt,
     DateTime? StartedAt,
     DateTime? CompletedAt,
-    int DownloadCount)
+    int DownloadCount,
+    string? LanguageCode = null)
 {
     /// <param name="pageCount">Số trang của snapshot; trang ghép có nhiều artwork nên không bằng số artwork.</param>
-    public static ExportJobDto From(ExportJob j, int pageCount) => new(
+    public static ExportJobDto From(ExportJob j, int pageCount, string? languageCode = null) => new(
         j.Id, j.ChapterId, j.Format, j.Status, j.RequestedByUserId, j.ChapterVersion, pageCount,
-        j.ResultFileName, j.ResultSizeBytes, j.ResultSha256, j.Error, j.CreatedAt, j.StartedAt, j.CompletedAt, j.DownloadCount);
+        j.ResultFileName, j.ResultSizeBytes, j.ResultSha256, j.Error, j.CreatedAt, j.StartedAt, j.CompletedAt, j.DownloadCount, languageCode);
 }
 
-/// <summary>PresetCode: mã ExportPreset (CBZ, PDF, PAGE_IMAGES, WEBTOON, OPEN_JSON = manifest bản duyệt + provenance).</summary>
-public sealed record CreateExportJobRequest(string PresetCode);
+/// <summary>PresetCode: mã ExportPreset (CBZ, PDF, PAGE_IMAGES, WEBTOON, OPEN_JSON = manifest bản duyệt + provenance).
+/// LanguageCode: ấn bản dịch cần xuất (en, ja); bỏ trống = bản gốc.</summary>
+public sealed record CreateExportJobRequest(string PresetCode, string? LanguageCode = null);

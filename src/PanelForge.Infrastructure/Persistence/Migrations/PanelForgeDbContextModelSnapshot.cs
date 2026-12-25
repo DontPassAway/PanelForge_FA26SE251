@@ -6506,6 +6506,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
 
+                    b.Property<Guid?>("ChapterSnapshotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_snapshot_id");
+
                     b.Property<long>("ChapterVersion")
                         .HasColumnType("bigint")
                         .HasColumnName("chapter_version");
@@ -6581,6 +6585,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ChapterId")
                         .HasDatabaseName("ix_preview_links_chapter_id");
+
+                    b.HasIndex("ChapterSnapshotId")
+                        .HasDatabaseName("ix_preview_links_chapter_snapshot_id");
 
                     b.HasIndex("TokenHash")
                         .IsUnique()
@@ -6665,6 +6672,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ChapterId")
                         .HasColumnType("uuid")
                         .HasColumnName("chapter_id");
+
+                    b.Property<Guid?>("ChapterSnapshotId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("chapter_snapshot_id");
 
                     b.Property<long>("ChapterVersion")
                         .HasColumnType("bigint")
@@ -6769,6 +6780,9 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ChapterId")
                         .HasDatabaseName("ix_export_jobs_chapter_id");
+
+                    b.HasIndex("ChapterSnapshotId")
+                        .HasDatabaseName("ix_export_jobs_chapter_snapshot_id");
 
                     b.HasIndex("ExportPresetId");
 
@@ -10081,6 +10095,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ChapterId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.ChapterSnapshot", null)
+                        .WithMany()
+                        .HasForeignKey("ChapterSnapshotId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("PanelForge.Domain.Entities.Preview.PreviewLinkAccessLog", b =>
@@ -10098,6 +10117,11 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ChapterId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("PanelForge.Domain.Entities.Content.ChapterSnapshot", null)
+                        .WithMany()
+                        .HasForeignKey("ChapterSnapshotId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("PanelForge.Domain.Entities.MasterData.ExportPreset", null)
                         .WithMany()

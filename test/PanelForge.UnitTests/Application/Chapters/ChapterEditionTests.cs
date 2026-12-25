@@ -47,6 +47,7 @@ public class ChapterEditionTests
 
         _page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
         _db.Pages.Add(_page);
+        TestGrid.AddApprovedCell(_db, _chapter, _page, _producerId);
 
         // Add an edition
         var enEdition = ChapterEdition.Create(_chapter.Id, "en", EditionStatus.Draft);

@@ -162,49 +162,6 @@ internal static class ScriptLineRules
         return authorized.IsSuccess ? null : (authorized.ErrorMessage!, authorized.ErrorCode);
     }
 
-    public static List<BaselineScriptLine> Snapshot(IEnumerable<ScriptLine> lines) =>
-        lines.OrderBy(l => l.LineOrder)
-            .Select(l => new BaselineScriptLine(l.Id, l.LineOrder, null, l.DialogueText, l.StageDirection)).ToList();
-
-    /// <summary>
-    /// Ghi lịch sử append-only (BR-01) cùng lần Save với thay đổi: nếu chương chưa có revision mà đã có dòng thì chụp baseline trước;
-    /// rồi thêm revision Script mới = toàn bộ dòng sau thay đổi. Đề xuất AI cũ thành stale (409) nhờ revision mới này.
-    /// </summary>
-    public static async Task<ContentRevision> RecordRevisionAsync(
-        IPanelForgeDbContext db, Chapter chapter, string summary,
-        IReadOnlyList<BaselineScriptLine> before, IReadOnlyList<BaselineScriptLine> after, CancellationToken ct,
-        string? mappingJson = null)
-    {
-        var latest = await db.ContentRevisions.Where(r => r.ChapterId == chapter.Id && r.Kind == ContentRevisionKind.Script)
-            .OrderByDescending(r => r.VersionNumber).FirstOrDefaultAsync(ct);
-
-        var payload = AiJson.Serialize(after);
-        var hash = AiContentValidator.Sha256(payload);
-        // Lưu lại mà nội dung dòng không đổi (vd. chỉ đổi Bible link / chế độ lời dẫn, hoặc blur không sửa gì):
-        // không sinh version trùng, không tăng VersionVector. Revision mới nhất vẫn là bản đúng.
-        if (latest is not null && latest.ContentHash == hash) return latest;
-
-        var previousId = latest?.Id;
-        var next = (latest?.VersionNumber ?? 0) + 1;
-        if (latest is null && before.Count > 0)
-        {
-            var baselinePayload = AiJson.Serialize(before);
-            var baseline = ContentRevision.Create(chapter.Id, ContentRevisionKind.Script, 1,
-                "Baseline: script có sẵn trước khi sửa tay", baselinePayload, AiContentValidator.Sha256(baselinePayload), null, null);
-            db.ContentRevisions.Add(baseline);
-            previousId = baseline.Id;
-            next = 2;
-            if (baseline.ContentHash == hash) return baseline;
-        }
-
-        var revision = ContentRevision.Create(chapter.Id, ContentRevisionKind.Script, next, summary,
-            payload, hash, previousId, null, mappingJson);
-        db.ContentRevisions.Add(revision);
-        // Quy ước version: lưu tay trong phiên không tăng VersionVector, xung đột với AI được phát hiện qua revision Script.
-        // VersionVector chỉ tăng khi Accept đề xuất AI hoặc khi kịch bản bị trả lại để viết lại.
-        return revision;
-    }
-
     /// <summary>
     /// Đọc các dòng của một revision Script. Payload có hai dạng: mảng dòng (sửa tay, baseline) hoặc object có <c>lines</c>
     /// (đề xuất AI). Trả null khi payload không đọc được.

@@ -92,6 +92,12 @@ public sealed class PageLayoutReplacer
             foreach (var element in page.Elements.Values.Where(e => !e.IsRemoved && e.PanelId.HasValue && replacements.ContainsKey(e.PanelId.Value)).ToList())
                 page.ReassignElementPanel(element.ElementId, replacements[element.PanelId!.Value], userId);
 
+            var oldBoxes = oldPanels.ToDictionary(p => p.PanelNumber, p => p.BoundingBox);
+            var movedPanelIds = newPanels
+                .Where(p => !oldBoxes.TryGetValue(p.PanelNumber, out var box) || !PanelOverlap.SameGeometry(box, p.BoundingBox))
+                .Select(p => p.Id).ToList();
+            await LayoutChangeImpact.FlagAsync(_db, page.ChapterId, page.Id, movedPanelIds, userId, ct);
+
             await _db.SaveChangesAsync(ct);
             if (page.UncommittedEvents.Count > 0)
                 await _pages.SaveAsync(page, ct);

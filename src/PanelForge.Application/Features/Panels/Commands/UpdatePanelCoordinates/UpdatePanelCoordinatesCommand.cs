@@ -6,6 +6,7 @@ using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Panels.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Services;
 using PanelForge.Application.Features.Panels.Common;
 
 namespace PanelForge.Application.Features.Panels.Commands.UpdatePanelCoordinates;
@@ -46,6 +47,7 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
                 $"Panel đã được người khác sửa (version hiện tại {panel.Version}, bạn đang sửa bản {expected}). Tải lại rồi thử lại.",
                 ResultErrorCodes.Conflict);
 
+        var previousBox = panel.BoundingBox;
         try
         {
             panel.UpdateBoundingBox(command.BoundingBox);
@@ -57,6 +59,8 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
         }
 
         await PageReadingOrder.RecomputeAsync(_dbContext, panel.PageId, cancellationToken);
+        if (!PanelOverlap.SameGeometry(previousBox, panel.BoundingBox))
+            await LayoutChangeImpact.FlagAsync(_dbContext, chapterId, panel.PageId, [panel.Id], command.UserId, cancellationToken);
 
         try
         {

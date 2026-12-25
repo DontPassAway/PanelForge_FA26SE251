@@ -94,18 +94,27 @@ public sealed class ProcessNextExportJobCommandHandler : IRequestHandler<Process
         if (refs.Count != job.SnapshotArtworkIds.Distinct().Count())
             throw new InvalidOperationException("Artwork của bản đã duyệt không còn trong hệ thống.");
 
+        // BR-34: job của ấn bản dịch dựng theo snapshot của chính ấn bản đó, không dò snapshot bản gốc
+        var snapshot = job.ChapterSnapshotId is { } snapshotId
+            ? await _db.ChapterSnapshots.AsNoTracking().FirstAsync(s => s.Id == snapshotId, ct)
+            : null;
+        var manifest = snapshot is null ? null : EditionSnapshot.ReadManifest(snapshot);
+
         // Mỗi trang dựng từ đúng các artwork đã chụp: ảnh cả trang, hoặc ghép ảnh từng Panel; rồi vẽ lớp chữ
         var pages = new List<ExportPageImage>();
         foreach (var page in refs.GroupBy(r => new { r.PageId, r.PageNumber }).OrderBy(g => g.Key.PageNumber))
         {
-            pages.Add(await PageImageBuilder.BuildAsync(_db, _storage, _pages, _lettering, page.Key.PageId,
-                          page.Select(r => r.Id).ToList(), ct)
+            pages.Add((snapshot is not null
+                          ? await EditionSnapshot.BuildPageAsync(_db, _storage, _pages, _lettering, snapshot, manifest!, page.Key.PageId, ct)
+                          : await PageImageBuilder.BuildAsync(_db, _storage, _pages, _lettering, page.Key.PageId,
+                              page.Select(r => r.Id).ToList(), ct))
                       ?? throw new InvalidOperationException($"Không đọc được ảnh trang {page.Key.PageNumber} trong kho."));
         }
 
         var file = _renderer.Render(job.Format,
             new ExportManifest(info.SeriesTitle, info.ChapterNumber, info.Title, info.ReadingDirection, config), pages);
-        return ($"{SafeName($"{info.SeriesTitle} - Chuong {info.ChapterNumber}")}.{file.Extension}", file);
+        var language = snapshot is null ? "" : $" - {snapshot.LanguageCode}";
+        return ($"{SafeName($"{info.SeriesTitle} - Chuong {info.ChapterNumber}{language}")}.{file.Extension}", file);
     }
 
 

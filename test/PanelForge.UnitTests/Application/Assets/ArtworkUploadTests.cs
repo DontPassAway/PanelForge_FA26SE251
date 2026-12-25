@@ -22,6 +22,7 @@ using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
+using PanelForge.UnitTests.Integration;
 using Xunit;
 
 namespace PanelForge.UnitTests.Application.Assets;
@@ -979,4 +980,49 @@ public class ArtworkUploadTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
     }
+
+    [Fact]
+    public async Task Upload_HashInsertedByConcurrentRequest_ReusesThatAsset_WithoutChargingQuotaAgain()
+    {
+        var name = Guid.NewGuid().ToString();
+        await using var setup = InMemoryDb.Create(databaseName: name);
+        var seed = await PageSeed.CreateAsync(setup);
+
+        var winnerId = Guid.Empty;
+        await using var loser = FailingInsertInterceptor.CreateDb(name, new("23505", "ix_assets_workspace_sha256", async () =>
+        {
+            await using var winner = InMemoryDb.Create(databaseName: name);
+            var asset = Asset.Create(seed.Series.WorkspaceId, Hash(Png()), Png().Length, "image/png");
+            winnerId = asset.Id;
+            winner.Assets.Add(asset);
+            await winner.SaveChangesAsync();
+        }, once: true));
+
+        var result = await UploadToSeedAsync(loser, seed);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.AssetId.Should().Be(winnerId);
+        await using var check = InMemoryDb.Create(databaseName: name);
+        (await check.Assets.CountAsync()).Should().Be(1);
+        (await check.AssetReferences.CountAsync()).Should().Be(1);
+        (await check.StudioWorkspaces.SingleAsync()).UsedStorageBytes.Should().Be(0, "request thắng mới là bên giữ quota (BR-13)");
+    }
+
+    [Theory]
+    [InlineData("23503", "fk_asset_references_page")]
+    [InlineData("23505", "ix_asset_references_page_stage_version_whole_page")]
+    public async Task Upload_OtherSaveFailure_IsStillConflict(string sqlState, string constraint)
+    {
+        var name = Guid.NewGuid().ToString();
+        await using var setup = InMemoryDb.Create(databaseName: name);
+        var seed = await PageSeed.CreateAsync(setup);
+        await using var db = FailingInsertInterceptor.CreateDb(name, new(sqlState, constraint, once: true));
+
+        (await UploadToSeedAsync(db, seed)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        setup.AssetReferences.Should().BeEmpty();
+    }
+
+    private static Task<Result<AssetReferenceDto>> UploadToSeedAsync(PanelForge.Infrastructure.Persistence.PanelForgeDbContext db, PageSeed seed) =>
+        new UploadArtworkCommandHandler(db, Mock.Of<IAssetStorage>(), Mock.Of<IPageRepository>()).Handle(
+            new UploadArtworkCommand(seed.Chapter.Id, seed.Page.Id, seed.Stage.Id, seed.Artist, Png(), "a.png", Hash(Png()), null), default);
 }

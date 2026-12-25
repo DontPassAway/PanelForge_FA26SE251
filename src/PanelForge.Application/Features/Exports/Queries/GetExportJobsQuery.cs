@@ -21,6 +21,8 @@ public sealed class GetExportJobsQueryHandler : IRequestHandler<GetExportJobsQue
         var jobs = await _db.ExportJobs.AsNoTracking().Where(j => j.ChapterId == q.ChapterId)
             .OrderByDescending(j => j.CreatedAt).ToListAsync(ct);
         var pageCounts = await FinalArtwork.PageCountsAsync(_db, jobs.Select(j => (IReadOnlyCollection<Guid>)j.SnapshotArtworkIds).ToList(), ct);
-        return Result<IReadOnlyList<ExportJobDto>>.Success(jobs.Select((j, i) => ExportJobDto.From(j, pageCounts[i])).ToList());
+        var languages = await EditionSnapshot.LanguagesAsync(_db, jobs.Select(j => j.ChapterSnapshotId), ct);
+        return Result<IReadOnlyList<ExportJobDto>>.Success(jobs.Select((j, i) => ExportJobDto.From(
+            j, pageCounts[i], j.ChapterSnapshotId is { } id ? languages.GetValueOrDefault(id) : null)).ToList());
     }
 }

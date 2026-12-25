@@ -1,6 +1,7 @@
 using PanelForge.Domain.Entities.Identity;
 using FluentAssertions;
 using PanelForge.Application.Features.Panels.Commands.AssignPanelScriptLines;
+using PanelForge.Application.Features.Panels.Commands.UpdatePanelCoordinates;
 using PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 using Moq;
 using PanelForge.Application.Common;
@@ -1676,6 +1677,64 @@ public class TaskGridHandlerTests
         ink.Status.Should().Be(StageTaskStatus.InProgress);
         (await resolve.Handle(new(f.Chapter.Id, lettering.Id, f.ProducerId, Keep: false), default)).IsSuccess.Should().BeTrue();
         lettering.Status.Should().Be(StageTaskStatus.ReworkRequired);
+        lettering.IsInputOutdated.Should().BeFalse();
+    }
+
+    private static Task<Result<PanelForge.Application.Features.Panels.Models.PanelDto>> MovePanel(Fixture f, Panel panel, Guid userId, string box) =>
+        new UpdatePanelCoordinatesCommandHandler(f.Db.Object).Handle(new(panel.Id, userId, box), default);
+
+    /// <summary>ASG-04: Producer dời khung sau khi Pencil đã duyệt → Ink, Lettering đang làm trên khung cũ phải qua Impact Review.</summary>
+    [Fact]
+    public async Task MovePanel_AfterPencilApproved_MarksStartedDownstreamCellsOfThatPage()
+    {
+        var f = new Fixture();
+        var (pencil, ink, lettering) = await PencilDoneInkAndLetteringStarted(f);
+        var panel = f.Panels.Single(p => p.PageId == pencil.PageId);
+        f.Notifications.Clear();
+
+        var moved = await MovePanel(f, panel, f.ProducerId, """{"x":5,"y":0,"width":10,"height":10}""");
+
+        moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
+        foreach (var cell in new[] { ink, lettering })
+        {
+            cell.IsInputOutdated.Should().BeTrue();
+            cell.OutdatedReason.Should().Contain("Pencil");
+            cell.FlaggedPanelIds.Should().Equal(panel.Id);
+        }
+        pencil.IsInputOutdated.Should().BeFalse();
+        f.Cell(f.Color, 0).IsInputOutdated.Should().BeFalse("Color chưa bắt đầu");
+        f.Cell(f.Ink, 1).IsInputOutdated.Should().BeFalse("trang khác");
+        f.Notifications.Select(n => n.UserId).Should().BeEquivalentTo([f.ArtistId, f.LettererId]);
+
+        await MovePanel(f, panel, f.ProducerId, """{"x":6,"y":0,"width":10,"height":10}""");
+        f.Notifications.Should().HaveCount(2, "ô đã mang cờ thì không báo lặp");
+    }
+
+    [Fact]
+    public async Task MovePanel_SameCoordinatesInOtherJsonForm_DoesNotMarkDownstream()
+    {
+        var f = new Fixture();
+        var (pencil, ink, lettering) = await PencilDoneInkAndLetteringStarted(f);
+
+        await MovePanel(f, f.Panels.Single(p => p.PageId == pencil.PageId), f.ProducerId,
+            """{ "height": 10.0, "width": 10, "y": 0, "x": 0, "borderless": false }""");
+
+        ink.IsInputOutdated.Should().BeFalse();
+        lettering.IsInputOutdated.Should().BeFalse();
+    }
+
+    /// <summary>BR-27.1: Pencil đang mở lại thì nhánh chữ vẫn làm tiếp; Artist dời khung lúc này là việc bình thường của Pencil.</summary>
+    [Fact]
+    public async Task MovePanel_WhilePencilIsReopened_DoesNotMarkDownstream()
+    {
+        var f = new Fixture();
+        var (pencil, _, lettering) = await PencilDoneInkAndLetteringStarted(f);
+        (await Rollback(f, pencil, f.EditorId)).IsSuccess.Should().BeTrue();
+
+        var moved = await MovePanel(f, f.Panels.Single(p => p.PageId == pencil.PageId), f.ArtistId,
+            """{"x":5,"y":0,"width":10,"height":10}""");
+
+        moved.IsSuccess.Should().BeTrue(moved.ErrorMessage);
         lettering.IsInputOutdated.Should().BeFalse();
     }
 

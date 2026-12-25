@@ -33,7 +33,8 @@ public sealed class CancelExportJobCommandHandler : IRequestHandler<CancelExport
         job.UpdatedBy = cmd.UserId.ToString();
         await _db.SaveChangesAsync(ct);
         var pageCount = (await FinalArtwork.PageCountsAsync(_db, [job.SnapshotArtworkIds], ct))[0];
-        return Result<ExportJobDto>.Success(ExportJobDto.From(job, pageCount));
+        var language = (await EditionSnapshot.LanguagesAsync(_db, [job.ChapterSnapshotId], ct)).Values.FirstOrDefault();
+        return Result<ExportJobDto>.Success(ExportJobDto.From(job, pageCount, language));
     }
 }
 

@@ -33,13 +33,15 @@ public sealed class GetPreviewLinksQueryHandler : IRequestHandler<GetPreviewLink
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
 
         var pageCounts = await FinalArtwork.PageCountsAsync(_db, links.Select(l => (IReadOnlyCollection<Guid>)l.SnapshotArtworkIds).ToList(), ct);
+        var languages = await EditionSnapshot.LanguagesAsync(_db, links.Select(l => l.ChapterSnapshotId), ct);
         var now = DateTime.UtcNow;
         var items = links.Select((l, i) => new PreviewLinkDto(
             l.Id, l.ChapterId, l.RecipientEmail, l.DenyReason(now) ?? "Active", l.CreatedAt, l.ExpiresAt, l.RevokedAt,
             l.RevokeReason, l.ChapterVersion, pageCounts[i],
             logs[l.Id].Count(a => a.Allowed), logs[l.Id].Count(a => !a.Allowed),
             logs[l.Id].Where(a => a.Allowed).Select(a => (DateTime?)a.AccessedAt).Max(),
-            feedback.GetValueOrDefault(l.Id))).ToList();
+            feedback.GetValueOrDefault(l.Id),
+            l.ChapterSnapshotId is { } id ? languages.GetValueOrDefault(id) : null)).ToList();
         return Result<IReadOnlyList<PreviewLinkDto>>.Success(items);
     }
 }
