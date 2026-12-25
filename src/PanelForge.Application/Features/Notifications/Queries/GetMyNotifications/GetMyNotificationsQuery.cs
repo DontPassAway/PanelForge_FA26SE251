@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -106,16 +107,18 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
     /// <summary>
     /// Thông báo việc đã xong, xét theo chương vì thông báo lưới chỉ gắn chapterId:
     /// - giao/nhắc việc: mọi ô của tôi trong chương đã duyệt (hoặc huỷ, có ít nhất một ô duyệt);
+    /// - nhắc hạn lô (nội dung có mã lô): lô đó không còn ô chưa duyệt, xét cho cả Producer được báo;
+    /// - các tin nhắc tồn đọng: xem <see cref="RemindersDoneAsync"/>;
     /// - chờ duyệt: chương không còn ô chờ duyệt và kịch bản không còn ở trạng thái chờ duyệt.
     /// shortcut: theo chương, không theo từng lô; được giao thêm ô mới trong cùng chương thì thông báo cũ chưa tick lại tới khi xong hết.
     /// </summary>
     private async Task<HashSet<Guid>> CompletedAsync(Guid userId, List<Notification> rows, CancellationToken ct)
     {
-        var assigneeChapters = rows.Where(n => n.ChapterId is not null && AssigneeTaskTypes.Contains(n.Type))
+        var done = await RemindersDoneAsync(rows, ct);
+        var assigneeChapters = rows.Where(n => n.ChapterId is not null && AssigneeTaskTypes.Contains(n.Type) && LotOf(n) is null)
             .Select(n => n.ChapterId!.Value).Distinct().ToList();
         var reviewChapters = rows.Where(n => n.ChapterId is not null && n.Type == NotificationType.AssignmentSubmitted)
             .Select(n => n.ChapterId!.Value).Distinct().ToList();
-        var done = new HashSet<Guid>();
         if (assigneeChapters.Count == 0 && reviewChapters.Count == 0) return done;
 
         var doneAssignee = new HashSet<Guid>();
@@ -150,9 +153,75 @@ public sealed class GetMyNotificationsQueryHandler : IRequestHandler<GetMyNotifi
         foreach (var n in rows)
         {
             if (n.ChapterId is not { } chapterId) continue;
-            if ((AssigneeTaskTypes.Contains(n.Type) && doneAssignee.Contains(chapterId))
+            if ((AssigneeTaskTypes.Contains(n.Type) && LotOf(n) is null && doneAssignee.Contains(chapterId))
                 || (n.Type == NotificationType.AssignmentSubmitted && doneReview.Contains(chapterId)))
                 done.Add(n.Id);
+        }
+        return done;
+    }
+
+    private static Guid? LotOf(Notification n) =>
+        n.Type is NotificationType.AssignmentDueSoon or NotificationType.AssignmentOverdue ? TaskGridNotifications.LotIdOf(n.Message) : null;
+
+    private static bool IsStaleCells(Notification n) =>
+        n.Type == NotificationType.AssignmentUpdated && n.Title.EndsWith(TaskGridNotifications.StaleTitleSuffix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Tin nhắc tồn đọng tự xong khi điều nó nhắc không còn đúng. Xét theo chương hoặc mục Bible, nghiêng về giữ tin:
+    /// còn bất kỳ ô/bản vẽ nào cùng tình trạng thì vẫn coi là chưa xong.
+    /// </summary>
+    private async Task<HashSet<Guid>> RemindersDoneAsync(List<Notification> rows, CancellationToken ct)
+    {
+        var done = new HashSet<Guid>();
+
+        var lotIds = rows.Select(LotOf).OfType<Guid>().Distinct().ToList();
+        if (lotIds.Count > 0)
+        {
+            var open = await _db.StageTasks.AsNoTracking()
+                .Where(t => t.LotId != null && lotIds.Contains(t.LotId.Value)
+                            && t.Status != StageTaskStatus.Approved && t.Status != StageTaskStatus.Cancelled)
+                .Select(t => t.LotId!.Value).Distinct().ToListAsync(ct);
+            done.UnionWith(rows.Where(n => LotOf(n) is { } lot && !open.Contains(lot)).Select(n => n.Id));
+        }
+
+        var cellReminders = rows.Where(n => n.ChapterId is not null && n.BibleEntryId is null
+            && (n.Type is NotificationType.ReviewQueueStale or NotificationType.ReviewLockHeld || IsStaleCells(n))).ToList();
+        if (cellReminders.Count > 0)
+        {
+            var chapterIds = cellReminders.Select(n => n.ChapterId!.Value).Distinct().ToList();
+            var cells = await _db.StageTasks.AsNoTracking()
+                .Where(t => chapterIds.Contains(t.ChapterId))
+                .Select(t => new { t.ChapterId, t.Status }).Distinct().ToListAsync(ct);
+            done.UnionWith(cellReminders.Where(n => !cells.Any(c => c.ChapterId == n.ChapterId && n.Type switch
+            {
+                NotificationType.ReviewQueueStale => c.Status is StageTaskStatus.Submitted or StageTaskStatus.UnderReview,
+                NotificationType.ReviewLockHeld => c.Status == StageTaskStatus.UnderReview,
+                _ => c.Status is StageTaskStatus.Assigned or StageTaskStatus.ReworkRequired,
+            })).Select(n => n.Id));
+        }
+
+        var idle = rows.Where(n => n.Type == NotificationType.PreProductionIdle && n.ChapterId is not null).ToList();
+        if (idle.Count > 0)
+        {
+            var chapterIds = idle.Select(n => n.ChapterId!.Value).Distinct().ToList();
+            var waiting = await _db.Chapters.AsNoTracking()
+                .Where(c => chapterIds.Contains(c.Id) && c.Status == ChapterStatus.PreProduction)
+                .Select(c => c.Id).ToListAsync(ct);
+            done.UnionWith(idle.Where(n => !waiting.Contains(n.ChapterId!.Value)).Select(n => n.Id));
+        }
+
+        var bible = rows.Where(n => n.BibleEntryId is not null
+            && n.Type is NotificationType.ReviewQueueStale or NotificationType.BibleDesignDue).ToList();
+        if (bible.Count > 0)
+        {
+            var entryIds = bible.Select(n => n.BibleEntryId!.Value).Distinct().ToList();
+            var latest = (await _db.BibleEntries.AsNoTracking().Include(e => e.Revisions)
+                    .Where(e => entryIds.Contains(e.Id)).ToListAsync(ct))
+                .SelectMany(e => e.LatestRevisionPerStage().Select(r => (EntryId: e.Id, r.ReviewStatus))).ToList();
+            done.UnionWith(bible.Where(n => !latest.Any(r => r.EntryId == n.BibleEntryId
+                && (n.Type == NotificationType.ReviewQueueStale
+                    ? r.ReviewStatus == BibleRevisionStatus.ConceptSubmitted
+                    : r.ReviewStatus is BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired))).Select(n => n.Id));
         }
         return done;
     }

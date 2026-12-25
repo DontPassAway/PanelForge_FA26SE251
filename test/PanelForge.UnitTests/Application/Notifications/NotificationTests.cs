@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Notifications.Commands.MarkNotificationsRead;
 using PanelForge.Application.Features.Notifications.Commands.TrashNotification;
 using PanelForge.Application.Features.Notifications.Queries.GetMyNotifications;
+using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
@@ -237,6 +238,43 @@ public class NotificationTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.NotFound);
         theirs.IsDeleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task List_CompletesReminders_OnlyWhenWhatTheyRemindAboutIsGone()
+    {
+        var chapter = NewChapter();
+        var clearChapter = NewChapter();
+        StageTaskLot Lot() => StageTaskLot.Create(Guid.NewGuid(), chapter, Guid.NewGuid(), _other, WorkspaceRole.Artist, Guid.NewGuid(), null, DateTime.UtcNow.AddDays(-2));
+        var (doneLot, openLot) = (Lot(), Lot());
+        StageTask Cell(StageTaskLot lot, bool approved)
+        {
+            var t = StageTask.Create(Guid.NewGuid(), chapter, Guid.NewGuid(), Guid.NewGuid());
+            t.AssignTo(lot.Id, prerequisitesApproved: true);
+            if (!approved) return t;
+            t.Start(prerequisitesApproved: true);
+            t.Submit(null, isApprovalGate: false);
+            return t;
+        }
+        _db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTask>
+        {
+            Cell(doneLot, approved: true), Cell(openLot, approved: true), Cell(openLot, approved: false),
+        }));
+        // Người nhận là Producer, không giữ ô nào: vẫn phải xét theo lô.
+        var lotDone = TaskGridNotifications.LotDue(_me, doneLot, 1, overdue: true);
+        var lotEscalated = TaskGridNotifications.LotEscalated(_me, doneLot, 24);
+        var lotOpen = TaskGridNotifications.LotDue(_me, openLot, 1, overdue: true);
+        var staleOpen = TaskGridNotifications.CellsStale(_me, chapter, 1, 48);
+        var staleDone = TaskGridNotifications.CellsStale(_me, clearChapter, 1, 48);
+        var queueDone = Notification.Create(_me, NotificationType.ReviewQueueStale, "t", "m", chapterId: chapter);
+        var otherUpdate = Notification.Create(_me, NotificationType.AssignmentUpdated, "Chương 1 sẵn sàng chốt", "m", chapterId: clearChapter);
+        _rows.AddRange([lotDone, lotEscalated, lotOpen, staleOpen, staleDone, queueDone, otherUpdate]);
+
+        var result = await new GetMyNotificationsQueryHandler(_db.Object)
+            .Handle(new GetMyNotificationsQuery(_me), CancellationToken.None);
+
+        result.Value!.Items.Where(i => i.IsCompleted).Select(i => i.Id)
+            .Should().BeEquivalentTo([lotDone.Id, lotEscalated.Id, staleDone.Id, queueDone.Id]);
     }
 
     [Fact]
