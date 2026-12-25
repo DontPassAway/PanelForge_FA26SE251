@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -57,6 +58,15 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
                 .Union(db.StudioWorkspaces.Where(w => w.Id == workspaceId).Select(w => w.OwnerId)).ToListAsync(ct);
             producers.Add(workspaceId, users);
         }
+        return users;
+    }
+
+    private readonly Dictionary<Guid, HashSet<Guid>> activeUsers = [];
+    /// <summary>Người còn làm việc được trong Series; người ngoài tập này không nhận nhắc (UHC-P5).</summary>
+    public async Task<HashSet<Guid>> ActiveUsersAsync(Guid workspaceId, Guid seriesId, CancellationToken ct)
+    {
+        if (!activeUsers.TryGetValue(seriesId, out var users))
+            activeUsers.Add(seriesId, users = await SeriesRoles.ActiveUserIdsAsync(db, workspaceId, seriesId, ct));
         return users;
     }
 

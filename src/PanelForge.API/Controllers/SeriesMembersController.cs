@@ -2,7 +2,10 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using PanelForge.Application.Common;
+using PanelForge.Application.Features.MemberWork.Models;
+using PanelForge.Application.Features.MemberWork.Queries.GetMemberOpenWork;
 using PanelForge.Application.Features.SeriesMembers.Commands.AddSeriesMember;
 using PanelForge.Application.Features.SeriesMembers.Commands.RemoveSeriesMember;
 using PanelForge.Application.Features.SeriesMembers.Commands.UpdateSeriesMemberRole;
@@ -116,23 +119,45 @@ public sealed class SeriesMembersController : ControllerBase
 
     /// <summary>
     /// DELETE /api/series/{seriesId}/members/{userId}
-    /// Rút thành viên khỏi dự án Series.
+    /// Rút thành viên khỏi dự án Series, kèm danh sách giao lại việc nếu có (UHC-07). Dòng giao lại hỏng thì không gỡ (409).
     /// </summary>
     [HttpDelete("{userId:guid}")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(MemberWorkResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RemoveSeriesMember(
         [FromRoute] Guid seriesId,
         [FromRoute] Guid userId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] MemberWorkReassignmentsRequest? request,
         CancellationToken cancellationToken)
     {
         var result = await _mediator.Send(
-            new RemoveSeriesMemberCommand(GetCurrentUserId(), seriesId, userId),
+            new RemoveSeriesMemberCommand(GetCurrentUserId(), seriesId, userId, request?.Reassignments),
             cancellationToken);
 
-        return result.IsSuccess ? NoContent() : ToError(result);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>
+    /// GET /api/series/{seriesId}/members/{userId}/open-work
+    /// Việc chưa xong của một người trong Series, chia bốn nhóm (UHC-07). Chỉ Producer/Owner.
+    /// </summary>
+    [HttpGet("{userId:guid}/open-work")]
+    [ProducesResponseType(typeof(MemberOpenWorkDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetMemberOpenWork(
+        [FromRoute] Guid seriesId,
+        [FromRoute] Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var result = await _mediator.Send(
+            new GetMemberOpenWorkQuery(GetCurrentUserId(), null, userId, seriesId),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
     private IActionResult ToError<T>(Result<T> result)

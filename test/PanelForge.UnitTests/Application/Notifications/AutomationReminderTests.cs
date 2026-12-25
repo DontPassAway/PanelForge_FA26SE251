@@ -30,6 +30,9 @@ public class AutomationReminderTests
         var series = DomainSeries.Create(_studio.Id, "Moon", ReadingDirection.RightToLeft);
         _chapter = Chapter.Create(series.Id, 1).InProduction();
         _db.AddRange(_studio, series, _chapter);
+        // Chỉ người còn trong đội ngũ mới được nhắc (UHC-P5)
+        _db.AddRange(WorkspaceMember.Create(_studio.Id, _artist, WorkspaceRole.Member), SeriesMember.Create(series.Id, _artist, WorkspaceRole.Artist),
+            WorkspaceMember.Create(_studio.Id, _assigner, WorkspaceRole.Member), SeriesMember.Create(series.Id, _assigner, WorkspaceRole.Editor));
         _db.SaveChanges();
     }
 

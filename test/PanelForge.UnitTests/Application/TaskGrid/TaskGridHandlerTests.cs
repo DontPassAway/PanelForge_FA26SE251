@@ -730,7 +730,7 @@ public class TaskGridHandlerTests
     }
 
     [Fact]
-    public async Task ReleaseMemberCells_NotifiesCoordinators_AndPlanProposesReplacement()
+    public async Task ReleaseMemberCells_NotifiesSeriesEditor_AndPlanProposesReplacement()
     {
         var f = new Fixture();
         var producer = Guid.NewGuid();
@@ -742,10 +742,10 @@ public class TaskGridHandlerTests
         f.RemoveMember(f.ArtistId);
         f.Notifications.Clear();
 
-        await TaskGridRules.ReleaseMemberCellsAsync(f.Db.Object, f.ArtistId, f.WorkspaceId, f.ProducerId, seriesIds, default);
+        await TaskGridRules.ReleaseMemberCellsAsync(f.Db.Object, f.ArtistId, f.WorkspaceId, seriesIds, default);
 
         f.Notifications.Where(n => n.Title == "Có 3 ô cần giao lại").Select(n => n.UserId)
-            .Should().BeEquivalentTo(new[] { f.ProducerId, producer, f.EditorId });
+            .Should().BeEquivalentTo(new[] { f.EditorId }, "Producer và Owner nhận thông báo gộp ở MemberWorkRelease");
         var plan = (await f.Plan()).Value!;
         plan.Lots.Where(l => l.PipelineStageId == f.Pencil.Id).Should().OnlyContain(l => l.AssigneeUserId == replacement);
     }

@@ -5,7 +5,9 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.CanvasElements.Common;
+using PanelForge.Application.Features.MemberWork.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Domain.Entities.Workflow;
@@ -21,6 +23,8 @@ namespace PanelForge.Application.Features.TaskGrid.Commands.RequestStageTaskChan
 /// cũng bị trả về. Lỗi lớp Artwork trên khung có bóng thoại bật cờ Check Balloon Fit (REV-03).
 /// </summary>
 /// <param name="PanelIds">Panel cần sửa (góp ý ghim trên Panel); null = cả trang.</param>
+/// <param name="ReassignToUserId">UHC-08: người nộp đã rời, giao ô bị trả cho người này trong cùng transaction.</param>
+/// <param name="LeaveForProducer">UHC-08: người nộp đã rời, để ô ở hàng chưa giao kèm phiếu sửa cho Producer. Mặc định khi không chọn gì.</param>
 public sealed record RequestStageTaskChangesCommand(
     Guid ChapterId,
     Guid TaskId,
@@ -29,7 +33,9 @@ public sealed record RequestStageTaskChangesCommand(
     string? Comment = null,
     IReadOnlyList<ChangeRequestItemRequest>? Changes = null,
     IReadOnlyList<Guid>? PanelIds = null,
-    DateTime? ReworkDueDate = null)
+    DateTime? ReworkDueDate = null,
+    Guid? ReassignToUserId = null,
+    bool LeaveForProducer = false)
     : IRequest<Result<StageTaskDto>>, ITransactionalCommand
 {
     public RequestStageTaskChangesCommand(Guid chapterId, Guid taskId, Guid userId, string comment)
@@ -162,6 +168,26 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                     ResultErrorCodes.Validation);
         }
 
+        // UHC-P2/UHC-08: phiếu sửa không gắn cho người đã rời. Ô nhận mà người giữ đã rời thì giao người khác hoặc để Producer giao.
+        var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
+        var activeUsers = await SeriesRoles.ActiveUserIdsAsync(_db, workspaceId, chapter.SeriesId, ct);
+        bool HolderLeft(StageTask t) => HolderOf(t) is { } h && !activeUsers.Contains(h);
+        var departed = items.Select(i => TargetFor(i.Layer) ?? task).Distinct()
+            .Where(t => HolderLeft(t) || (HolderOf(t) is null && HolderLeft(task)))
+            .ToDictionary(t => t, t => (LotId: t.LotId, Holder: HolderOf(t) ?? HolderOf(task)!.Value));
+        if (cmd.ReassignToUserId is not null && cmd.LeaveForProducer)
+            return Fail("Chỉ chọn một: giao người khác sửa, hoặc để Producer giao.", ResultErrorCodes.Validation);
+        if (departed.Count == 0 && (cmd.ReassignToUserId is not null || cmd.LeaveForProducer))
+            return Fail("Người nộp vẫn đang trong đội ngũ, không cần chọn người sửa khác.", ResultErrorCodes.Conflict);
+        if (departed.Count > 0 && cmd.ReassignToUserId is { } receiver)
+        {
+            if (receiver == cmd.UserId) return Fail("Không được giao ô sửa cho chính người duyệt (BR-06).", ResultErrorCodes.Forbidden);
+            if (!activeUsers.Contains(receiver))
+                return Fail("Người nhận không phải thành viên đang hoạt động của Series.", ResultErrorCodes.Conflict);
+            var check = await AssignDepartedAsync(receiver, dryRun: true);
+            if (!check.IsSuccess) return Fail(check.ErrorMessage!, check.ErrorCode ?? ResultErrorCodes.Validation);
+        }
+
         // Trả về theo lớp (Kiên chốt 04/12): chỉ ô chịu lớp lỗi phải nộp lại. Ô đang duyệt chỉ bị trả khi có mục thuộc lớp của nó;
         // không thì giữ bài nộp, chờ nhánh kia nộp lại (AwaitingSiblingBranch chặn duyệt tới lúc đó).
         if (items.Any(i => (TargetFor(i.Layer) ?? task) == task))
@@ -182,7 +208,9 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         {
             var target = TargetFor(item.Layer) ?? task;
             if (target != task && await ReturnAsync(target) is { } targetError) return targetError;
-            var responsible = HolderOf(target) ?? HolderOf(task);
+            var responsible = departed.ContainsKey(target)
+                ? cmd.ReassignToUserId ?? Guid.Empty // Guid.Empty: chưa có người nhận, theo ô sang người Producer giao sau
+                : HolderOf(target) ?? HolderOf(task);
             if (responsible is null) return Fail("Ô nhận yêu cầu sửa chưa có người làm.", ResultErrorCodes.Conflict);
 
             var regionJson = StageTaskChangeRegions.ToJson(item);
@@ -229,10 +257,18 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             }
         }
 
-        await TaskGridRules.RefreshLotsAsync(_db, returned.Select(c => c.LotId), returned, ct);
+        if (departed.Count > 0) await DetachDepartedAsync();
+        await TaskGridRules.RefreshLotsAsync(_db, returned.Select(c => c.LotId).Concat(departed.Values.Select(d => d.LotId)),
+            returned.Union(departed.Keys).ToList(), ct);
         await _db.SaveChangesAsync(ct);
+        if (departed.Count > 0 && cmd.ReassignToUserId is { } newHolder)
+        {
+            var assigned = await AssignDepartedAsync(newHolder, dryRun: false);
+            // Đã lưu phần trả về nên phải ném để TransactionBehavior rollback; bước dryRun ở trên đã loại các lỗi thường gặp
+            if (!assigned.IsSuccess) throw new InvalidOperationException(assigned.ErrorMessage);
+        }
         return Result<StageTaskDto>.Success((await TaskGridRules.WithSummaryAsync(
-            _db, [StageTaskDto.From(task, HolderOf(task), isStartable: false)], ct))[0]);
+            _db, [StageTaskDto.From(task, departed.ContainsKey(task) ? cmd.ReassignToUserId : HolderOf(task), isStartable: false)], ct))[0]);
 
         // Trả một ô về ReworkRequired (ô đang chờ duyệt, hoặc ô cuối nhánh kia đã tự duyệt); ô chưa nộp chỉ nhận phiếu sửa
         async Task<Result<StageTaskDto>?> ReturnAsync(StageTask cell)
@@ -273,23 +309,52 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         {
             returned.Add(cell);
             cell.UpdatedBy = cmd.UserId.ToString();
-            if (HolderOf(cell) is { } holder)
+            if ((departed.ContainsKey(cell) ? cmd.ReassignToUserId : HolderOf(cell)) is { } holder && activeUsers.Contains(holder))
                 _db.Notifications.Add(TaskGridNotifications.ChangesRequested(holder, chapter.Id,
                     stageById.GetValueOrDefault(cell.PipelineStageId)?.Name ?? "?", comment));
         }
 
-        // Ô cùng trang chịu lớp lỗi: chính ô bị trả nếu đúng lớp, không thì bước cuối nhánh song song thuộc lớp đó (Gate 2 ghép)
-        StageTask? TargetFor(ChangeRequestLayer layer)
+        StageTask? TargetFor(ChangeRequestLayer layer) => TargetOf(task, layer, stages, chapterTasks);
+
+        Task<Result<AssignStageTaskLotsResultDto>> AssignDepartedAsync(Guid userId, bool dryRun) =>
+            new AssignStageTaskLotsCommandHandler(_db).Handle(new AssignStageTaskLotsCommand(chapter.Id, cmd.UserId,
+                departed.Keys.GroupBy(t => t.PipelineStageId)
+                    .Select(g => new StageTaskLotRequest(g.Key, userId, g.Select(t => t.Id).ToList(), DueDate: reworkDueDate)).ToList(),
+                dryRun), ct);
+
+        // Ô của người đã rời không còn người giữ: lô cũ bỏ ô này, rồi giao như ô chưa giao (ngay bây giờ hoặc khi Producer chọn)
+        async Task DetachDepartedAsync()
         {
-            if (!stageById.TryGetValue(task.PipelineStageId, out var stage)) return null;
-            if (IsLettering(stage) == (layer == ChangeRequestLayer.Lettering)) return task;
-            var sibling = StageDependencies.SiblingBranchEnds(stage, TaskGridRules.StagesForPage(task.PageId, stages, chapterTasks))
-                .FirstOrDefault(s => IsLettering(s) == (layer == ChangeRequestLayer.Lettering));
-            return sibling is null
-                ? null
-                : chapterTasks.FirstOrDefault(t => t.PipelineStageId == sibling.Id && t.PageId == task.PageId &&
-                                                   t.Status != StageTaskStatus.Cancelled);
+            foreach (var cell in departed.Keys.Where(c => c.LotId is not null))
+            {
+                if (cell.Status == StageTaskStatus.ReworkRequired) cell.DetachHolder();
+                else cell.Unassign();
+            }
+            foreach (var holder in departed.GroupBy(d => d.Value.Holder))
+                MemberWorkRelease.AuditReleased(_db, workspaceId, holder.Key, cmd.UserId,
+                    new ReleasedWork(holder.Select(d => d.Key.Id).ToList(), Reassigned: cmd.ReassignToUserId is null ? 0 : holder.Count()));
+            if (cmd.ReassignToUserId is not null) return;
+
+            var pageNumber = await _db.Pages.AsNoTracking().Where(p => p.Id == pageId).Select(p => (int?)p.PageNumber).FirstOrDefaultAsync(ct);
+            foreach (var producerId in await MemberWorkRelease.CoordinatorsAsync(_db, workspaceId, null, ct))
+                foreach (var cell in departed.Keys)
+                    _db.Notifications.Add(TaskGridNotifications.ReworkNeedsAssignee(producerId, chapter.Id, chapter.ChapterNumber,
+                        stageById.GetValueOrDefault(cell.PipelineStageId)?.Name ?? "?", pageNumber));
         }
+    }
+
+    /// <summary>Ô cùng trang chịu lớp lỗi: chính ô bị trả nếu đúng lớp, không thì bước cuối nhánh song song thuộc lớp đó (Gate 2 ghép).</summary>
+    internal static StageTask? TargetOf(
+        StageTask task, ChangeRequestLayer layer, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks)
+    {
+        if (stages.FirstOrDefault(s => s.Id == task.PipelineStageId) is not { } stage) return null;
+        if (IsLettering(stage) == (layer == ChangeRequestLayer.Lettering)) return task;
+        var sibling = StageDependencies.SiblingBranchEnds(stage, TaskGridRules.StagesForPage(task.PageId, stages, chapterTasks))
+            .FirstOrDefault(s => IsLettering(s) == (layer == ChangeRequestLayer.Lettering));
+        return sibling is null
+            ? null
+            : chapterTasks.FirstOrDefault(t => t.PipelineStageId == sibling.Id && t.PageId == task.PageId &&
+                                               t.Status != StageTaskStatus.Cancelled);
     }
 
     private static bool IsLettering(PipelineStage s) =>

@@ -2,5 +2,5 @@ namespace PanelForge.Domain.Enums;
 
 public enum AttentionKind { ChangeRequestDue, ChangeRequestOverdue, LotDue, LotOverdue, CellsStale, ThreadOverdue,
     ReviewLockHeld, ReviewQueueStale, ReleaseAtRisk, EditionDue, EditionOverdue, BibleDesignDue, PreProductionIdle,
-    PaymentUnmatched, WalletDrift }
+    PaymentUnmatched, WalletDrift, OrphanWork }
 public enum AttentionSeverity { Info, Warning, Critical }

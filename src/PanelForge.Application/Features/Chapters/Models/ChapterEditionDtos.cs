@@ -68,6 +68,9 @@ public sealed record AssignEditionRequest(Guid AssigneeUserId, DateTime? DueDate
 /// <summary>Producer chia trang cho người dịch; AssigneeUserId null = trả trang về người phụ trách chính.</summary>
 public sealed record AssignEditionPagesRequest(IReadOnlyList<Guid> PageIds, Guid? AssigneeUserId);
 
+/// <summary>UHC-P6: giao lại bản dịch của người đã rời; <c>PageIds</c> null = cả ấn bản kèm các trang chưa duyệt của người đó.</summary>
+public sealed record ReassignDepartedTranslatorRequest(Guid AssigneeUserId, IReadOnlyList<Guid>? PageIds = null);
+
 /// <summary>Bóng chữ trên lớp bản dịch. <see cref="SourceElementId"/> null = bóng thêm mới ở bản dịch.</summary>
 public sealed record TranslationElementDto(
     Guid ElementId, Guid? SourceElementId, string ElementType,

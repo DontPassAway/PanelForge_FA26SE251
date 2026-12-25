@@ -124,6 +124,16 @@ public class ChapterEdition : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>UHC-P6: người dịch cũ không còn là thành viên; ấn bản đang dịch hoặc chờ duyệt chuyển sang người mới, giữ trạng thái và hạn.</summary>
+    public void TakeOver(Guid assigneeUserId)
+    {
+        if (!IsOpened || Status is not (EditionStatus.Draft or EditionStatus.InReview))
+            throw new InvalidOperationException($"Ấn bản '{LanguageCode}' đang ở trạng thái {Status}, không giao lại được.");
+        AssigneeUserId = assigneeUserId;
+        Version++;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void MarkSourceOutdated()
     {
         if (!IsOpened) return;

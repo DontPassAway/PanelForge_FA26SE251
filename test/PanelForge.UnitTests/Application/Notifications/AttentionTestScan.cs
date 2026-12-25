@@ -10,6 +10,6 @@ internal static class AttentionTestScan
         new ScanAttentionItemsCommandHandler(db, [new ChangeRequestDetector(db), new LotDetector(db),
             new CellsStaleDetector(db), new ThreadOverdueDetector(db),
             new ReviewLockDetector(db), new ReviewQueueDetector(db), new ReleaseRiskDetector(db), new EditionDueDetector(db),
-            new BibleDesignDueDetector(db), new PreProductionIdleDetector(db)], Options.Create(new AttentionOptions()))
+            new BibleDesignDueDetector(db), new PreProductionIdleDetector(db), new OrphanWorkDetector(db)], Options.Create(new AttentionOptions()))
             .Handle(new(now, producer), default);
 }
