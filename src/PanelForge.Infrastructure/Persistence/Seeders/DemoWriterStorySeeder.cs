@@ -25,6 +25,12 @@ public static class DemoWriterStorySeeder
     public static readonly Guid Writer1Id = Guid.Parse("44444444-4444-4444-4444-444444444444");
     public static readonly Guid Writer2Id = DevUserSeeder.Writer2Id;
 
+    private static readonly Dictionary<Guid, string> WriterEmails = new()
+    {
+        [Writer1Id] = "writer@panelforge.com",
+        [Writer2Id] = "writer2@panelforge.com",
+    };
+
     private sealed record Line(ScriptLineKind Kind, string? Speaker, string Text);
     private sealed record Save(int UpTo, string Message);
     private sealed record ChapterDef(int No, string Title, string Outline, int InStoryOrder, string TimeLabel, Line[] Lines, Save[] Saves);
@@ -53,7 +59,10 @@ public static class DemoWriterStorySeeder
     private static async Task<bool> SeedStoryAsync(PanelForgeDbContext db, StoryDef def, CancellationToken ct)
     {
         if (await db.Series.IgnoreQueryFilters().AnyAsync(s => s.Id == def.SeriesId, ct)) return false;
-        var writer = await db.Users.FirstOrDefaultAsync(u => u.Id == def.WriterId, ct);
+        // DB dev cũ có thể đã có writer2@ do đăng ký tay với Id khác, nên DevUserSeeder bỏ qua: tìm thêm theo email.
+        var email = WriterEmails[def.WriterId];
+        var writer = await db.Users.FirstOrDefaultAsync(u => u.Id == def.WriterId, ct)
+            ?? await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
         if (writer is null) return false;
 
         var workspace = await db.StudioWorkspaces
