@@ -23,7 +23,8 @@ public sealed class ThreadOverdueDetector(IPanelForgeDbContext db) : IAttentionD
             var thread = row.thread;
             var writers = await SeriesRoles.UserIdsWithRoleAsync(db, row.WorkspaceId, thread.SeriesId, WorkspaceRole.Writer, ct);
             var producers = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, thread.SeriesId, ct);
-            var recipients = writers.Union(producers);
+            var active = await ctx.ActiveUsersAsync(row.WorkspaceId, thread.SeriesId, ct);
+            var recipients = writers.Union(producers).Where(active.Contains);
             result.Add(new(new(AttentionKind.ThreadOverdue, "PlotThread", thread.Id), row.WorkspaceId, thread.SeriesId, null,
                 AttentionSeverity.Warning, recipients.Select(id => NotifyThreadOverdue(id, thread)).ToList()));
         }

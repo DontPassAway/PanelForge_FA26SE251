@@ -17,6 +17,7 @@ namespace PanelForge.Application.Features.Chapters.Commands.FreezeScript;
 /// D12 / Gate 1: Producer bấm <b>Start Production</b> khi kịch bản đang <c>InReview</c> → <c>Frozen</c>,
 /// chương PreProduction → InProduction. Không chặn theo ý kiến Editor (Editor chỉ góp ý), không kiểm Bible Gate
 /// <c>@Tag</c> (D11: kịch bản là chữ thuần), không tự dựng trang (khung Trang/Panel đã lưu theo kịch bản).
+/// Khoá là vĩnh viễn, không có lệnh mở lại (Q32).
 /// </summary>
 public sealed record FreezeChapterScriptCommand(Guid ChapterId, Guid UserId, Guid? SubmittedVersionId = null)
     : IRequest<Result<ChapterDetailDto>>;
@@ -99,7 +100,7 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
     }
 }
 
-/// <summary>D12: Writer nộp kịch bản (Draft → InReview); kịch bản khoá sửa, báo Editor và Producer.</summary>
+/// <summary>D12: Writer nộp kịch bản (Draft → InReview), báo Editor và Producer. Writer vẫn sửa được tới khi Producer chốt (Frozen).</summary>
 public sealed record SubmitScriptCommand(Guid ChapterId, Guid UserId, string? Message = null) : IRequest<Result<ChapterDetailDto>>;
 
 /// <summary>D12: chỉ Writer rút kịch bản về sửa (InReview → Draft). Editor / Producer không đẩy kịch bản về Draft.</summary>

@@ -120,11 +120,28 @@ public sealed record StageTaskChangeItemRequest(
 /// Q35 / BR-39: Trả sửa theo Panel. Items bắt buộc (panelId, layer, comment), comment tổng tùy chọn.
 /// </summary>
 /// <param name="ReworkDueDate">ASG-12: hạn sửa do người trả về chọn (FE gợi ý +2 ngày); lưu trên từng yêu cầu sửa, không đổi hạn lô.</param>
+/// <param name="ReassignToUserId">UHC-08: người nộp đã rời, giao cho người này sửa. Không gửi cùng LeaveForProducer.</param>
+/// <param name="LeaveForProducer">UHC-08: người nộp đã rời, để Producer giao người sửa.</param>
 public sealed record RequestStageTaskChangesRequest(
     IReadOnlyList<StageTaskChangeItemRequest>? Items = null,
     string? Comment = null,
     IReadOnlyList<PanelForge.Application.Features.Assignments.Models.ChangeRequestItemRequest>? Changes = null,
-    DateTime? ReworkDueDate = null);
+    DateTime? ReworkDueDate = null,
+    Guid? ReassignToUserId = null,
+    bool LeaveForProducer = false);
+
+/// <summary>Vì sao gợi ý người này sửa (spec V3 §12.2): làm bước trước của trang, hoặc làm cùng công đoạn ở trang kế bên.</summary>
+public enum ReworkSuggestionReason { PreviousStage, NeighborPage }
+
+public sealed record ReworkSuggestionDto(Guid UserId, string FullName, ReworkSuggestionReason Reason);
+
+public sealed record ReworkReceiverDto(Guid UserId, string FullName, WorkspaceRole Role);
+
+/// <param name="TaskId">Ô sẽ nhận yêu cầu sửa của lớp được hỏi (có thể là ô nhánh kia của cùng trang).</param>
+/// <param name="HolderLeft">true: người giữ ô đã rời, cần chọn người sửa hoặc để Producer giao.</param>
+public sealed record ReworkCandidatesDto(
+    Guid TaskId, Guid? HolderUserId, string? HolderName, bool HolderLeft,
+    IReadOnlyList<ReworkSuggestionDto> Suggestions, IReadOnlyList<ReworkReceiverDto> Receivers);
 
 public sealed record StageTaskSubmissionDto(Guid Id, int AttemptNumber, string Status, Guid SubmittedByUserId, DateTime SubmittedAt,
     IReadOnlyList<Guid> ArtworkReferenceIds, Guid? DecidedByUserId, DateTime? DecidedAt, string? DecisionComment,

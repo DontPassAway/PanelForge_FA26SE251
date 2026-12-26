@@ -27,6 +27,7 @@ using PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
 using PanelForge.Application.Features.TaskGrid.Queries.GetChapterTaskGrid;
+using PanelForge.Application.Features.TaskGrid.Queries.GetReworkCandidates;
 using PanelForge.Application.Features.TaskGrid.Queries.GetStageTaskSubmissions;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyTaskLots;
 using PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
@@ -154,7 +155,14 @@ public sealed class TaskGridController : ControllerBase
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> RequestChanges(Guid chapterId, Guid taskId, [FromBody] RequestStageTaskChangesRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new RequestStageTaskChangesCommand(chapterId, taskId, CurrentUserId, body.Items, body.Comment, body.Changes,
-            ReworkDueDate: body.ReworkDueDate), ct));
+            ReworkDueDate: body.ReworkDueDate, ReassignToUserId: body.ReassignToUserId, LeaveForProducer: body.LeaveForProducer), ct));
+
+    /// <summary>GET /tasks/{taskId}/rework-candidates?layer= — người nộp đã rời chưa, gợi ý và danh sách người nhận sửa (UHC-08).</summary>
+    [HttpGet("tasks/{taskId:guid}/rework-candidates")]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(ReworkCandidatesDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReworkCandidates(Guid chapterId, Guid taskId, [FromQuery] ChangeRequestLayer? layer, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new GetReworkCandidatesQuery(chapterId, taskId, CurrentUserId, layer), ct));
 
     /// <summary>GET /tasks/{taskId}/submissions — lịch sử lần nộp của ô, mới nhất trước.</summary>
     [HttpGet("tasks/{taskId:guid}/submissions")]

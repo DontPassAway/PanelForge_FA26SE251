@@ -37,6 +37,7 @@ internal static class TaskGridNotifications
         HandoverReason.Absent => "người làm vắng/nghỉ",
         HandoverReason.Slow => "tiến độ chậm",
         HandoverReason.Quality => "chất lượng chưa đạt",
+        HandoverReason.MemberLeft => "người làm đã rời đội ngũ",
         _ => "lý do khác",
     };
 
@@ -97,7 +98,7 @@ internal static class TaskGridNotifications
 
     public static Notification NeedsReassign(Guid userId, Guid chapterId, decimal chapterNumber, int taskCount) => Notification.Create(
         userId, NotificationType.AssignmentUpdated, $"Có {Cells(taskCount)} cần giao lại",
-        $"Chương {chapterNumber}: một thành viên đã rời Studio. Mở lưới giao việc và dùng Giao tự động để xem người thay.",
+        $"Chương {chapterNumber}: người làm đã rời đội ngũ. Mở lưới giao việc và dùng Giao tự động để xem người thay.",
         chapterId: chapterId);
 
     public static Notification Approved(Guid userId, Guid chapterId, string stageName, int? pageNumber = null, int? count = null)
@@ -114,6 +115,12 @@ internal static class TaskGridNotifications
 
     public static Notification ChangesRequested(Guid userId, Guid chapterId, string stageName, string comment) => Notification.Create(
         userId, NotificationType.AssignmentChangesRequested, $"Ô {stageName} bị trả về", comment, chapterId: chapterId);
+
+    /// <summary>UHC-08: người nộp đã rời và Editor chọn "Để Producer giao".</summary>
+    public static Notification ReworkNeedsAssignee(Guid producerId, Guid chapterId, decimal chapterNumber, string stageName, int? pageNumber) =>
+        Notification.Create(producerId, NotificationType.ReworkNeedsAssignee, "Ô cần sửa chưa có người nhận",
+            $"Chương {chapterNumber}{(pageNumber is { } p ? $", trang {p}" : "")} · {stageName}: người nộp đã rời. Mở lưới giao việc để giao người sửa.",
+            chapterId: chapterId);
 
     public static Notification ReworkLoopWarning(Guid producerId, Guid chapterId, decimal chapterNumber, string stageName, int round, int? pageNumber = null)
     {

@@ -20,6 +20,8 @@ public class ExportJob : BaseEntity
     public long ChapterVersion { get; private set; }
     /// <summary>AssetReference artwork cuối của từng trang, theo thứ tự trang.</summary>
     public List<Guid> SnapshotArtworkIds { get; private set; } = [];
+    /// <summary>Snapshot của ấn bản dịch được xuất (BR-34). Null = bản gốc, chọn theo <see cref="ChapterVersion"/>.</summary>
+    public Guid? ChapterSnapshotId { get; private set; }
 
     public string? ResultStorageKey { get; private set; }
     public string? ResultFileName { get; private set; }
@@ -36,7 +38,7 @@ public class ExportJob : BaseEntity
 
     public static ExportJob Create(
         Guid chapterId, Guid workspaceId, Guid exportPresetId, string format, Guid requestedByUserId,
-        long chapterVersion, IEnumerable<Guid> snapshotArtworkIds)
+        long chapterVersion, IEnumerable<Guid> snapshotArtworkIds, Guid? chapterSnapshotId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(format);
         var snapshot = snapshotArtworkIds.ToList();
@@ -52,6 +54,7 @@ public class ExportJob : BaseEntity
             RequestedByUserId = requestedByUserId,
             ChapterVersion = chapterVersion,
             SnapshotArtworkIds = snapshot,
+            ChapterSnapshotId = chapterSnapshotId,
             CreatedAt = DateTime.UtcNow
         };
     }

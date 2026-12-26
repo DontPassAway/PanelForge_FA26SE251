@@ -16,8 +16,10 @@ namespace PanelForge.Application.Features.Exports.Commands;
 /// <summary>
 /// UC-12 (CF5 bước 8): Producer xuất chương theo ExportPreset. Chỉ chương Approved/Published (không xuất trước khi duyệt) và
 /// mọi trang phải có ảnh cả trang ở bản đã duyệt. Job chụp artwork theo thứ tự trang rồi xếp hàng cho worker (UC-14).
+/// Có LanguageCode thì xuất ấn bản dịch đó theo snapshot đã nghiệm thu của nó (BR-34); bỏ trống = bản gốc.
 /// </summary>
-public sealed record CreateExportJobCommand(Guid ChapterId, Guid UserId, string? PresetCode) : IRequest<Result<ExportJobDto>>;
+public sealed record CreateExportJobCommand(Guid ChapterId, Guid UserId, string? PresetCode, string? LanguageCode = null)
+    : IRequest<Result<ExportJobDto>>;
 
 public sealed class CreateExportJobCommandHandler : IRequestHandler<CreateExportJobCommand, Result<ExportJobDto>>
 {
@@ -49,7 +51,9 @@ public sealed class CreateExportJobCommandHandler : IRequestHandler<CreateExport
 
         // CF4 / BR-01: bản xuất lấy đúng artwork đã chốt trong ChapterSnapshot lúc duyệt Gate 3, không chọn lại từ ảnh hiện tại
         // (ảnh tải lên sau lúc duyệt không lọt vào file). Chương duyệt trước CF4 chưa có snapshot thì mới chọn theo FinalArtwork.
-        var snapshot = await OpenJsonExport.SnapshotOfAsync(_db, chapter.Id, chapter.VersionVector, ct);
+        var edition = await EditionSnapshot.ResolveAsync(_db, chapter.Id, cmd.LanguageCode, ct);
+        if (!edition.IsSuccess) return Fail(edition.ErrorMessage!, edition.ErrorCode!);
+        var snapshot = edition.Value ?? await OpenJsonExport.SnapshotOfAsync(_db, chapter.Id, chapter.VersionVector, ct);
         if (snapshot is not null && AiContentValidator.Sha256(snapshot.ManifestJson) != snapshot.ManifestHash)
             return Fail("Manifest của bản duyệt không khớp hash đã lưu, không xuất được.", ResultErrorCodes.Conflict);
         // CF4 4.6: JSON mang manifest của bản duyệt nên phải có snapshot
@@ -67,12 +71,12 @@ public sealed class CreateExportJobCommandHandler : IRequestHandler<CreateExport
 
         var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
         var job = ExportJob.Create(chapter.Id, workspaceId, preset.Id, preset.Code, cmd.UserId, chapter.VersionVector,
-            pages.SelectMany(p => p.RefIds));
+            pages.SelectMany(p => p.RefIds), edition.Value?.Id);
         job.CreatedBy = cmd.UserId.ToString();
         _db.ExportJobs.Add(job);
         await _db.SaveChangesAsync(ct);
 
-        return Result<ExportJobDto>.Success(ExportJobDto.From(job, pages.Count));
+        return Result<ExportJobDto>.Success(ExportJobDto.From(job, pages.Count, edition.Value?.LanguageCode));
     }
 
     private sealed record PageArtwork(int PageNumber, IReadOnlyList<Guid> RefIds);
@@ -80,9 +84,7 @@ public sealed class CreateExportJobCommandHandler : IRequestHandler<CreateExport
     private static List<PageArtwork> SnapshotArtwork(string manifestJson) =>
         (AiJson.Deserialize<SnapshotManifest>(manifestJson)?.Pages ?? [])
         .OrderBy(p => p.PageNumber)
-        .Select(p => new PageArtwork(p.PageNumber, p.ArtworkReferenceId is { } whole
-            ? [whole]
-            : p.PanelArtworks?.Select(a => a.ArtworkReferenceId).ToList() ?? []))
+        .Select(p => new PageArtwork(p.PageNumber, EditionSnapshot.ArtworkIds(p)))
         .ToList();
 
     private async Task<List<PageArtwork>> LiveArtworkAsync(Guid chapterId, CancellationToken ct)

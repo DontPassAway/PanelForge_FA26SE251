@@ -272,7 +272,7 @@ public class WorkspaceHandlerTests
         db.StudioWorkspaces.Add(workspace);
         await db.SaveChangesAsync();
 
-        var result = await new RemoveWorkspaceMemberCommandHandler(db, _authorizationServiceMock.Object)
+        var result = await new RemoveWorkspaceMemberCommandHandler(db, _authorizationServiceMock.Object, new PassThroughUnitOfWork())
             .Handle(new RemoveWorkspaceMemberCommand(ownerId, workspace.Id, ownerId), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
@@ -307,7 +307,7 @@ public class WorkspaceHandlerTests
         _authorizationServiceMock.Setup(a => a.IsOwnerOrProducerAsync(ownerId, workspace.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
-        var result = await new RemoveWorkspaceMemberCommandHandler(db, _authorizationServiceMock.Object)
+        var result = await new RemoveWorkspaceMemberCommandHandler(db, _authorizationServiceMock.Object, new PassThroughUnitOfWork())
             .Handle(new RemoveWorkspaceMemberCommand(ownerId, workspace.Id, artistId), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);

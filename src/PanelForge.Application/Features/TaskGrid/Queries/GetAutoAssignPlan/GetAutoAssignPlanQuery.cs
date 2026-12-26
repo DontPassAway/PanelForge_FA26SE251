@@ -87,7 +87,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
         var generated = stages.Where(s => s.IsEnabled && !(s.IsTerminal && !s.IsApprovalGate)).ToList();
         var lots = new List<AutoAssignLotDto>();
         var skipped = new List<AutoAssignSkippedDto>();
-        var unassigned = tasks.Where(t => t.Status == StageTaskStatus.Unassigned).ToList();
+        var unassigned = tasks.Where(t => t.AwaitsAssignee).ToList();
 
         foreach (var stage in stages.Where(s => s.IsEnabled))
         {

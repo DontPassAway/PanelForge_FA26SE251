@@ -11,10 +11,10 @@ namespace PanelForge.Application.Features.Assignments.Common;
 /// <summary>Luật dùng chung khi giao việc trên lưới và sửa nội dung chương (BR-07, BR-12, ASG-07).</summary>
 internal static class AssignmentRules
 {
-    /// <summary>Số ô lưới chưa xong (chưa Approved/Cancelled) của một người trong các Series.</summary>
+    /// <summary>Số việc chưa xong của một người trong các Series: ô lưới, phiếu sửa, ấn bản và trang dịch, thiết kế Bible (UHC-P8).</summary>
     public static async Task<int> OpenWorkCountAsync(
         IPanelForgeDbContext db, Guid userId, IReadOnlyCollection<Guid> seriesIds, CancellationToken ct) =>
-        await TaskGrid.Common.TaskGridRules.UnfinishedCellsOf(db, userId, seriesIds).CountAsync(ct);
+        (await MemberWork.Common.MemberWorkItems.HeldAsync(db, db.Series.Where(s => seriesIds.Contains(s.Id)), userId, ct)).Count;
 
     /// <summary>
     /// ASG-07 (A10): việc sản xuất chỉ giao sau Gate 1. Chương còn PreProduction (đang viết kịch bản) thì chưa giao được;

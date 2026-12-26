@@ -6,7 +6,9 @@ public enum HandoverReason
     Absent,
     Slow,
     Quality,
-    Other
+    Other,
+    /// <summary>Người giữ việc đã rời Studio hoặc Series (UHC-07, UHC-08).</summary>
+    MemberLeft
 }
 
 /// <summary>ASG-11: người nhận làm tiếp bản đang có, hoặc làm lại từ bản đã duyệt của công đoạn trước (bản cũ vẫn giữ trong lịch sử).</summary>

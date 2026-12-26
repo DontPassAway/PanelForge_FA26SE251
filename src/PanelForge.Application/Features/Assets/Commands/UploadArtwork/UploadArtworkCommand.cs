@@ -226,8 +226,19 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex)
         {
+            // ART-17: người khác vừa lưu đúng file này. Bên thua đụng unique index hoặc xmin của quota, tuỳ lệnh nào chạy trước.
+            // Làm lại từ đầu thì thấy Asset đã có: dùng lại, không giữ quota lần hai (BR-13).
+            if (!reused && _db is DbContext efDb
+                && (ex is DbUpdateConcurrencyException || DbErrors.IsUniqueViolation(ex, "ix_assets_workspace_sha256"))
+                && await _db.Assets.AsNoTracking().AnyAsync(a => a.WorkspaceId == workspaceId && a.Sha256 == hash, ct)
+                && await ArtworkWriteRules.NextVersionAsync(_db, cmd.PageId, cmd.PanelId, stageId, ct) == reference.VersionNumber)
+            {
+                efDb.ChangeTracker.Clear();
+                return await Handle(cmd, ct);
+            }
+
             // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index, kể cả artwork
             // cấp trang), hoặc hai upload cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
             return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);

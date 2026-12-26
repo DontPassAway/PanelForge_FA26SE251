@@ -27,13 +27,13 @@ public sealed class ExportsController : ControllerBase
     private Guid GetCurrentUserId() =>
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
 
-    /// <summary>POST /api/chapters/{chapterId}/exports — body { presetCode }. 202: job đã xếp hàng.</summary>
+    /// <summary>POST /api/chapters/{chapterId}/exports — body { presetCode, languageCode? }. 202: job đã xếp hàng.</summary>
     [HttpPost]
     [RequireWorkspaceRole(WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(ExportJobDto), StatusCodes.Status202Accepted)]
     public async Task<IActionResult> Create(Guid chapterId, [FromBody] CreateExportJobRequest body, CancellationToken ct)
     {
-        var result = await _mediator.Send(new CreateExportJobCommand(chapterId, GetCurrentUserId(), body.PresetCode), ct);
+        var result = await _mediator.Send(new CreateExportJobCommand(chapterId, GetCurrentUserId(), body.PresetCode, body.LanguageCode), ct);
         return result.IsSuccess ? Accepted(result.Value) : Error(result);
     }
 

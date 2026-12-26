@@ -11,6 +11,7 @@ using PanelForge.Application.Features.ScriptLines.Commands.SaveChapterScript;
 using PanelForge.Application.Features.ScriptLines.Models;
 using PanelForge.Application.Features.ScriptVersions;
 using PanelForge.Domain.Entities.Assets;
+using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
@@ -383,6 +384,84 @@ public class SaveChapterScriptTests
         panelsInDb[0].PanelNumber.Should().Be(1);
         (await _db.ScriptLines.SingleAsync(l => l.Id == remainingLine.Id)).PanelId
             .Should().Be(remainingPanel.Id);
+    }
+
+    private async Task<(BibleEntry Entry, BibleEntryRevision Child)> SeedCharacterAsync()
+    {
+        var bible = SeriesBible.Create(_series.Id, _studio.Id, "Bible");
+        var entry = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "MAI", "Mai", "Nữ chính");
+        entry.AddRevision("Trưởng thành", "{}", "hash-1", isInitialVersion: true);
+        var child = entry.AddRevision("Thuở nhỏ", "{}", "hash-2", stageName: "Thuở nhỏ");
+        _db.AddRange(bible, entry);
+        await _db.SaveChangesAsync();
+        return (entry, child);
+    }
+
+    private async Task<SaveChapterScriptResult> SaveOkAsync(Guid? expected, params ScriptTreePanel[] panels)
+    {
+        var result = await CreateSaveHandler().Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId,
+            new ChapterScriptBody(expected, [new ScriptTreePage(null, 1, panels)])), default);
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        return result.Value!;
+    }
+
+    [Fact]
+    public async Task SaveChapterScript_TextNoLongerMentionsEntry_RemovesRefAndWarns_BIB12()
+    {
+        var (entry, _) = await SeedCharacterAsync();
+        var lineId = Guid.NewGuid();
+        var v1 = await SaveOkAsync(null, new ScriptTreePanel(null, 1, "Sân nhà.", null,
+            [new ScriptTreeLine(lineId, ScriptLineKind.Action, null, "Mai tưới cây.", [new ScriptLineRefInput("Mai", entry.Id)])]));
+        (await _db.ScriptLineBibleLinks.CountAsync(k => k.ScriptLineId == lineId)).Should().Be(1);
+
+        var v2 = await SaveOkAsync(v1.RevisionId, new ScriptTreePanel(null, 1, "Sân nhà.", null,
+            [new ScriptTreeLine(lineId, ScriptLineKind.Action, null, "Ông lão tưới cây.")]));
+
+        (await _db.ScriptLineBibleLinks.CountAsync(k => k.ScriptLineId == lineId)).Should().Be(0);
+        v2.Warnings.Should().Contain(w => w.Contains("gỡ tham chiếu 'Mai'"));
+    }
+
+    [Fact]
+    public async Task ScriptHash_WithoutRefs_KeepsOldFormula_AndReturnsAfterRefIsRemoved_BIB12()
+    {
+        var (entry, _) = await SeedCharacterAsync();
+        var lineId = Guid.NewGuid();
+        ScriptTreePanel Tree(params ScriptLineRefInput[] refs) => new(null, 1, "Sân nhà.", null,
+            [new ScriptTreeLine(lineId, ScriptLineKind.Action, null, "Mai tưới cây.", refs)]);
+        async Task<string> HashAsync(Guid id) => (await _db.ScriptVersions.AsNoTracking().SingleAsync(v => v.Id == id)).ContentHash;
+
+        var plain = await SaveOkAsync(null, Tree());
+        var linked = await SaveOkAsync(plain.RevisionId, Tree(new ScriptLineRefInput("Mai", entry.Id)));
+        var unlinked = await SaveOkAsync(linked.RevisionId, Tree());
+
+        var box = (await _db.Panels.SingleAsync()).BoundingBox;
+        var expected = PanelForge.Application.Features.AiAgents.Common.AiContentValidator.Sha256(
+            $"page|1|0||\npanel|1|1||Sân nhà.|bbox:{box}\nAction|1|1||Mai tưới cây.");
+        (await HashAsync(plain.RevisionId)).Should().Be(expected, "phiên bản cũ không có tham chiếu phải giữ nguyên mã băm");
+        (await HashAsync(linked.RevisionId)).Should().NotBe(expected);
+        (await HashAsync(unlinked.RevisionId)).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SaveChapterScript_InsertPanelBefore_KeepsBibleVariantOnItsOwnPanel_BIB12(bool clientSendsCast)
+    {
+        var (entry, child) = await SeedCharacterAsync();
+        ScriptTreeCast[] cast = [new(entry.Id, child.Id)];
+        var lineId = Guid.NewGuid();
+        ScriptTreeLine[] lines = [new(lineId, ScriptLineKind.Action, null, "Mai tưới cây.")];
+        var v1 = await SaveOkAsync(null, new ScriptTreePanel(null, 1, "Sân nhà.", cast, lines));
+        var panelId = (await _db.Panels.SingleAsync()).Id;
+
+        await SaveOkAsync(v1.RevisionId,
+            new ScriptTreePanel(null, 1, "Toàn cảnh làng.", null, [new ScriptTreeLine(null, ScriptLineKind.Action, null, "Nắng sớm.")]),
+            new ScriptTreePanel(panelId, 2, "Sân nhà.", clientSendsCast ? cast : null, lines));
+
+        (await _db.Panels.SingleAsync(p => p.Id == panelId)).PanelNumber.Should().Be(2);
+        var variant = await _db.PanelBibleVariants.SingleAsync();
+        variant.PanelId.Should().Be(panelId);
+        variant.RevisionId.Should().Be(child.Id);
     }
 
     [Fact]

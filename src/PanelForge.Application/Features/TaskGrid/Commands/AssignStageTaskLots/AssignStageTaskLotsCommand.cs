@@ -36,13 +36,14 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
 
     public AssignStageTaskLotsCommandHandler(IPanelForgeDbContext db) => _db = db;
 
-    private static bool IsStarted(StageTask t) => t.Status is StageTaskStatus.InProgress or StageTaskStatus.ReworkRequired;
+    private static bool IsStarted(StageTask t) =>
+        t.LotId is not null && (t.Status is StageTaskStatus.InProgress or StageTaskStatus.ReworkRequired);
 
     /// <summary>ASG-11: ô nào đổi người được, ô nào cần xác nhận, ô nào khoá (và vì sao).</summary>
     private static StageTaskCheckDto Check(StageTask t, bool reassign) => t switch
     {
         { Status: StageTaskStatus.Cancelled } => new(t.Id, StageTaskCheckOutcome.Locked, "Ô đã huỷ."),
-        _ when !reassign => t.Status == StageTaskStatus.Unassigned
+        _ when !reassign => t.AwaitsAssignee
             ? new(t.Id, StageTaskCheckOutcome.Change)
             : new(t.Id, StageTaskCheckOutcome.Locked, "Ô đã có người; dùng đổi người."),
         { IsInputOutdated: true } => new(t.Id, StageTaskCheckOutcome.Locked, "Đầu vào lỗi thời: xử lý Impact Review trước khi đổi người."),
@@ -171,7 +172,8 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
             .GroupBy(t => (From: oldLots[t.LotId!.Value].AssigneeUserId, To: newHolder[t.Id]))
             .Select(g => new { g.Key.From, g.Key.To, TaskIds = g.Select(t => t.Id).ToList(), Started = g.Count(t => startedIds.Contains(t.Id)) })
             .ToList();
-        foreach (var from in moves.GroupBy(m => m.From))
+        // Người đã rời không nhận thông báo về việc không còn của họ
+        foreach (var from in moves.Where(_ => cmd.Reason != HandoverReason.MemberLeft).GroupBy(m => m.From))
             _db.Notifications.Add(handover && from.Any(m => m.Started > 0)
                 ? TaskGridNotifications.HandedOver(from.Key, chapter.Id, from.Sum(m => m.TaskIds.Count), cmd.Reason!.Value, note)
                 : TaskGridNotifications.Unassigned(from.Key, chapter.Id, from.Sum(m => m.TaskIds.Count)));
@@ -213,17 +215,13 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                 }),
                 details: "ASG-11: moved task grid cells to another holder."));
         }
-        if (oldLotIds.Count > 0)
-        {
-            // ASG-08: yêu cầu sửa còn mở đi theo ô sang người mới, để người mới thấy và đóng được.
-            var holderByTask = newHolder;
-            var taskIds = holderByTask.Keys.ToList();
-            var openRequests = await _db.ChangeRequests
-                .Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value)
-                    && c.Status != ChangeRequestStatus.Verified && c.Status != ChangeRequestStatus.Rejected)
-                .ToListAsync(ct);
-            foreach (var request in openRequests) request.TransferStageTaskTo(holderByTask[request.StageTaskId!.Value]);
-        }
+        // ASG-08: yêu cầu sửa còn mở đi theo ô sang người mới, kể cả ô đang chưa giao vì người cũ đã rời.
+        var taskIds = newHolder.Keys.ToList();
+        var openRequests = await _db.ChangeRequests
+            .Where(c => c.StageTaskId != null && taskIds.Contains(c.StageTaskId.Value)
+                && c.Status != ChangeRequestStatus.Verified && c.Status != ChangeRequestStatus.Rejected)
+            .ToListAsync(ct);
+        foreach (var request in openRequests) request.TransferStageTaskTo(newHolder[request.StageTaskId!.Value]);
         // Người nhận phải có trong SeriesMembers, nếu không vào trang/chương sẽ bị RequireWorkspaceRole chặn 403 (như V2).
         foreach (var (lot, _) in lots.DistinctBy(x => (x.Lot.AssigneeUserId, x.Lot.AssignedRole)))
             await AssignmentRules.EnsureSeriesMemberAsync(_db, chapter.SeriesId, lot.AssigneeUserId, lot.AssignedRole, ct);

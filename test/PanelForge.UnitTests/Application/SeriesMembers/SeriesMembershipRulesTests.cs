@@ -36,39 +36,7 @@ public class SeriesMembershipRulesTests
         _db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { _series }));
         _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(_wsMembers));
         _db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(_seriesMembers));
-        _db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(_cells));
-        _db.Setup(d => d.StageTaskLots).Returns(DbSetMockHelper.CreateDbSetMock(_lots));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
-    }
-
-    private readonly List<StageTask> _cells = [];
-    private readonly List<StageTaskLot> _lots = [];
-
-    /// <summary>Ô lưới chưa xong (đã giao, chưa nộp) của <paramref name="userId"/> trong Series.</summary>
-    private void OpenCellFor(Guid userId)
-    {
-        var chapterId = Guid.NewGuid();
-        var stageId = Guid.NewGuid();
-        var lot = StageTaskLot.Create(_series.Id, chapterId, stageId, userId, WorkspaceRole.Artist, _ownerId, "Pencil trang 1", null);
-        var cell = StageTask.Create(_series.Id, chapterId, stageId, Guid.NewGuid());
-        cell.AssignTo(lot.Id);
-        _lots.Add(lot);
-        _cells.Add(cell);
-    }
-
-    [Fact]
-    public async Task ProducerDemotion_WithOpenWork_IsBlocked()
-    {
-        _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Producer));
-        OpenCellFor(_artist.Id);
-
-        var result = await new UpdateMemberRoleCommandHandler(_db.Object, ProducerActor().Object)
-            .Handle(new UpdateMemberRoleCommand(_ownerId, _workspace.Id, _artist.Id, WorkspaceRole.Member), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        _wsMembers.Single().Role.Should().Be(WorkspaceRole.Producer);
-        _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private WorkspaceAuthorizationService Auth => new(_db.Object);

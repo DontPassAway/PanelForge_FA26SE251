@@ -94,6 +94,17 @@ public sealed class ChapterEditionsController : ControllerBase
         ToActionResult(await _mediator.Send(new AssignEditionCommand(chapterId, lang, req.AssigneeUserId, GetCurrentUserId(), req.DueDate), ct));
 
     /// <summary>
+    /// POST /api/chapters/{chapterId}/editions/{lang}/reassign-departed — Producer giao lại ấn bản của người dịch đã rời,
+    /// kể cả khi InReview hoặc trang đang chờ duyệt (UHC-P6). pageIds null = cả ấn bản; 409 khi người cũ vẫn trong đội ngũ.
+    /// </summary>
+    [HttpPost("api/chapters/{chapterId:guid}/editions/{lang}/reassign-departed")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    public async Task<IActionResult> ReassignDepartedTranslator(
+        Guid chapterId, string lang, [FromBody] ReassignDepartedTranslatorRequest req, CancellationToken ct) =>
+        ToActionResult(await _mediator.Send(new ReassignDepartedTranslatorCommand(
+            chapterId, lang, req.AssigneeUserId, GetCurrentUserId(), req.PageIds), ct));
+
+    /// <summary>
     /// GET /api/chapters/{chapterId}/editions/{lang}/workspace — dữ liệu màn dịch / màn thẩm định: từng trang có bóng gốc
     /// (chỉ đọc), lớp bóng bản dịch, cảnh báo tràn chữ; canEdit = người gọi sửa được lúc này.
     /// </summary>

@@ -51,6 +51,7 @@ public class MultilingualEditionsAcceptanceTests
         _db.Chapters.Add(_chapter);
         _page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);
         _db.Pages.Add(_page);
+        TestGrid.AddApprovedCell(_db, _chapter, _page, _producerId);
         _db.SaveChanges();
     }
 

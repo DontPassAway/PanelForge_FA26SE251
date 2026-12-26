@@ -69,6 +69,11 @@ public sealed class UpdateSeriesMemberRoleCommandHandler
                 "Thành viên đang giữ ô chưa xong trên lưới giao việc với vai trò hiện tại. Bỏ gán hoặc chờ duyệt xong trước khi đổi vai trò.",
                 ResultErrorCodes.Conflict);
 
+        // UHC-P1: không còn là Editor thì ô đang giữ để duyệt về hàng đợi cho Editor khác
+        if (member.Role == WorkspaceRole.Editor && command.NewRole != WorkspaceRole.Editor)
+            await MemberWork.Common.MemberWorkRelease.ReleaseReviewLocksAsync(
+                _dbContext, series.WorkspaceId, series.Id, command.TargetUserId, command.ActorId, cancellationToken);
+
         member.ChangeRole(command.NewRole);
         await _dbContext.SaveChangesAsync(cancellationToken);
 

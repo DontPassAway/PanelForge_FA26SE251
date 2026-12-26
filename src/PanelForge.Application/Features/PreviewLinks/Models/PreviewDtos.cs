@@ -4,9 +4,9 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.PreviewLinks.Models;
 
 /// <summary>Kết quả tạo link: <see cref="Token"/> chỉ trả MỘT lần (server chỉ lưu hash). FE ghép link: {origin}/preview/{token}.</summary>
-public sealed record CreatedPreviewLinkDto(Guid Id, string RecipientEmail, DateTime ExpiresAt, string Token);
+public sealed record CreatedPreviewLinkDto(Guid Id, string RecipientEmail, DateTime ExpiresAt, string Token, string? LanguageCode = null);
 
-/// <summary>Status: Active | Expired | Revoked (tính lúc đọc).</summary>
+/// <summary>Status: Active | Expired | Revoked (tính lúc đọc). LanguageCode: ấn bản dịch của link; null = bản gốc.</summary>
 public sealed record PreviewLinkDto(
     Guid Id,
     Guid ChapterId,
@@ -21,7 +21,8 @@ public sealed record PreviewLinkDto(
     int AccessCount,
     int DeniedCount,
     DateTime? LastAccessAt,
-    int FeedbackCount);
+    int FeedbackCount,
+    string? LanguageCode = null);
 
 public sealed record PreviewPanelDto(Guid PanelId, int PanelNumber, string BoundingBox);
 
@@ -41,7 +42,8 @@ public sealed record PreviewChapterDto(
     DateTime ExpiresAt,
     long ChapterVersion,
     IReadOnlyList<PreviewPageDto> Pages,
-    ReaderLayout ReaderLayout = ReaderLayout.Paged);
+    ReaderLayout ReaderLayout = ReaderLayout.Paged,
+    string? LanguageCode = null);
 
 public sealed record PreviewFeedbackDto(
     Guid Id,
@@ -71,7 +73,8 @@ public sealed record PreviewFeedbackDto(
         f.Message, f.Status, f.TriageNote, f.TriagedByUserId, f.TriagedAt, f.CreatedAt, f.ChangeRequestId, f.ReviewerName, f.StageTaskId);
 }
 
-public sealed record CreatePreviewLinkRequest(string RecipientEmail, int? ExpiresInHours = null);
+/// <summary>LanguageCode: ấn bản dịch cho xem thử (en, ja); bỏ trống = bản gốc.</summary>
+public sealed record CreatePreviewLinkRequest(string RecipientEmail, int? ExpiresInHours = null, string? LanguageCode = null);
 public sealed record PreviewTokenRequest(string Token);
 public sealed record SubmitPreviewFeedbackRequest(
     string Token, string Message, Guid? PageId = null, Guid? PanelId = null, string? ReviewerName = null);

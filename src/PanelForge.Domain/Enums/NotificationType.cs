@@ -143,5 +143,14 @@ public enum NotificationType
     /// <summary>Quản trị viên hoàn tiền vào Ví (OrderCode, AmountVnd).</summary>
     WalletRefunded = 71,
     /// <summary>Thông báo hệ thống do Admin gửi mọi người dùng (bảo trì, đổi điều khoản...).</summary>
-    SystemAnnouncement = 72
+    SystemAnnouncement = 72,
+
+    // ─── Người rời Studio/Series (UHC-02) ─────────────────────────────────────
+
+    /// <summary>UHC-P3/P4/P5: người rời Studio hoặc Series để lại việc chưa giao; gửi Producer và Owner.</summary>
+    MemberWorkUnassigned = 73,
+    /// <summary>UHC-P1: Editor bị gỡ hoặc đổi vai, ô đang giữ để duyệt về lại hàng đợi; gửi Producer và Owner.</summary>
+    ReviewLockReleased = 74,
+    /// <summary>UHC-08: ô bị yêu cầu sửa nhưng người nộp đã rời, chờ Producer giao người; gửi Producer và Owner.</summary>
+    ReworkNeedsAssignee = 75
 }
