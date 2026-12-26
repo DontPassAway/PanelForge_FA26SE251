@@ -41,10 +41,10 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
             .AsNoTracking()
             .Where(s => s.WorkspaceId == query.WorkspaceId);
 
-        // 2. Nếu là vai trò chuyên môn khác (Writer, Artist, Letterer, Editor), chỉ thấy những Series được phân công (SeriesMember)
+        // 2. Member chỉ thấy Series mình từng có việc (plan 41: khe việc, kể cả khe đã kết thúc để còn đọc, SWS-D12)
         if (!seesAllSeries)
         {
-            dbQuery = dbQuery.Where(s => s.Members.Any(sm => sm.UserId == query.UserId && !sm.IsDeleted));
+            dbQuery = dbQuery.Where(s => _dbContext.SeriesWorkSlots.Any(w => w.SeriesId == s.Id && w.UserId == query.UserId));
         }
 
         if (!string.IsNullOrWhiteSpace(query.SearchTerm))
