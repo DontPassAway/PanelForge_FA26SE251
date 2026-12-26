@@ -68,7 +68,8 @@ public sealed class OpenEditionsCommandHandler(IPanelForgeDbContext db, IPageRep
         if (errors.Count > 0)
             return Fail(
                 string.Join(" ", errors.Select(e => $"[{e.LanguageCode}] {e.Error}")),
-                errors.Any(e => e.Code == ResultErrorCodes.Validation) ? ResultErrorCodes.Validation : ResultErrorCodes.Conflict,
+                errors.Any(e => e.Code == ResultErrorCodes.Validation) ? ResultErrorCodes.Validation
+                    : errors.Any(e => e.Code == ResultErrorCodes.WorkConflict) ? ResultErrorCodes.WorkConflict : ResultErrorCodes.Conflict,
                 errors);
 
         foreach (var (ctx, item) in opening)

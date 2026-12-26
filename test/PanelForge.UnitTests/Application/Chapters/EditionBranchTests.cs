@@ -173,23 +173,26 @@ public class EditionBranchTests
         _db.ChapterEditions.Single(e => e.LanguageCode == "en").AssigneeUserId.Should().Be(_lettererId);
     }
 
+    /// <summary>Plan 41: ai trong Studio cũng nhận dịch được, trừ người đã Duyệt ở Series (REVIEWER_LOCKED).</summary>
     [Theory]
-    [InlineData(WorkspaceRole.Writer)]
-    [InlineData(WorkspaceRole.Artist)]
-    public async Task OpenAndReassign_AssigneeWithoutLettererRole_IsRejected(WorkspaceRole role)
+    [InlineData(WorkspaceRole.Editor, false)]
+    [InlineData(WorkspaceRole.Writer, true)]
+    [InlineData(WorkspaceRole.Artist, true)]
+    public async Task OpenAndReassign_AssigneeBlockedOnlyByWorkConflict(WorkspaceRole role, bool allowed)
     {
         var assignee = Guid.NewGuid();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, assignee, WorkspaceRole.Member));
-        if (role != WorkspaceRole.Producer) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, assignee, role));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, assignee, role));
         await _db.SaveChangesAsync();
         var result = await Open(_producerId, assignee);
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("Letterer");
+        result.IsSuccess.Should().Be(allowed, result.ErrorMessage);
+        if (allowed) return;
+        result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
         (await Open(_producerId, _lettererId)).IsSuccess.Should().BeTrue();
         var reassigned = await new AssignEditionCommandHandler(_db).Handle(
             new AssignEditionCommand(_chapter.Id, "en", assignee, _producerId), default);
-        reassigned.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        reassigned.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
     }
 
     [Fact]
@@ -457,7 +460,7 @@ public class EditionBranchTests
         await Open(_producerId, _lettererId);
 
         (await AssignPages(_lettererId, _otherLettererId, _page.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await AssignPages(_producerId, _editorId, _page.Id)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await AssignPages(_producerId, _editorId, _page.Id)).ErrorCode.Should().Be(ResultErrorCodes.WorkConflict, "plan 41: người Duyệt không nhận dịch");
     }
 
     [Fact]

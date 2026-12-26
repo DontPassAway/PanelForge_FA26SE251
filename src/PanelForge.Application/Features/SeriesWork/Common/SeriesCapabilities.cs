@@ -122,9 +122,12 @@ public static class SeriesCapabilities
     /// <summary>Producer của Studio chứa Series, cộng Owner.</summary>
     public static async Task<List<Guid>> GetSeriesAndStudioProducerIdsAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
     {
+        // Giữ như SeriesRoles cũ: bảng chưa khai báo (DbSet giả trong test) thì bỏ qua nguồn đó.
+        if (db.Series is null) return [];
         var series = await db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == seriesId, ct);
         if (series is null) return [];
-        var ids = (await StudioProducerIdsAsync(db, series.WorkspaceId, ct)).ToHashSet();
+        var ids = db.WorkspaceMembers is null ? new HashSet<Guid>() : (await StudioProducerIdsAsync(db, series.WorkspaceId, ct)).ToHashSet();
+        if (db.StudioWorkspaces is null) return [.. ids];
         var ownerId = await db.StudioWorkspaces.AsNoTracking()
             .Where(w => w.Id == series.WorkspaceId).Select(w => (Guid?)w.OwnerId).FirstOrDefaultAsync(ct);
         if (ownerId is { } o && o != Guid.Empty) ids.Add(o);

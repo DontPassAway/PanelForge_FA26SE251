@@ -120,11 +120,11 @@ public class OpenEditionsCommandTests
     }
 
     [Fact]
-    public async Task TranslatorWithWrongRole_OpensNothing()
+    public async Task TranslatorHoldingReview_OpensNothing()
     {
         var result = await Open(null, new("en", _letterer1), new("ja", _editorId));
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
         ((IReadOnlyList<OpenEditionError>)result.ErrorDetails!).Single().LanguageCode.Should().Be("ja");
         Edition("en").Should().BeNull();
     }
