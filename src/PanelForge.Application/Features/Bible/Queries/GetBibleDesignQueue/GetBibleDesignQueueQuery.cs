@@ -105,10 +105,17 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
             }).ToList();
         }
 
-        // Ưu tiên ReworkRequired lên trước, sau đó tới Draft, rồi tới ConceptSubmitted
+        // BSC-3 (plan 42): mục chặn chương nhỏ nhất lên trước (so số decimal), mục không chặn chương nào xếp cuối;
+        // cùng chương thì ReworkRequired → Draft → ConceptSubmitted.
         var sorted = queue
-            .OrderByDescending(q => q.Status == BibleRevisionStatus.ReworkRequired)
-            .ThenByDescending(q => q.Status == BibleRevisionStatus.Draft)
+            .OrderBy(q => q.WaitingChapterNumbers is { Count: > 0 } waiting ? waiting.Min() : decimal.MaxValue)
+            .ThenBy(q => q.Status switch
+            {
+                BibleRevisionStatus.ReworkRequired => 0,
+                BibleRevisionStatus.Draft => 1,
+                BibleRevisionStatus.ConceptSubmitted => 2,
+                _ => 3
+            })
             .ThenByDescending(q => q.UpdatedAt ?? q.CreatedAt)
             .ToList();
 

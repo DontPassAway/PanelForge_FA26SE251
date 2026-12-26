@@ -116,4 +116,51 @@ public class GetBibleDesignQueueTests
         // Ch3 (ch.3) đã Frozen -> KHÔNG có trong WaitingChapterNumbers
         characterItem.WaitingChapterNumbers.Should().NotContain(3);
     }
+
+    [Fact]
+    public async Task GetQueue_OrdersByLowestBlockedChapterNumerically_ThenStatus_UnblockedLast()
+    {
+        var db = InMemoryDb.Create();
+        var seriesId = Guid.NewGuid();
+        var bible = SeriesBible.Create(seriesId, Guid.NewGuid(), "Bible");
+
+        BibleEntry Entry(string name, Action<BibleEntryRevision>? advance = null)
+        {
+            var entry = bible.AddEntry(BibleEntryCategory.Character, name, name, name);
+            var rev = entry.AddRevision("v1", "{}", $"hash-{name}", authorId: _userId, isInitialVersion: true);
+            advance?.Invoke(rev);
+            return entry;
+        }
+
+        var ch10Draft = Entry("ch10-draft");
+        var ch2Draft = Entry("ch2-draft");
+        var ch2Rework = Entry("ch2-rework", r => { r.SubmitConcept(_userId, "https://r2/a.png", null); r.RequestRework(_userId, "Vẽ lại"); });
+        var ch2Submitted = Entry("ch2-submitted", r => r.SubmitConcept(_userId, "https://r2/b.png", null));
+        var ch25AndCh10 = Entry("ch2.5-and-ch10");
+        var unblocked = Entry("unblocked");
+        db.SeriesBibles.Add(bible);
+        db.BibleEntries.AddRange(ch10Draft, ch2Draft, ch2Rework, ch2Submitted, ch25AndCh10, unblocked);
+
+        var ch2 = Chapter.Create(seriesId, 2, "Ch2");
+        var ch25 = Chapter.Create(seriesId, 2.5m, "Ch2.5");
+        var ch10 = Chapter.Create(seriesId, 10, "Ch10");
+        db.Chapters.AddRange(ch2, ch25, ch10);
+        void Bind(Chapter chapter, BibleEntry entry) =>
+            db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(chapter.Id, entry.Id, null, ChapterBibleBindingSource.Speaker));
+        Bind(ch10, ch10Draft);
+        Bind(ch2, ch2Draft);
+        Bind(ch2, ch2Rework);
+        Bind(ch2, ch2Submitted);
+        Bind(ch25, ch25AndCh10);
+        Bind(ch10, ch25AndCh10);
+        db.SaveChanges();
+
+        var result = await new GetBibleDesignQueueQueryHandler(db).Handle(new GetBibleDesignQueueQuery(seriesId), default);
+
+        result.IsSuccess.Should().BeTrue();
+        // So chuỗi sẽ đặt "10" trước "2"; so decimal thì 2 < 2.5 < 10.
+        result.Value.Select(i => i.Name).Should().ContainInOrder(
+            "ch2-rework", "ch2-draft", "ch2-submitted", "ch2.5-and-ch10", "ch10-draft", "unblocked");
+        result.Value.Should().HaveCount(6);
+    }
 }
