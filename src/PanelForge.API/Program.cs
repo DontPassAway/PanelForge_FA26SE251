@@ -322,6 +322,9 @@ using (var scope = app.Services.CreateScope())
             scope.ServiceProvider.GetRequiredService<IAssetStorage>());
         if (showcase > 0)
             app.Logger.LogInformation("DemoComicSeeder: đã seed Studio Bình Minh với {Count} bộ truyện.", showcase);
+        var writerStories = await DemoWriterStorySeeder.SeedAsync(db);
+        if (writerStories > 0)
+            app.Logger.LogInformation("DemoWriterStorySeeder: đã seed {Count} bộ truyện trong không gian viết riêng.", writerStories);
     }
 
     // Sau DevUserSeeder để DB dev mới có Admin seed làm người tạo gói.

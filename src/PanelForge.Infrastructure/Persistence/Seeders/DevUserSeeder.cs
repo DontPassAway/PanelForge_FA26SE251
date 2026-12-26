@@ -14,6 +14,7 @@ namespace PanelForge.Infrastructure.Persistence.Seeders;
 public static class DevUserSeeder
 {
     public const string DefaultPassword = "Bnt123#";
+    public static readonly Guid Writer2Id = Guid.Parse("44444444-0000-0000-0000-000000000002");
 
     private sealed record SeedUser(
         Guid Id,
@@ -31,6 +32,7 @@ public static class DevUserSeeder
         new(Guid.Parse("22222222-2222-2222-2222-222222222222"), "moderator@panelforge.com", "System Moderator", "0900000002"),
         new(Guid.Parse("33333333-3333-3333-3333-333333333333"), "producer@panelforge.com", "Alex Producer", "0900000003", CanCreateStudio: true),
         new(Guid.Parse("44444444-4444-4444-4444-444444444444"), "writer@panelforge.com", "Brian Writer", "0900000004"),
+        new(Writer2Id, "writer2@panelforge.com", "Hana Writer", "0900000010"),
         new(Guid.Parse("55555555-5555-5555-5555-555555555555"), "artist@panelforge.com", "Chloe Artist", "0900000005"),
         new(Guid.Parse("66666666-6666-6666-6666-666666666666"), "letterer@panelforge.com", "David Letterer", "0900000006"),
         new(Guid.Parse("77777777-7777-7777-7777-777777777777"), "editor@panelforge.com", "Emma Editor", "0900000007"),
