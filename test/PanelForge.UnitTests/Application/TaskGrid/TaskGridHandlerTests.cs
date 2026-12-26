@@ -855,7 +855,7 @@ public class TaskGridHandlerTests
         var result = await f.Assign(dryRun, f.Lot(f.Pencil, f.ArtistId, f.Cell(f.Pencil, 0)));
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain("Gate 1");
+        result.ErrorMessage.Should().Contain("chưa bắt đầu sản xuất");
         f.Lots.Should().BeEmpty();
         f.Tasks.Should().OnlyContain(t => t.Status == StageTaskStatus.Unassigned);
     }

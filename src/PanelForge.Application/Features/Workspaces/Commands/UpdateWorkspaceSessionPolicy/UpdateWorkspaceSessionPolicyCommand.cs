@@ -25,7 +25,7 @@ public sealed class UpdateWorkspaceSessionPolicyCommandHandler
     {
         var workspace = await _dbContext.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == command.WorkspaceId, cancellationToken);
         if (workspace is null)
-            return Result<WorkspaceSessionPolicyDto>.Failure($"Workspace {command.WorkspaceId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<WorkspaceSessionPolicyDto>.Failure("Studio này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         try
         {

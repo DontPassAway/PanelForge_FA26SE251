@@ -106,7 +106,7 @@ public sealed class AssetsAndCanvasApiTests(ApiTestSuiteFixture fx)
         var response = await fx.ArtistClient.PostAsync($"/api/chapters/{chapterId}/pages/{pageId}/artwork", form);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("BR-04");
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Tải lại file");
 
         var (assets, refs, usedBytes) = await fx.WithDbAsync(async db => (
             await db.Assets.CountAsync(a => a.WorkspaceId == studioId),

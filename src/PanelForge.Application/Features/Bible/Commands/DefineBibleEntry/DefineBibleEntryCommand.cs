@@ -47,7 +47,7 @@ public sealed class DefineBibleEntryCommandHandler : IRequestHandler<DefineBible
         if (bible == null)
         {
             return Result<BibleEntryDto>.Failure(
-                $"Series {cmd.SeriesId} không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
+                "Series này không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
         }
 
         var entry = await _dbContext.BibleEntries
@@ -57,7 +57,7 @@ public sealed class DefineBibleEntryCommandHandler : IRequestHandler<DefineBible
         if (entry == null)
         {
             return Result<BibleEntryDto>.Failure(
-                $"Mục BibleEntry {cmd.BibleEntryId} không tồn tại trong Series Bible này.", ResultErrorCodes.NotFound);
+                "Mục này không tồn tại trong Series Bible hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         }
 
         return await BibleEntryStubDefinition.DefineAsync(

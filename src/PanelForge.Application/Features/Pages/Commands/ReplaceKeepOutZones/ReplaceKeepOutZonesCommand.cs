@@ -28,7 +28,7 @@ public sealed class ReplaceKeepOutZonesCommandHandler : IRequestHandler<ReplaceK
         var page = await _db.Pages.AsNoTracking().Where(p => p.Id == c.PageId)
             .Select(p => new { p.Id, p.ChapterId }).FirstOrDefaultAsync(ct);
         if (page is null)
-            return Result<PageKeepOutZonesDto>.Failure($"Page {c.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageKeepOutZonesDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Result<PageKeepOutZonesDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)

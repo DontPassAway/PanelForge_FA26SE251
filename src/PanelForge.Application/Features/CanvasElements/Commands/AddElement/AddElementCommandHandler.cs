@@ -30,7 +30,7 @@ public sealed class AddElementCommandHandler
         var page = await _pageRepository.GetAsync(command.PageId, cancellationToken);
         if (page is null)
             return Result<AddElementResponse>.Failure(
-                $"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<AddElementResponse>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
@@ -43,7 +43,7 @@ public sealed class AddElementCommandHandler
                 ? Result<AddElementResponse>.Success(new AddElementResponse(
                     clientId, command.PageId, existing.ElementType, existing.ScriptLineId, existing.SpeakerId, Replayed: true))
                 : Result<AddElementResponse>.Failure(
-                    $"Xung đột: clientElementId {clientId} đã dùng cho element loại {existing.ElementType} trên Page này.", ResultErrorCodes.Conflict);
+                    "Đối tượng này đã được lưu trên trang với loại khác. Tải lại trang rồi thử lại.", ResultErrorCodes.Conflict);
 
         // 2. BR-05: nếu gắn ScriptLine thì dòng phải tồn tại, cùng Chapter với Page; speaker lấy từ dòng (không tin client)
         string? content = command.Content;
@@ -64,7 +64,7 @@ public sealed class AddElementCommandHandler
         // Panel phải thuộc Page; mục Bible phải thuộc Series của Page (không tin client)
         if (command.PanelId is { } panelId &&
             !await _db.Panels.AsNoTracking().AnyAsync(p => p.Id == panelId && p.PageId == page.Id, cancellationToken))
-            return Result<AddElementResponse>.Failure($"Panel {panelId} không thuộc Page {page.Id}.");
+            return Result<AddElementResponse>.Failure("Khung tranh này không thuộc trang đang mở.");
 
         if (command.BibleEntryId is { } entryId)
         {
@@ -73,7 +73,7 @@ public sealed class AddElementCommandHandler
             var inSeries = await _db.BibleEntries.AsNoTracking().AnyAsync(e => e.Id == entryId &&
                 _db.SeriesBibles.Any(b => b.Id == e.SeriesBibleId && b.SeriesId == seriesId), cancellationToken);
             if (!inSeries)
-                return Result<AddElementResponse>.Failure($"Mục Series Bible {entryId} không thuộc Series của Page.");
+                return Result<AddElementResponse>.Failure("Mục Bible này không thuộc Series của trang.");
         }
 
         // 3. Gọi domain method — Page validate (kể cả unique ScriptLine) và raise ElementAddedEvent

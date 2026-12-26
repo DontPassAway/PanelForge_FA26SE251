@@ -253,7 +253,7 @@ public class BibleConceptVersioningAndConfirmTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        result.ErrorMessage.Should().Contain("BR-06");
+        result.ErrorMessage.Should().Contain("không tự khoá Canon được");
         _heroV1.IsLocked.Should().BeFalse();
     }
 

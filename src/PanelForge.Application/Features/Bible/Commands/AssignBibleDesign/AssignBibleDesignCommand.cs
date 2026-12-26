@@ -53,7 +53,7 @@ public sealed class AssignBibleDesignCommandHandler
             .Select(b => (Guid?)b.Id)
             .FirstOrDefaultAsync(ct);
         if (series is null || bibleId is null)
-            return Fail($"Series {cmd.SeriesId} không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
+            return Fail("Series này không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
 
         var artistIds = cmd.Items.Where(i => i.ArtistUserId.HasValue).Select(i => i.ArtistUserId!.Value).Distinct().ToList();
         var seriesArtists = await _db.SeriesMembers.AsNoTracking()
@@ -80,7 +80,7 @@ public sealed class AssignBibleDesignCommandHandler
         foreach (var item in cmd.Items)
         {
             if (!entries.TryGetValue(item.EntryId, out var entry))
-                return Fail($"Mục BibleEntry {item.EntryId} không tồn tại.", ResultErrorCodes.NotFound);
+                return Fail("Mục Bible này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
             Guid? previous;
             string label;
@@ -90,7 +90,7 @@ public sealed class AssignBibleDesignCommandHandler
                 {
                     var revision = entry.Revisions.FirstOrDefault(r => r.Id == revisionId);
                     if (revision is null)
-                        return Fail($"Thời kỳ {revisionId} không thuộc mục {entry.Name}.", ResultErrorCodes.NotFound);
+                        return Fail($"Thời kỳ đã chọn không thuộc mục {entry.Name}.", ResultErrorCodes.NotFound);
                     if (entry.IsStub || entry.IsCrowd || !entry.IsVisualDesign)
                         return Fail($"Mục {entry.Name} không cần vẽ thiết kế.", ResultErrorCodes.Conflict);
 

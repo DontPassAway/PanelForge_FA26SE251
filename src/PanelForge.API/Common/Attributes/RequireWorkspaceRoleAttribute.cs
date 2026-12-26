@@ -76,7 +76,7 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
             if (seriesWsId == null)
             {
-                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy Series tương ứng." });
+                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy Series này. Có thể Series đã bị xoá." });
                 return;
             }
 
@@ -92,7 +92,7 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
             if (chapterWsId == null)
             {
-                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy Chapter tương ứng." });
+                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy chương này. Có thể chương đã bị xoá." });
                 return;
             }
 
@@ -108,7 +108,7 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
             if (pageWsId == null)
             {
-                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy Page tương ứng." });
+                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy trang này. Có thể trang đã bị xoá." });
                 return;
             }
 
@@ -124,7 +124,7 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
 
             if (panelWsId == null)
             {
-                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy Panel tương ứng." });
+                context.Result = new NotFoundObjectResult(new { message = "Không tìm thấy khung tranh này. Có thể khung đã bị xoá." });
                 return;
             }
 
@@ -152,7 +152,7 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
                 return;
             }
 
-            context.Result = new ObjectResult(new { message = "Administrator không thao tác trên dữ liệu sản xuất của Studio (BR-07)." })
+            context.Result = new ObjectResult(new { message = "Administrator không thao tác trên dữ liệu sản xuất của Studio." })
             {
                 StatusCode = StatusCodes.Status403Forbidden
             };

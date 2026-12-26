@@ -31,12 +31,12 @@ internal static class AdminPromotionGuard
         var ownedCount = await dbContext.StudioWorkspaces
             .CountAsync(w => w.OwnerId == userId, cancellationToken);
         if (ownedCount > 0)
-            return $"Không thể nâng quyền Administrator: người dùng đang sở hữu {ownedCount} Studio. Hãy chuyển quyền sở hữu hoặc xóa Studio trước (BR-07).";
+            return $"Không thể nâng quyền Administrator: người dùng đang sở hữu {ownedCount} Studio. Hãy chuyển quyền sở hữu hoặc xóa Studio trước.";
 
         var memberCount = await dbContext.WorkspaceMembers
             .CountAsync(m => m.UserId == userId, cancellationToken);
         if (memberCount > 0)
-            return $"Không thể nâng quyền Administrator: người dùng đang là thành viên của {memberCount} Workspace. Hãy gỡ khỏi các Workspace trước (BR-07).";
+            return $"Không thể nâng quyền Administrator: người dùng đang là thành viên của {memberCount} Workspace. Hãy gỡ khỏi các Workspace trước.";
 
         return null;
     }

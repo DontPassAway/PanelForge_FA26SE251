@@ -20,7 +20,7 @@ public sealed class SetChapterOutlineCommandHandler : IRequestHandler<SetChapter
     {
         var chapter = await _db.Chapters.FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<string?>.Failure($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<string?>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked)
             return Result<string?>.Failure(locked, ResultErrorCodes.Conflict);
         // BR-11: như UpdateChapter — version client đã đọc phải khớp

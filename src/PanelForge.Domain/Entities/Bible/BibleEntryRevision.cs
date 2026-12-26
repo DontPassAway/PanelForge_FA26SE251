@@ -85,7 +85,7 @@ public class BibleEntryRevision : BaseEntity
 
     public void Lock(Guid userId)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá.");
+        if (IsLocked) throw new InvalidOperationException("Thiết kế này đã khoá Canon.");
         LockedAt = DateTime.UtcNow;
         LockedById = userId;
         ReviewStatus = BibleRevisionStatus.CanonLocked;
@@ -105,7 +105,7 @@ public class BibleEntryRevision : BaseEntity
     /// </summary>
     public void ConfirmCanon(Guid editorId, Guid conceptEventId, bool allowSoloCreatorReview = false)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá.");
+        if (IsLocked) throw new InvalidOperationException("Thiết kế này đã khoá Canon.");
         if (ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
             throw new InvalidOperationException(ReviewStatus switch
             {
@@ -121,7 +121,7 @@ public class BibleEntryRevision : BaseEntity
             || (ArtistUserId.HasValue && ArtistUserId.Value == editorId);
         if (isSelfApproval && !allowSoloCreatorReview)
         {
-            throw new UnauthorizedAccessException("Editor không thể tự xác nhận bản vẽ do chính mình nộp (BR-06).");
+            throw new UnauthorizedAccessException("Editor không thể tự xác nhận bản vẽ do chính mình nộp.");
         }
 
         LockedAt = DateTime.UtcNow;
@@ -149,7 +149,7 @@ public class BibleEntryRevision : BaseEntity
     public void SetWriterEndorsement(Guid writerId, bool? endorse = null)
     {
         if (IsLocked)
-            throw new InvalidOperationException("Revision đã được khoá Canon.");
+            throw new InvalidOperationException("Thiết kế này đã khoá Canon.");
         if (ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
             throw new InvalidOperationException("Chỉ xác nhận tạo hình được khi phiên bản đang ở trạng thái ConceptSubmitted.");
 
@@ -193,7 +193,7 @@ public class BibleEntryRevision : BaseEntity
     /// </summary>
     public void SubmitConcept(Guid artistId, string imageUrl, string? note, string? assetSha256 = null)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá Canon; muốn đổi thiết kế hãy tạo thời kỳ mới.");
+        if (IsLocked) throw new InvalidOperationException("Thiết kế này đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.");
         ArgumentException.ThrowIfNullOrWhiteSpace(imageUrl);
         ArtistUserId = artistId;
         ConceptImageUrl = imageUrl.Trim();
@@ -227,7 +227,7 @@ public class BibleEntryRevision : BaseEntity
     public void SetDesignAssignee(Guid? artistUserId, DateOnly? dueDate, Guid byUserId)
     {
         if (IsLocked)
-            throw new InvalidOperationException("Phiên bản đã khoá Canon, không giao người vẽ được nữa.");
+            throw new InvalidOperationException("Thiết kế này đã khoá Canon nên không giao người vẽ được nữa.");
         if (artistUserId is not null && ReviewStatus is not (BibleRevisionStatus.Draft or BibleRevisionStatus.ReworkRequired))
             throw new InvalidOperationException("Chỉ giao người vẽ cho bản đang chờ vẽ (Nháp hoặc Cần vẽ lại).");
 
@@ -262,7 +262,7 @@ public class BibleEntryRevision : BaseEntity
 
     public void RequestRework(Guid reviewerId, string feedback)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá, không thể yêu cầu vẽ lại; muốn đổi thiết kế hãy tạo thời kỳ mới.");
+        if (IsLocked) throw new InvalidOperationException("Thiết kế này đã khoá Canon nên không yêu cầu vẽ lại được. Muốn đổi, Writer tạo thời kỳ mới.");
         ArgumentException.ThrowIfNullOrWhiteSpace(feedback);
         if (ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
             throw new InvalidOperationException(ReviewStatus == BibleRevisionStatus.ReworkRequired
@@ -294,7 +294,7 @@ public class BibleEntryRevision : BaseEntity
     /// </summary>
     public void OverwriteDraft(string summary, string snapshotJson, string contentHash, Guid authorId, string? stageName = null)
     {
-        if (IsLocked) throw new InvalidOperationException("Không thể ghi đè revision đã được khoá.");
+        if (IsLocked) throw new InvalidOperationException("Thiết kế này đã khoá Canon nên không ghi đè được. Muốn đổi, Writer tạo thời kỳ mới.");
         if (HasReviewHistory) throw new InvalidOperationException("Không thể ghi đè revision đã có lịch sử kiểm duyệt.");
         Summary = summary;
         SnapshotJson = snapshotJson;
@@ -311,7 +311,7 @@ public class BibleEntryRevision : BaseEntity
     /// </summary>
     public void UpdateDraft(string summary, string snapshotJson, string contentHash, Guid authorId, string? stageName = null)
     {
-        if (IsLocked) throw new InvalidOperationException("Revision đã được khoá; muốn đổi thiết kế hãy tạo thời kỳ mới.");
+        if (IsLocked) throw new InvalidOperationException("Thiết kế này đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.");
         if (HasReviewHistory) throw new InvalidOperationException("Không thể sửa nháp đã có lịch sử kiểm duyệt; hãy tạo revision mới.");
         Summary = summary.Trim();
         SnapshotJson = string.IsNullOrWhiteSpace(snapshotJson) ? "{}" : snapshotJson.Trim();

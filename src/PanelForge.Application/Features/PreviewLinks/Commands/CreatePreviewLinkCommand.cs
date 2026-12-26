@@ -35,9 +35,9 @@ public sealed class CreatePreviewLinkCommandHandler : IRequestHandler<CreatePrev
             return Fail($"Thời hạn phải từ 1 đến {PreviewLinkRules.MaxHours} giờ.", ResultErrorCodes.Validation);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (chapter.Status != ChapterStatus.ChapterApproved)
-            return Fail("Chỉ tạo link xem thử cho chương đã duyệt (Approved) và chưa phát hành (BR-17).", ResultErrorCodes.Conflict);
+            return Fail("Chỉ tạo link xem thử cho chương đã duyệt (Approved) và chưa phát hành.", ResultErrorCodes.Conflict);
 
         var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId)
             .Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);

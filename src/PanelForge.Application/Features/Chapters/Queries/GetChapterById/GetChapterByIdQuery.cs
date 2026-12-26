@@ -26,7 +26,7 @@ public sealed class GetChapterByIdQueryHandler : IRequestHandler<GetChapterByIdQ
             .FirstOrDefaultAsync(c => c.Id == query.ChapterId, cancellationToken);
 
         if (chapter == null)
-            return Result<ChapterDetailDto>.Failure($"Chapter {query.ChapterId} không tồn tại.");
+            return Result<ChapterDetailDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.");
 
         return Result<ChapterDetailDto>.Success(ChapterDetailDtoFactory.Create(chapter));
     }

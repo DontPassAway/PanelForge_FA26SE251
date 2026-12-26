@@ -18,7 +18,7 @@ public sealed class GetChapterReviewsQueryHandler : IRequestHandler<GetChapterRe
     public async Task<Result<IReadOnlyList<ChapterReviewDto>>> Handle(GetChapterReviewsQuery q, CancellationToken ct)
     {
         if (!await _db.Chapters.AnyAsync(c => c.Id == q.ChapterId, ct))
-            return Result<IReadOnlyList<ChapterReviewDto>>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<IReadOnlyList<ChapterReviewDto>>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var rows = await _db.ChapterReviews.AsNoTracking()
             .Where(r => r.ChapterId == q.ChapterId)

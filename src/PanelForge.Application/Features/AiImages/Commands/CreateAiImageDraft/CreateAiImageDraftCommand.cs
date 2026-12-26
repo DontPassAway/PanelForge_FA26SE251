@@ -64,7 +64,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
             return Fail($"purpose '{cmd.Purpose}' không hợp lệ (Draft | Reference).", ResultErrorCodes.Validation);
 
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
-        if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (series is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (series.AiImageLevel == AiImageLevel.Off)
             return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
         // BR-03: panel → page → chapter thuộc Series trên route
@@ -82,7 +82,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         // Plan 19 §6.8: ảnh panel đọc kịch bản đã chốt, nên chỉ sinh sau Gate 1 như luồng thường (Artist chỉ vẽ khi chương InProduction).
         if (chapter.Status == ChapterStatus.PreProduction)
             return Result<AiImageDraftDto>.Failure(
-                "Chương chưa bắt đầu sản xuất: kịch bản cần được duyệt và Producer chốt Gate 1 trước khi sinh ảnh.",
+                "Chương chưa bắt đầu sản xuất. Kịch bản cần được duyệt và Producer bấm Bắt đầu sản xuất trước khi sinh ảnh.",
                 ResultErrorCodes.AiChapterNotStarted,
                 new { chapterStatus = chapter.Status.ToString(), scriptStatus = chapter.ScriptStatus.ToString() });
 

@@ -39,11 +39,11 @@ public sealed class RestoreArtworkVersionCommandHandler
         var source = await _db.AssetReferences.AsNoTracking()
             .FirstOrDefaultAsync(r => r.Id == cmd.AssetReferenceId && r.ChapterId == cmd.ChapterId, ct);
         if (source is null)
-            return Fail($"Bản artwork {cmd.AssetReferenceId} không thuộc chương này.", ResultErrorCodes.NotFound);
+            return Fail("Bản ảnh này không thuộc chương đang mở.", ResultErrorCodes.NotFound);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked)
             return Fail(locked, ResultErrorCodes.Conflict);
 

@@ -35,11 +35,11 @@ public sealed class ReplacePageLayoutCommandHandler : IRequestHandler<ReplacePag
             .Select(p => new { p.ChapterId, p.Chapter.Status })
             .FirstOrDefaultAsync(ct);
         if (target is null)
-            return Result<PageLayoutDto>.Failure($"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageLayoutDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ScriptLayoutLock.PreProductionDeniedAsync(_db, target.ChapterId, command.UserId, ct) is { } preProduction)
             return Result<PageLayoutDto>.Failure(preProduction.Message, preProduction.Code);
         if (target.Status != ChapterStatus.InProduction)
-            return Result<PageLayoutDto>.Failure("Chương không còn ở trạng thái sản xuất, không dựng lại bố cục được (BR-12).", ResultErrorCodes.Conflict);
+            return Result<PageLayoutDto>.Failure("Chương không còn ở trạng thái sản xuất, không dựng lại bố cục được.", ResultErrorCodes.Conflict);
         if (await WorkScopeGuard.DenyAsync(_db, command.UserId, command.PageId, null, ct, layout: true) is { } outOfScope)
             return Result<PageLayoutDto>.Failure(outOfScope.Message, outOfScope.Code);
         if (command.Panels.Count == 0)
@@ -47,7 +47,7 @@ public sealed class ReplacePageLayoutCommandHandler : IRequestHandler<ReplacePag
 
         var page = await _pages.GetAsync(command.PageId, ct);
         if (page is null)
-            return Result<PageLayoutDto>.Failure($"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageLayoutDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // Thứ tự đọc do PageLayoutReplacer tính theo vị trí khung và hướng của Series (ART-01)
         var panels = command.Panels.Select((item, index) =>

@@ -26,21 +26,21 @@ public sealed class ClaimStageTaskReviewCommandHandler : IRequestHandler<ClaimSt
         static Result<StageTaskDto> Fail(string msg, string code) => Result<StageTaskDto>.Failure(msg, code);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
             return Fail(nowLocked, ResultErrorCodes.Conflict);
 
         var task = await _db.StageTasks.FirstOrDefaultAsync(t => t.Id == cmd.TaskId && t.ChapterId == chapter.Id, ct);
-        if (task is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
+        if (task is null) return Fail("Ô công việc này không thuộc chương đang mở. Tải lại trang rồi thử lại.", ResultErrorCodes.NotFound);
         var lot = task.LotId is { } lotId ? await _db.StageTaskLots.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lotId, ct) : null;
 
         if (cmd.Open)
         {
             if (lot?.AssigneeUserId == cmd.UserId ||
                 (await TaskGridRules.PendingSubmissionAsync(_db, task, ct))?.SubmittedByUserId == cmd.UserId)
-                return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+                return Fail("Bạn làm ô này nên không tự duyệt được. Nhờ người khác duyệt.", ResultErrorCodes.Forbidden);
         }
         else if (task.ReviewerUserId != cmd.UserId)
         {

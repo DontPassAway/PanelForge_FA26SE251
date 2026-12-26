@@ -73,7 +73,7 @@ public sealed class GetConsistencyFindingsQueryHandler
     public async Task<Result<IReadOnlyList<ConsistencyFindingDto>>> Handle(GetConsistencyFindingsQuery q, CancellationToken ct)
     {
         if (!await _db.Chapters.AsNoTracking().AnyAsync(c => c.Id == q.ChapterId, ct))
-            return Result<IReadOnlyList<ConsistencyFindingDto>>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<IReadOnlyList<ConsistencyFindingDto>>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var query = _db.ConsistencyFindings.AsNoTracking().Where(f => f.ChapterId == q.ChapterId);
         if (q.Status is { } status) query = query.Where(f => f.Status == status);

@@ -94,7 +94,7 @@ public class ConsistencyFinding : BaseEntity
         if (decision is ConsistencyFindingStatus.Ignored or ConsistencyFindingStatus.NeedsClarification
             && string.IsNullOrWhiteSpace(note))
             throw new ArgumentException(decision == ConsistencyFindingStatus.Ignored
-                ? "Bỏ qua lỗi bắt buộc ghi lý do (BR-21)."
+                ? "Bỏ qua lỗi bắt buộc ghi lý do."
                 : "Cần làm rõ bắt buộc ghi câu hỏi cụ thể.", nameof(note));
         if (!IsOpen)
             throw new InvalidOperationException($"Finding đang ở trạng thái {Status}, không triage được.");

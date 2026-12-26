@@ -36,7 +36,7 @@ public sealed class AutoAssignScriptLinesCommandHandler
     {
         var page = await _db.Pages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == command.PageId, ct);
         if (page is null)
-            return Result<AutoAssignScriptLinesResult>.Failure($"Page {command.PageId} không tồn tại.");
+            return Result<AutoAssignScriptLinesResult>.Failure("Trang này không tồn tại hoặc đã bị xoá.");
 
         if (!command.DryRun)
         {

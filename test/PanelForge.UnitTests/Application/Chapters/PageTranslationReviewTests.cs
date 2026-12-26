@@ -551,7 +551,7 @@ public class PageTranslationReviewTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        result.ErrorMessage.Should().Contain("BR-06");
+        result.ErrorMessage.Should().Contain("không tự duyệt được");
     }
 
     [Fact]

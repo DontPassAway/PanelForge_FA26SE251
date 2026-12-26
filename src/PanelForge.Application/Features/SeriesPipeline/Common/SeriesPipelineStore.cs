@@ -29,7 +29,7 @@ internal static class SeriesPipelineStore
     }
 
     public static Result<SeriesPipelineDto> NotFound(Guid seriesId)
-        => Result<SeriesPipelineDto>.Failure($"Series {seriesId} không tồn tại hoặc chưa có pipeline.", ResultErrorCodes.NotFound);
+        => Result<SeriesPipelineDto>.Failure("Series này không tồn tại hoặc chưa có quy trình sản xuất.", ResultErrorCodes.NotFound);
 
     /// <summary>
     /// Lưới V3: đổi cấu trúc pipeline (thứ tự, nhánh, vai trò, thêm stage) khi còn ô đang làm dở sẽ làm sai tiền đề của ô đó.

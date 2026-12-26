@@ -40,7 +40,7 @@ public sealed class CheckPageVisualContinuityCommandHandler
                                  where pg.Id == cmd.PageId
                                  select c).FirstOrDefaultAsync(ct);
         if (pageChapter is null)
-            return Result<PageVisualContinuityDto>.Failure($"Trang {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageVisualContinuityDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (!pageChapter.IsContentEditable)
             return Result<PageVisualContinuityDto>.Failure(
                 $"Chapter đang ở trạng thái {pageChapter.Status} (chỉ đọc), không chạy kiểm tra mới.", ResultErrorCodes.Conflict);

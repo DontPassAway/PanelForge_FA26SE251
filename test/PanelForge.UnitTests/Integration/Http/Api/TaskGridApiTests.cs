@@ -249,14 +249,14 @@ public sealed class TaskGridApiTests(ApiTestSuiteFixture fx)
             $"/api/chapters/{ctx.ChapterId}/task-grid/lots",
             new AssignStageTaskLotsRequest([lotReq], DryRun: true));
         dryRunRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await dryRunRes.Content.ReadAsStringAsync()).Should().Contain("Gate 1");
+        (await dryRunRes.Content.ReadAsStringAsync()).Should().Contain("chưa bắt đầu sản xuất");
 
         var realRes = await ApiTestSuiteFixture.PostJsonAsync(
             fx.ProducerClient,
             $"/api/chapters/{ctx.ChapterId}/task-grid/lots",
             new AssignStageTaskLotsRequest([lotReq], DryRun: false));
         realRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await realRes.Content.ReadAsStringAsync()).Should().Contain("Gate 1");
+        (await realRes.Content.ReadAsStringAsync()).Should().Contain("chưa bắt đầu sản xuất");
 
         var (lotCount, statuses) = await fx.WithDbAsync(async db => (
             await db.StageTaskLots.CountAsync(l => l.ChapterId == ctx.ChapterId),
@@ -365,7 +365,7 @@ public sealed class TaskGridApiTests(ApiTestSuiteFixture fx)
         var selfApprove = await ApiTestSuiteFixture.PostJsonAsync(
             fx.ArtistClient, $"/api/chapters/{ctx.ChapterId}/task-grid/tasks/{tone.Id}/approve", await ApproveLatestAsync(fx, tone.Id));
         selfApprove.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await selfApprove.Content.ReadAsStringAsync()).Should().Contain("BR-06");
+        (await selfApprove.Content.ReadAsStringAsync()).Should().Contain("không tự duyệt được");
 
         // Step 2: Editor duyệt khi Lettering chưa nộp -> 409 nhắc tên Lettering, ô vẫn Submitted
         var beforeLettering = await ApiTestSuiteFixture.PostJsonAsync(

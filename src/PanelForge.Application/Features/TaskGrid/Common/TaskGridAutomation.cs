@@ -160,7 +160,7 @@ public static class TaskGridAutomation
                     picks.Add((cell, pick, $"Cân tải: {names.GetValueOrDefault(pick, "thành viên")} đang ít panel chưa xong nhất"));
                 }
                 else if (pageOwner is { } artist)
-                    picks.Add((cell, artist, $"Không có {role} Active: giao người đã làm trang này (BR-31)"));
+                    picks.Add((cell, artist, $"Không có {role} Active: giao người đã làm trang này"));
                 else
                 {
                     noOne++;

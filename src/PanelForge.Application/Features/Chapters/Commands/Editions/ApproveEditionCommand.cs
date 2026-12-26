@@ -40,7 +40,7 @@ public sealed class ApproveEditionCommandHandler
     {
         var chapter = await _db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<ChapterEditionDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterEditionDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var normLang = ContentLanguages.Normalize(cmd.LanguageCode);
         if (normLang is null)
@@ -51,11 +51,11 @@ public sealed class ApproveEditionCommandHandler
             .FirstOrDefaultAsync(e => e.ChapterId == cmd.ChapterId && e.LanguageCode == normLang, ct);
 
         if (edition is null)
-            return Result<ChapterEditionDto>.Failure($"Ấn bản '{normLang}' của chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterEditionDto>.Failure($"Chương này chưa có bản dịch '{normLang}' hoặc bản dịch không tồn tại.", ResultErrorCodes.NotFound);
 
         if (edition.Status != EditionStatus.EditorApproved)
             return Result<ChapterEditionDto>.Failure(
-                $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ có thể nghiệm thu khi Editor đã duyệt (EditorApproved) (BR-34).",
+                $"Bản dịch '{normLang}' phải ở bước Editor đã duyệt thì mới nghiệm thu được.",
                 ResultErrorCodes.Conflict);
 
         // AC #4: Producer không Approve Edition khi còn trang chưa Approved (trang không có review = chưa Approved -> 409)

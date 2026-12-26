@@ -22,7 +22,7 @@ public sealed class DeleteSeriesCommandHandler : IRequestHandler<DeleteSeriesCom
             .FirstOrDefaultAsync(s => s.Id == command.SeriesId, cancellationToken);
 
         if (series == null)
-            return Result<bool>.Failure($"Series {command.SeriesId} không tồn tại.");
+            return Result<bool>.Failure("Series này không tồn tại hoặc đã bị xoá.");
 
         series.DeletedBy = command.UserId.ToString();
 

@@ -51,7 +51,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
             return Fail($"instruction tối đa {CopilotRules.MaxInstructionLength} ký tự.", ResultErrorCodes.Validation);
 
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
-        if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (series is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
         if (role is null || !AiWorkflowPolicy.CopilotRoles(Task).Contains(role.Value))
             return Fail("Chỉ Writer của Workspace mới được xin hồ sơ nháp.", ResultErrorCodes.Forbidden);

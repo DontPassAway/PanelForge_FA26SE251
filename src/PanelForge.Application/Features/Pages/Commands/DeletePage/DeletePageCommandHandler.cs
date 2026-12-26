@@ -50,7 +50,7 @@ public sealed class DeletePageCommandHandler
         var streamPage = await _pageRepository.GetAsync(command.PageId, cancellationToken);
 
         if (efPage is null && streamPage is null)
-            return Result<bool>.Failure($"Page {command.PageId} không tồn tại.");
+            return Result<bool>.Failure("Trang này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, efPage?.ChapterId ?? streamPage!.ChapterId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, efPage?.ChapterId ?? streamPage!.ChapterId, _currentUser.UserId, cancellationToken) is { } locked)

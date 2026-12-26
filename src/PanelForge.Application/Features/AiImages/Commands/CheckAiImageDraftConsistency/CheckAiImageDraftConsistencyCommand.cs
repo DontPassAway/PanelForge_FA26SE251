@@ -41,11 +41,11 @@ public sealed class CheckAiImageDraftConsistencyCommandHandler
     public async Task<Result<ImageConsistencyResultDto>> Handle(CheckAiImageDraftConsistencyCommand cmd, CancellationToken ct)
     {
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
-        if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (series is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (series.AiImageLevel == AiImageLevel.Off)
             return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
         if (await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct) != WorkspaceRole.Editor)
-            return Fail("Chỉ Editor của Series kiểm được nháp ảnh AI (Q45).", ResultErrorCodes.Forbidden);
+            return Fail("Chỉ Editor của Series kiểm được nháp ảnh AI.", ResultErrorCodes.Forbidden);
 
         var draft = await _db.AiImageDrafts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == cmd.DraftId && d.SeriesId == series.Id, ct);
         if (draft is not { PanelId: { } panelId, ChapterId: { } chapterId })

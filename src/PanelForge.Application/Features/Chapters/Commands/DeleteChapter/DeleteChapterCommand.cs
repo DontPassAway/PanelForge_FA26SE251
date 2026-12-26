@@ -25,7 +25,7 @@ public sealed class DeleteChapterCommandHandler : IRequestHandler<DeleteChapterC
             .FirstOrDefaultAsync(c => c.Id == command.ChapterId, cancellationToken);
 
         if (chapter == null)
-            return Result<bool>.Failure($"Chapter {command.ChapterId} không tồn tại.");
+            return Result<bool>.Failure("Chương này không tồn tại hoặc đã bị xoá.");
         if (ChapterEditGuard.ReadOnlyReason(chapter) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
 

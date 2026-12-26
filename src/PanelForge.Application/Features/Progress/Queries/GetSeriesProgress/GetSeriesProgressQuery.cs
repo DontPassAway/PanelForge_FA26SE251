@@ -59,7 +59,7 @@ public sealed class GetSeriesProgressQueryHandler : IRequestHandler<GetSeriesPro
     public async Task<Result<SeriesProgressDto>> Handle(GetSeriesProgressQuery q, CancellationToken ct)
     {
         if (!await _db.Series.AsNoTracking().AnyAsync(s => s.Id == q.SeriesId, ct))
-            return Result<SeriesProgressDto>.Failure($"Series {q.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<SeriesProgressDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var now = DateTime.UtcNow;
 

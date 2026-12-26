@@ -42,7 +42,7 @@ public sealed class RunChapterRecapCommandHandler : IRequestHandler<RunChapterRe
     public async Task<Result<AiSuggestionDto>> Handle(RunChapterRecapCommand cmd, CancellationToken ct)
     {
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
-        if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (series is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
         if (role is null || !AiWorkflowPolicy.CopilotRoles(Task).Contains(role.Value))
             return Fail("Chỉ Writer của Series được yêu cầu bản tóm tắt nháp.", ResultErrorCodes.Forbidden);

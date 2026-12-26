@@ -100,7 +100,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         if (bibleId == null)
         {
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Series {command.SeriesId} không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
+                "Series này không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
         }
 
         var entry = await _dbContext.BibleEntries
@@ -111,13 +111,13 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         if (entry == null)
         {
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Mục Bible {command.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Mục Bible này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         }
 
         if (entry.SeriesBibleId != bibleId.Value)
         {
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Mục Bible {command.BibleEntryId} không thuộc Series {command.SeriesId}.", ResultErrorCodes.NotFound);
+                "Mục Bible này không thuộc Series đang mở.", ResultErrorCodes.NotFound);
         }
 
         var resolvedBibleId = bibleId.Value;
@@ -132,7 +132,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
                 .FirstOrDefaultAsync(cancellationToken);
             if (chapter == null)
                 return Result<BibleEntryRevisionDto>.Failure(
-                    $"Chương {targetChapterId} không thuộc Series {command.SeriesId}.", ResultErrorCodes.NotFound);
+                    "Chương này không thuộc Series đang mở.", ResultErrorCodes.NotFound);
             if (chapter.ScriptStatus == ScriptStatus.Frozen || chapter.IsScriptFrozen)
                 return Result<BibleEntryRevisionDto>.Failure(
                     "Kịch bản của chương đã chốt (Frozen); không đổi bản Bible gắn với chương này.", ResultErrorCodes.ScriptFrozen);
@@ -176,7 +176,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
             if (entry.HasLockedRevision)
             {
                 return Result<BibleEntryRevisionDto>.Failure(
-                    "Tên mục Bible không thể thay đổi sau khi đã có phiên bản khoá Canon (BR-02).",
+                    "Mục Bible này đã có thiết kế khoá Canon nên không đổi tên được.",
                     ResultErrorCodes.Validation);
             }
 
@@ -281,7 +281,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
             if (baseRevision != null && baseRevision.IsLocked)
             {
                 return Result<BibleEntryRevisionDto>.Failure(
-                    "Phiên bản đã khoá Canon không thể sửa trực tiếp; muốn thay đổi thiết kế hãy tạo thời kỳ mới.",
+                    "Thiết kế này đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.",
                     ResultErrorCodes.Conflict);
             }
 

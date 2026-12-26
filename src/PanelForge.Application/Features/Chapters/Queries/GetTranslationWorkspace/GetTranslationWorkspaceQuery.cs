@@ -33,7 +33,7 @@ public sealed class GetTranslationWorkspaceQueryHandler
     {
         var chapter = await _db.Chapters.AsNoTracking().Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
-            return Result<TranslationWorkspaceDto>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<TranslationWorkspaceDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var lang = ContentLanguages.Normalize(q.LanguageCode);
         if (string.IsNullOrWhiteSpace(q.LanguageCode) || lang is null

@@ -46,7 +46,7 @@ public static class ScriptReviewAccess
     {
         var chapter = await db.Chapters.FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return Result<ScriptReviewGrant>.Failure($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ScriptReviewGrant>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct);
         if (role is null)
@@ -66,7 +66,7 @@ public static class ScriptReviewAccess
 
         if (frozen && action is ScriptReviewAction.AddComment or ScriptReviewAction.CloseComment or ScriptReviewAction.AuthorComment)
             return Result<ScriptReviewGrant>.Failure(
-                "Kịch bản đã khoá ở Gate 1, góp ý chỉ còn đọc.", ResultErrorCodes.Conflict);
+                "Kịch bản đã khoá khi bắt đầu sản xuất, góp ý chỉ còn xem được.", ResultErrorCodes.Conflict);
 
         var needsSubmission = action == ScriptReviewAction.AddComment
             || (action == ScriptReviewAction.ReadSubmitted && IsReviewer(role.Value));

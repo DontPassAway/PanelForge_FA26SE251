@@ -30,7 +30,7 @@ public sealed class AcknowledgeAiMarksCommandHandler : IRequestHandler<Acknowled
         if (ids.Count == 0) return Fail("Cần ít nhất một bản để xác nhận.");
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         await _db.LockChapterAsync(chapter.Id, ct);
@@ -49,14 +49,14 @@ public sealed class AcknowledgeAiMarksCommandHandler : IRequestHandler<Acknowled
         foreach (var s in submissions)
         {
             if (s.SubmittedByUserId == cmd.UserId || assigneeByTask.GetValueOrDefault(s.StageTaskId) == cmd.UserId)
-                blocked.Add(($"Bản {s.Id}: không được tự xác nhận bản mình làm (BR-06).", ResultErrorCodes.Forbidden));
+                blocked.Add(("Có bản do bạn làm: bạn không tự xác nhận dấu AI được, nhờ người khác xác nhận.", ResultErrorCodes.Forbidden));
             else if (s.AiReviewedAt is not null)
-                blocked.Add(($"Bản {s.Id}: dấu ảnh AI đã được xác nhận.", ResultErrorCodes.Conflict));
+                blocked.Add(("Có bản đã được xác nhận dấu ảnh AI trước đó.", ResultErrorCodes.Conflict));
             else if (!open.Contains(s.Id))
-                blocked.Add(($"Bản {s.Id}: không còn là bản AI chờ xác nhận (không mang dấu, hoặc ô đã bị mở lại).", ResultErrorCodes.Conflict));
+                blocked.Add(("Có bản không còn chờ xác nhận dấu AI (không mang dấu, hoặc ô đã được mở lại).", ResultErrorCodes.Conflict));
         }
         if (blocked.Count > 0)
-            return Fail(string.Join("\n", blocked.Select(b => b.Message)),
+            return Fail(string.Join("\n", blocked.Select(b => b.Message).Distinct()),
                 blocked.Any(b => b.Code == ResultErrorCodes.Forbidden) ? ResultErrorCodes.Forbidden : ResultErrorCodes.Conflict);
 
         foreach (var s in submissions)

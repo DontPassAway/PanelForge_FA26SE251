@@ -67,22 +67,22 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var panel = await _db.Panels.AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == panelId, cancellationToken);
         if (panel is null)
-            throw new KeyNotFoundException($"Panel {panelId} không tồn tại.");
+            throw new KeyNotFoundException("Khung tranh này không tồn tại hoặc đã bị xoá.");
 
         var page = await _db.Pages.AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == panel.PageId, cancellationToken);
         if (page is null)
-            throw new KeyNotFoundException($"Trang chứa Panel {panelId} không tồn tại.");
+            throw new KeyNotFoundException("Trang chứa khung tranh này không tồn tại hoặc đã bị xoá.");
 
         var chapter = await _db.Chapters.AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == page.ChapterId, cancellationToken);
         if (chapter is null)
-            throw new KeyNotFoundException($"Chapter chứa Panel {panelId} không tồn tại.");
+            throw new KeyNotFoundException("Chương chứa khung tranh này không tồn tại hoặc đã bị xoá.");
 
         var series = await _db.Series.AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == chapter.SeriesId, cancellationToken);
         if (series is null)
-            throw new KeyNotFoundException($"Series của Chapter {chapter.Id} không tồn tại.");
+            throw new KeyNotFoundException("Series của chương này không tồn tại hoặc đã bị xoá.");
 
         var workspaceId = series.WorkspaceId;
 

@@ -108,7 +108,7 @@ public class BibleRevisionCurrentStateTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("không thể thay đổi");
+        result.ErrorMessage.Should().Contain("không đổi tên được");
         _entry.Revisions.Should().HaveCount(1);
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }

@@ -20,7 +20,7 @@ public sealed class TrashNotificationCommandHandler : IRequestHandler<TrashNotif
         var n = await _db.Notifications.IgnoreQueryFilters()
             .FirstOrDefaultAsync(x => x.Id == cmd.NotificationId && x.UserId == cmd.UserId, ct);
         if (n is null)
-            return Result<bool>.Failure($"Thông báo {cmd.NotificationId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<bool>.Failure("Thông báo này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (n.IsDeleted == !cmd.Restore) return Result<bool>.Success(false);
         if (cmd.Restore) n.Restore(); else n.MoveToTrash();

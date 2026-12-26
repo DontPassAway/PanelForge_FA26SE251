@@ -26,7 +26,7 @@ public sealed class GetPageHierarchyQueryHandler : IRequestHandler<GetPageHierar
             .FirstOrDefaultAsync(p => p.Id == query.PageId, cancellationToken);
 
         if (page == null)
-            return Result<PageContentHierarchyDto>.Failure($"Page {query.PageId} không tồn tại.");
+            return Result<PageContentHierarchyDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.");
 
         var panels = page.Panels
             .OrderBy(p => p.ReadingOrder)

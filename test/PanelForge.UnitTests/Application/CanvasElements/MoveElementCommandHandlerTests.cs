@@ -76,7 +76,7 @@ public class MoveElementCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("Xung đột phiên bản");
+        result.ErrorMessage.Should().Contain("người khác");
         _pageRepositoryMock.Verify(r => r.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -101,7 +101,7 @@ public class MoveElementCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("không tồn tại trên Page");
+        result.ErrorMessage.Should().Contain("không tồn tại trên trang");
         _pageRepositoryMock.Verify(r => r.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

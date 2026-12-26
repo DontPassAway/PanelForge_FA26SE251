@@ -48,7 +48,7 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
             return Fail($"Yêu cầu tối đa {CopilotRules.MaxInstructionLength} ký tự.", ResultErrorCodes.Validation);
 
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
-        if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (series is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (series.AiImageLevel == AiImageLevel.Off)
             return Fail("AI sinh ảnh đang tắt cho Series này. Producer bật ở cài đặt Series.", ResultErrorCodes.AiDisabled);
         if (!await BibleConceptAccess.IsArtistAsync(_auth, cmd.UserId, series.Id, ct))
@@ -80,7 +80,7 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
         if (targetId.HasValue && target == null) return Fail("Không tìm thấy biến thể.", ResultErrorCodes.NotFound);
         if (!BibleConceptAccess.CanSubmit(entry, target, cmd.UserId))
             return Fail("Thiết kế đã giao cho Artist khác.", ResultErrorCodes.Forbidden);
-        if (target is { IsLocked: true }) return Fail("Biến thể đã khoá Canon.", ResultErrorCodes.Conflict);
+        if (target is { IsLocked: true }) return Fail("Thiết kế này đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.", ResultErrorCodes.Conflict);
         if (target != null && !entry.LatestRevisionPerStage().Contains(target))
             return Fail("Hãy tạo Model Sheet cho bản mới nhất của biến thể.", ResultErrorCodes.Conflict);
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();

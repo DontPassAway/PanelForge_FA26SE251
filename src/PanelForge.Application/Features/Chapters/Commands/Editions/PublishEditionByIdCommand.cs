@@ -33,7 +33,7 @@ public sealed class PublishEditionByIdCommandHandler
             .FirstOrDefaultAsync(e => e.Id == cmd.EditionId, ct);
         if (edition is null)
             return Result<ChapterReviewDto>.Failure(
-                $"Ấn bản {cmd.EditionId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Bản dịch này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var originalLanguage = await _db.Chapters.AsNoTracking()
             .Where(c => c.Id == edition.ChapterId)

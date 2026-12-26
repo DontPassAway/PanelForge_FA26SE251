@@ -319,7 +319,7 @@ public class ArtworkUploadTests
         var result = await f.Upload(Png(), clientHash: new string('a', 64));
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("BR-04");
+        result.ErrorMessage.Should().Contain("Tải lại file");
         f.Assets.Should().BeEmpty();
         f.References.Should().BeEmpty();
         f.Workspace.UsedStorageBytes.Should().Be(0);

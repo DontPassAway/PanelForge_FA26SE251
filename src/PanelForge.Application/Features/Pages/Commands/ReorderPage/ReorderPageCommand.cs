@@ -44,7 +44,7 @@ public sealed class ReorderPageCommandHandler : IRequestHandler<ReorderPageComma
         // 1. Load Page từ Repository (Marten Event Store)
         var page = await _pageRepository.GetAsync(command.PageId, cancellationToken);
         if (page == null)
-            return Result<PageDto>.Failure($"Page {command.PageId} không tồn tại.");
+            return Result<PageDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<PageDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, page.ChapterId, command.UserId, cancellationToken) is { } locked)

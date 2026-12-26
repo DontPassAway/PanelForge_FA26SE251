@@ -145,10 +145,10 @@ public sealed class Page : AggregateRoot
         if (scriptLineId is { } lineId
             && _elements.Values.Any(e => !e.IsRemoved && e.ScriptLineId == lineId))
             throw new CanvasEditException(DuplicateBindingCode,
-                $"{DuplicateBindingCode}: ScriptLine {lineId} đã được gắn vào một element khác trên Page {Id}.");
+                $"{DuplicateBindingCode}: Dòng kịch bản này đã gắn vào một bóng thoại khác trên trang.");
 
         if (elementId is { } requested && (requested == Guid.Empty || _elements.ContainsKey(requested)))
-            throw new InvalidOperationException($"ElementId {requested} không hợp lệ hoặc đã tồn tại trên Page {Id}.");
+            throw new InvalidOperationException("Đối tượng này đã có trên trang. Tải lại trang rồi thử lại.");
 
         RaiseEvent(new ElementAddedEvent(
             EventId:       Guid.NewGuid(),
@@ -259,7 +259,7 @@ public sealed class Page : AggregateRoot
                 throw new InvalidOperationException($"Element loại {element.ElementType} không gắn được ScriptLine.");
             if (_elements.Values.Any(e => !e.IsRemoved && e.ElementId != elementId && e.ScriptLineId == lineId))
                 throw new CanvasEditException(DuplicateBindingCode,
-                    $"{DuplicateBindingCode}: ScriptLine {lineId} đã được gắn vào một element khác trên Page {Id}.");
+                    $"{DuplicateBindingCode}: Dòng kịch bản này đã gắn vào một bóng thoại khác trên trang.");
         }
 
         RaiseEvent(new ElementTextUpdatedEvent(
@@ -360,7 +360,7 @@ public sealed class Page : AggregateRoot
             // Bóng gốc thêm sau khi rẽ nhánh chưa có trên lớp dịch: lần ghi đầu theo id bóng gốc tạo bóng dịch gắn nguồn.
             source = current is null ? UntranslatedSourceElement(lang, id) : null;
             elementType = (current ?? source
-                ?? throw new InvalidOperationException($"Bóng {id} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}."))
+                ?? throw new InvalidOperationException("Bóng thoại này không tồn tại trên bản dịch hoặc đã bị xoá."))
                 .ElementType; // loại bóng cố định sau khi tạo
         }
         else if (!TextElementTypes.Contains(elementType))
@@ -443,7 +443,7 @@ public sealed class Page : AggregateRoot
     {
         var lang = TranslationLanguageOrThrow(languageCode);
         var current = FindTranslationElement(lang, elementId)
-            ?? throw new InvalidOperationException($"Bóng {elementId} không tồn tại trên lớp bản dịch [{lang}] của Page {Id}.");
+            ?? throw new InvalidOperationException("Bóng thoại này không tồn tại trên bản dịch hoặc đã bị xoá.");
         RaiseEvent(new TranslationElementRemovedEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, Id, lang, current.ElementId, userId));
     }
 
@@ -472,7 +472,7 @@ public sealed class Page : AggregateRoot
         if (FindTranslationElement(languageCode, elementId) is not { } element) return;
         if (element.Version != expected)
             throw new InvalidOperationException(
-                $"{ElementVersionConflictCode}: Xung đột phiên bản: bóng {elementId} đã được người khác sửa " +
+                $"{ElementVersionConflictCode}: Bóng thoại này đã được người khác sửa " +
                 $"(expected={expected}, actual={element.Version}). Vui lòng tải lại.");
     }
 
@@ -824,7 +824,7 @@ public sealed class Page : AggregateRoot
     public void Delete(Guid? deletedByUserId)
     {
         if (IsDeleted)
-            throw new InvalidOperationException($"Page {Id} đã bị xóa.");
+            throw new InvalidOperationException("Trang này đã bị xoá.");
 
         RaiseEvent(new PageDeletedEvent(
             EventId:         Guid.NewGuid(),
@@ -879,7 +879,7 @@ public sealed class Page : AggregateRoot
         if (!_elements.TryGetValue(elementId, out var element)) return; // để lệnh chính báo "không tồn tại"
         if (element.Version != expected)
             throw new CanvasEditException(ElementVersionConflictCode,
-                $"{ElementVersionConflictCode}: Xung đột phiên bản: element {elementId} đã được người khác sửa " +
+                $"{ElementVersionConflictCode}: Đối tượng này đã được người khác sửa " +
                 $"(expected={expected}, actual={element.Version}). Vui lòng tải lại element và chọn giữ bản nào.");
     }
 
@@ -887,11 +887,11 @@ public sealed class Page : AggregateRoot
     {
         if (!_elements.TryGetValue(elementId, out var element))
             throw new CanvasEditException(MissingElementCode,
-                $"Element {elementId} không tồn tại trên Page {Id}.");
+                "Đối tượng này không tồn tại trên trang hoặc đã bị xoá.");
 
         if (element.IsRemoved)
             throw new CanvasEditException(MissingElementCode,
-                $"Element {elementId} đã bị xóa và không thể thay đổi.");
+                "Đối tượng này đã bị xoá nên không sửa được nữa.");
 
         return element;
     }

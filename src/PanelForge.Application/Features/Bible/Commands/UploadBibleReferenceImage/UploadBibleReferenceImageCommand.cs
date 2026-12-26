@@ -77,7 +77,7 @@ public sealed class UploadBibleReferenceImageCommandHandler : IRequestHandler<Up
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == cmd.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct);
         if (workspaceId is null)
-            return Result<BibleReferenceImageDto>.Failure($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<BibleReferenceImageDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var sha = AssetRules.ComputeSha256(cmd.Content);
         if (await StorageQuota.ReserveAsync(_db, _storage, workspaceId.Value, StorageKey(cmd.SeriesId, sha), cmd.Content.Length, ct) is { } reserveError)

@@ -43,7 +43,7 @@ public sealed class CreateExportJobCommandHandler : IRequestHandler<CreateExport
             return Fail($"Định dạng {preset.Code} chưa được hỗ trợ xuất.", ResultErrorCodes.Validation);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (chapter.Status is not (ChapterStatus.ChapterApproved or ChapterStatus.HandedOffAndPublished))
             return Fail("Chỉ xuất được chương đã duyệt (Approved) hoặc đã phát hành.", ResultErrorCodes.Conflict);
 

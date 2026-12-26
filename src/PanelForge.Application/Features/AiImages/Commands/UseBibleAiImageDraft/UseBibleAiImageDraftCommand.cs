@@ -72,7 +72,7 @@ public sealed class UseBibleAiImageDraftCommandHandler : IRequestHandler<UseBibl
         if (!BibleConceptAccess.CanSubmit(entry, target, cmd.UserId))
             return Fail("Thiết kế đã giao cho Artist khác.", ResultErrorCodes.Forbidden);
         if (target is { IsLocked: true })
-            return Fail($"Bản v{target.VersionNumber} đã khoá Canon. Muốn đổi thiết kế, Writer tạo bản Thay thế trước.", ResultErrorCodes.Conflict);
+            return Fail($"Bản v{target.VersionNumber} đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.", ResultErrorCodes.Conflict);
         if ((target != null && !entry.LatestRevisionPerStage().Contains(target))
             || (cmd.ExpectedVersionNumber is { } expected && expected != (target?.VersionNumber ?? 0)))
             return Fail("Mục Bible vừa có bản mới. Tải lại rồi chọn lại.", ResultErrorCodes.Conflict);

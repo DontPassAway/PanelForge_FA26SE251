@@ -25,7 +25,7 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
     {
         var page = await _pages.GetAsync(cmd.PageId, ct);
         if (page is null || page.IsDeleted)
-            return Result<bool>.Failure($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<bool>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, page.Id, cmd.UserId, ct);
         if (!guard.IsSuccess) return Result<bool>.Failure(guard.ErrorMessage!, guard.ErrorCode);

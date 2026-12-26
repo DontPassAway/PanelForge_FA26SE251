@@ -36,7 +36,7 @@ public sealed class CheckPanelImageConsistencyCommandHandler
                              where panel.Id == cmd.PanelId
                              select c).FirstOrDefaultAsync(ct);
         if (chapter is null)
-            return Result<ImageConsistencyResultDto>.Failure($"Panel {cmd.PanelId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ImageConsistencyResultDto>.Failure("Khung tranh này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (!chapter.IsContentEditable)
             return Result<ImageConsistencyResultDto>.Failure(
                 $"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc), không chạy kiểm tra mới.", ResultErrorCodes.Conflict);

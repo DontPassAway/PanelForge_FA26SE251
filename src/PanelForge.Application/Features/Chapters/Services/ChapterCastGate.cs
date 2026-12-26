@@ -27,7 +27,7 @@ public sealed class ChapterCastGate : IChapterCastGate
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return new ChapterCastSubmitGateDto(false, [new ChapterCastBlockerDto(Guid.Empty, "Chương", null, $"Chương {chapterId} không tồn tại.")]);
+            return new ChapterCastSubmitGateDto(false, [new ChapterCastBlockerDto(Guid.Empty, "Chương", null, "Chương này không tồn tại hoặc đã bị xoá.")]);
 
         if (chapter.ScriptStatus != ScriptStatus.Frozen)
         {
@@ -87,7 +87,7 @@ public sealed class ChapterCastGate : IChapterCastGate
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return new ChapterCastStartGateDto(false, [new ChapterCastBlockerDto(Guid.Empty, "Chương", null, $"Chương {chapterId} không tồn tại.")]);
+            return new ChapterCastStartGateDto(false, [new ChapterCastBlockerDto(Guid.Empty, "Chương", null, "Chương này không tồn tại hoặc đã bị xoá.")]);
 
         if (chapter.ScriptStatus != ScriptStatus.Frozen)
         {

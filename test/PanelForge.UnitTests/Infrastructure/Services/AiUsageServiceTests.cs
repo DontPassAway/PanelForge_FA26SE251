@@ -325,7 +325,7 @@ public class AiUsageServiceTests
         (await _service.TryStartRequestAsync(_workspaceId, 0)).IsAvailable.Should().BeTrue();
         var limited = await _service.TryStartRequestAsync(_workspaceId, 0);
         limited.IsAvailable.Should().BeFalse();
-        limited.Message.Should().Contain("1 phút");
+        limited.Message.Should().Contain("quá nhanh");
 
         // Cửa sổ 60 giây đã qua
         typeof(WorkspaceAiConfig).GetProperty(nameof(WorkspaceAiConfig.RateWindowStartedAt))!

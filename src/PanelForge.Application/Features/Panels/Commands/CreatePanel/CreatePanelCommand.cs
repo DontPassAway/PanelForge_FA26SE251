@@ -41,7 +41,7 @@ public sealed class CreatePanelCommandHandler : IRequestHandler<CreatePanelComma
             .FirstOrDefaultAsync(cancellationToken);
 
         if (chapterInfo?.ChapterId is null)
-            return Result<PanelDto>.Failure($"Page {command.PageId} không tồn tại.");
+            return Result<PanelDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.");
 
         var chapterId = chapterInfo.ChapterId.Value;
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, command.PageId, cancellationToken) is { } readOnly)

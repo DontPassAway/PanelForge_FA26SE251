@@ -32,7 +32,7 @@ public sealed class RevokeStudioCreationPermissionCommandHandler
             .FirstOrDefaultAsync(u => u.Id == command.UserId, cancellationToken);
 
         if (user is null)
-            return Result<RevokeStudioPermissionDto>.Failure($"Người dùng {command.UserId} không tồn tại.");
+            return Result<RevokeStudioPermissionDto>.Failure("Người dùng này không tồn tại hoặc đã bị xoá.");
 
         user.RevokeStudioCreation();
         await _dbContext.SaveChangesAsync(cancellationToken);

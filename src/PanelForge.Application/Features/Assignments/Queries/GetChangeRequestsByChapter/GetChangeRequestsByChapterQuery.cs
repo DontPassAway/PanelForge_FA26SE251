@@ -25,7 +25,7 @@ public sealed class GetChangeRequestsByChapterQueryHandler
     public async Task<Result<IReadOnlyList<ChangeRequestDto>>> Handle(GetChangeRequestsByChapterQuery q, CancellationToken ct)
     {
         if (!await _db.Chapters.AsNoTracking().AnyAsync(c => c.Id == q.ChapterId, ct))
-            return Result<IReadOnlyList<ChangeRequestDto>>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<IReadOnlyList<ChangeRequestDto>>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var query = _db.ChangeRequests.AsNoTracking().Where(c => c.ChapterId == q.ChapterId);
         if (q.StageTaskId is { } stageTaskId) query = query.Where(c => c.StageTaskId == stageTaskId);

@@ -26,7 +26,7 @@ public sealed class SetReadingOrderCommandHandler : IRequestHandler<SetReadingOr
     public async Task<Result<int>> Handle(SetReadingOrderCommand cmd, CancellationToken ct)
     {
         var page = await _pages.GetAsync(cmd.PageId, ct);
-        if (page is null) return Result<int>.Failure($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (page is null) return Result<int>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Result<int>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)

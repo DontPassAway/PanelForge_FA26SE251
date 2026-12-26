@@ -24,7 +24,7 @@ public sealed class GetWorkspaceSessionPolicyQueryHandler
             .FirstOrDefaultAsync(cancellationToken);
 
         return policy is null
-            ? Result<WorkspaceSessionPolicyDto>.Failure($"Workspace {request.WorkspaceId} không tồn tại.", ResultErrorCodes.NotFound)
+            ? Result<WorkspaceSessionPolicyDto>.Failure("Studio này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound)
             : Result<WorkspaceSessionPolicyDto>.Success(policy);
     }
 }

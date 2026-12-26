@@ -30,7 +30,7 @@ public sealed class GetBibleEntryHistoryQueryHandler : IRequestHandler<GetBibleE
 
         if (!entryExists)
         {
-            return Result<IReadOnlyList<BibleEntryRevisionDto>>.Failure($"Mục BibleEntry {request.BibleEntryId} không tồn tại.");
+            return Result<IReadOnlyList<BibleEntryRevisionDto>>.Failure("Mục Bible này không tồn tại hoặc đã bị xoá.");
         }
 
         var revisions = await _dbContext.BibleEntryRevisions

@@ -75,7 +75,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         else if ((items is null || items.Count == 0) && cmd.PanelIds is { Count: > 0 } pids)
         {
             if (string.IsNullOrWhiteSpace(cmd.Comment))
-                return Fail("Trả về phải kèm nhận xét (BR-06).", ResultErrorCodes.Validation);
+                return Fail("Trả về phải kèm nhận xét.", ResultErrorCodes.Validation);
 
             items = pids.Select(pid => new StageTaskChangeItemRequest(
                 pid,
@@ -86,7 +86,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         }
 
         if (items is null || items.Count == 0)
-            return Fail("Danh sách mục yêu cầu sửa không được để trống (BR-39).", ResultErrorCodes.Validation);
+            return Fail("Danh sách mục yêu cầu sửa không được để trống.", ResultErrorCodes.Validation);
 
         foreach (var item in items)
         {
@@ -109,7 +109,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             ? cmd.Comment.Trim()
             : string.Join("; ", items.Select(i => i.Comment.Trim()));
         if (string.IsNullOrWhiteSpace(comment))
-            return Fail("Trả về phải kèm nhận xét (BR-06).", ResultErrorCodes.Validation);
+            return Fail("Trả về phải kèm nhận xét.", ResultErrorCodes.Validation);
 
         // ASG-12: hạn sửa phải ở tương lai (cho phép lệch giờ máy vài phút)
         if (cmd.ReworkDueDate is { } reworkDue && reworkDue < DateTime.UtcNow.AddMinutes(-5))
@@ -117,7 +117,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         var reworkDueDate = cmd.ReworkDueDate ?? DateTime.UtcNow.AddDays(DefaultReworkDays);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
@@ -125,7 +125,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var task = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
-        if (task is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
+        if (task is null) return Fail("Ô công việc này không thuộc chương đang mở. Tải lại trang rồi thử lại.", ResultErrorCodes.NotFound);
         if (task.PageId is null)
             return Fail("Yêu cầu sửa theo khung chỉ dùng cho ô cấp trang.", ResultErrorCodes.Validation);
 
@@ -135,7 +135,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
         foreach (var item in items)
         {
             if (!validPanelIds.Contains(item.PanelId))
-                return Fail($"Khung {item.PanelId} không thuộc trang của ô công việc.", ResultErrorCodes.Validation);
+                return Fail("Có khung tranh không thuộc trang của ô công việc này.", ResultErrorCodes.Validation);
         }
 
         var lots = await _db.StageTaskLots.AsNoTracking().Where(l => l.ChapterId == chapter.Id)
@@ -158,7 +158,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             var aiPanels = (await _db.AssetReferences.AsNoTracking().Where(r => refIds.Contains(r.Id)).ToListAsync(ct))
                 .Where(r => r.HasAiLineage).Select(r => r.PanelId).ToHashSet();
             if (!aiPanels.Contains(null) && deviated.FirstOrDefault(i => !aiPanels.Contains(i.PanelId)) is { } notAi)
-                return Fail($"Bản nộp của khung {notAi.PanelId} không có ảnh AI; lý do \"lệch bước trước\" chỉ dùng cho bản có AI.",
+                return Fail("Có khung tranh không dùng ảnh AI; lý do \"lệch bước trước\" chỉ dùng cho bản có AI.",
                     ResultErrorCodes.Validation);
         }
 
@@ -173,7 +173,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             if (task.Status is not (StageTaskStatus.Submitted or StageTaskStatus.UnderReview))
                 return Fail("Ô này không ở trạng thái chờ duyệt.", ResultErrorCodes.Conflict);
             if (HolderOf(task) == cmd.UserId)
-                return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+                return Fail("Bạn làm ô này nên không tự duyệt được. Nhờ người khác duyệt.", ResultErrorCodes.Forbidden);
             if (ClaimedByOther(task)) return Fail(ClaimedByOtherMessage, ResultErrorCodes.Conflict);
         }
 
@@ -241,7 +241,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             if (!isMain && cell.Status == StageTaskStatus.Approved)
             {
                 // Cuối nhánh song song chỉ ghép vào chính ô đang bị trả, nên không có ô hạ nguồn đã bắt đầu cần gắn cờ
-                if (HolderOf(cell) == cmd.UserId) return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+                if (HolderOf(cell) == cmd.UserId) return Fail("Bạn làm ô này nên không tự duyệt được. Nhờ người khác duyệt.", ResultErrorCodes.Forbidden);
                 try { cell.Reopen(comment); }
                 catch (InvalidOperationException ex) { return Fail(ex.Message, ResultErrorCodes.Conflict); }
                 Notify(cell);
@@ -252,7 +252,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
             // BR-06: người duyệt khác cả người đang giữ lô lẫn người đã nộp bản đang chờ (ô có thể đã đổi người sau khi nộp)
             var submission = await TaskGridRules.PendingSubmissionAsync(_db, cell, ct);
             if (HolderOf(cell) == cmd.UserId || submission?.SubmittedByUserId == cmd.UserId)
-                return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+                return Fail("Bạn làm ô này nên không tự duyệt được. Nhờ người khác duyệt.", ResultErrorCodes.Forbidden);
             if (ClaimedByOther(cell)) return Fail(ClaimedByOtherMessage, ResultErrorCodes.Conflict);
             try
             {

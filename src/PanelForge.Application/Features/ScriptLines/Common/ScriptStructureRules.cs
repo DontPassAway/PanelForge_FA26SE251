@@ -31,11 +31,11 @@ internal static class ScriptStructureRules
         foreach (var cr in castRevisions)
         {
             if (!revisionMap.TryGetValue(cr.RevisionId, out var rev))
-                return $"Revision '{cr.RevisionId}' không tồn tại.";
+                return "Phiên bản này không tồn tại hoặc đã bị xoá.";
             if (rev.BibleEntryId != cr.BibleEntryId)
-                return $"Revision '{cr.RevisionId}' không thuộc mục Bible '{cr.BibleEntryId}'.";
+                return "Phiên bản này không thuộc mục Bible đã chọn.";
             if (rev.BibleEntry.SeriesBibleId != seriesBibleId)
-                return $"Mục Bible '{cr.BibleEntryId}' không thuộc Series này.";
+                return "Mục Bible này không thuộc Series đang mở.";
         }
         return null;
     }
@@ -73,9 +73,9 @@ internal static class ScriptStructureRules
                 !touchedPanelIds.Contains(p.Id));
 
         if (panelId.HasValue && panel is null)
-            throw new InvalidOperationException($"Panel '{panelId}' không tồn tại trong chương này.");
+            throw new InvalidOperationException("Khung tranh này không tồn tại trong chương hoặc đã bị xoá.");
         if (panel is not null && panel.PageId != pageId)
-            throw new InvalidOperationException($"Panel '{panel.Id}' không thuộc trang đang lưu.");
+            throw new InvalidOperationException("Khung tranh này không thuộc trang đang lưu. Tải lại trang rồi thử lại.");
         if (panel is not null) return (panel, false);
 
         // Panel mới dùng số tạm để không đụng unique index khi chèn vào giữa các panel hiện có.

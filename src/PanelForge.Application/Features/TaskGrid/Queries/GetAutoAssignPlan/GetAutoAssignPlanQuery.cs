@@ -30,7 +30,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
-            return Result<AutoAssignPlanDto>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<AutoAssignPlanDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked)
             return Result<AutoAssignPlanDto>.Failure(locked, ResultErrorCodes.Conflict);
         if (AssignmentRules.ProductionNotStartedReason(chapter) is { } notStarted)

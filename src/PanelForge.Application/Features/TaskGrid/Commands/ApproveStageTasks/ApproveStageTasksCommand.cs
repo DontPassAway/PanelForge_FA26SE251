@@ -39,7 +39,7 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
         if (ids.Count == 0) return Fail("Cần ít nhất một ô để duyệt.");
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
@@ -68,7 +68,7 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
             var lot = task.LotId is { } lid ? lots.GetValueOrDefault(lid) : null;
             var submission = task.CurrentSubmissionId is { } sid ? pending.GetValueOrDefault(sid) : null;
             if (lot?.AssigneeUserId == cmd.UserId || submission?.SubmittedByUserId == cmd.UserId)
-                blocked.Add((order, $"{Label(task)}: không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden));
+                blocked.Add((order, $"{Label(task)}: bạn làm ô này nên không tự duyệt được.", ResultErrorCodes.Forbidden));
             else if (task.Status == StageTaskStatus.UnderReview && task.ReviewerUserId is { } reviewer && reviewer != cmd.UserId)
                 blocked.Add((order, $"{Label(task)}: đang do người khác duyệt.", ResultErrorCodes.Conflict));
             else if (cmd.SubmissionIds is { Count: > 0 } viewed &&
@@ -79,7 +79,7 @@ public sealed class ApproveStageTasksCommandHandler : IRequestHandler<ApproveSta
             else if (task.Status is not (StageTaskStatus.Submitted or StageTaskStatus.UnderReview))
                 blocked.Add((order, $"{Label(task)}: đang {task.Status}, chưa có bài chờ duyệt.", ResultErrorCodes.Conflict));
             else if (TaskGridRules.AwaitingSiblingBranch(task, stages, chapterTasks) is { } waiting)
-                blocked.Add((order, $"{Label(task)}: Gate 2 chờ công đoạn '{waiting}' của trang này nộp xong.", ResultErrorCodes.Conflict));
+                blocked.Add((order, $"{Label(task)}: còn chờ công đoạn '{waiting}' của trang này nộp.", ResultErrorCodes.Conflict));
             else if (task.PageId is { } pageId && await BalloonFitRules.PendingReasonAsync(_db, pageId, ct) is { } balloon)
                 blocked.Add((order, $"{Label(task)}: {balloon}", ResultErrorCodes.Conflict));
             else if (await TaskGridRules.OpenChangeRequestCountAsync(_db, TaskGridRules.ReviewScope(task, stages, chapterTasks), ct) is > 0 and var open)

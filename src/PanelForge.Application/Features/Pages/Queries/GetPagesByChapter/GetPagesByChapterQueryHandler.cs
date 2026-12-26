@@ -25,7 +25,7 @@ public sealed class GetPagesByChapterQueryHandler
             .AnyAsync(c => c.Id == query.ChapterId, cancellationToken);
 
         if (!chapterExists)
-            return Result<IReadOnlyList<PageDto>>.Failure($"Chapter {query.ChapterId} không tồn tại.");
+            return Result<IReadOnlyList<PageDto>>.Failure("Chương này không tồn tại hoặc đã bị xoá.");
 
         var pages = await _dbContext.Pages
             .Where(p => p.ChapterId == query.ChapterId)

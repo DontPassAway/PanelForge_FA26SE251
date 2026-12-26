@@ -39,7 +39,7 @@ public sealed class GetPageHistoryQueryHandler : IRequestHandler<GetPageHistoryQ
     {
         var events = await _pages.GetEventsAsync(q.PageId, ct);
         if (events.Count == 0)
-            return Result<PageHistoryDto>.Failure($"Page {q.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageHistoryDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var pageSize = Math.Clamp(q.PageSize, 1, MaxPageSize);
         var pageNumber = Math.Max(q.Page, 1);

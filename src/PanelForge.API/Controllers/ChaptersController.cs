@@ -248,7 +248,7 @@ public sealed class ChaptersController : ControllerBase
         if (!result.IsSuccess)
             return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
 
-        return Ok(new { message = $"Chương {chapterId} đã được xóa thành công." });
+        return Ok(new { message = "Đã xoá chương." });
     }
 
     /// <summary>POST /api/chapters/{chapterId}/archive — REL-11: lưu trữ chương đã có dữ liệu (không xoá).</summary>

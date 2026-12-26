@@ -55,7 +55,7 @@ public sealed class GetAiImageUsageQueryHandler : IRequestHandler<GetAiImageUsag
         if (q.SeriesId is { } seriesId)
         {
             var ws = await _db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(ct);
-            if (ws is null) return AiRunHelpers.Fail<AiImageUsageDto>($"Series {seriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            if (ws is null) return AiRunHelpers.Fail<AiImageUsageDto>("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
             workspaceId = ws.Value;
         }
         if (!await _auth.HasWorkspaceRoleAsync(q.UserId, workspaceId, [WorkspaceRole.Producer, WorkspaceRole.Editor], ct))

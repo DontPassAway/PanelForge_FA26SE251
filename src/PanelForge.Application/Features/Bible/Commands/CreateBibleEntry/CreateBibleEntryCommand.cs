@@ -72,7 +72,7 @@ public sealed class CreateBibleEntryCommandHandler : IRequestHandler<CreateBible
             var workspaceId = await _dbContext.Series.AsNoTracking()
                 .Where(s => s.Id == command.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(cancellationToken);
             if (workspaceId == null)
-                return Result<BibleEntryDto>.Failure($"Series {command.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+                return Result<BibleEntryDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
             bible = SeriesBible.Create(command.SeriesId, workspaceId.Value, "Series Bible", "Series Bible mặc định");
             _dbContext.SeriesBibles.Add(bible);
         }

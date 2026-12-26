@@ -49,7 +49,7 @@ public sealed class SetSeriesImageCommandHandler : IRequestHandler<SetSeriesImag
     {
         var series = await _db.Series.FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null)
-            return Result<string?>.Failure($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<string?>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await SeriesEditAccess.LevelAsync(_db, series, cmd.UserId, ct) == SeriesEditLevel.None)
             return Result<string?>.Failure("Chỉ Producer được đổi ảnh Series này.", ResultErrorCodes.Forbidden);
 

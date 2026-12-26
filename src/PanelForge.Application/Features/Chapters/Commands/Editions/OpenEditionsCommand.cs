@@ -34,7 +34,7 @@ public sealed class OpenEditionsCommandHandler(IPanelForgeDbContext db, IPageRep
 
         var chapter = await db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Fail($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (!await EditionWorkGuard.IsSeriesProducerAsync(db, chapter.Series.WorkspaceId, chapter.SeriesId, cmd.UserId, ct))
             return Fail("Chỉ Producer mở được ấn bản dịch.", ResultErrorCodes.Forbidden);
 

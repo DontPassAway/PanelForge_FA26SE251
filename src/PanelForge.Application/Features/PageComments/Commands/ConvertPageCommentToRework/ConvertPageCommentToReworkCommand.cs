@@ -43,7 +43,7 @@ public sealed class ConvertPageCommentToReworkCommandHandler
         static Result<PageCommentDto> Fail(string msg, string code) => Result<PageCommentDto>.Failure(msg, code);
 
         if (string.IsNullOrWhiteSpace(cmd.Reason))
-            return Fail("Yêu cầu sửa bắt buộc phải kèm lý do (BR-06).", ResultErrorCodes.Validation);
+            return Fail("Yêu cầu sửa bắt buộc phải kèm lý do.", ResultErrorCodes.Validation);
 
         var comment = await _db.PageComments
             .FirstOrDefaultAsync(c => c.Id == cmd.CommentId && c.ChapterId == cmd.ChapterId, ct);
@@ -55,7 +55,7 @@ public sealed class ConvertPageCommentToReworkCommandHandler
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (chapter.Status != ChapterStatus.InProduction)
             return Fail($"Chương đang ở trạng thái {chapter.Status}: chương phải được mở lại trước.", ResultErrorCodes.Conflict);

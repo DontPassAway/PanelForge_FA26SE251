@@ -23,7 +23,7 @@ public sealed class CreatePersonalWorkspaceCommandHandler(IPanelForgeDbContext d
         if (owner is null || !owner.IsActive)
             return Result<WorkspaceDto>.Failure("Người dùng không tồn tại hoặc đã bị vô hiệu hóa.", ResultErrorCodes.Unauthorized);
         if (owner.Role == SystemRole.Admin)
-            return Result<WorkspaceDto>.Failure("Administrator không được phép tạo không gian viết riêng (BR-07).", ResultErrorCodes.Unauthorized);
+            return Result<WorkspaceDto>.Failure("Administrator không được phép tạo không gian viết riêng.", ResultErrorCodes.Unauthorized);
 
         if (await db.StudioWorkspaces.AnyAsync(w => w.OwnerId == owner.Id && w.Kind == WorkspaceKind.Personal, ct))
             return Result<WorkspaceDto>.Failure("Bạn đã có không gian viết riêng.", ResultErrorCodes.PersonalWorkspaceExists);

@@ -155,7 +155,7 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
             $"/api/chapters/{chapterId}/consistency-findings/{finding.Id}/triage",
             new TriageConsistencyFindingRequest(ConsistencyFindingStatus.Ignored, "   "));
         step1.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await step1.Content.ReadAsStringAsync()).Should().Contain("BR-21");
+        (await step1.Content.ReadAsStringAsync()).Should().Contain("ghi lý do");
 
         // Step 2: Rejected -> 200 thành công
         var step2 = await ApiTestSuiteFixture.PostJsonAsync(

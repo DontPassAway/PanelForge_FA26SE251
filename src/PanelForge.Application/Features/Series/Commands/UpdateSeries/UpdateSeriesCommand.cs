@@ -50,7 +50,7 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
             .FirstOrDefaultAsync(s => s.Id == command.SeriesId, cancellationToken);
 
         if (series == null)
-            return Result<SeriesDto>.Failure($"Series {command.SeriesId} không tồn tại.");
+            return Result<SeriesDto>.Failure("Series này không tồn tại hoặc đã bị xoá.");
 
         var access = await SeriesEditAccess.LevelAsync(_dbContext, series, command.UserId, cancellationToken);
         if (access == SeriesEditLevel.None)

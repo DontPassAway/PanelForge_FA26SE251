@@ -101,7 +101,7 @@ internal static class ScriptLineRules
     {
         var chapter = await db.Chapters.FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return Result<(Chapter, Guid)>.Failure($"Chapter {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<(Chapter, Guid)>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
         var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct);
@@ -111,13 +111,13 @@ internal static class ScriptLineRules
         // Q24 & BR-07: Producer chỉ đọc kịch bản (403). Sửa/xoá/sắp xếp dòng, Page, Panel của kịch bản: chỉ Writer.
         if (role == WorkspaceRole.Producer)
             return Result<(Chapter, Guid)>.Failure(
-                "Producer chỉ có quyền xem và nhận xét kịch bản, không có quyền chỉnh sửa (BR-07, Q24).",
+                "Producer chỉ có quyền xem và nhận xét kịch bản, không có quyền chỉnh sửa.",
                 ResultErrorCodes.Forbidden);
 
         // Spec §5.1: Artist/Letterer/Editor luôn 403 đối với thao tác sửa kịch bản ngay cả khi có assignment.
         if (role != WorkspaceRole.Writer)
             return Result<(Chapter, Guid)>.Failure(
-                $"Vai trò {role} không có quyền chỉnh sửa kịch bản. Chỉ Writer mới có quyền chỉnh sửa (BR-07, §5.1).",
+                "Chỉ Writer mới sửa được kịch bản.",
                 ResultErrorCodes.Forbidden);
 
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked)
@@ -139,7 +139,7 @@ internal static class ScriptLineRules
                                   select l.AssigneeUserId).Distinct().ToListAsync(ct);
         if (writerIds.Count > 0 && !writerIds.Contains(userId))
             return Result<(Chapter, Guid)>.Failure(
-                "Kịch bản chương này đã được giao cho Writer khác. Chỉ Writer được giao mới có quyền chỉnh sửa (BR-07).",
+                "Kịch bản chương này đã được giao cho Writer khác. Chỉ Writer được giao mới có quyền chỉnh sửa.",
                 ResultErrorCodes.Forbidden);
 
         return Result<(Chapter, Guid)>.Success((chapter, workspaceId));

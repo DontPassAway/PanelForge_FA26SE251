@@ -65,7 +65,7 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         if (entry == null || revision == null)
         {
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Revision {cmd.RevisionId} của mục Bible {cmd.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Phiên bản này của mục Bible không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         }
 
         var bindingsBefore = await BibleChangeConsistency.SnapshotBindingsAsync(_dbContext, entry.Id, ct);
@@ -84,7 +84,7 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
 
         if (revision.IsLocked)
         {
-            return Result<BibleEntryRevisionDto>.Failure("Revision này đã được khoá trước đó.", ResultErrorCodes.Conflict);
+            return Result<BibleEntryRevisionDto>.Failure("Thiết kế này đã khoá Canon trước đó.", ResultErrorCodes.Conflict);
         }
 
         if (revision.ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
@@ -119,7 +119,7 @@ public sealed class ConfirmBibleEntryRevisionCommandHandler
         if (isSelfApproval && !allowSoloCreatorReview)
         {
             return Result<BibleEntryRevisionDto>.Failure(
-                "Bạn đã nộp Concept cho phiên bản này; Canon phải do một Editor khác xác nhận (BR-06).", ResultErrorCodes.Forbidden);
+                "Bạn đã nộp concept cho phiên bản này nên không tự khoá Canon được. Nhờ một Editor khác khoá.", ResultErrorCodes.Forbidden);
         }
 
         try

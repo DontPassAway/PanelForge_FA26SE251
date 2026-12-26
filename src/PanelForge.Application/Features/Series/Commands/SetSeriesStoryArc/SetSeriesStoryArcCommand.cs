@@ -18,7 +18,7 @@ public sealed class SetSeriesStoryArcCommandHandler : IRequestHandler<SetSeriesS
     {
         var series = await _db.Series.FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null)
-            return Result<string?>.Failure($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<string?>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         series.SetStoryArc(cmd.StoryArc);
         series.UpdatedBy = cmd.UserId.ToString();

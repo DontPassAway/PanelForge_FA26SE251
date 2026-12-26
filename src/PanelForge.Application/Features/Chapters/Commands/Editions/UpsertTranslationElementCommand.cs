@@ -48,7 +48,7 @@ public sealed class UpsertTranslationElementCommandHandler
 
         var page = await _pages.GetAsync(cmd.PageId, ct);
         if (page is null || page.IsDeleted)
-            return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, page.Id, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorMessage!, guard.ErrorCode);
@@ -63,14 +63,14 @@ public sealed class UpsertTranslationElementCommandHandler
             if (page.TranslationLayers.TryGetValue(lang, out var layer) && layer.TryGetValue(targetId, out var curr))
             {
                 if (!Page.TextElementTypes.Contains(curr.ElementType))
-                    return Fail($"Element '{targetId}' không phải bóng thoại/chữ, không thể chỉnh sửa trên lớp bản dịch.", ResultErrorCodes.Validation);
+                    return Fail("Bản dịch chỉ sửa được bóng thoại và chữ, không sửa được đối tượng này.", ResultErrorCodes.Validation);
                 if (curr.ElementType != cmd.ElementType)
                     return Fail($"Không được phép đổi loại element '{curr.ElementType}' thành '{cmd.ElementType}' trên lớp bản dịch.", ResultErrorCodes.Validation);
             }
             else if (page.Elements.TryGetValue(targetId, out var baseEl))
             {
                 if (!Page.TextElementTypes.Contains(baseEl.ElementType))
-                    return Fail($"Element '{targetId}' không phải bóng thoại/chữ, không thể chỉnh sửa trên lớp bản dịch.", ResultErrorCodes.Validation);
+                    return Fail("Bản dịch chỉ sửa được bóng thoại và chữ, không sửa được đối tượng này.", ResultErrorCodes.Validation);
                 if (baseEl.ElementType != cmd.ElementType)
                     return Fail($"Không được phép đổi loại element '{baseEl.ElementType}' thành '{cmd.ElementType}' trên lớp bản dịch.", ResultErrorCodes.Validation);
             }

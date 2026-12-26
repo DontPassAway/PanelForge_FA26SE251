@@ -109,7 +109,7 @@ public class ElementVersionConflictTests
         var result = await new MoveElementCommandHandler(_repo.Object, InMemoryDb.Create()).Handle(Move(page, a, 99, expected: 1), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("Xung đột");
+        result.ErrorMessage.Should().Contain("người khác");
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public class ElementVersionConflictTests
         first.Value.Replayed.Should().BeFalse();
         replay.Value!.Replayed.Should().BeTrue();
         page.Elements.Should().HaveCount(1);
-        misuse.ErrorMessage.Should().Contain("Xung đột");
+        misuse.ErrorMessage.Should().Contain("loại khác");
         _repo.Verify(r => r.SaveAsync(page, It.IsAny<CancellationToken>()), Times.Once);
     }
 

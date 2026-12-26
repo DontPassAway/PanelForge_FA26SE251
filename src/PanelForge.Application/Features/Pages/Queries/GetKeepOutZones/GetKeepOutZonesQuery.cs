@@ -19,7 +19,7 @@ public sealed class GetKeepOutZonesQueryHandler : IRequestHandler<GetKeepOutZone
     public async Task<Result<PageKeepOutZonesDto>> Handle(GetKeepOutZonesQuery q, CancellationToken ct)
     {
         if (!await _db.Pages.AsNoTracking().AnyAsync(p => p.Id == q.PageId, ct))
-            return Result<PageKeepOutZonesDto>.Failure($"Page {q.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageKeepOutZonesDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var row = await _db.PageKeepOutZones.AsNoTracking().FirstOrDefaultAsync(z => z.PageId == q.PageId, ct);
         var zones = row is null ? [] : JsonSerializer.Deserialize<List<KeepOutZoneDto>>(row.ZonesJson, Json) ?? [];

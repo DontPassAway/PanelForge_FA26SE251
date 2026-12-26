@@ -64,7 +64,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         if (allTaskIds.Distinct().Count() != allTaskIds.Count) return Fail("Một ô không được nằm trong hai lô.");
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
         if (AssignmentRules.ProductionNotStartedReason(chapter) is { } notStarted) return Fail(notStarted, ResultErrorCodes.Conflict);
 
@@ -114,7 +114,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                         ResultErrorCodes.Conflict);
                 if (started.FirstOrDefault(t => cmd.ExpectedRowVersions is null
                         || !cmd.ExpectedRowVersions.TryGetValue(t.Id, out var seen) || seen != t.RowVersion) is { } changed)
-                    return Fail($"Ô {changed.Id} vừa thay đổi hoặc thiếu phiên bản. Tải lại lưới rồi thử lại.", ResultErrorCodes.Conflict);
+                    return Fail("Có ô công việc vừa thay đổi. Tải lại lưới rồi thử lại.", ResultErrorCodes.Conflict);
                 if (started.Count > 0 && cmd.Reason is null)
                     return Fail("Chuyển ô đang làm dở cần chọn lý do (nghỉ, chậm, chất lượng hoặc khác).");
                 if (cmd.Reason == HandoverReason.Other && note is null)
@@ -131,7 +131,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         foreach (var request in cmd.Lots)
         {
             if (!stages.TryGetValue(request.PipelineStageId, out var stage) || !stage.IsEnabled)
-                return Fail($"Công đoạn {request.PipelineStageId} không tồn tại hoặc đang tắt.", ResultErrorCodes.NotFound);
+                return Fail("Công đoạn này không tồn tại hoặc đang tắt.", ResultErrorCodes.NotFound);
             if (!members.TryGetValue(request.AssigneeUserId, out var role))
                 return Fail("Người nhận không phải thành viên đang hoạt động của Workspace.", ResultErrorCodes.Conflict);
             // Producer của Studio có vai khác trong Series vẫn tự nhận được ô duyệt cả chương (quyết định 2026-12-10)
@@ -145,11 +145,10 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                 return Fail($"Lô của công đoạn '{stage.Name}' chứa ô của công đoạn khác.");
             // Reassign ("người cứu viện"): chuyển ô chưa nộp sang người khác trong 1 bước; ô đã nộp/duyệt không đổi người được,
             // ô lỗi thời phải qua Impact Review trước (AssignTo xoá cờ lỗi thời).
-            if (!cmd.DryRun && lotTasks.FirstOrDefault(t => checks.First(c => c.TaskId == t.Id).Outcome == StageTaskCheckOutcome.Locked)
-                    is { } taken)
+            if (!cmd.DryRun && lotTasks.Any(t => checks.First(c => c.TaskId == t.Id).Outcome == StageTaskCheckOutcome.Locked))
                 return Fail(cmd.Reassign
-                    ? $"Ô {taken.Id} đang {taken.Status}{(taken.IsInputOutdated ? " (lỗi thời)" : "")}, không đổi người được."
-                    : $"Ô {taken.Id} đang ở trạng thái {taken.Status}, chỉ giao được ô chưa giao.", ResultErrorCodes.Conflict);
+                    ? "Có ô đã nộp, đã duyệt hoặc cần xem lại nên không đổi người được. Tải lại lưới để xem trạng thái mới."
+                    : "Có ô đã được giao hoặc đang làm. Chỉ giao được ô chưa giao.", ResultErrorCodes.Conflict);
 
             StageTaskLot lot;
             try

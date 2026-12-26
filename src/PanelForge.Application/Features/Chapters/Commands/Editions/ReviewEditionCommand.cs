@@ -47,7 +47,7 @@ public sealed class ReviewEditionCommandHandler
             .FirstOrDefaultAsync(e => e.ChapterId == cmd.ChapterId && e.LanguageCode == normLang, ct);
 
         if (edition is null)
-            return Result<ChapterEditionDto>.Failure($"Ấn bản '{normLang}' của chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterEditionDto>.Failure($"Chương này chưa có bản dịch '{normLang}' hoặc bản dịch không tồn tại.", ResultErrorCodes.NotFound);
 
         if (edition.Status != EditionStatus.InReview)
             return Result<ChapterEditionDto>.Failure(
@@ -58,7 +58,7 @@ public sealed class ReviewEditionCommandHandler
         if (edition.TranslatorUserId == cmd.UserId || edition.AssigneeUserId == cmd.UserId
             || await _db.PageTranslationReviews.AnyAsync(r => r.EditionId == edition.Id && r.AssigneeUserId == cmd.UserId, ct))
             return Result<ChapterEditionDto>.Failure(
-                "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch.",
+                "Bạn đã dịch bản này nên không tự duyệt được. Nhờ một Editor khác duyệt.",
                 ResultErrorCodes.Forbidden);
 
         var pageIds = await _db.Pages.Where(p => p.ChapterId == cmd.ChapterId).Select(p => p.Id).ToListAsync(ct);

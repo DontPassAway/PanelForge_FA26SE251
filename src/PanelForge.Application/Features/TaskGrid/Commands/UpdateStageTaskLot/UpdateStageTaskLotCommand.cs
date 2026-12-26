@@ -22,11 +22,11 @@ public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateSta
         static Result<StageTaskLotDto> Fail(string msg, string code) => Result<StageTaskLotDto>.Failure(msg, code);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         var lot = await _db.StageTaskLots.FirstOrDefaultAsync(l => l.Id == cmd.LotId && l.ChapterId == chapter.Id, ct);
-        if (lot is null) return Fail($"Lô {cmd.LotId} không thuộc chương này.", ResultErrorCodes.NotFound);
+        if (lot is null) return Fail("Lô việc này không thuộc chương đang mở.", ResultErrorCodes.NotFound);
         // BR-11: xmin client đã đọc phải khớp — chặn cả trường hợp mở màn hình rồi lưu nối tiếp, không chỉ ghi cùng lúc
         if (cmd.ExpectedRowVersion is { } expected && expected != lot.RowVersion)
             return Fail("Lô vừa được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);

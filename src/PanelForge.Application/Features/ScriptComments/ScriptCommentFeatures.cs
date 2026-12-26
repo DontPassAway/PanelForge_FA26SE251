@@ -265,7 +265,7 @@ public sealed class ScriptCommentHandlers :
             .Select(c => (Guid?)c.SeriesId)
             .FirstOrDefaultAsync(ct);
         if (seriesId is null)
-            return Result<WorkspaceRole>.Failure($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<WorkspaceRole>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var role = await _auth.GetSeriesMemberRoleAsync(userId, seriesId.Value, ct);
         return role is null

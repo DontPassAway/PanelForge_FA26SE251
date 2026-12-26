@@ -38,7 +38,7 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             .FirstOrDefaultAsync(s => s.Id == query.SeriesId, cancellationToken);
 
         if (series == null)
-            return Result<SeriesDetailDto>.Failure($"Series {query.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<SeriesDetailDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var chapters = series.Chapters
             .OrderBy(c => c.ChapterNumber)

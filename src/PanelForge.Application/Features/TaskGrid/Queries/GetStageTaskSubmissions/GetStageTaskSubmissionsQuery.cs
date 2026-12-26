@@ -19,7 +19,7 @@ public sealed class GetStageTaskSubmissionsQueryHandler
     public async Task<Result<IReadOnlyList<StageTaskSubmissionDto>>> Handle(GetStageTaskSubmissionsQuery q, CancellationToken ct)
     {
         if (!await _db.StageTasks.AsNoTracking().AnyAsync(t => t.Id == q.TaskId && t.ChapterId == q.ChapterId, ct))
-            return Result<IReadOnlyList<StageTaskSubmissionDto>>.Failure($"Ô {q.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
+            return Result<IReadOnlyList<StageTaskSubmissionDto>>.Failure("Ô công việc này không thuộc chương đang mở. Tải lại trang rồi thử lại.", ResultErrorCodes.NotFound);
 
         var rows = await _db.StageTaskSubmissions.AsNoTracking()
             .Where(s => s.StageTaskId == q.TaskId)

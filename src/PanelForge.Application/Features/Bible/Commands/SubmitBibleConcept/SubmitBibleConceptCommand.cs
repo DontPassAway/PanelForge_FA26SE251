@@ -62,7 +62,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
                 .Include(e => e.Revisions).ThenInclude(r => r.Events)
                 .FirstOrDefaultAsync(e => e.Id == cmd.BibleEntryId && e.SeriesBibleId == bibleId.Value, ct);
         if (entry is null)
-            return Result<BibleEntryRevisionDto>.Failure($"Mục BibleEntry {cmd.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<BibleEntryRevisionDto>.Failure("Mục Bible này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // V2.6 (BIB-10 / 4A): Chặn nộp concept khi mục còn là nháp hoặc mô tả rỗng
         if (entry.IsStub || string.IsNullOrWhiteSpace(entry.Description))
@@ -74,7 +74,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
         {
             target = entry.Revisions.FirstOrDefault(r => r.Id == revisionId);
             if (target is null)
-                return Result<BibleEntryRevisionDto>.Failure($"Revision {revisionId} không tồn tại.", ResultErrorCodes.NotFound);
+                return Result<BibleEntryRevisionDto>.Failure("Phiên bản này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
             var normStage = BibleNameNormalizer.Normalize(target.StageName);
             var latestOfStage = entry.Revisions
                 .Where(r => string.Equals(BibleNameNormalizer.Normalize(r.StageName), normStage, StringComparison.OrdinalIgnoreCase))
@@ -126,7 +126,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
 
         if (target.IsLocked)
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Phiên bản v{target.VersionNumber} đã khoá Canon. Muốn đổi thiết kế, Writer tạo thời kỳ mới.",
+                $"Bản v{target.VersionNumber} đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.",
                 ResultErrorCodes.Conflict);
 
         // Q20: SHA của ảnh do server lấy từ kho Bible, bỏ qua body.AssetSha256 client gửi

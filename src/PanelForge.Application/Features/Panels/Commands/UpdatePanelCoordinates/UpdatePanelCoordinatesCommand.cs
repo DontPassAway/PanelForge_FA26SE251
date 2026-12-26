@@ -32,7 +32,7 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
             .FirstOrDefaultAsync(p => p.Id == command.PanelId, cancellationToken);
 
         if (panel == null)
-            return Result<PanelDto>.Failure($"Panel {command.PanelId} không tồn tại.");
+            return Result<PanelDto>.Failure("Khung tranh này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, panel.PageId, cancellationToken) is { } readOnly)
             return Result<PanelDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         var chapterId = await _dbContext.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstOrDefaultAsync(cancellationToken);

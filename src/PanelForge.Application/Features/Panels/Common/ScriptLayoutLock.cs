@@ -17,7 +17,7 @@ internal sealed record ScriptLayoutDenial(string Message, string Code);
 internal static class ScriptLayoutLock
 {
     public const string FrozenMessage =
-        "Kịch bản đã chốt ở Gate 1 nên trang, khung và dòng gắn khung đi theo kịch bản; không thêm, xoá, đổi thứ tự hay gắn lại được.";
+        "Kịch bản đã khoá khi bắt đầu sản xuất. Không thêm, xoá, đổi thứ tự hay gắn lại trang, khung và lời thoại được.";
 
     public const string PreProductionMessage =
         "Không thể sửa bố cục (trang, khung, gắn dòng) trong giai đoạn Tiền sản xuất (PreProduction). Kịch bản cần được chốt trước khi phân khung.";
@@ -53,7 +53,7 @@ internal static class ScriptLayoutLock
         return current.SequenceEqual(wanted)
             ? null
             : new($"Bố cục mới phải giữ đúng {current.Count} khung của kịch bản (khung số {string.Join(", ", current)}); "
-                  + "sau Gate 1 không thêm hay bớt khung.", ResultErrorCodes.ScriptFrozen);
+                  + "chương đã bắt đầu sản xuất nên không thêm hay bớt khung.", ResultErrorCodes.ScriptFrozen);
     }
 
     private static Task<ChapterInfo?> LoadAsync(IPanelForgeDbContext db, Guid chapterId, CancellationToken ct) =>

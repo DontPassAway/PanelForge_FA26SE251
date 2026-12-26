@@ -27,7 +27,7 @@ internal static class EditionWorkGuard
     {
         var chapter = await db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return Result<EditionWorkContext>.Failure($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<EditionWorkContext>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var lang = ContentLanguages.Normalize(languageCode);
         if (string.IsNullOrWhiteSpace(languageCode) || lang is null || !chapter.Series.ReleaseLanguages.Contains(lang)
@@ -38,7 +38,7 @@ internal static class EditionWorkGuard
 
         if (chapter.Status == ChapterStatus.Archived || (chapter.Status == ChapterStatus.PreProduction && !allowPreProduction))
             return Result<EditionWorkContext>.Failure(
-                "Chương gốc phải vào giai đoạn sản xuất (InProduction) hoặc đã duyệt thì mới làm ấn bản dịch (BR-34).",
+                "Chương gốc phải bắt đầu sản xuất hoặc đã duyệt thì mới làm bản dịch được.",
                 ResultErrorCodes.Conflict);
 
         var edition = await db.ChapterEditions.FirstOrDefaultAsync(e => e.ChapterId == chapterId && e.LanguageCode == lang, ct);
@@ -63,7 +63,7 @@ internal static class EditionWorkGuard
                 $"Ấn bản '{ctx.Language}' chưa được Producer mở cho chương này.", ResultErrorCodes.Conflict);
         if (ctx.Edition.Status != EditionStatus.Draft && ctx.Edition.Status != EditionStatus.InReview && ctx.Edition.Status != EditionStatus.EditorApproved)
             return Result<EditionWorkContext>.Failure(
-                $"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, chỉ sửa được khi ở Draft, InReview hoặc EditorApproved (BR-34).",
+                $"Bản dịch '{ctx.Language}' đã nghiệm thu hoặc phát hành nên không sửa được nữa.",
                 ResultErrorCodes.Conflict);
         return loaded;
     }

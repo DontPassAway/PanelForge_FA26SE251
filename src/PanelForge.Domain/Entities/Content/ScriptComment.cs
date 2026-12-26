@@ -85,7 +85,7 @@ public class ScriptComment : BaseEntity
         if (ResolvedAt.HasValue)
             throw new InvalidOperationException("Góp ý đã được đóng trước đó.");
         if (UnresolvedAtFreezeAt.HasValue)
-            throw new InvalidOperationException("Kịch bản đã khoá ở Gate 1, góp ý chỉ còn đọc.");
+            throw new InvalidOperationException("Kịch bản đã khoá khi bắt đầu sản xuất, góp ý chỉ còn xem được.");
 
         var trimmedReply = string.IsNullOrWhiteSpace(reply) ? null : reply.Trim();
         if (trimmedReply?.Length > MaxReplyLength)
@@ -134,7 +134,7 @@ public class ScriptComment : BaseEntity
         if (ResolvedAt.HasValue)
             throw new InvalidOperationException("Góp ý đã đóng, không thể rút.");
         if (UnresolvedAtFreezeAt.HasValue)
-            throw new InvalidOperationException("Kịch bản đã khoá ở Gate 1, góp ý chỉ còn đọc.");
+            throw new InvalidOperationException("Kịch bản đã khoá khi bắt đầu sản xuất, góp ý chỉ còn xem được.");
         if (WithdrawnAt.HasValue)
             return;
 

@@ -59,7 +59,7 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             .FirstOrDefaultAsync(cancellationToken);
 
         if (workspace is null)
-            return Result<SeriesDto>.Failure($"Workspace {command.WorkspaceId} không tồn tại.");
+            return Result<SeriesDto>.Failure("Studio này không tồn tại hoặc đã bị xoá.");
         // COL-01: chủ không gian viết riêng tự tạo Series và giữ vai Writer của Series đó
         var personalOwner = workspace.Kind == WorkspaceKind.Personal && workspace.OwnerId == command.UserId;
 
@@ -70,7 +70,7 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             return Result<SeriesDto>.Failure("Bạn không phải thành viên của Workspace này.");
 
         if (member.Role != WorkspaceRole.Producer && !personalOwner)
-            return Result<SeriesDto>.Failure("Chỉ người dùng có vai trò Producer mới có quyền tạo Series trong Workspace (UC-03).",
+            return Result<SeriesDto>.Failure("Chỉ người dùng có vai trò Producer mới có quyền tạo Series trong Workspace.",
                 ResultErrorCodes.Forbidden);
 
         // 3. Hướng sản xuất luôn trái/phải; cuộn dọc chỉ là cách hiển thị (quyết định 2026-12-09)

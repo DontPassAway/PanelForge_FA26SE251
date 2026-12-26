@@ -27,7 +27,7 @@ public sealed class GetAiBackgroundQuestionsQueryHandler
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
             return Result<IReadOnlyList<AiImageProvenanceRules.AiBackgroundQuestion>>.Failure(
-                $"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var ids = q.TaskIds.Distinct().ToList();
         var tasks = await _db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id && ids.Contains(t.Id)).ToListAsync(ct);

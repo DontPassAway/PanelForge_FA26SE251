@@ -243,7 +243,7 @@ public class PageAggregateTests
 
         // Assert
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*đã bị xóa*");
+            .WithMessage("*đã bị xoá*");
     }
 
     [Fact]

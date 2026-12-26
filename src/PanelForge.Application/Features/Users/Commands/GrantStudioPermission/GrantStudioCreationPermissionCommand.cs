@@ -32,7 +32,7 @@ public sealed class GrantStudioCreationPermissionCommandHandler
             .FirstOrDefaultAsync(u => u.Id == command.UserId, cancellationToken);
 
         if (user is null)
-            return Result<GrantStudioPermissionDto>.Failure($"Người dùng {command.UserId} không tồn tại.");
+            return Result<GrantStudioPermissionDto>.Failure("Người dùng này không tồn tại hoặc đã bị xoá.");
 
         if (!user.IsActive)
             return Result<GrantStudioPermissionDto>.Failure("Không thể cấp quyền cho tài khoản đã bị vô hiệu hóa.");

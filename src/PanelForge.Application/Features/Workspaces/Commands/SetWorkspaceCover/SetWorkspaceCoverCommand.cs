@@ -35,7 +35,7 @@ public sealed class SetWorkspaceCoverCommandHandler : IRequestHandler<SetWorkspa
     {
         var workspace = await _db.StudioWorkspaces.FirstOrDefaultAsync(w => w.Id == cmd.WorkspaceId && !w.IsDeleted, ct);
         if (workspace is null)
-            return Result<string?>.Failure($"Workspace {cmd.WorkspaceId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<string?>.Failure("Studio này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         string? sha = null;
         if (cmd.Content is not null)

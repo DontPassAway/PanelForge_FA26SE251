@@ -33,7 +33,7 @@ public sealed class RestorePageVersionCommandHandler : IRequestHandler<RestorePa
         static Result<RestorePageVersionResult> Fail(string m, string c) => Result<RestorePageVersionResult>.Failure(m, c);
 
         var page = await _pages.GetAsync(cmd.PageId, ct);
-        if (page is null) return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (page is null) return Fail("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Fail(readOnly, ResultErrorCodes.ChapterReadOnly);
         if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)
@@ -45,7 +45,7 @@ public sealed class RestorePageVersionCommandHandler : IRequestHandler<RestorePa
             return Fail($"version phải trong khoảng 1..{page.Version - 1}.", ResultErrorCodes.Validation);
 
         var target = await _pages.GetAtVersionAsync(cmd.PageId, cmd.Version, ct);
-        if (target is null) return Fail($"Page {cmd.PageId} không có version {cmd.Version}.", ResultErrorCodes.NotFound);
+        if (target is null) return Fail($"Trang này không có phiên bản {cmd.Version}.", ResultErrorCodes.NotFound);
 
         int changes;
         try { changes = page.RestoreTo(target, cmd.UserId); }

@@ -26,7 +26,7 @@ public sealed class GetChapterSnapshotQueryHandler : IRequestHandler<GetChapterS
             .FirstOrDefaultAsync(s => s.Id == q.SnapshotId && s.ChapterId == q.ChapterId, ct);
         if (snapshot is null)
             return Result<ChapterSnapshotDetailDto>.Failure(
-                $"Snapshot {q.SnapshotId} không tồn tại trong Chapter này.", ResultErrorCodes.NotFound);
+                "Bản phát hành này không tồn tại trong chương.", ResultErrorCodes.NotFound);
 
         var latestNumber = await _db.ChapterSnapshots.AsNoTracking()
             .Where(s => s.ChapterId == q.ChapterId).MaxAsync(s => s.SnapshotNumber, ct);

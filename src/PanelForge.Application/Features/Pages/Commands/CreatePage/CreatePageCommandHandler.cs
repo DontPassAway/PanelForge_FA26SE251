@@ -50,7 +50,7 @@ public sealed class CreatePageCommandHandler
             .AnyAsync(c => c.Id == command.ChapterId, cancellationToken);
 
         if (!chapterExists)
-            return Result<PageDto>.Failure($"Chapter {command.ChapterId} không tồn tại.");
+            return Result<PageDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, command.ChapterId, cancellationToken) is { } readOnly)
             return Result<PageDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         if (await ScriptLayoutLock.StructureDeniedAsync(_dbContext, command.ChapterId, command.UserId, cancellationToken, _auth) is { } locked)

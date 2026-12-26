@@ -231,7 +231,7 @@ public sealed class PagesController : ControllerBase
         if (!result.IsSuccess)
             return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
 
-        return Ok(new { message = $"Trang {pageId} đã được xóa thành công." });
+        return Ok(new { message = "Đã xoá trang." });
     }
 
     private const long MaxSplitImageBytes = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ArtworkCeilingBytes;

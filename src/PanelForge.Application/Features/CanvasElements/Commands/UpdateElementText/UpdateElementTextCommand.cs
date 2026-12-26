@@ -38,14 +38,14 @@ public sealed class UpdateElementTextCommandHandler
         static Result<UpdateElementTextResponse> Fail(string msg) => Result<UpdateElementTextResponse>.Failure(msg);
 
         var page = await _pages.GetAsync(cmd.PageId, ct);
-        if (page is null) return Result<UpdateElementTextResponse>.Failure($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (page is null) return Result<UpdateElementTextResponse>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Result<UpdateElementTextResponse>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)
         if (await WorkScopeGuard.DenyAsync(_db, cmd.UserId, page.Id, page.Elements.TryGetValue(cmd.ElementId, out var scoped) ? scoped.PanelId : null, ct) is { } outOfScope)
             return Result<UpdateElementTextResponse>.Failure(outOfScope.Message, outOfScope.Code);
         if (!page.Elements.TryGetValue(cmd.ElementId, out var element) || element.IsRemoved)
-            return Result<UpdateElementTextResponse>.Failure($"Element {cmd.ElementId} không tồn tại trên Page {cmd.PageId}.", ResultErrorCodes.NotFound);
+            return Result<UpdateElementTextResponse>.Failure("Đối tượng này không tồn tại trên trang hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         try { page.EnsureElementVersion(cmd.ElementId, cmd.ExpectedElementVersion); }
         catch (InvalidOperationException ex) { return CanvasWriteFailure.From<UpdateElementTextResponse>(ex); }
 

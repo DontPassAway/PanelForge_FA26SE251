@@ -43,11 +43,11 @@ public sealed class PublishEditionCommandHandler
 
         var chapter = await _db.Chapters.FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<ChapterEditionDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterEditionDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (chapter.Status != ChapterStatus.ChapterApproved && chapter.Status != ChapterStatus.HandedOffAndPublished)
             return Result<ChapterEditionDto>.Failure(
-                "Chương phải được duyệt nghiệm thu (ChapterApproved hoặc Published) trước khi phát hành ấn bản dịch (BR-34).",
+                "Chương phải được duyệt trước khi phát hành bản dịch.",
                 ResultErrorCodes.Conflict);
 
         var normLang = ContentLanguages.Normalize(cmd.LanguageCode);
@@ -70,11 +70,11 @@ public sealed class PublishEditionCommandHandler
             .FirstOrDefaultAsync(e => e.ChapterId == cmd.ChapterId && e.LanguageCode == normLang, ct);
 
         if (edition is null)
-            return Result<ChapterEditionDto>.Failure($"Ấn bản '{normLang}' của chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterEditionDto>.Failure($"Chương này chưa có bản dịch '{normLang}' hoặc bản dịch không tồn tại.", ResultErrorCodes.NotFound);
 
         if (edition.Status != EditionStatus.Approved)
             return Result<ChapterEditionDto>.Failure(
-                $"Ấn bản '{normLang}' đang ở trạng thái {edition.Status}, chỉ có thể phát hành khi đã được Producer nghiệm thu (Approved) (BR-34).",
+                $"Bản dịch '{normLang}' phải được Producer nghiệm thu và chưa phát hành thì mới phát hành được.",
                 ResultErrorCodes.Conflict);
 
         if (!edition.IsHandedOver)

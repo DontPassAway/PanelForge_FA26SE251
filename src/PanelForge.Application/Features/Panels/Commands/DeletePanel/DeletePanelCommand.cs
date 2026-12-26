@@ -25,7 +25,7 @@ public sealed class DeletePanelCommandHandler : IRequestHandler<DeletePanelComma
             .FirstOrDefaultAsync(p => p.Id == command.PanelId, cancellationToken);
 
         if (panel == null)
-            return Result<bool>.Failure($"Panel {command.PanelId} không tồn tại.");
+            return Result<bool>.Failure("Khung tranh này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, panel.PageId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         var chapterId = await _dbContext.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstOrDefaultAsync(cancellationToken);

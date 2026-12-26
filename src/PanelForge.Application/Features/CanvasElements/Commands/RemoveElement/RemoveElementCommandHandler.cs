@@ -29,7 +29,7 @@ public sealed class RemoveElementCommandHandler
         // 1. Load Page aggregate
         var page = await _pageRepository.GetAsync(command.PageId, cancellationToken);
         if (page is null)
-            return Result<bool>.Failure($"Page {command.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<bool>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)

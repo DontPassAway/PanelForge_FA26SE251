@@ -39,7 +39,7 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
             .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
 
         if (chapter is null)
-            return Result<ChapterDetailDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterDetailDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (!chapter.IsContentEditable)
             return Result<ChapterDetailDto>.Failure($"Chương đang ở trạng thái {chapter.Status}, không thể bắt đầu sản xuất.", ResultErrorCodes.Conflict);
         if (chapter.ScriptStatus != ScriptStatus.InReview)
@@ -181,7 +181,7 @@ public sealed class ScriptLifecycleCommandHandler :
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return Result<(Chapter, Guid)>.Failure($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<(Chapter, Guid)>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);

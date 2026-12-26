@@ -58,7 +58,7 @@ public sealed class ApproveAllAiPagesCommandHandler : IRequestHandler<ApproveAll
                 ResultErrorCodes.Conflict);
         var pending = pages.Where(p => p.State == AiPageState.AwaitingReview).ToList();
         if (pending.Any(p => p.ImageContributorIds.Contains(cmd.UserId)))
-            return Fail("Bạn đã sinh hoặc chốt ảnh của chương này nên không tự duyệt được (BR-06).", ResultErrorCodes.Forbidden);
+            return Fail("Bạn đã sinh hoặc chốt ảnh của chương này nên không tự duyệt được.", ResultErrorCodes.Forbidden);
 
         foreach (var page in pending)
             _db.AiPageReviews.Add(AiPageReview.Create(series.WorkspaceId, series.Id, chapter.Id, page.PageId,

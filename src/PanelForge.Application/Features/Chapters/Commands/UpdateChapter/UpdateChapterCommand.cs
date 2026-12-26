@@ -37,7 +37,7 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             .FirstOrDefaultAsync(c => c.Id == command.ChapterId, cancellationToken);
 
         if (chapter == null)
-            return Result<UpdateChapterResultDto>.Failure($"Chapter {command.ChapterId} không tồn tại.");
+            return Result<UpdateChapterResultDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.");
 
         if (ChapterEditGuard.ReadOnlyReason(chapter) is { } readOnly)
             return Result<UpdateChapterResultDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);

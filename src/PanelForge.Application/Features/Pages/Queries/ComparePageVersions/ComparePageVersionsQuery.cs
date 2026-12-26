@@ -45,14 +45,14 @@ public sealed class ComparePageVersionsQueryHandler : IRequestHandler<ComparePag
         static Result<PageVersionCompareDto> Fail(string m, string c) => Result<PageVersionCompareDto>.Failure(m, c);
 
         var current = await _pages.GetStreamVersionAsync(q.PageId, ct);
-        if (current < 1) return Fail($"Page {q.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (current < 1) return Fail("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (q.Left < 1 || q.Right < 1 || q.Left > current || q.Right > current)
             return Fail($"left và right phải trong khoảng 1..{current}.", ResultErrorCodes.Validation);
         if (q.Left == q.Right) return Fail("left và right phải khác nhau.", ResultErrorCodes.Validation);
 
         var left = await _pages.GetAtVersionAsync(q.PageId, q.Left, ct);
         var right = await _pages.GetAtVersionAsync(q.PageId, q.Right, ct);
-        if (left is null || right is null) return Fail($"Page {q.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (left is null || right is null) return Fail("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var l = left.Elements.Values.Where(e => !e.IsRemoved).ToDictionary(e => e.ElementId);
         var r = right.Elements.Values.Where(e => !e.IsRemoved).ToDictionary(e => e.ElementId);

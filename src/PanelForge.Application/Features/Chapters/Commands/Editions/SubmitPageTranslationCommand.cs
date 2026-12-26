@@ -67,7 +67,7 @@ public sealed class SubmitPageTranslationCommandHandler
         var page = await _db.Pages.FirstOrDefaultAsync(p => p.Id == cmd.PageId && p.ChapterId == cmd.ChapterId, ct);
         if (page is null)
             return Result<PageTranslationReviewDto>.Failure(
-                $"Trang {cmd.PageId} không tồn tại trong chương này.",
+                "Trang này không tồn tại trong chương hoặc đã bị xoá.",
                 ResultErrorCodes.NotFound);
 
         var locks = await EditionWorkGuard.PageTranslationLocksAsync(_db, chapter, [page.Id], ct);

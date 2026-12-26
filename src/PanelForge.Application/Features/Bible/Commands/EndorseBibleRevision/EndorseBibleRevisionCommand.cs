@@ -45,7 +45,7 @@ public sealed class EndorseBibleRevisionCommandHandler
 
         var revision = entry?.Revisions.FirstOrDefault(r => r.Id == cmd.RevisionId);
         if (entry is null || revision is null)
-            return Result<BibleEntryRevisionDto>.Failure($"Revision {cmd.RevisionId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<BibleEntryRevisionDto>.Failure("Phiên bản này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (revision.IsLocked || revision.ReviewStatus != BibleRevisionStatus.ConceptSubmitted)
         {
