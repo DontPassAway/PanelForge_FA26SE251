@@ -17,7 +17,7 @@ namespace PanelForge.Infrastructure.Persistence.Seeders;
 /// <summary>
 /// Seed một bộ truyện gốc trong không gian viết riêng của mỗi Writer seed (writer@, writer2@), để demo luồng Writer:
 /// arc, tuyến truyện có dấu mốc S/H/E/P/R, một chương hồi tưởng, kịch bản có phiên bản đã Lưu và Series Bible có revision.
-/// Không gian riêng không có Gate 1 nên mọi chương ở Draft (không gửi duyệt, không khoá). Không ghi series_members (plan 41).
+/// Không gian riêng không có Gate 1 nên mọi chương ở Draft (không gửi duyệt, không khoá). Ghi một dòng series_members vai Writer cho chủ không gian; plan 41 M1 chép dòng này sang khe Script.
 /// Idempotent theo Id bộ truyện; dùng lại không gian riêng sẵn có của Writer nếu đã có.
 /// </summary>
 public static class DemoWriterStorySeeder
@@ -58,12 +58,22 @@ public static class DemoWriterStorySeeder
 
     private static async Task<bool> SeedStoryAsync(PanelForgeDbContext db, StoryDef def, CancellationToken ct)
     {
-        if (await db.Series.IgnoreQueryFilters().AnyAsync(s => s.Id == def.SeriesId, ct)) return false;
         // DB dev cũ có thể đã có writer2@ do đăng ký tay với Id khác, nên DevUserSeeder bỏ qua: tìm thêm theo email.
         var email = WriterEmails[def.WriterId];
         var writer = await db.Users.FirstOrDefaultAsync(u => u.Id == def.WriterId, ct)
             ?? await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
         if (writer is null) return false;
+
+        if (await db.Series.IgnoreQueryFilters().AnyAsync(s => s.Id == def.SeriesId, ct))
+        {
+            // Bộ đã seed trước khi có dòng thành viên: bù dòng Writer để chủ không gian sửa được.
+            if (!await db.SeriesMembers.AnyAsync(m => m.SeriesId == def.SeriesId && m.UserId == writer.Id, ct))
+            {
+                db.SeriesMembers.Add(SeriesMember.Create(def.SeriesId, writer.Id, WorkspaceRole.Writer));
+                await db.SaveChangesAsync(ct);
+            }
+            return false;
+        }
 
         var workspace = await db.StudioWorkspaces
             .FirstOrDefaultAsync(w => w.OwnerId == writer.Id && w.Kind == WorkspaceKind.Personal, ct);
@@ -86,6 +96,7 @@ public static class DemoWriterStorySeeder
         var bible = SeriesBible.Create(series.Id, workspace.Id, $"{series.Title} - Bible", "Thiết lập nhân vật, bối cảnh và luật thế giới");
         series.AttachBible(bible);
         db.Series.Add(series);
+        db.SeriesMembers.Add(SeriesMember.Create(series.Id, writer.Id, WorkspaceRole.Writer));
         db.SeriesBibles.Add(bible);
         AddBible(db, bible, def.Bible, writer.Id);
         await db.SaveChangesAsync(ct);
