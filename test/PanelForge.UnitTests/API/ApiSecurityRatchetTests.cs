@@ -258,6 +258,7 @@ public class ApiSecurityRatchetTests
     // Đường dẫn tính từ src/. Rà 2026-12-08 (TASK-63); "CÒN MỞ" = lỗ hổng đã ghi ở TASK-63, chờ Kiên quyết rồi sửa và xoá dòng.
     private static readonly HashSet<string> ReviewedUnfilteredWorkspaceMemberReads =
     [
+        "PanelForge.Application/Features/SeriesWork/Common/SeriesCapabilities.cs", // chỉ kiểm DbSet null (mock); mọi truy vấn đều lọc Active
         // Quản lý lời mời/thành viên: cố ý thao tác trên mọi trạng thái
         "PanelForge.Application/Features/Workspaces/Commands/AcceptInvitation/AcceptWorkspaceInvitationCommand.cs", // lời mời của chính người gọi
         "PanelForge.Application/Features/Workspaces/Commands/RejectInvitation/RejectWorkspaceInvitationCommand.cs", // lời mời của chính người gọi
