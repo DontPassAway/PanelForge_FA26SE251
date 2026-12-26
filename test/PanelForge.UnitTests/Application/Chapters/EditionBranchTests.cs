@@ -52,10 +52,10 @@ public class EditionBranchTests
         _series = DomainSeries.Create(studio.Id, "Moon Blade", ReadingDirection.RightToLeft, genre: "Fantasy");
         _series.SetLanguages("vi", ["vi", "en"]);
         _db.Series.Add(_series);
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _lettererId, WorkspaceRole.Letterer),
-            SeriesMember.Create(_series.Id, _otherLettererId, WorkspaceRole.Letterer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _lettererId, WorkspaceRole.Letterer),
+            TestSlot.Of(_series.Id, _otherLettererId, WorkspaceRole.Letterer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor));
 
         _chapter = Chapter.Create(_series.Id, 1, "Khởi đầu").InProduction();
         _chapter.Approve();
@@ -180,7 +180,7 @@ public class EditionBranchTests
     {
         var assignee = Guid.NewGuid();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, assignee, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, assignee, role));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, assignee, role));
         await _db.SaveChangesAsync();
         var result = await Open(_producerId, assignee);
 

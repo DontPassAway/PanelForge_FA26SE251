@@ -126,7 +126,7 @@ public sealed class AiPageDraftTests
         foreach (var role in new[] { WorkspaceRole.Editor, WorkspaceRole.Artist })
         {
             var user = Guid.NewGuid();
-            _db.AddRange(WorkspaceMember.Create(s.Series.WorkspaceId, user, role), SeriesMember.Create(s.Series.Id, user, role));
+            _db.AddRange(WorkspaceMember.Create(s.Series.WorkspaceId, user, role), TestSlot.Of(s.Series.Id, user, role));
             await _db.SaveChangesAsync();
             Assert.Equal(ResultErrorCodes.Forbidden, (await Create(s.Command with { UserId = user })).ErrorCode);
         }

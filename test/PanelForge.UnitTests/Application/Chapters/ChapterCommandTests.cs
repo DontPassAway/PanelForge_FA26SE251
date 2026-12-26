@@ -223,7 +223,7 @@ public class ChapterCommandTests
             new List<PanelForge.Domain.Entities.Workspaces.StudioWorkspace> { studio }));
         _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(
             new List<PanelForge.Domain.Entities.Workspaces.WorkspaceMember>()));
-        _dbContextMock.Setup(db => db.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>()));
+        _dbContextMock.Setup(db => db.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesWorkSlot>()));
         SetupEmptyChapterData();
 
         var result = await new DeleteChapterCommandHandler(_dbContextMock.Object)

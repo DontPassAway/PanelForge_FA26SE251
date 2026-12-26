@@ -38,7 +38,7 @@ public class SeriesBasicsEditTests
             ? DomainSeries.CreateCoProduced(source, _studio.Id, _writer.Id, source.ReadingDirection)
             : DomainSeries.Create(_studio.Id, "Của Studio", ReadingDirection.RightToLeft);
         _db.Series.Add(series);
-        _db.SeriesMembers.Add(SeriesMember.Create(series.Id, _writer.Id, WorkspaceRole.Writer));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, _writer.Id, WorkspaceRole.Writer));
         _db.SaveChanges();
         return series;
     }

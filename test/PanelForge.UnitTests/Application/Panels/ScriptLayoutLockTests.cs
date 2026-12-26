@@ -50,7 +50,7 @@ public class ScriptLayoutLockTests
         var series = DomainSeries.Create(studio.Id, "Lantern", ReadingDirection.RightToLeft);
         _db.Series.Add(series);
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(studio.Id, _artistId, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(series.Id, _artistId, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, _artistId, WorkspaceRole.Artist));
         _chapter = Chapter.Create(series.Id, 1, "Lá thư");
         _db.Chapters.Add(_chapter);
         _page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1200, 1800, 300);

@@ -212,12 +212,11 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
             WorkspaceMember.Create(studio.Id, Editor.Id, WorkspaceRole.Editor),
             WorkspaceMember.Create(studio.Id, Artist.Id, WorkspaceRole.Artist),
             WorkspaceMember.Create(studio.Id, Letterer.Id, WorkspaceRole.Letterer));
-        db.SeriesMembers.AddRange(
-            SeriesMember.Create(series.Id, Producer.Id, WorkspaceRole.Producer),
-            SeriesMember.Create(series.Id, Writer.Id, WorkspaceRole.Writer),
-            SeriesMember.Create(series.Id, Editor.Id, WorkspaceRole.Editor),
-            SeriesMember.Create(series.Id, Artist.Id, WorkspaceRole.Artist),
-            SeriesMember.Create(series.Id, Letterer.Id, WorkspaceRole.Letterer));
+        db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(series.Id, Writer.Id, WorkspaceRole.Writer),
+            TestSlot.Of(series.Id, Editor.Id, WorkspaceRole.Editor),
+            TestSlot.Of(series.Id, Artist.Id, WorkspaceRole.Artist),
+            TestSlot.Of(series.Id, Letterer.Id, WorkspaceRole.Letterer));
 
         await db.SaveChangesAsync();
         return new AiSceneSeed(studio.Id, series.Id, chapter.Id, cred.Id);

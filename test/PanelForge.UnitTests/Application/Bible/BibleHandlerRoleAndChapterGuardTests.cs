@@ -42,9 +42,9 @@ public class BibleHandlerRoleAndChapterGuardTests
             WorkspaceMember.Create(workspace.Id, _producerId, WorkspaceRole.Producer),
             WorkspaceMember.Create(workspace.Id, _writerId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member));
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor));
 
         var bible = SeriesBible.Create(_series.Id, workspace.Id, "Series Bible");
         _entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-01", "Naruto", "Ninja làng Lá");

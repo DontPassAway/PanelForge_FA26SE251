@@ -294,7 +294,7 @@ public class ChapterPublishFlowTests
         await HandOff();
 
         // Spec Q44: Publisher là vai cấp Studio, quyền phủ mọi Series nên không cần dòng series_members
-        _db.SeriesMembers.Where(m => m.SeriesId == _chapter.SeriesId && m.UserId == _publisherId).Should().BeEmpty();
+        _db.SeriesWorkSlots.Where(m => m.SeriesId == _chapter.SeriesId && m.UserId == _publisherId).Should().BeEmpty();
         _db.Notifications.Should().Contain(n => n.UserId == _publisherId && n.Type == NotificationType.ChapterHandedOff);
     }
 

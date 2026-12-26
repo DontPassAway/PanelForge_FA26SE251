@@ -42,9 +42,9 @@ public class PlotThreadHandlerTests
             WorkspaceMember.Create(workspace.Id, _producerId, WorkspaceRole.Producer),
             WorkspaceMember.Create(workspace.Id, _writerId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member));
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor));
         _ch1 = Chapter.Create(_series.Id, 1);
         _ch2 = Chapter.Create(_series.Id, 2);
         _ch5 = Chapter.Create(_series.Id, 5);

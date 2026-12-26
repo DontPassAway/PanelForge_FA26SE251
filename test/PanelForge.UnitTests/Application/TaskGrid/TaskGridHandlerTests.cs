@@ -71,7 +71,7 @@ public class TaskGridHandlerTests
         public readonly List<StageTaskSubmission> Submissions = [];
         public readonly List<Notification> Notifications = [];
         public readonly List<User> Users = [];
-        public readonly List<SeriesMember> SeriesMembers = [];
+        public readonly List<SeriesWorkSlot> SeriesMembers = [];
         public readonly List<AssetReference> Artwork;
         public readonly List<PanelForge.Domain.Entities.Audit.AuditLog> AuditLogs = [];
         public readonly List<AiImageDraft> AiDrafts = [];
@@ -89,7 +89,7 @@ public class TaskGridHandlerTests
         {
             _members.Add(WorkspaceMember.Create(_workspaceId, userId,
                 role == WorkspaceRole.Producer ? WorkspaceRole.Producer : WorkspaceRole.Member, status));
-            if (role != WorkspaceRole.Producer) SeriesMembers.Add(SeriesMember.Create(_seriesId, userId, role));
+            if (role != WorkspaceRole.Producer) SeriesMembers.Add(TestSlot.Of(_seriesId, userId, role));
         }
         public void RemoveMember(Guid userId)
         {
@@ -167,7 +167,7 @@ public class TaskGridHandlerTests
                 .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) => ids.ToDictionary(id => id, _ => 7L));
             PageRepo.Setup(p => p.GetStreamVersionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(7);
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(_members));
-            Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(SeriesMembers));
+            Db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(SeriesMembers));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
             Db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(AuditLogs));
@@ -2553,7 +2553,6 @@ public class TaskGridHandlerTests
     public async Task RequestChanges_ReworkRound3_NotifiesProducer_Round2DoesNot()
     {
         var f = new Fixture();
-        f.SeriesMembers.Add(SeriesMember.Create(f.Chapter.SeriesId, f.ProducerId, WorkspaceRole.Producer));
         var color = (await f.SubmitColorBothPages())[0];
         var panel = f.Panels.First(p => p.PageId == color.PageId);
         var handler = new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object);

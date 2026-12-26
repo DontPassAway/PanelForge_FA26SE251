@@ -107,7 +107,7 @@ public class BibleWorkflowSafeguardsTests
         rev.WriterEndorsedAt.Should().NotBeNull();
         rev.WriterEndorsedConceptVersion.Should().Be(2);
 
-        db.SeriesMembers.Add(SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer));
+        db.SeriesWorkSlots.Add(TestSlot.Of(seriesId, writer.Id, WorkspaceRole.Writer));
         await db.SaveChangesAsync();
 
         var reworkHandler = new RequestReworkBibleEntryRevisionCommandHandler(db);
@@ -355,11 +355,10 @@ public class BibleWorkflowSafeguardsTests
         var producer = User.Create("producer_rk@panelforge.local", "Producer RK");
         db.Users.AddRange(writer, artist, editor, producer);
 
-        db.SeriesMembers.AddRange(
-            SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer),
-            SeriesMember.Create(seriesId, artist.Id, WorkspaceRole.Artist),
-            SeriesMember.Create(seriesId, editor.Id, WorkspaceRole.Editor),
-            SeriesMember.Create(seriesId, producer.Id, WorkspaceRole.Producer)
+        db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(seriesId, writer.Id, WorkspaceRole.Writer),
+            TestSlot.Of(seriesId, artist.Id, WorkspaceRole.Artist),
+            TestSlot.Of(seriesId, editor.Id, WorkspaceRole.Editor)
         );
 
         var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-ROLES", "RoleTest", "Desc");
@@ -414,11 +413,11 @@ public class BibleWorkflowSafeguardsTests
             WorkspaceMember.Create(series.WorkspaceId, editor2.Id, WorkspaceRole.Member)
         );
 
-        db.SeriesMembers.AddRange(
-            SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer),
-            SeriesMember.Create(seriesId, artist.Id, WorkspaceRole.Artist),
-            SeriesMember.Create(seriesId, editor1.Id, WorkspaceRole.Editor),
-            SeriesMember.Create(seriesId, editor2.Id, WorkspaceRole.Editor)
+        db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(seriesId, writer.Id, WorkspaceRole.Writer),
+            TestSlot.Of(seriesId, artist.Id, WorkspaceRole.Artist),
+            TestSlot.Of(seriesId, editor1.Id, WorkspaceRole.Editor),
+            TestSlot.Of(seriesId, editor2.Id, WorkspaceRole.Editor)
         );
 
         var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-NOTIF", "Zoro", "Swordsman");
@@ -493,9 +492,8 @@ public class BibleWorkflowSafeguardsTests
         var writer = User.Create("writer@panelforge.local", "Writer Minh");
         var artist = User.Create("artist@panelforge.local", "Artist Danh");
         db.Users.AddRange(producer, writer, artist);
-        db.SeriesMembers.Add(SeriesMember.Create(seriesId, producer.Id, WorkspaceRole.Producer));
-        db.SeriesMembers.Add(SeriesMember.Create(seriesId, writer.Id, WorkspaceRole.Writer));
-        db.SeriesMembers.Add(SeriesMember.Create(seriesId, artist.Id, WorkspaceRole.Artist));
+        db.SeriesWorkSlots.Add(TestSlot.Of(seriesId, writer.Id, WorkspaceRole.Writer));
+        db.SeriesWorkSlots.Add(TestSlot.Of(seriesId, artist.Id, WorkspaceRole.Artist));
 
         var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-KAI", "Kaito", "Protagonist");
         var rev = entry.AddRevision("v1", "{}", "hash-1", authorId: writer.Id, isInitialVersion: true);

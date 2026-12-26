@@ -177,17 +177,16 @@ public sealed class ApiTestSuiteFixture : IAsyncLifetime
                 WorkspaceMember.Create(studio.Id, Artist.Id, WorkspaceRole.Artist),
                 WorkspaceMember.Create(studio.Id, Letterer.Id, WorkspaceRole.Letterer),
                 WorkspaceMember.Create(studio.Id, Editor.Id, WorkspaceRole.Editor));
-            db.SeriesMembers.AddRange(
-                SeriesMember.Create(series.Id, Producer.Id, WorkspaceRole.Producer),
-                SeriesMember.Create(series.Id, Writer.Id, WorkspaceRole.Writer),
-                SeriesMember.Create(series.Id, Artist.Id, WorkspaceRole.Artist),
-                SeriesMember.Create(series.Id, Letterer.Id, WorkspaceRole.Letterer),
-                SeriesMember.Create(series.Id, Editor.Id, WorkspaceRole.Editor));
+            db.SeriesWorkSlots.AddRange(
+                TestSlot.Of(series.Id, Writer.Id, WorkspaceRole.Writer),
+                TestSlot.Of(series.Id, Artist.Id, WorkspaceRole.Artist),
+                TestSlot.Of(series.Id, Letterer.Id, WorkspaceRole.Letterer),
+                TestSlot.Of(series.Id, Editor.Id, WorkspaceRole.Editor));
 
             if (includeArtist2)
             {
                 db.WorkspaceMembers.Add(WorkspaceMember.Create(studio.Id, Artist2.Id, WorkspaceRole.Artist));
-                db.SeriesMembers.Add(SeriesMember.Create(series.Id, Artist2.Id, WorkspaceRole.Artist));
+                db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, Artist2.Id, WorkspaceRole.Artist));
             }
 
             if (includePublisher)

@@ -126,7 +126,7 @@ public class WorkspaceAuthorizationServiceTests
         _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(workspaces));
         _dbContextMock.Setup(db => db.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(members));
         // Spec D10: không giữ vai trò Writer ở Series nào của Studio
-        _dbContextMock.Setup(db => db.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>()));
+        _dbContextMock.Setup(db => db.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesWorkSlot>()));
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series>()));
 
         var result = await _service.HasWorkspaceRoleAsync(

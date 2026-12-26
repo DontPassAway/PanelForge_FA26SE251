@@ -48,10 +48,10 @@ public class StoryHandlerTests
             WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _artistId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _outsiderId, WorkspaceRole.Member));
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor),
-            SeriesMember.Create(_series.Id, _artistId, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor),
+            TestSlot.Of(_series.Id, _artistId, WorkspaceRole.Artist));
         _ch1 = Chapter.Create(_series.Id, 1, "Mở đầu");
         _ch2 = Chapter.Create(_series.Id, 2, "Gặp gỡ");
         var archived = Chapter.Create(_series.Id, 3);

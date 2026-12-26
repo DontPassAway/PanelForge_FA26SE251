@@ -66,7 +66,7 @@ public class EraFlowScenarioTests
                  })
         {
             _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, userId, WorkspaceRole.Member));
-            _db.SeriesMembers.Add(SeriesMember.Create(series.Id, userId, role));
+            _db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, userId, role));
             _auth.Setup(a => a.GetMemberRoleAsync(userId, workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(role);
             _auth.Setup(a => a.GetSeriesMemberRoleAsync(userId, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(role);
             _auth.Setup(a => a.HasSeriesRoleAsync(userId, It.IsAny<Guid>(), It.IsAny<WorkspaceRole[]>(), It.IsAny<CancellationToken>()))

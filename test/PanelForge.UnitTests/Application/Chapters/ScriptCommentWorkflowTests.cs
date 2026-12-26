@@ -52,10 +52,9 @@ public class ScriptCommentWorkflowTests
         var producerUser = User.Create("producer@panelforge.local", "Producer");
         _db.Users.AddRange(writerUser, editorUser, producerUser);
 
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor),
-            SeriesMember.Create(_series.Id, _producerId, WorkspaceRole.Producer)
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor)
         );
 
         _db.SaveChanges();

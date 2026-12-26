@@ -636,7 +636,7 @@ public sealed class AiImageDraftTests
         var secondArtist = User.Create("artist2@panelforge.local", "Artist 2");
         c.H.Db.Users.Add(secondArtist);
         c.H.Db.WorkspaceMembers.Add(WorkspaceMember.Create(AiDemoSeeder.WorkspaceId, secondArtist.Id, WorkspaceRole.Member));
-        c.H.Db.SeriesMembers.Add(SeriesMember.Create(AiDemoSeeder.SeriesId, secondArtist.Id, WorkspaceRole.Artist));
+        c.H.Db.SeriesWorkSlots.Add(TestSlot.Of(AiDemoSeeder.SeriesId, secondArtist.Id, WorkspaceRole.Artist));
         var lot2 = StageTaskLot.Create(AiDemoSeeder.SeriesId, AiDemoSeeder.ChapterId, c.StageId, secondArtist.Id,
             WorkspaceRole.Artist, AiHarness.Producer, "Đổi người", null);
         c.H.Db.StageTaskLots.Add(lot2);

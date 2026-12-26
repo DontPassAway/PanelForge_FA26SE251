@@ -34,10 +34,10 @@ public class ScriptCommentNotificationTests
         _chapter = Chapter.Create(_series.Id, 1m);
         _chapter.SubmitScript(_writerId, Guid.NewGuid());
 
-        var seriesMembers = new List<SeriesMember>
+        var seriesMembers = new List<SeriesWorkSlot>
         {
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor),
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor),
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
         };
         var workspaceMembers = new List<WorkspaceMember>
         {
@@ -48,7 +48,7 @@ public class ScriptCommentNotificationTests
 
         _db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { _series }));
         _db.Setup(d => d.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { _chapter }));
-        _db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(seriesMembers));
+        _db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(seriesMembers));
         _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(workspaceMembers));
         _db.Setup(d => d.ScriptComments).Returns(DbSetMockHelper.CreateDbSetMock(_comments));
         _db.Setup(d => d.Users).Returns(DbSetMockHelper.CreateDbSetMock(new List<User>()));

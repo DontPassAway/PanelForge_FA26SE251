@@ -53,12 +53,11 @@ public class BibleConceptVersioningAndConfirmTests
         _db.Setup(d => d.BibleEntryRevisions).Returns(DbSetMockHelper.CreateDbSetMock(revisions));
         _db.Setup(d => d.BibleConceptComments).Returns(DbSetMockHelper.CreateDbSetMock(comments));
         _db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(_notifications));
-        _db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesMember>
+        _db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(new List<SeriesWorkSlot>
         {
-            SeriesMember.Create(_seriesId, _editorId, WorkspaceRole.Editor),
-            SeriesMember.Create(_seriesId, _producerId, WorkspaceRole.Producer),
-            SeriesMember.Create(_seriesId, _writerId, WorkspaceRole.Writer),
-            SeriesMember.Create(_seriesId, _artistId, WorkspaceRole.Artist)
+            TestSlot.Of(_seriesId, _editorId, WorkspaceRole.Editor),
+            TestSlot.Of(_seriesId, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_seriesId, _artistId, WorkspaceRole.Artist)
         }));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
     }

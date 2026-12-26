@@ -73,8 +73,8 @@ public class ArtworkUploadTests
             Db.Setup(d => d.PipelineStages).Returns(DbSetMockHelper.CreateDbSetMock(Stages));
             PageRepo.Setup(r => r.GetAsync(Page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Page);
             // Chương chưa dùng lưới: Artist của Series tải trực tiếp (ArtworkWriteRules).
-            Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(
-                new List<SeriesMember> { SeriesMember.Create(series.Id, ArtistId, WorkspaceRole.Artist) }));
+            Db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(
+                new List<SeriesWorkSlot> { TestSlot.Of(series.Id, ArtistId, WorkspaceRole.Artist) }));
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { Workspace }));
             Db.Setup(d => d.ElementTypes).Returns(DbSetMockHelper.CreateDbSetMock(
                 new List<ElementTypeMasterData> { ElementTypeMasterData.Create("ARTWORK_LAYER", "Artwork Layer") }));
@@ -825,10 +825,10 @@ public class ArtworkUploadTests
 
     // ── Đường dự phòng "chưa có việc thì thành viên Artist/Producer tải trực tiếp" ──
 
-    private static void Members(Fixture f, IEnumerable<WorkspaceMember> workspace, IEnumerable<SeriesMember>? series = null)
+    private static void Members(Fixture f, IEnumerable<WorkspaceMember> workspace, IEnumerable<SeriesWorkSlot>? series = null)
     {
         f.Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(workspace.ToList()));
-        f.Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock((series ?? []).ToList()));
+        f.Db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock((series ?? []).ToList()));
     }
 
     [Fact]
@@ -838,14 +838,14 @@ public class ArtworkUploadTests
         var writerId = Guid.NewGuid();
         Members(f,
             [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Artist, WorkspaceMemberStatus.Pending)],
-            [SeriesMember.Create(f.Chapter.SeriesId, writerId, WorkspaceRole.Writer)]);
+            [TestSlot.Of(f.Chapter.SeriesId, writerId, WorkspaceRole.Writer)]);
 
         (await f.Upload(Png(1), userId: f.OtherId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await f.Upload(Png(2), userId: writerId)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
 
         // Spec D10: Artist là vai trò Series; ở Studio chỉ là Member
         Members(f, [WorkspaceMember.Create(f.Workspace.Id, f.OtherId, WorkspaceRole.Member)],
-            [SeriesMember.Create(f.Chapter.SeriesId, f.OtherId, WorkspaceRole.Artist)]);
+            [TestSlot.Of(f.Chapter.SeriesId, f.OtherId, WorkspaceRole.Artist)]);
         (await f.Upload(Png(3), userId: f.OtherId)).IsSuccess.Should().BeTrue();
     }
 

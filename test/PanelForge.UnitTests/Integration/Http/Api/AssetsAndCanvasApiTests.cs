@@ -72,10 +72,9 @@ public sealed class AssetsAndCanvasApiTests(ApiTestSuiteFixture fx)
                 WorkspaceMember.Create(s.Id, fx.Producer.Id, WorkspaceRole.Producer),
                 WorkspaceMember.Create(s.Id, fx.Writer.Id, WorkspaceRole.Writer),
                 WorkspaceMember.Create(s.Id, fx.Artist.Id, WorkspaceRole.Artist));
-            db.SeriesMembers.AddRange(
-                SeriesMember.Create(series.Id, fx.Producer.Id, WorkspaceRole.Producer),
-                SeriesMember.Create(series.Id, fx.Writer.Id, WorkspaceRole.Writer),
-                SeriesMember.Create(series.Id, fx.Artist.Id, WorkspaceRole.Artist));
+            db.SeriesWorkSlots.AddRange(
+                TestSlot.Of(series.Id, fx.Writer.Id, WorkspaceRole.Writer),
+                TestSlot.Of(series.Id, fx.Artist.Id, WorkspaceRole.Artist));
 
             var pipeline = PipelineDefinition.Create(s.Id, "Manga BW", seriesId: series.Id);
             var pencil = pipeline.InsertStage("Pencil", "pencil", null, null, WorkspaceRole.Artist, isApprovalGate: false, null);

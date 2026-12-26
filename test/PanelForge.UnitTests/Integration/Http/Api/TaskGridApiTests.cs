@@ -85,13 +85,12 @@ public sealed class TaskGridApiTests(ApiTestSuiteFixture fx)
             if (includePublisher)
                 db.WorkspaceMembers.Add(WorkspaceMember.Create(studio.Id, fx.Publisher.Id, WorkspaceRole.Publisher));
 
-            db.SeriesMembers.AddRange(
-                SeriesMember.Create(series.Id, fx.Producer.Id, WorkspaceRole.Producer),
-                SeriesMember.Create(series.Id, fx.Writer.Id, WorkspaceRole.Writer),
-                SeriesMember.Create(series.Id, fx.Artist.Id, WorkspaceRole.Artist),
-                SeriesMember.Create(series.Id, fx.Artist2.Id, WorkspaceRole.Artist),
-                SeriesMember.Create(series.Id, fx.Letterer.Id, WorkspaceRole.Letterer),
-                SeriesMember.Create(series.Id, fx.Editor.Id, WorkspaceRole.Editor));
+            db.SeriesWorkSlots.AddRange(
+                TestSlot.Of(series.Id, fx.Writer.Id, WorkspaceRole.Writer),
+                TestSlot.Of(series.Id, fx.Artist.Id, WorkspaceRole.Artist),
+                TestSlot.Of(series.Id, fx.Artist2.Id, WorkspaceRole.Artist),
+                TestSlot.Of(series.Id, fx.Letterer.Id, WorkspaceRole.Letterer),
+                TestSlot.Of(series.Id, fx.Editor.Id, WorkspaceRole.Editor));
 
             var pipeline = PipelineDefinition.Create(studio.Id, "Manga BW 5 Stages", seriesId: series.Id);
             var pencil = pipeline.InsertStage("Pencil", "pencil", null, null, WorkspaceRole.Artist, isApprovalGate: false, null);

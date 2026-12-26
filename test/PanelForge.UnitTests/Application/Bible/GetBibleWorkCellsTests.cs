@@ -49,7 +49,7 @@ public class GetBibleWorkCellsTests
                  })
         {
             _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, user, role));
-            _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, user, role));
+            _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user, role));
         }
 
         var bible = SeriesBible.Create(_series.Id, _studio.Id, "Bible");

@@ -13,8 +13,6 @@ using PanelForge.Application.Features.MemberWork.Commands.ReassignMemberWork;
 using PanelForge.Application.Features.MemberWork.Models;
 using PanelForge.Application.Features.MemberWork.Queries.GetMemberOpenWork;
 using PanelForge.Application.Features.MemberWork.Queries.GetUnassignedMemberWork;
-using PanelForge.Application.Features.SeriesMembers.Commands.RemoveSeriesMember;
-using PanelForge.Application.Features.SeriesMembers.Commands.UpdateSeriesMemberRole;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Commands.RequestStageTaskChanges;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -94,7 +92,7 @@ public class MemberWorkTests
     private void Join(User user, WorkspaceRole role)
     {
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, user.Id, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, user.Id, role));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user.Id, role));
     }
 
     private StageTask Cell(PipelineStage stage, int page, User holder, StageTaskStatus status = StageTaskStatus.InProgress, User? reviewer = null)
@@ -147,10 +145,6 @@ public class MemberWorkTests
         new RemoveWorkspaceMemberCommandHandler(_db, Auth, _uow)
             .Handle(new RemoveWorkspaceMemberCommand(_producer.Id, _studio.Id, user.Id, reassignments), default);
 
-    private Task<Result<MemberWorkResultDto>> RemoveFromSeries(User user, params MemberWorkReassignment[] reassignments) =>
-        new RemoveSeriesMemberCommandHandler(_db, Auth, _uow)
-            .Handle(new RemoveSeriesMemberCommand(_producer.Id, _series.Id, user.Id, reassignments), default);
-
     private async Task<MemberOpenWorkDto> OpenWork(User user) =>
         (await new GetMemberOpenWorkQueryHandler(_db, Auth).Handle(new GetMemberOpenWorkQuery(_producer.Id, _studio.Id, user.Id), default)).Value!;
 
@@ -178,56 +172,6 @@ public class MemberWorkTests
         var denied = await new GetMemberOpenWorkQueryHandler(_db, Auth)
             .Handle(new GetMemberOpenWorkQuery(_editor.Id, _studio.Id, _leaver.Id), default);
         denied.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-    }
-
-    [Fact]
-    public async Task RemoveFromSeries_WithOpenWork_IsNotBlocked_AndReportsOnceWithCount()
-    {
-        var working = Cell(_pencil, 1, _leaver);
-        var submitted = Cell(_pencil, 2, _leaver, StageTaskStatus.Submitted);
-        Request(working, _leaver);
-
-        var result = await RemoveFromSeries(_leaver);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        result.Value.Should().Be(new MemberWorkResultDto(0, 2));
-        working.Status.Should().Be(StageTaskStatus.Unassigned);
-        submitted.Status.Should().Be(StageTaskStatus.Submitted);
-        var notes = Sent(NotificationType.MemberWorkUnassigned);
-        notes.Select(n => n.UserId).Should().BeEquivalentTo([_owner.Id, _producer.Id]);
-        notes[0].Message.Should().Contain("Minh Anh").And.Contain("1 ô việc · 1 phiếu sửa");
-        _db.AuditLogs.Should().ContainSingle(a => a.Action == "MEMBER_WORK_RELEASED" && a.UserId == _producer.Id);
-
-        var left = await OpenWork(_leaver);
-        left.HasLeft.Should().BeTrue();
-        left.StageTasks.Should().Contain(t => t.ItemId == working.Id && t.CanReassign);
-        var card = await new GetUnassignedMemberWorkQueryHandler(_db, Auth).Handle(new GetUnassignedMemberWorkQuery(_producer.Id, _studio.Id), default);
-        card.Value!.Single().Counts.Should().Be(new MemberWorkCountsDto(1, 1, 0, 0, 0), "ô đã nộp vẫn chờ Editor, không phải việc chưa giao");
-    }
-
-    [Fact]
-    public async Task RemoveEditorFromSeries_ReturnsReviewLocks_AndNotifiesProducers()
-    {
-        var cell = Cell(_ink, 1, _artist, StageTaskStatus.UnderReview, _editor);
-
-        (await RemoveFromSeries(_editor)).IsSuccess.Should().BeTrue();
-
-        cell.Status.Should().Be(StageTaskStatus.Submitted);
-        cell.ReviewerUserId.Should().BeNull();
-        Sent(NotificationType.MemberWorkUnassigned).Should().HaveCount(2).And.OnlyContain(n => n.Message.Contains("1 ô đang duyệt"));
-    }
-
-    [Fact]
-    public async Task EditorRoleChange_ReturnsReviewLocks_AndNotifiesProducers()
-    {
-        var cell = Cell(_ink, 1, _artist, StageTaskStatus.UnderReview, _editor);
-
-        var result = await new UpdateSeriesMemberRoleCommandHandler(_db, Auth)
-            .Handle(new UpdateSeriesMemberRoleCommand(_producer.Id, _series.Id, _editor.Id, WorkspaceRole.Writer), default);
-
-        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
-        cell.Status.Should().Be(StageTaskStatus.Submitted);
-        Sent(NotificationType.ReviewLockReleased).Select(n => n.UserId).Should().BeEquivalentTo([_owner.Id, _producer.Id]);
     }
 
     [Fact]
@@ -264,7 +208,7 @@ public class MemberWorkTests
     }
 
     [Theory]
-    [InlineData("wrongRole")]
+    [InlineData("reviewer")]
     [InlineData("notMember")]
     [InlineData("otherHolder")]
     [InlineData("submitted")]
@@ -279,13 +223,18 @@ public class MemberWorkTests
             "duplicate" => good,
             _ => Cell(_pencil, 2, _leaver)
         };
-        var receiver = problem switch { "wrongRole" => _letterer.Id, "notMember" => Guid.NewGuid(), _ => _artist.Id };
+        var receiver = problem switch { "reviewer" => _editor.Id, "notMember" => Guid.NewGuid(), _ => _artist.Id };
 
         var result = await RemoveFromStudio(_leaver,
             new(MemberWorkItemType.StageTask, good.Id, _artist.Id), new(MemberWorkItemType.StageTask, bad.Id, receiver));
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(problem == "duplicate" ? ResultErrorCodes.Validation : ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(problem switch
+        {
+            "duplicate" => ResultErrorCodes.Validation,
+            "reviewer" => ResultErrorCodes.WorkConflict, // plan 41 SWS-D6: người Duyệt không nhận lại việc vẽ
+            _ => ResultErrorCodes.Conflict
+        });
         _uow.RolledBack.Should().BeTrue();
         _db.Notifications.Should().BeEmpty();
         _db.AuditLogs.Should().NotContain(a => a.Action.StartsWith("MEMBER_WORK"));
@@ -387,7 +336,7 @@ public class MemberWorkTests
         (await handler.Handle(command, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
         (await RemoveFromStudio(_translator)).IsSuccess.Should().BeTrue();
         (await handler.Handle(command with { UserId = _editor.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        (await handler.Handle(command with { AssigneeUserId = _artist.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        (await handler.Handle(command with { AssigneeUserId = _editor.Id }, default)).ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
         var result = await handler.Handle(command, default);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -484,7 +433,6 @@ public class MemberWorkTests
         (await Return(cell, _artist.Id, leave: true)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await Return(cell, _editor.Id)).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
         (await Return(cell, _leaver.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        (await Return(cell, _letterer.Id)).ErrorCode.Should().Be(ResultErrorCodes.Conflict, "sai vai trò");
         var notNeeded = await new RequestStageTaskChangesCommandHandler(_db, Mock.Of<IPageRepository>()).Handle(new RequestStageTaskChangesCommand(
             _chapter.Id, active.Id, _editor.Id, [new(_panels[1].Id, ChangeRequestLayer.Artwork, "Sửa")], LeaveForProducer: true), default);
         notNeeded.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
@@ -513,7 +461,8 @@ public class MemberWorkTests
         result.HolderName.Should().Be("Minh Anh");
         result.Suggestions.Select(s => (s.UserId, s.Reason)).Should().Equal(
             (_artist.Id, ReworkSuggestionReason.PreviousStage), (neighbor.Id, ReworkSuggestionReason.NeighborPage));
-        result.Receivers.Select(r => r.UserId).Should().BeEquivalentTo([_artist.Id, neighbor.Id]);
+        // Plan 41: nhận được là mọi thành viên Studio không bị luật xung đột chặn; người Duyệt và người đã rời không có
+        result.Receivers.Select(r => r.UserId).Should().Contain([_artist.Id, neighbor.Id]).And.NotContain([_editor.Id, _leaver.Id]);
     }
 
     /// <summary>InMemory chạy cả truy vấn PostgreSQL không dịch được, nên dịch thử sang SQL của Npgsql (không cần kết nối).</summary>

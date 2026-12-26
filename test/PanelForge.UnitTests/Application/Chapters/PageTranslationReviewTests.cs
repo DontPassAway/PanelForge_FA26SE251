@@ -76,11 +76,11 @@ public class PageTranslationReviewTests
         _series = DomainSeries.Create(studio.Id, "Rolling Translation Manga", ReadingDirection.RightToLeft, genre: "Fantasy");
         _series.SetLanguages("vi", ["vi", "en"]);
         _db.Series.Add(_series);
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _lettererId, WorkspaceRole.Letterer),
-            SeriesMember.Create(_series.Id, _otherLettererId, WorkspaceRole.Letterer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor),
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _lettererId, WorkspaceRole.Letterer),
+            TestSlot.Of(_series.Id, _otherLettererId, WorkspaceRole.Letterer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor),
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer));
 
         // Chapter đang InProduction (chưa duyệt Gate 3 của toàn chương)
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1").InProduction();

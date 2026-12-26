@@ -35,7 +35,7 @@ public class AccountWorkspaceQueriesTests
         _db.StudioWorkspaces.Add(_studio);
         _db.Series.AddRange(_assigned, _hidden);
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, _artist.Id, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(_assigned.Id, _artist.Id, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_assigned.Id, _artist.Id, WorkspaceRole.Artist));
         AddTask(_assigned);
         AddTask(_hidden);
         _db.SaveChanges();

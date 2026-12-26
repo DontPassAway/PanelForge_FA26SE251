@@ -103,10 +103,10 @@ public class AuditTrailTests
         db.Series.Add(series);
         await db.SaveChangesAsync();
 
-        db.SeriesMembers.Add(PanelForge.Domain.Entities.Content.SeriesMember.Create(series.Id, Guid.NewGuid(), PanelForge.Domain.Enums.WorkspaceRole.Artist));
+        db.SeriesWorkSlots.Add(PanelForge.UnitTests.TestSlot.Of(series.Id, Guid.NewGuid(), PanelForge.Domain.Enums.WorkspaceRole.Artist));
         await db.SaveChangesAsync();
 
-        var log = await db.AuditLogs.SingleAsync(a => a.EntityName == nameof(PanelForge.Domain.Entities.Content.SeriesMember));
+        var log = await db.AuditLogs.SingleAsync(a => a.EntityName == nameof(PanelForge.Domain.Entities.Content.SeriesWorkSlot));
         log.WorkspaceId.Should().Be(workspaceId);
     }
 

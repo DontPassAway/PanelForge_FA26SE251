@@ -46,7 +46,7 @@ public sealed class CheckPanelImageConsistencyArtistTests
     {
         var user = Guid.NewGuid();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_workspaceId, user, workspaceRole));
-        if (seriesRole is { } role) _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, user, role));
+        if (seriesRole is { } role) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user, role));
         _db.SaveChanges();
         return user;
     }
