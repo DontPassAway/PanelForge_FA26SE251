@@ -31,7 +31,7 @@ public class ChangeRequestDisputeTests
         public readonly Chapter Chapter;
         public readonly List<ChangeRequest> ChangeRequests = [];
         public readonly List<Notification> Notifications = [];
-        public readonly List<SeriesWorkSlot> SeriesMembers = [];
+        public readonly List<SeriesWorkSlot> SeriesWorkSlots = [];
         public readonly List<WorkspaceMember> WorkspaceMembers = [];
         public readonly Mock<IPanelForgeDbContext> Db = new();
 
@@ -45,13 +45,13 @@ public class ChangeRequestDisputeTests
             WorkspaceMembers.Add(WorkspaceMember.Create(WorkspaceId, ArtistId, WorkspaceRole.Member));
             WorkspaceMembers.Add(WorkspaceMember.Create(WorkspaceId, OtherUserId, WorkspaceRole.Member));
 
-            SeriesMembers.Add(TestSlot.Of(Series.Id, EditorId, WorkspaceRole.Editor));
-            SeriesMembers.Add(TestSlot.Of(Series.Id, ArtistId, WorkspaceRole.Artist));
+            SeriesWorkSlots.Add(TestSlot.Of(Series.Id, EditorId, WorkspaceRole.Editor));
+            SeriesWorkSlots.Add(TestSlot.Of(Series.Id, ArtistId, WorkspaceRole.Artist));
 
             Db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { Series }));
             Db.Setup(d => d.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter> { Chapter }));
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(WorkspaceMembers));
-            Db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(SeriesMembers));
+            Db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(SeriesWorkSlots));
             Db.Setup(d => d.ChangeRequests).Returns(DbSetMockHelper.CreateDbSetMock(ChangeRequests));
             Db.Setup(d => d.Notifications).Returns(DbSetMockHelper.CreateDbSetMock(Notifications));
         }

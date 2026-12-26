@@ -76,7 +76,9 @@ public static class WorkConflictValidator
     {
         var active = await db.SeriesWorkSlots
             .Where(s => s.SeriesId == seriesId && s.UserId == userId && s.EndedAt == null).ToListAsync(ct);
-        active.AddRange(db.SeriesWorkSlots.Local.Where(s => s.SeriesId == seriesId && s.UserId == userId && s.IsActive && !active.Contains(s)));
+        // Local: dòng vừa thêm trong cùng lệnh chưa lưu (giao nhiều lô một lúc). DbSet giả trong test không có Local.
+        if (db.SeriesWorkSlots.Local is { } local)
+            active.AddRange(local.Where(s => s.SeriesId == seriesId && s.UserId == userId && s.IsActive && !active.Contains(s)));
         foreach (var type in types)
         {
             var slot = active.FirstOrDefault(s => s.WorkType == type);
