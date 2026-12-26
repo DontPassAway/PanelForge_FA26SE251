@@ -289,7 +289,7 @@ public sealed class SeriesImportCommandHandlers(
         var version = await ScriptSnapshotBuilder.CommitAsync(db, chapter.Id, writerId, ImportMessage, ct, castService,
             ScriptVersionSource.Import);
         if (await ScriptSubmitRules.ApplySubmitAsync(db, chapter, version, writerId, workspaceId, ct, notify) is { } error)
-            throw new InvalidOperationException(error);
+            throw new InvalidOperationException(error.Message);
         return version;
     }
 }

@@ -7,12 +7,15 @@ using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Assignments.Commands.StartChapterProduction;
 using PanelForge.Application.Features.Bible.Commands.CreateBibleEntry;
 using PanelForge.Application.Features.Chapters.Commands.CreateChapter;
+using PanelForge.Application.Features.Chapters.Commands.FreezeScript;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.ScriptLines.Common;
 using PanelForge.Application.Features.Series.Commands.CreateSeries;
 using PanelForge.Application.Features.Story.Commands.CreateStoryArc;
 using PanelForge.Application.Features.Workspaces.Commands.AddMember;
 using PanelForge.Application.Features.Workspaces.Commands.CreatePersonalWorkspace;
+using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -158,5 +161,45 @@ public class PersonalWorkspaceTests
 
         error.Should().Be(StudioWorkspace.PersonalTextOnlyMessage);
         _db.StudioWorkspaces.Single(w => w.Id == workspaceId).TryReserveStorage(10).Should().BeFalse();
+    }
+
+    private ScriptLifecycleCommandHandler Lifecycle()
+    {
+        var resolver = new ChapterCastInheritanceResolver(_db);
+        var castService = new ChapterCastService(_db, resolver);
+        return new ScriptLifecycleCommandHandler(_db, Auth, new ChapterCastGate(_db, castService, resolver), castService);
+    }
+
+    [Fact]
+    public async Task SubmitScript_InPersonalWorkspace_Is403_AndStaysDraft()
+    {
+        var (_, seriesId) = await PersonalSeriesAsync();
+        var chapter = await new CreateChapterCommandHandler(_db).Handle(new CreateChapterCommand(seriesId, _writer.Id, 1), default);
+        _db.ScriptLines.Add(ScriptLine.Create(chapter.Value!.Id, 1, stageDirection: "Lan mở cửa."));
+        await _db.SaveChangesAsync();
+
+        var result = await Lifecycle().Handle(new SubmitScriptCommand(chapter.Value.Id, _writer.Id), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        result.ErrorMessage.Should().Be(ScriptSubmitRules.PersonalNoSubmitMessage);
+        var saved = _db.Chapters.Single(c => c.Id == chapter.Value.Id);
+        saved.ScriptStatus.Should().Be(ScriptStatus.Draft);
+        saved.LastSubmittedVersionId.Should().BeNull();
+        _db.SubmittedScriptManifests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RecallScript_InPersonalWorkspace_StillWorks_ForChapterLeftInReview()
+    {
+        var (_, seriesId) = await PersonalSeriesAsync();
+        var created = await new CreateChapterCommandHandler(_db).Handle(new CreateChapterCommand(seriesId, _writer.Id, 1), default);
+        var chapter = _db.Chapters.Single(c => c.Id == created.Value!.Id);
+        chapter.SubmitScript(_writer.Id, Guid.NewGuid());
+        await _db.SaveChangesAsync();
+
+        var result = await Lifecycle().Handle(new RecallScriptCommand(chapter.Id, _writer.Id), default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.ScriptStatus.Should().Be(ScriptStatus.Draft);
     }
 }

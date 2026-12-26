@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PanelForge.Application.Common;
 using PanelForge.Application.Features.SeriesMembers.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
@@ -9,11 +10,18 @@ namespace PanelForge.Application.Features.Chapters.Common;
 /// <summary>Bước chuyển trạng thái "gửi duyệt kịch bản" (Draft → InReview) dùng chung cho SubmitScript và SubmitChapterScript.</summary>
 internal static class ScriptSubmitRules
 {
-    /// <summary>Đánh dấu chương và phiên bản đã gửi, báo Editor và Producer. Chỉ thêm vào DbContext; người gọi SaveChanges. Trả lỗi 409 hoặc null.</summary>
-    public static async Task<string?> ApplySubmitAsync(
+    public const string PersonalNoSubmitMessage =
+        "Không gian viết riêng không có bước gửi duyệt: kịch bản chỉ cần Lưu. Muốn đưa chương sang Studio, dùng Gửi sang Studio (COL-01).";
+
+    /// <summary>Đánh dấu chương và phiên bản đã gửi, báo Editor và Producer. Chỉ thêm vào DbContext; người gọi SaveChanges. Trả lỗi (403/409) hoặc null.</summary>
+    public static async Task<(string Message, string Code)?> ApplySubmitAsync(
         IPanelForgeDbContext db, Chapter chapter, ScriptVersion version, Guid userId, Guid workspaceId, CancellationToken ct,
         bool notify = true)
     {
+        // COL-01: không gian viết riêng không có Editor, Kho kịch bản hay Gate 1 nên gửi duyệt vô nghĩa. Rút (InReview → Draft) vẫn mở.
+        if (await db.Series.AnyAsync(s => s.Id == chapter.SeriesId && s.Workspace.Kind == WorkspaceKind.Personal, ct))
+            return (PersonalNoSubmitMessage, ResultErrorCodes.Forbidden);
+
         var isResubmit = chapter.LastSubmittedVersionId is not null;
         try
         {
@@ -21,7 +29,7 @@ internal static class ScriptSubmitRules
         }
         catch (InvalidOperationException ex)
         {
-            return ex.Message;
+            return (ex.Message, ResultErrorCodes.Conflict);
         }
         version.MarkSubmitted(userId);
         chapter.UpdatedBy = userId.ToString();

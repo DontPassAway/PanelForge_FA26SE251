@@ -149,7 +149,7 @@ public sealed class ScriptLifecycleCommandHandler :
         await _castGate.EvaluateSubmitAsync(chapter.Id, ct);
 
         if (await ScriptSubmitRules.ApplySubmitAsync(_db, chapter, version, cmd.UserId, workspaceId, ct) is { } submitError)
-            return Result<ChapterDetailDto>.Failure(submitError, ResultErrorCodes.Conflict);
+            return Result<ChapterDetailDto>.Failure(submitError.Message, submitError.Code);
 
         await _db.SaveChangesAsync(ct);
         return Result<ChapterDetailDto>.Success(ChapterDetailDtoFactory.Create(chapter));

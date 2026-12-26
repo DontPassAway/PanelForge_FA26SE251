@@ -66,7 +66,7 @@ public sealed class SubmitChapterScriptCommandHandler : IRequestHandler<SubmitCh
                     .Include(c => c.Pages)
                     .FirstAsync(c => c.Id == cmd.ChapterId, token);
                 if (await ScriptSubmitRules.ApplySubmitAsync(_db, chapter, outcome.Version, cmd.UserId, outcome.WorkspaceId, token) is { } submitError)
-                    throw new ScriptSaveAbortException(submitError, ResultErrorCodes.Conflict);
+                    throw new ScriptSaveAbortException(submitError.Message, submitError.Code);
 
                 await _db.SaveChangesAsync(token);
                 return Result<SubmitChapterScriptResult>.Success(new SubmitChapterScriptResult(
