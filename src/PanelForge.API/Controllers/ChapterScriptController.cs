@@ -231,11 +231,11 @@ public sealed class ChapterScriptController : ControllerBase
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled =>
             StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.AiQuotaExceeded =>
+        ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTokensExhausted =>
             StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
             StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.Conflict
+        ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked
             or ResultErrorCodes.ChapterReadOnly
             or ResultErrorCodes.HashMismatch
             or ResultErrorCodes.BibleGateBlocked

@@ -29,7 +29,7 @@ public sealed class SetAiRouteEnabledCommandHandler(IPanelForgeDbContext db) : I
         if (route is null)
             return Result<AiRouteDto>.Failure("Tuyến chưa có API chính. Đặt API trước khi bật/tắt.", ResultErrorCodes.Validation);
         if (r.Version is { } version && route.RowVersion != version)
-            return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
         if (route.IsEnabled != r.IsEnabled)
         {
@@ -46,7 +46,7 @@ public sealed class SetAiRouteEnabledCommandHandler(IPanelForgeDbContext db) : I
             }
             catch (DbUpdateConcurrencyException)
             {
-                return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+                return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
             }
         }
 

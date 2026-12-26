@@ -72,10 +72,10 @@ public sealed class UseBibleAiImageDraftCommandHandler : IRequestHandler<UseBibl
         if (!BibleConceptAccess.CanSubmit(entry, target, cmd.UserId))
             return Fail("Thiết kế đã giao cho Artist khác.", ResultErrorCodes.Forbidden);
         if (target is { IsLocked: true })
-            return Fail($"Bản v{target.VersionNumber} đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.", ResultErrorCodes.Conflict);
+            return Fail($"Bản v{target.VersionNumber} đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.", ResultErrorCodes.CanonLocked);
         if ((target != null && !entry.LatestRevisionPerStage().Contains(target))
             || (cmd.ExpectedVersionNumber is { } expected && expected != (target?.VersionNumber ?? 0)))
-            return Fail("Mục Bible vừa có bản mới. Tải lại rồi chọn lại.", ResultErrorCodes.Conflict);
+            return Fail("Mục Bible vừa có bản mới. Tải lại rồi chọn lại.", ResultErrorCodes.StaleData);
 
         // Chép ảnh vào kho Bible theo SHA (cùng URL với ảnh tải tay nên Q20 lấy lại được SHA từ URL)
         var asset = await _db.Assets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == draft.AssetId && a.WorkspaceId == draft.WorkspaceId, ct);
@@ -112,7 +112,7 @@ public sealed class UseBibleAiImageDraftCommandHandler : IRequestHandler<UseBibl
         try { await _db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException)
         {
-            return Fail("Có người vừa đổi mục Bible hoặc nháp này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Fail("Có người vừa đổi mục Bible hoặc nháp này. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
         return Result<BibleEntryRevisionDto>.Success(BibleEntryRevisionDto.From(target));
     }

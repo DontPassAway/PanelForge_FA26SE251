@@ -88,7 +88,7 @@ internal sealed class ChapterCastRevisionChange
             if (targetRevision == null)
             {
                 return Result<Applied>.Failure(
-                    $"Revision {revisionId.Value} không thuộc mục Bible '{entry.Name}'.", ResultErrorCodes.Conflict);
+                    $"Phiên bản đã chọn không thuộc mục Bible '{entry.Name}'.", ResultErrorCodes.Conflict);
             }
 
             // Gắn bản do Writer tự chọn (kể cả chưa khoá)

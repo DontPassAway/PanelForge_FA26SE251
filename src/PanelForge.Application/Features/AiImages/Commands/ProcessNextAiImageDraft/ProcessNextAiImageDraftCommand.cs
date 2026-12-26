@@ -185,8 +185,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
     {
         await _usage.RecordAsync(new AiUsageEntry(job.Draft.WorkspaceId, job.Feature, decision.BlockedReason!.Value,
             ErrorMessage: decision.Message, UserId: job.Draft.RequestedByUserId), ct);
-        throw new DraftFailure(decision.BlockedReason == AiUsageStatus.QuotaExceeded
-            ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled, decision.Message ?? "AI không khả dụng.");
+        throw new DraftFailure(decision.ErrorCode, decision.Message ?? "AI không khả dụng.");
     }
 
     private async Task PrepareAsync(Job job, CancellationToken ct)

@@ -31,7 +31,7 @@ internal static class StoryAccess
     public static Result<T> Forbidden<T>(string message) => Result<T>.Failure(message, ResultErrorCodes.Forbidden);
 
     public static Result<T> Stale<T>(string what) =>
-        Result<T>.Failure($"{what} vừa được người khác thay đổi. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+        Result<T>.Failure($"{what} vừa được người khác thay đổi. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
     /// <summary>Chạy luật của entity: dữ liệu sai → 400, sai trạng thái → 409; null nếu qua.</summary>
     public static Result<T>? Apply<T>(Action rule)

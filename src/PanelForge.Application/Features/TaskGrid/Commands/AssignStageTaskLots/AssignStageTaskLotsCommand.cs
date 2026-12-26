@@ -114,7 +114,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                         ResultErrorCodes.Conflict);
                 if (started.FirstOrDefault(t => cmd.ExpectedRowVersions is null
                         || !cmd.ExpectedRowVersions.TryGetValue(t.Id, out var seen) || seen != t.RowVersion) is { } changed)
-                    return Fail("Có ô công việc vừa thay đổi. Tải lại lưới rồi thử lại.", ResultErrorCodes.Conflict);
+                    return Fail("Có ô công việc vừa thay đổi. Tải lại lưới rồi thử lại.", ResultErrorCodes.StaleData);
                 if (started.Count > 0 && cmd.Reason is null)
                     return Fail("Chuyển ô đang làm dở cần chọn lý do (nghỉ, chậm, chất lượng hoặc khác).");
                 if (cmd.Reason == HandoverReason.Other && note is null)

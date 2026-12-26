@@ -81,7 +81,7 @@ public sealed class VerifyGooglePlayPurchaseCommandHandler
     {
         if (!GooglePlayProductCatalog.TryGetAmountVnd(command.ProductId, out var amountVnd))
             return Result<VerifyGooglePlayPurchaseResponse>.Failure(
-                $"Gói nạp '{command.ProductId}' không hợp lệ trên hệ thống.",
+                "Gói nạp này không hợp lệ trên hệ thống.",
                 ResultErrorCodes.Validation);
 
         var token = command.PurchaseToken?.Trim() ?? string.Empty;

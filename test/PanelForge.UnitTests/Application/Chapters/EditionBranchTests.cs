@@ -390,7 +390,7 @@ public class EditionBranchTests
         mine.IsSuccess.Should().BeTrue(mine.ErrorMessage);
         mine.Value!.Text.Should().Be("Hello");
 
-        (await Upsert(_lettererId, copyId, "Stale", expected: 1)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Upsert(_lettererId, copyId, "Stale", expected: 1)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
     }
 
     private Task<Result<bool>> AssignPages(Guid by, Guid? assignee, params Guid[] pageIds) =>

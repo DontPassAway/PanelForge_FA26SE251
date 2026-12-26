@@ -130,7 +130,8 @@ public sealed class UpsertTranslationElementCommandHandler
         }
         catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
         {
-            return Fail(ex.Message, ResultErrorCodes.Conflict);
+            return Fail(ex.Message, ex is ConcurrentPageUpdateException or CanvasEditException { Code: Page.ElementVersionConflictCode }
+                ? ResultErrorCodes.StaleData : ResultErrorCodes.Conflict);
         }
 
         // Sau khi kiểm version và ghi Marten thành công: nếu trang đã duyệt thì mới hạ Approved và lưu EF

@@ -43,7 +43,7 @@ public sealed class AddElementCommandHandler
                 ? Result<AddElementResponse>.Success(new AddElementResponse(
                     clientId, command.PageId, existing.ElementType, existing.ScriptLineId, existing.SpeakerId, Replayed: true))
                 : Result<AddElementResponse>.Failure(
-                    "Đối tượng này đã được lưu trên trang với loại khác. Tải lại trang rồi thử lại.", ResultErrorCodes.Conflict);
+                    "Đối tượng này đã được lưu trên trang với loại khác. Tải lại trang rồi thử lại.", ResultErrorCodes.StaleData);
 
         // 2. BR-05: nếu gắn ScriptLine thì dòng phải tồn tại, cùng Chapter với Page; speaker lấy từ dòng (không tin client)
         string? content = command.Content;
@@ -114,7 +114,7 @@ public sealed class AddElementCommandHandler
         {
             await _pageRepository.SaveAsync(page, cancellationToken);
         }
-        catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message, ResultErrorCodes.Conflict); }
+        catch (ConcurrentPageUpdateException ex) { return Result<AddElementResponse>.Failure(ex.Message, ResultErrorCodes.StaleData); }
 
         return Result<AddElementResponse>.Success(new AddElementResponse(
             ElementId:    elementId,

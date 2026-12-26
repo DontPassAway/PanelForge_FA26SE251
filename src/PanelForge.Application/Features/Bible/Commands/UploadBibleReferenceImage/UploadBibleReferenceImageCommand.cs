@@ -90,7 +90,7 @@ public sealed class UploadBibleReferenceImageCommandHandler : IRequestHandler<Up
         }
         catch (DbUpdateException)
         {
-            return Result<BibleReferenceImageDto>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+            return Result<BibleReferenceImageDto>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.StaleData);
         }
 
         return Result<BibleReferenceImageDto>.Success(new BibleReferenceImageDto(

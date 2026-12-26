@@ -46,7 +46,7 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var task = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
         if (task is null) return Fail("Ô công việc này không thuộc chương đang mở. Tải lại trang rồi thử lại.", ResultErrorCodes.NotFound);
-        if (TaskGridRules.StaleSubmissionReason(task, cmd.SubmissionId) is { } stale) return Fail(stale, ResultErrorCodes.Conflict);
+        if (TaskGridRules.StaleSubmissionReason(task, cmd.SubmissionId) is { } stale) return Fail(stale, ResultErrorCodes.StaleData);
 
         var lot = task.LotId is { } lotId ? await _db.StageTaskLots.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lotId, ct) : null;
         // BR-06: người duyệt khác cả người đang giữ lô lẫn người đã nộp bản đang chờ (ô có thể đã đổi người sau khi nộp)

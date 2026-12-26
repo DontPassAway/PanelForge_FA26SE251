@@ -53,7 +53,7 @@ public sealed class TriageConsistencyFindingCommandHandler
         {
             // xmin (BR-11): finding vừa đổi bởi lượt kiểm ảnh/AI hoặc người khác → không ghi đè lặng lẽ
             return Result<ConsistencyFindingDto>.Failure(
-                "Finding vừa được cập nhật bởi lượt kiểm khác hoặc người khác. Tải lại rồi quyết định lại.", ResultErrorCodes.Conflict);
+                "Finding vừa được cập nhật bởi lượt kiểm khác hoặc người khác. Tải lại rồi quyết định lại.", ResultErrorCodes.StaleData);
         }
         return Result<ConsistencyFindingDto>.Success(ConsistencyFindingDto.From(finding));
     }

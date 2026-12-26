@@ -107,7 +107,7 @@ public sealed class UpsertBibleGlossaryTermCommandHandler
         {
             // Hai người cùng tạo thuật ngữ cho một mục + ngôn ngữ: unique index giữ một bản, bên kia tải lại
             return Result<BibleGlossaryTermDto>.Failure(
-                "Thuật ngữ của mục này vừa được người khác lưu, tải lại rồi sửa.", ResultErrorCodes.Conflict);
+                "Thuật ngữ của mục này vừa được người khác lưu, tải lại rồi sửa.", ResultErrorCodes.StaleData);
         }
 
         return Result<BibleGlossaryTermDto>.Success(

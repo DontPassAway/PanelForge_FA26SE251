@@ -302,7 +302,7 @@ public class AdminController : ControllerBase
         result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { message = result.ErrorMessage }),
-            ResultErrorCodes.Conflict or ResultErrorCodes.InsufficientStudioResources
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.InsufficientStudioResources
                 => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { message = result.ErrorMessage })
         };
@@ -491,7 +491,7 @@ public class AdminController : ControllerBase
     {
         var result = await _mediator.Send(new DeleteAiProviderCredentialCommand(id), cancellationToken);
         if (result.IsSuccess) return NoContent();
-        return result.ErrorCode == ResultErrorCodes.Conflict ? Conflict(new { message = result.ErrorMessage }) : ToError(result);
+        return result.ErrorCode is ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked ? Conflict(new { message = result.ErrorMessage }) : ToError(result);
     }
 
     /// <summary>POST /api/admin/ai-providers/{id}/test — gọi thử provider bằng key đã lưu.</summary>
@@ -990,7 +990,7 @@ public class AdminController : ControllerBase
     {
         var result = await _mediator.Send(new ReconcileStorageCommand(apply), cancellationToken);
         // 409 chỉ trả message: lời nhắc "chạy lại" cụ thể hơn câu dịch chung của mã CONFLICT ở FE.
-        if (result.ErrorCode == ResultErrorCodes.Conflict) return Conflict(new { message = result.ErrorMessage });
+        if (result.ErrorCode is ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked) return Conflict(new { message = result.ErrorMessage });
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 

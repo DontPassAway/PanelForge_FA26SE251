@@ -160,9 +160,9 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         if (command.ExpectedVersionNumber.HasValue && !command.IsNewVariant && command.ExpectedVersionNumber.Value != latestStageVersion)
         {
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Xung đột phiên bản: bạn đang sửa từ version {command.ExpectedVersionNumber.Value} nhưng biến thể '{targetStageForCheck}' đã có version {latestStageVersion}. " +
-                "Vui lòng tải lại nội dung mới nhất, đối chiếu thay đổi rồi gửi lại.",
-                ResultErrorCodes.Conflict);
+                $"Thời kỳ '{targetStageForCheck}' vừa có bản mới (v{latestStageVersion}, bạn đang sửa từ v{command.ExpectedVersionNumber.Value}). " +
+                "Tải lại, so lại thay đổi rồi lưu lại.",
+                ResultErrorCodes.StaleData);
         }
 
         if (command.Name is not null && !string.Equals(command.Name.Trim(), entry.Name, StringComparison.Ordinal))
@@ -282,7 +282,7 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
             {
                 return Result<BibleEntryRevisionDto>.Failure(
                     "Thiết kế này đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.",
-                    ResultErrorCodes.Conflict);
+                    ResultErrorCodes.CanonLocked);
             }
 
             var baseStageName = baseRevision?.StageName ?? "Mặc định";
@@ -359,7 +359,8 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
             }
             catch (InvalidOperationException ex)
             {
-                return Result<BibleEntryRevisionDto>.Failure(ex.Message, ResultErrorCodes.Conflict);
+                return Result<BibleEntryRevisionDto>.Failure(ex.Message,
+                    targetDraft.IsLocked ? ResultErrorCodes.CanonLocked : ResultErrorCodes.Conflict);
             }
             revision = targetDraft;
         }
@@ -389,8 +390,8 @@ public sealed class AddBibleEntryRevisionCommandHandler : IRequestHandler<AddBib
         {
             // Hai người lưu cùng lúc: cả hai cùng tính ra version N+1, unique index chặn người thứ hai.
             return Result<BibleEntryRevisionDto>.Failure(
-                "Xung đột phiên bản: một người khác vừa lưu thay đổi cho mục này. Vui lòng tải lại và thử lại.",
-                ResultErrorCodes.Conflict);
+                "Mục này vừa được người khác lưu. Tải lại rồi thử lại.",
+                ResultErrorCodes.StaleData);
         }
 
         if (chapterChange is not null)

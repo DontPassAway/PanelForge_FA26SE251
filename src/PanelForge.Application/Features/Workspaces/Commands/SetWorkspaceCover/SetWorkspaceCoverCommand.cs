@@ -66,7 +66,7 @@ public sealed class SetWorkspaceCoverCommandHandler : IRequestHandler<SetWorkspa
         }
         catch (DbUpdateException)
         {
-            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.StaleData);
         }
         return Result<string?>.Success(CoverUrl(workspace.Id, sha));
     }

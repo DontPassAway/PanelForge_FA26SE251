@@ -29,7 +29,7 @@ public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateSta
         if (lot is null) return Fail("Lô việc này không thuộc chương đang mở.", ResultErrorCodes.NotFound);
         // BR-11: xmin client đã đọc phải khớp — chặn cả trường hợp mở màn hình rồi lưu nối tiếp, không chỉ ghi cùng lúc
         if (cmd.ExpectedRowVersion is { } expected && expected != lot.RowVersion)
-            return Fail("Lô vừa được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Fail("Lô vừa được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
         var dueDate = cmd.ClearDueDate ? null : cmd.DueDate ?? lot.DueDate;
         if (dueDate is { } due && dueDate != lot.DueDate && due < DateTime.UtcNow)

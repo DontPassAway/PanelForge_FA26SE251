@@ -230,7 +230,7 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         {
             // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index, kể cả artwork
             // cấp trang), hoặc hai upload cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
-            return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
 
         return Result<AssetReferenceDto>.Success(AssetReferenceDto.From(reference, asset, reused));

@@ -42,8 +42,7 @@ public sealed class MoveElementCommandHandler
                 return Result<int>.Failure("Phải gửi expectedElementVersion (hoặc expectedPageVersion).");
             if (page.Version != command.ExpectedPageVersion)
                 return Result<int>.Failure(
-                    $"Xung đột phiên bản: Page đã được cập nhật bởi người khác. " +
-                    $"Vui lòng tải lại (expected={command.ExpectedPageVersion}, actual={page.Version}).", ResultErrorCodes.Conflict);
+                    "Trang này vừa được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
 
         // 3. Domain method — Page validate và raise ElementMovedEvent
@@ -73,7 +72,7 @@ public sealed class MoveElementCommandHandler
         }
         catch (ConcurrentPageUpdateException ex)
         {
-            return Result<int>.Failure(ex.Message, ResultErrorCodes.Conflict);
+            return Result<int>.Failure(ex.Message, ResultErrorCodes.StaleData);
         }
 
         // Phiên bản thật sau khi lưu (thao tác không đổi gì thì không tăng) — client dùng số này, không tự +1

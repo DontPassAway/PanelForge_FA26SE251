@@ -99,9 +99,8 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
 
         if (body.ExpectedVersionNumber is { } expected && expected != latestVersion)
             return Result<BibleEntryRevisionDto>.Failure(
-                $"Xung đột phiên bản: bạn đang sửa từ version {expected} nhưng biến thể '{target?.StageName}' đã có version {latestVersion}. " +
-                "Vui lòng tải lại nội dung mới nhất rồi gửi lại.",
-                ResultErrorCodes.Conflict);
+                $"Thời kỳ '{target?.StageName}' vừa có bản mới (v{latestVersion}, bạn đang làm từ v{expected}). Tải lại rồi gửi lại.",
+                ResultErrorCodes.StaleData);
 
         // Chốt 2026-12-05: đã có người được giao (thời kỳ trước, rồi tới cả mục) thì chỉ người đó được nộp; chưa giao thì Artist nào cũng được.
         if (!BibleConceptAccess.CanSubmit(entry, target, cmd.ArtistUserId))
@@ -127,7 +126,7 @@ public sealed class SubmitBibleConceptCommandHandler : IRequestHandler<SubmitBib
         if (target.IsLocked)
             return Result<BibleEntryRevisionDto>.Failure(
                 $"Bản v{target.VersionNumber} đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.",
-                ResultErrorCodes.Conflict);
+                ResultErrorCodes.CanonLocked);
 
         // Q20: SHA của ảnh do server lấy từ kho Bible, bỏ qua body.AssetSha256 client gửi
         var (found, sha) = await UploadBibleReferenceImageCommandHandler.ResolveShaAsync(

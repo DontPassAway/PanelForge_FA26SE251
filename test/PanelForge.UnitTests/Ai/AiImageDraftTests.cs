@@ -1408,7 +1408,7 @@ public sealed class AiImageDraftTests
 
         // Mục đã khoá Canon (An trong dữ liệu mẫu): Dùng → 409, Writer phải tạo bản Thay thế
         var an = await c.H.Db.BibleEntries.FirstAsync(e => e.Name == "An");
-        (await Create(an.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Create(an.Id, AiHarness.Artist)).ErrorCode.Should().Be(ResultErrorCodes.CanonLocked);
     }
 
     // ── Plan 19 §6.8 (TASK-55.3): prompt đọc kịch bản + Bible như bàn Artist, sinh lại từ ảnh nháp, kiểm Vision nháp ──

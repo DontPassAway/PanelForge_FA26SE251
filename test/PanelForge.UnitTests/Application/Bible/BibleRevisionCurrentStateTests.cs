@@ -82,8 +82,8 @@ public class BibleRevisionCurrentStateTests
             ExpectedVersionNumber: 1), CancellationToken.None);
 
         resultB.IsSuccess.Should().BeFalse();
-        resultB.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Conflict);
-        resultB.ErrorMessage.Should().Contain("version 2");
+        resultB.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.StaleData);
+        resultB.ErrorMessage.Should().Contain("v2");
         _entry.Revisions.Should().HaveCount(2);
         _entry.Description.Should().Be("Desc ch1");
     }

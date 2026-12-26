@@ -49,7 +49,7 @@ public sealed class ReplaceKeepOutZonesCommandHandler : IRequestHandler<ReplaceK
         var row = await _db.PageKeepOutZones.FirstOrDefaultAsync(z => z.PageId == c.PageId, ct);
         if (c.ExpectedVersion is { } expected && expected != (row?.Version ?? 0))
             return Result<PageKeepOutZonesDto>.Failure(
-                "Vùng cấm chữ đã được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+                "Vùng cấm chữ đã được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
         if (row is null)
         {

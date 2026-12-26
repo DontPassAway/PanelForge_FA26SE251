@@ -471,9 +471,8 @@ public sealed class Page : AggregateRoot
         if (expectedVersion is not { } expected) return;
         if (FindTranslationElement(languageCode, elementId) is not { } element) return;
         if (element.Version != expected)
-            throw new InvalidOperationException(
-                $"{ElementVersionConflictCode}: Bóng thoại này đã được người khác sửa " +
-                $"(expected={expected}, actual={element.Version}). Vui lòng tải lại.");
+            throw new CanvasEditException(ElementVersionConflictCode,
+                "Bóng thoại này vừa được người khác sửa. Tải lại rồi thử lại.");
     }
 
     private static string TranslationLanguageOrThrow(string languageCode) =>
@@ -879,8 +878,7 @@ public sealed class Page : AggregateRoot
         if (!_elements.TryGetValue(elementId, out var element)) return; // để lệnh chính báo "không tồn tại"
         if (element.Version != expected)
             throw new CanvasEditException(ElementVersionConflictCode,
-                $"{ElementVersionConflictCode}: Đối tượng này đã được người khác sửa " +
-                $"(expected={expected}, actual={element.Version}). Vui lòng tải lại element và chọn giữ bản nào.");
+                "Đối tượng này vừa được người khác sửa. Tải lại rồi chọn giữ bản nào.");
     }
 
     private ElementState GetActiveElementOrThrow(Guid elementId)

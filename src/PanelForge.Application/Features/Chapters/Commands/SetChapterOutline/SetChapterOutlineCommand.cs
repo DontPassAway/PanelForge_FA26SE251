@@ -26,8 +26,8 @@ public sealed class SetChapterOutlineCommandHandler : IRequestHandler<SetChapter
         // BR-11: như UpdateChapter — version client đã đọc phải khớp
         if (cmd.ExpectedChapterVersion is { } expected && expected != chapter.VersionVector)
             return Result<string?>.Failure(
-                $"Chương vừa được người khác cập nhật (expected={expected}, actual={chapter.VersionVector}). Tải lại rồi thử lại.",
-                ResultErrorCodes.Conflict);
+                "Chương vừa được người khác cập nhật. Tải lại rồi thử lại.",
+                ResultErrorCodes.StaleData);
 
         chapter.SetOutline(cmd.Outline);
         chapter.UpdatedBy = cmd.UserId.ToString();

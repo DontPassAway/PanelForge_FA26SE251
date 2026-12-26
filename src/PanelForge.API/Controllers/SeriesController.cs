@@ -170,8 +170,8 @@ public sealed class SeriesController : ControllerBase
         {
             if (result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
-            if (result.ErrorCode == ResultErrorCodes.Conflict)
-                return Conflict(new { error = result.ErrorMessage });
+            if (result.ErrorCode is ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked)
+                return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode });
 
             return BadRequest(new { error = result.ErrorMessage });
         }

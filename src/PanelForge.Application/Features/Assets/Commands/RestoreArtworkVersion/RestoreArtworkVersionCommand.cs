@@ -90,7 +90,7 @@ public sealed class RestoreArtworkVersionCommandHandler
         catch (DbUpdateException)
         {
             // BR-11: upload/khôi phục cùng lúc vào cùng chỗ tính trùng VersionNumber (unique index)
-            return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
 
         return Result<AssetReferenceDto>.Success(AssetReferenceDto.From(reference, asset, reused: true));

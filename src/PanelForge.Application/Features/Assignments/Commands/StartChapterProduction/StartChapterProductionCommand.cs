@@ -202,7 +202,7 @@ public sealed class StartChapterProductionCommandHandler
         {
             return Fail(
                 "Không thể bắt đầu sản xuất vì dữ liệu chương vừa thay đổi. Vui lòng tải lại và thử lại.",
-                ResultErrorCodes.Conflict);
+                ResultErrorCodes.StaleData);
         }
     }
 

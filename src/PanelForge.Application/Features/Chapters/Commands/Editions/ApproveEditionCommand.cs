@@ -79,7 +79,7 @@ public sealed class ApproveEditionCommandHandler
         var snapshot = await ChapterSnapshotBuilder.CreateAsync(_db, _pages, chapter, cmd.UserId, ct, normLang);
         var manifest = AiJson.Deserialize<SnapshotManifest>(snapshot.ManifestJson)!;
         if (manifest.Pages.Count != approvedPages.Count || manifest.Pages.Any(p => !approvedPages.ContainsKey(p.PageId)))
-            return Result<ChapterEditionDto>.Failure("Danh sách trang đã thay đổi trong lúc nghiệm thu. Vui lòng tải lại.", ResultErrorCodes.Conflict);
+            return Result<ChapterEditionDto>.Failure("Danh sách trang đã thay đổi trong lúc nghiệm thu. Vui lòng tải lại.", ResultErrorCodes.StaleData);
 
         // Validate the canvas version pinned in the snapshot even if the live page changes concurrently.
         foreach (var snapshotPage in manifest.Pages)

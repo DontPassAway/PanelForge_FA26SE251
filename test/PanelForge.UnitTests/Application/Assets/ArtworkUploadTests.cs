@@ -440,7 +440,7 @@ public class ArtworkUploadTests
         var result = await f.Upload(Png());
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         result.ErrorMessage.Should().Contain("Tải lại rồi thử lại");
     }
 

@@ -143,7 +143,7 @@ public sealed class SeriesMembersController : ControllerBase
             ResultErrorCodes.Unauthorized => Unauthorized(body),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict => Conflict(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(body),
             _ => BadRequest(body)
         };
     }

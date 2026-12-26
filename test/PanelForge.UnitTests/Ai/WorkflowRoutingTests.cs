@@ -166,9 +166,9 @@ public class WorkflowRoutingTests
         {
             var cmd = await h.CommandAsync(type);
             (await h.RunHandler().Handle(cmd with { ChapterVersion = cmd.ChapterVersion - 1 }, default)).ErrorCode
-                .Should().Be(ResultErrorCodes.Conflict);
+                .Should().Be(ResultErrorCodes.StaleData);
             (await h.RunHandler().Handle(cmd with { BaseScriptRevisionId = Guid.NewGuid() }, default)).ErrorCode
-                .Should().Be(ResultErrorCodes.Conflict);
+                .Should().Be(ResultErrorCodes.StaleData);
         }
     }
 

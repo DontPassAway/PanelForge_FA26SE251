@@ -169,7 +169,7 @@ public sealed class AiPageDraftTests
         var estimate = (await Estimate(s.Command)).Value!;
         Assert.Equal(1, estimate.TriesUsed);
         Assert.Equal(3, estimate.Reasons.Count(r => r.Code == ResultErrorCodes.AiDisabled));
-        Assert.Contains(estimate.Reasons, r => r.Code == ResultErrorCodes.AiQuotaExceeded);
+        Assert.Contains(estimate.Reasons, r => r.Code == ResultErrorCodes.AiTokensExhausted);
         Assert.Contains(estimate.Reasons, r => r.Code == ResultErrorCodes.AiTriesExhausted);
         Assert.Contains(estimate.Reasons, r => r.Message.Contains("bản đã duyệt"));
         Assert.Contains(s.Panel.Id, estimate.InvalidPanelIds);
@@ -220,12 +220,12 @@ public sealed class AiPageDraftTests
         _db.Add(pool);
         await _db.SaveChangesAsync();
         Assert.Equal(4499L, (await Estimate(s.Command)).Value!.RemainingTokens);
-        Assert.Equal(ResultErrorCodes.AiQuotaExceeded, (await Create(s.Command)).ErrorCode);
+        Assert.Equal(ResultErrorCodes.AiTokensExhausted, (await Create(s.Command)).ErrorCode);
         Assert.Equal(0, pool.UsedTokens);
         pool.TryReserveTokens(4499);
         _db.AiRoutes.RemoveRange(_db.AiRoutes);
         await _db.SaveChangesAsync();
-        Assert.Contains((await Estimate(s.Command)).Value!.Reasons, r => r.Code == ResultErrorCodes.AiQuotaExceeded);
+        Assert.Contains((await Estimate(s.Command)).Value!.Reasons, r => r.Code == ResultErrorCodes.AiTokensExhausted);
         _db.Remove(s.Config);
         await _db.SaveChangesAsync();
         var reasons = (await Estimate(s.Command)).Value!.Reasons;

@@ -137,7 +137,7 @@ public sealed class Task45625PostgresTests
                 new WorkspaceAuthorizationService(db)).Handle(new UseAiImageDraftCommand(s.Series.Id, patch.Id, s.Artist), default);
 
             Assert.True(inserted);
-            Assert.Equal(ResultErrorCodes.Conflict, result.ErrorCode);
+            Assert.Equal(ResultErrorCodes.StaleData, result.ErrorCode);
             Assert.Contains("Có người vừa đổi nháp hoặc tải ảnh lên cùng chỗ này", result.ErrorMessage);
             await using var check = new PanelForgeDbContext(options);
             Assert.Equal(AiImageDraftStatus.Ready, (await check.AiImageDrafts.AsNoTracking().SingleAsync(d => d.Id == patch.Id)).Status);

@@ -51,7 +51,7 @@ public class ContentConcurrencyTests
         // Người thứ hai vẫn cầm bản version 0
         var second = await MovePanel(_panel, "{\"x\":99}", expected: 0);
 
-        second.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        second.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         _panel.BoundingBox.Should().Be("{\"x\":10}");
         _panel.Version.Should().Be(1);
     }

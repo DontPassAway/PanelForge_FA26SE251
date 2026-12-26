@@ -73,7 +73,7 @@ public sealed class ExportsController : ControllerBase
     {
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
         ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
         _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
     };
 }

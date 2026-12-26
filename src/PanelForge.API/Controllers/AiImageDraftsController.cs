@@ -505,13 +505,13 @@ public sealed class AiImageDraftsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved or ResultErrorCodes.AiSheetMissing or ResultErrorCodes.AiSheetLimit or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.PageApproved or ResultErrorCodes.AiSheetMissing or ResultErrorCodes.AiSheetLimit or ResultErrorCodes.AiDraftLimit or ResultErrorCodes.AiDraftOutdated
                 or ResultErrorCodes.AiChapterSubmitted or ResultErrorCodes.AiChapterNotSubmitted
                 or ResultErrorCodes.AiChapterNotStarted or ResultErrorCodes.PatchBaseRequired
                 or ResultErrorCodes.PatchChangeRequestClosed => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
-            ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTriesExhausted => StatusCode(StatusCodes.Status429TooManyRequests, body),
+            ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTokensExhausted or ResultErrorCodes.AiTriesExhausted => StatusCode(StatusCodes.Status429TooManyRequests, body),
             ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
             _ => BadRequest(body)
         };

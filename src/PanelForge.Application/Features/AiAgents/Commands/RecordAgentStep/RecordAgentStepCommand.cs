@@ -39,7 +39,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
     public async Task<Result<AgentStepAck>> Handle(RecordAgentStepCommand cmd, CancellationToken ct)
     {
         var run = await _db.AiWorkflowRuns.FirstOrDefaultAsync(r => r.Id == cmd.RunId, ct);
-        if (run is null) return AiRunHelpers.Fail<AgentStepAck>($"Run {cmd.RunId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (run is null) return AiRunHelpers.Fail<AgentStepAck>("Lượt chạy AI này không tồn tại.", ResultErrorCodes.NotFound);
 
         var r = cmd.Report;
         var steps = await _db.AiAgentSteps.Where(s => s.RunId == run.Id).OrderBy(s => s.StepIndex).ToListAsync(ct);
@@ -225,7 +225,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
                 var availability = await _usage.CheckAvailabilityAsync(run.WorkspaceId, ct);
                 if (!availability.IsAvailable)
                 {
-                    run.MarkFailed(ResultErrorCodes.AiQuotaExceeded, availability.Message);
+                    run.MarkFailed(availability.ErrorCode, availability.Message);
                     AiRunHelpers.NotifyRequesterOfFinish(_db, run);
                 }
             }

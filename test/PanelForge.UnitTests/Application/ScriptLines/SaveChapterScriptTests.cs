@@ -241,7 +241,7 @@ public class SaveChapterScriptTests
         var result = await handler.Handle(new SaveChapterScriptCommand(_chapter.Id, _writerId, body), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         result.ErrorMessage.Should().Contain("phiên bản khác");
     }
 

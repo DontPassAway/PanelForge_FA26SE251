@@ -129,7 +129,7 @@ internal static class ScriptLineRules
 
         if (expectedVersion is { } v && v != chapter.VersionVector)
             return Result<(Chapter, Guid)>.Failure(
-                $"Chapter đã đổi (version hiện tại {chapter.VersionVector}, bạn đang sửa bản {v}). Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+                "Chương vừa được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
         // Chương đã giao kịch bản (lô Writer còn hiệu lực) thì chỉ (các) Writer đó được sửa; chưa giao ai thì vẫn tự do.
         var writerIds = await (from t in db.StageTasks.AsNoTracking()

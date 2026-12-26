@@ -325,7 +325,7 @@ public sealed class SetSeriesEditionCoverCommandHandler
         catch (DbUpdateException)
         {
             return Result<SeriesEditionMetadataDto>.Failure(
-                PanelForge.Application.Features.Assets.Common.StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+                PanelForge.Application.Features.Assets.Common.StorageQuota.ConcurrentMessage, ResultErrorCodes.StaleData);
         }
         return await EditionLocalization.ReadAsync(_db, series.Id, language, ct);
     }

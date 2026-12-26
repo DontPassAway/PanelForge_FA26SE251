@@ -532,7 +532,7 @@ public sealed class AiWorkflowApiTests(AiApiSuiteFixture fx) : IClassFixture<AiA
             new RunWorkflowRequest(seed.ChapterId, DefaultBrief, ReadingDirection.RightToLeft, 0, null, AiWorkflowType.Script));
 
         res.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
-        (await res.Content.ReadAsStringAsync()).Should().Contain("AI_QUOTA_EXCEEDED");
+        (await res.Content.ReadAsStringAsync()).Should().Contain("AI_TOKENS_EXHAUSTED");
 
         fx.StubAi.StartRunCalls.Should().Be(0, "hết quota thì không được gọi model hay fallback sang Mock");
         var runCount = await fx.WithDbAsync(db => db.AiWorkflowRuns.CountAsync(r => r.WorkspaceId == seed.WorkspaceId));

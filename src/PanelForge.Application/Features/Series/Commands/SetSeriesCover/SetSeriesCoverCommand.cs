@@ -69,7 +69,7 @@ public sealed class SetSeriesCoverCommandHandler : IRequestHandler<SetSeriesCove
         }
         catch (DbUpdateException)
         {
-            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.StaleData);
         }
         return Result<string?>.Success(CoverUrl(series.Id, sha));
     }

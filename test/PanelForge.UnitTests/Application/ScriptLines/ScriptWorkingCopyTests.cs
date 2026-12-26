@@ -94,7 +94,7 @@ public class ScriptWorkingCopyTests
         (await Handlers.Handle(new GetScriptWorkingCopyDraftQuery(_chapter.Id, _writerId), default)).Value.Should().BeNull();
 
         // Trình soạn thảo còn mở bản trước khi lưu (base = null) → không được ghi đè lên phiên bản mới
-        (await Autosave("Nháp cũ", baseVersionId: null)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Autosave("Nháp cũ", baseVersionId: null)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await Autosave("Nháp mới", baseVersionId: saved.Value!.RevisionId)).IsSuccess.Should().BeTrue();
     }
 

@@ -164,7 +164,7 @@ public sealed class AdminRefundWalletCommandHandler
         }
         catch (DbUpdateConcurrencyException)
         {
-            return Fail("Ví hoặc ca ngoại lệ vừa được thay đổi. Hãy tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Fail("Ví hoặc ca ngoại lệ vừa được thay đổi. Hãy tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
         catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
         {

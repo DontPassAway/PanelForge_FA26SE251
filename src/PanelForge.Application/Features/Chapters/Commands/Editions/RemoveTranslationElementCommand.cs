@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
+using PanelForge.Domain.Entities.Content;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
@@ -47,7 +48,8 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
         }
         catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
         {
-            return Result<bool>.Failure(ex.Message, ResultErrorCodes.Conflict);
+            return Result<bool>.Failure(ex.Message, ex is ConcurrentPageUpdateException or CanvasEditException { Code: Page.ElementVersionConflictCode }
+                ? ResultErrorCodes.StaleData : ResultErrorCodes.Conflict);
         }
 
         // Sau khi kiểm version và ghi Marten thành công: nếu trang đã duyệt thì mới hạ Approved và lưu EF

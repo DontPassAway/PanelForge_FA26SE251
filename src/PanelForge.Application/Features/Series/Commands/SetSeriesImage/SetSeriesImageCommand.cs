@@ -85,7 +85,7 @@ public sealed class SetSeriesImageCommandHandler : IRequestHandler<SetSeriesImag
         }
         catch (DbUpdateException)
         {
-            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.StaleData);
         }
         return Result<string?>.Success(ImageUrl(series.Id, cmd.Kind, sha));
     }

@@ -1316,7 +1316,7 @@ public class TaskGridHandlerTests
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict, "ô đang làm dở cần xác nhận");
         (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true,
                 new Dictionary<Guid, uint> { [pencil.Id] = pencil.RowVersion + 1 }), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict, "ô đã đổi so với lúc xem");
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData, "ô đã đổi so với lúc xem");
         (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Validation, "ASG-11: chuyển ô đang làm dở cần lý do");
         (await handler.Handle(new(f.Chapter.Id, f.ProducerId, [Lot()], false, true, true, seen, HandoverReason.Other, " "), default))
@@ -1587,7 +1587,7 @@ public class TaskGridHandlerTests
 
         var approveOld = await new ApproveStageTaskCommandHandler(f.Db.Object, f.PageRepo.Object)
             .Handle(new ApproveStageTaskCommand(f.Chapter.Id, color.Id, f.EditorId, old.Id), default);
-        approveOld.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        approveOld.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         approveOld.ErrorMessage.Should().Be(TaskGridRules.StaleSubmissionMessage);
         var approveManyOld = await new PanelForge.Application.Features.TaskGrid.Commands.ApproveStageTasks.ApproveStageTasksCommandHandler(f.Db.Object, f.PageRepo.Object)
             .Handle(new(f.Chapter.Id, [color.Id], f.EditorId, [old.Id]), default);

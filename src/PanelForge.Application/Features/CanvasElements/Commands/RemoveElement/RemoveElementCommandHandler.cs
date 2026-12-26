@@ -58,7 +58,7 @@ public sealed class RemoveElementCommandHandler
         }
         catch (ConcurrentPageUpdateException ex)
         {
-            return Result<bool>.Failure(ex.Message, ResultErrorCodes.Conflict);
+            return Result<bool>.Failure(ex.Message, ResultErrorCodes.StaleData);
         }
 
         return Result<bool>.Success(true);

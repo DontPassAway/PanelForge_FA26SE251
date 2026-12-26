@@ -35,12 +35,12 @@ public sealed class AiUsageService : IAiUsageService
 
         if (!config.HasQuotaRemaining())
             return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded,
-                "Studio đã hết token AI của tháng này. Producer thêm token để dùng tiếp, hoặc bạn làm thủ công.");
+                "Studio đã hết token AI của tháng này. Producer thêm token để dùng tiếp, hoặc bạn làm thủ công.", outOfTokens: true);
 
         if (config.IsPrepaidTokenBudget
             && await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken) is { } pool
             && !pool.HasTokensFor(0))
-            return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage);
+            return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage, outOfTokens: true);
 
         return AiAvailability.Available();
     }
@@ -60,11 +60,12 @@ public sealed class AiUsageService : IAiUsageService
                 ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken)
                 : null;
             if (pool is not null && !pool.HasTokensFor(reserveTokens))
-                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage);
+                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage, outOfTokens: true);
             var now = DateTime.UtcNow;
             var decision = config.TryStartRequest(reserveTokens, now);
             if (decision != AiRequestDecision.Accepted)
-                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, RefusalMessage(config, decision, now));
+                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, RefusalMessage(config, decision, now),
+                    outOfTokens: decision == AiRequestDecision.TokenQuotaExceeded);
             pool?.TryReserveTokens(reserveTokens);
             try
             {

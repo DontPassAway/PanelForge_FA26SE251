@@ -193,7 +193,7 @@ public sealed class CopilotTests
 
         var accept = await h.ReviewAsync(result.Value!.Id, AiSuggestionStatus.Accepted, AiHarness.Producer, chapterVersion: null);
 
-        accept.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        accept.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
     }
 
     [Fact]

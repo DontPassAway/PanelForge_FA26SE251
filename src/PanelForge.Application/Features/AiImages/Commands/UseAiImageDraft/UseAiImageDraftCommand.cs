@@ -191,7 +191,7 @@ public sealed class UseAiImageDraftCommandHandler : IRequestHandler<UseAiImageDr
         try { await _db.SaveChangesAsync(ct); }
         catch (DbUpdateException)
         {
-            return Fail("Có người vừa đổi nháp hoặc tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Fail("Có người vừa đổi nháp hoặc tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
         return Result<AssetReferenceDto>.Success(AssetReferenceDto.From(reference, asset));
     }

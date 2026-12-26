@@ -39,8 +39,7 @@ public sealed class RestorePageVersionCommandHandler : IRequestHandler<RestorePa
         if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)
             return Fail(pending.Message, pending.Code);
         if (page.Version != cmd.ExpectedPageVersion)
-            return Fail($"Xung đột phiên bản: Page đã được cập nhật bởi người khác. Vui lòng tải lại " +
-                        $"(expected={cmd.ExpectedPageVersion}, actual={page.Version}).", ResultErrorCodes.Conflict);
+            return Fail("Trang này vừa được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         if (cmd.Version < 1 || cmd.Version >= page.Version)
             return Fail($"version phải trong khoảng 1..{page.Version - 1}.", ResultErrorCodes.Validation);
 
@@ -52,7 +51,7 @@ public sealed class RestorePageVersionCommandHandler : IRequestHandler<RestorePa
         catch (InvalidOperationException ex) { return Fail(ex.Message, ResultErrorCodes.Validation); }
 
         try { await _pages.SaveAsync(page, ct); }
-        catch (ConcurrentPageUpdateException ex) { return Fail(ex.Message, ResultErrorCodes.Conflict); }
+        catch (ConcurrentPageUpdateException ex) { return Fail(ex.Message, ResultErrorCodes.StaleData); }
 
         return Result<RestorePageVersionResult>.Success(new RestorePageVersionResult(page.Id, cmd.Version, page.Version, changes));
     }

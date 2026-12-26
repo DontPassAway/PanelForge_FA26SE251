@@ -237,7 +237,7 @@ public sealed class ProcessAiPageDraftTests
     [InlineData("level", ResultErrorCodes.AiDisabled)]
     [InlineData("stage", "IMAGE_STAGE_CHANGED")]
     [InlineData("snapshot", "IMAGE_SNAPSHOT_INVALID")]
-    [InlineData("quota", ResultErrorCodes.AiQuotaExceeded)]
+    [InlineData("quota", ResultErrorCodes.AiTokensExhausted)]
     public async Task Rejects_changed_conditions_before_reservation(string change, string code)
     {
         var seed = await Seed("ink");

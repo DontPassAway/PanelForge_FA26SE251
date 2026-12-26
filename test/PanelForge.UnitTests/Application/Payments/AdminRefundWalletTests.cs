@@ -133,6 +133,6 @@ public class AdminRefundWalletTests
         var result = await new AdminRefundWalletCommandHandler(db)
             .Handle(new AdminRefundWalletCommand(AdminId, reader.Id, 10_000, "Đụng nhau", "PF500"), default);
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
     }
 }

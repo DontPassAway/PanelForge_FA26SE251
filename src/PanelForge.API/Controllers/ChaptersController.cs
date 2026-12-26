@@ -321,7 +321,7 @@ public sealed class ChaptersController : ControllerBase
         var result = await _mediator.Send(new StartChapterProductionCommand(
             chapterId, GetCurrentUserId(), body.ExpectedSubmittedVersionId, body.Reason),
             cancellationToken);
-        if (!result.IsSuccess && result.ErrorCode == ResultErrorCodes.Conflict &&
+        if (!result.IsSuccess && result.ErrorCode is ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked &&
             result.ErrorDetails is IReadOnlyList<ChapterCastBlockerDto> blockers)
             return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, blockers });
 
@@ -503,11 +503,11 @@ public sealed class ChaptersController : ControllerBase
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled =>
             StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.AiQuotaExceeded =>
+        ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTokensExhausted =>
             StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
         ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
             StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
-        ResultErrorCodes.Conflict
+        ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked
             or ResultErrorCodes.ChapterReadOnly
             or ResultErrorCodes.HashMismatch
             or ResultErrorCodes.BibleGateBlocked

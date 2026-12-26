@@ -109,7 +109,7 @@ public class ReviewSuggestionCommandTests
         var script = await h.SuggestionAsync(runId, AiSuggestionKind.Script);
 
         // client gửi version cũ
-        (await h.ReviewAsync(script.Id, AiSuggestionStatus.Accepted, chapterVersion: 5)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await h.ReviewAsync(script.Id, AiSuggestionStatus.Accepted, chapterVersion: 5)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await h.ReviewAsync(script.Id, AiSuggestionStatus.Accepted, chapterVersion: null)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
 
         // người khác đã sửa Chapter sau khi AI chạy
@@ -150,7 +150,7 @@ public class ReviewSuggestionCommandTests
 
         (await h.ReviewAsync(script.Id, AiSuggestionStatus.Accepted, chapterVersion: 0)).IsSuccess.Should().BeTrue();
         // sau khi Accept script, version là 1 → layout nền là 1
-        (await h.ReviewAsync(layoutSuggestion.Id, AiSuggestionStatus.Accepted, chapterVersion: 0)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await h.ReviewAsync(layoutSuggestion.Id, AiSuggestionStatus.Accepted, chapterVersion: 0)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         var result = await h.ReviewAsync(layoutSuggestion.Id, AiSuggestionStatus.Accepted, chapterVersion: 1);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -279,7 +279,7 @@ public class ReviewSuggestionCommandTests
         (await handler.Handle(new(AiDemoSeeder.SeriesId, Guid.NewGuid(), AiHarness.Editor), default)).ErrorCode.Should().Be(ResultErrorCodes.NotFound);
 
         // Chạy lại workflow: phải gửi đúng chapterVersion mới + revision script mới nhất
-        (await h.RunHandler().Handle(h.RunCommand(chapterVersion: 0), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await h.RunHandler().Handle(h.RunCommand(chapterVersion: 0), default)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await h.RunHandler().Handle(h.RunCommand(chapterVersion: 1, baseScriptRevision: accepted.Value!.ResultRevisionId), default))
             .IsSuccess.Should().BeTrue();
     }

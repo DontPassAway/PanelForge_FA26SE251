@@ -80,7 +80,7 @@ public sealed class CreateBibleAiImageDraftCommandHandler : IRequestHandler<Crea
         if (targetId.HasValue && target == null) return Fail("Không tìm thấy biến thể.", ResultErrorCodes.NotFound);
         if (!BibleConceptAccess.CanSubmit(entry, target, cmd.UserId))
             return Fail("Thiết kế đã giao cho Artist khác.", ResultErrorCodes.Forbidden);
-        if (target is { IsLocked: true }) return Fail("Thiết kế này đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.", ResultErrorCodes.Conflict);
+        if (target is { IsLocked: true }) return Fail("Thiết kế này đã khoá Canon nên không sửa được. Muốn đổi, Writer tạo thời kỳ mới.", ResultErrorCodes.CanonLocked);
         if (target != null && !entry.LatestRevisionPerStage().Contains(target))
             return Fail("Hãy tạo Model Sheet cho bản mới nhất của biến thể.", ResultErrorCodes.Conflict);
         var instruction = string.IsNullOrWhiteSpace(cmd.Instruction) ? parent?.Instruction : cmd.Instruction.Trim();

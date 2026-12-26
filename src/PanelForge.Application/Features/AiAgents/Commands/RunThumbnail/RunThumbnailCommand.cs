@@ -29,7 +29,7 @@ public sealed class RunThumbnailCommandHandler : IRequestHandler<RunThumbnailCom
 {
     public Task<Result<AiSuggestionDto>> Handle(RunThumbnailCommand cmd, CancellationToken ct) =>
         Task.FromResult(AiRunHelpers.Fail<AiSuggestionDto>(
-            "Sinh thumbnail cho Artist đã gỡ (Q45); ảnh AI do Editor sinh ở AI Studio.", ResultErrorCodes.Forbidden));
+            "Tính năng sinh thumbnail cho Artist đã gỡ.", ResultErrorCodes.Forbidden));
 }
 
 /// <summary>Luật dùng chung cho sinh thumbnail và Accept thumbnail.</summary>

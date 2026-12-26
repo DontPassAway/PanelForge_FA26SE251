@@ -39,6 +39,10 @@ public static class ResultErrorCodes
     /// <summary>D9b: ấn bản ngôn ngữ chưa phát hành → HTTP 404, không fallback về ngôn ngữ gốc.</summary>
     public const string EditionNotPublished = "EDITION_NOT_PUBLISHED";
     public const string Conflict = "CONFLICT";
+    /// <summary>Người khác vừa đổi dữ liệu, tải lại là làm tiếp được → HTTP 409.</summary>
+    public const string StaleData = "STALE_DATA";
+    /// <summary>Thiết kế Bible đã khoá Canon, muốn đổi phải tạo thời kỳ mới → HTTP 409.</summary>
+    public const string CanonLocked = "CANON_LOCKED";
     /// <summary>BC-03: trang/ô đã duyệt, phải mở lại trước khi sửa → HTTP 409 (khác CONFLICT để giao diện chỉ lối mở lại).</summary>
     public const string PageAwaitingReview = "PAGE_AWAITING_REVIEW";
     public const string SubmissionCanvasChanged = "SUBMISSION_CANVAS_CHANGED";
@@ -91,6 +95,9 @@ public static class ResultErrorCodes
     public const string AiBlockedTerms = "AI_BLOCKED_TERMS";
     public const string AiSheetMissing = "AI_SHEET_MISSING";
     public const string AiSheetLimit = "AI_SHEET_LIMIT";
+    /// <summary>Studio hết token AI, cần mua thêm → HTTP 429.</summary>
+    public const string AiTokensExhausted = "AI_TOKENS_EXHAUSTED";
+    /// <summary>Gọi AI quá nhanh, hết lượt tháng hoặc hàng đợi đầy; mua token không giúp được → HTTP 429.</summary>
     public const string AiQuotaExceeded = "AI_QUOTA_EXCEEDED";
     /// <summary>
     /// Panel đã đủ nháp AI chờ duyệt ở bước này (TASK-425.30) → HTTP 409; ErrorDetails có <c>discardDraftIds</c> = (các) bản cũ nhất sẽ bị bỏ
