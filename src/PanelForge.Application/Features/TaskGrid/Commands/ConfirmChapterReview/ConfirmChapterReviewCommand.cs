@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Domain.Enums;
@@ -33,9 +33,9 @@ public sealed class ConfirmChapterReviewCommandHandler : IRequestHandler<Confirm
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        var editors = await SeriesRoles.UserIdsWithRoleAsync(_db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct);
+        var editors = await SeriesCapabilities.UserIdsWithRoleAsync(_db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct);
         if (!editors.Contains(cmd.UserId)
-            && !(await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct)).Contains(cmd.UserId))
+            && !(await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct)).Contains(cmd.UserId))
             return Fail("Chỉ Editor của series hoặc Producer mới xác nhận duyệt chương.", ResultErrorCodes.Forbidden);
 
         if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
@@ -53,6 +53,9 @@ public sealed class ConfirmChapterReviewCommandHandler : IRequestHandler<Confirm
         var lot = task.LotId is { } lotId ? await _db.StageTaskLots.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lotId, ct) : null;
         if (lot is not null && lot.AssigneeUserId != cmd.UserId)
             return Fail("Duyệt chương đã giao cho người khác.", ResultErrorCodes.Forbidden);
+        if (lot is null
+            && await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, cmd.UserId, WorkType.Review, cmd.UserId, ct) is { } conflict)
+            return conflict.ToFailure<StageTaskDto>();
 
         try { task.ConfirmChapterReview(cmd.UserId, TaskGridRules.PrerequisitesApproved(task, stages, chapterTasks)); }
         catch (InvalidOperationException ex) { return Fail(ex.Message, ResultErrorCodes.Conflict); }

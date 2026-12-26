@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Features.Assignments.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -39,7 +39,7 @@ internal static class TaskGridRules
     /// </summary>
     public static async Task<bool> IsSeriesEditorAsync(
         IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct) =>
-        await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId, userId, ct) == WorkspaceRole.Editor;
+        await SeriesCapabilities.HasRoleAsync(db, workspaceId, seriesId, userId, WorkspaceRole.Editor, ct);
 
     public static async Task<List<PipelineStage>> LoadStagesAsync(IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
     {
@@ -208,12 +208,12 @@ internal static class TaskGridRules
         await RefreshLotsAsync(db, lotIds, cells, ct);
         if (cells.Count == 0) return cells;
 
-        var seriesEditors = await db.SeriesMembers.AsNoTracking()
-            .Where(sm => seriesIds.Contains(sm.SeriesId) && !sm.IsDeleted && sm.Role == WorkspaceRole.Editor
+        var seriesEditors = await db.SeriesWorkSlots.AsNoTracking()
+            .Where(sm => seriesIds.Contains(sm.SeriesId) && sm.EndedAt == null && sm.WorkType == WorkType.Review
                          && sm.UserId != userId
                          && db.WorkspaceMembers.Any(m => m.WorkspaceId == workspaceId && m.UserId == sm.UserId
                                                          && m.Status == WorkspaceMemberStatus.Active))
-            .Select(sm => new { sm.SeriesId, sm.UserId }).ToListAsync(ct);
+            .Select(sm => new { sm.SeriesId, sm.UserId }).Distinct().ToListAsync(ct);
         var chapterIds = cells.Select(c => c.ChapterId).Distinct().ToList();
         var chapters = await db.Chapters.AsNoTracking().Where(c => chapterIds.Contains(c.Id)).ToListAsync(ct);
         foreach (var chapter in chapters.Where(c => c.IsContentEditable))
@@ -255,11 +255,13 @@ internal static class TaskGridRules
         // D10: Editor của Series chứa các ô; chưa có thì Producer của Studio
         var chapterId = cells[0].ChapterId;
         var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => c.SeriesId).FirstAsync(ct);
-        var candidates = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Editor, ct))
+        var candidates = (await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Editor, ct))
             .Where(id => id != submitterId).ToList();
         if (candidates.Count == 0)
-            candidates = (await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct)).Append(ownerId)
+            candidates = (await SeriesCapabilities.StudioProducerIdsAsync(db, workspaceId, ct)).Append(ownerId)
                 .Where(id => id != submitterId && id != Guid.Empty).Distinct().ToList();
+        // Plan 41: không gợi ý người đang giữ Vẽ/Chữ/Dịch ở Series
+        candidates = [.. await WorkConflictValidator.EligibleUserIdsAsync(db, seriesId, candidates, WorkspaceRole.Editor, ct)];
         if (candidates.Count == 0) return false;
 
         var cellIds = cells.Select(c => c.Id).ToList();

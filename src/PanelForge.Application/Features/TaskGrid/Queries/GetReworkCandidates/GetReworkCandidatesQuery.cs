@@ -2,7 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.RequestStageTaskChanges;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -37,11 +37,13 @@ public sealed class GetReworkCandidatesQueryHandler(IPanelForgeDbContext db)
             .ToDictionaryAsync(l => l.Id, l => l.AssigneeUserId, ct);
         Guid? HolderOf(StageTask? t) => t?.LotId is { } id && holders.TryGetValue(id, out var user) ? user : null;
 
-        var active = await SeriesRoles.ActiveUserIdsAsync(db, workspaceId, task.SeriesId, ct);
+        var active = await SeriesCapabilities.ActiveUserIdsAsync(db, workspaceId, ct);
         var holder = HolderOf(target) ?? HolderOf(task);
-        var roles = (await SeriesRoles.AssignableRoleMapAsync(db, workspaceId, task.SeriesId, ct))
-            .Where(m => m.Key != query.UserId && m.Key != holder && active.Contains(m.Key) && stage.CanBeHeldBy(m.Value))
-            .ToDictionary(m => m.Key, m => m.Value);
+        // Plan 41: người nhận là thành viên nhận được việc và không bị luật xung đột chặn ở loại việc của công đoạn
+        var stageRole = stage.AllowedRole ?? WorkspaceRole.Member;
+        var roles = (await WorkConflictValidator.EligibleUserIdsAsync(db, task.SeriesId,
+                active.Where(id => id != query.UserId && id != holder), stageRole, ct))
+            .ToDictionary(id => id, _ => stageRole);
 
         var pageNumbers = await db.Pages.AsNoTracking().Where(p => p.ChapterId == query.ChapterId).ToDictionaryAsync(p => p.Id, p => p.PageNumber, ct);
         int? NumberOf(StageTask t) => t.PageId is { } id && pageNumbers.TryGetValue(id, out var number) ? number : null;

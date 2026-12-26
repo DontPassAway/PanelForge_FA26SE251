@@ -14,8 +14,8 @@ public sealed class StartBibleDesignCommandHandler(IPanelForgeDbContext db)
 {
     public async Task<Result<bool>> Handle(StartBibleDesignCommand cmd, CancellationToken ct)
     {
-        var isArtist = await db.SeriesMembers.AnyAsync(m => m.SeriesId == cmd.SeriesId
-            && m.UserId == cmd.ArtistId && m.Role == WorkspaceRole.Artist && !m.IsDeleted, ct);
+        var isArtist = await db.SeriesWorkSlots.AnyAsync(s => s.SeriesId == cmd.SeriesId
+            && s.UserId == cmd.ArtistId && s.WorkType == WorkType.Artwork, ct);
         if (!isArtist)
             return Result<bool>.Failure("Chỉ Artist của Series có thể bắt đầu thiết kế.", ResultErrorCodes.Forbidden);
 

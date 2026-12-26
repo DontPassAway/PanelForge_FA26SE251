@@ -6,6 +6,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.Series.Common;
 using PanelForge.Application.Features.Series.Models;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 
@@ -101,7 +102,10 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
                 : null,
             CanEditBasics: query.UserId is { } editorId
                 && await SeriesEditAccess.LevelAsync(_dbContext, series, editorId, cancellationToken) != SeriesEditLevel.None,
-            AiTriesPerPageStage: series.AiTriesPerPageStage
+            AiTriesPerPageStage: series.AiTriesPerPageStage,
+            CurrentUserWorkTypes: query.UserId is { } workerId
+                ? [.. (await SeriesCapabilities.WorkTypesOfAsync(_dbContext, series.Id, workerId, cancellationToken)).Order()]
+                : null
         );
 
         return Result<SeriesDetailDto>.Success(detail);

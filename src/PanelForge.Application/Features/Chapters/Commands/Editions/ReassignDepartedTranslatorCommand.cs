@@ -5,7 +5,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -38,11 +38,11 @@ public sealed class ReassignDepartedTranslatorCommandHandler(IPanelForgeDbContex
         if (!edition.IsOpened || edition.Status is not (EditionStatus.Draft or EditionStatus.InReview))
             return Fail($"Ấn bản '{ctx.Language}' chưa mở hoặc đã duyệt xong, không giao lại được.", ResultErrorCodes.Conflict);
 
-        var active = await SeriesRoles.ActiveUserIdsAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, ct);
+        var active = await SeriesCapabilities.ActiveUserIdsAsync(db, ctx.WorkspaceId, ct);
         if (!active.Contains(cmd.AssigneeUserId))
             return Fail("Người nhận không phải thành viên đang hoạt động của Series.", ResultErrorCodes.Conflict);
-        if (await EditionWorkGuard.AssigneeErrorAsync(db, ctx, cmd.AssigneeUserId, ct) is { } assigneeError)
-            return Fail(assigneeError, ResultErrorCodes.Validation);
+        if (await EditionWorkGuard.AssigneeErrorAsync(db, ctx, cmd.AssigneeUserId, cmd.UserId, ct) is { } assigneeError)
+            return Fail(assigneeError.Message, assigneeError.Code);
 
         var previous = edition.AssigneeUserId;
         List<PageTranslationReview> pages;

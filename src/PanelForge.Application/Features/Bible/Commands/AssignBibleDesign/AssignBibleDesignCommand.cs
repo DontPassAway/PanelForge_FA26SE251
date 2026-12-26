@@ -5,6 +5,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Bible.Models;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -56,13 +57,14 @@ public sealed class AssignBibleDesignCommandHandler
             return Fail($"Series {cmd.SeriesId} không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
 
         var artistIds = cmd.Items.Where(i => i.ArtistUserId.HasValue).Select(i => i.ArtistUserId!.Value).Distinct().ToList();
-        var seriesArtists = await _db.SeriesMembers.AsNoTracking()
-            .Where(m => m.SeriesId == cmd.SeriesId && m.Role == WorkspaceRole.Artist && artistIds.Contains(m.UserId))
-            .Select(m => m.UserId)
-            .ToListAsync(ct);
-        var notArtist = artistIds.Except(seriesArtists).ToList();
-        if (notArtist.Count > 0)
-            return Fail($"Người được giao không phải Artist của Series: {string.Join(", ", notArtist)}.");
+        // Plan 41: người vẽ là thành viên Studio nhận được việc; người từng Duyệt ở Series bị chặn (REVIEWER_LOCKED)
+        var assignable = await SeriesCapabilities.AssignableUserIdsAsync(_db, series.WorkspaceId, ct);
+        var outsiders = artistIds.Where(id => !assignable.Contains(id)).ToList();
+        if (outsiders.Count > 0)
+            return Fail($"Người được giao không phải thành viên đang hoạt động của Studio: {string.Join(", ", outsiders)}.");
+        foreach (var artistId in artistIds)
+            if (await WorkConflictValidator.EnsureCanTakeAsync(_db, cmd.SeriesId, artistId, WorkType.Artwork, cmd.EditorUserId, ct) is { } conflict)
+                return conflict.ToFailure<IReadOnlyList<BibleDesignAssignmentDto>>();
 
         var entryIds = cmd.Items.Select(i => i.EntryId).Distinct().ToList();
         var entries = await _db.BibleEntries

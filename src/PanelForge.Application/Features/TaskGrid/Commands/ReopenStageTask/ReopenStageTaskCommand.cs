@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Domain.Entities.Workflow;
@@ -106,7 +106,7 @@ public sealed class ReopenStageTaskCommandHandler : IRequestHandler<ReopenStageT
             var pageNumber = task.PageId.HasValue
                 ? await _db.Pages.AsNoTracking().Where(p => p.Id == task.PageId.Value).Select(p => (int?)p.PageNumber).FirstOrDefaultAsync(ct)
                 : null;
-            var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct);
+            var producerIds = await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct);
             foreach (var producerId in producerIds)
             {
                 _db.Notifications.Add(TaskGridNotifications.ReworkLoopWarning(producerId, chapter.Id, chapter.ChapterNumber, stageName, task.ReworkRound, pageNumber));

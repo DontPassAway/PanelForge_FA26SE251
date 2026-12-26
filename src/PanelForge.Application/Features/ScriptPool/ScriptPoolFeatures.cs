@@ -88,11 +88,11 @@ public static class ScriptPoolRules
     public static async Task<(bool MissingArtist, bool MissingLetterer)> CrewGapsAsync(
         IPanelForgeDbContext db, Guid seriesId, CancellationToken ct)
     {
-        var roles = await db.SeriesMembers.AsNoTracking()
-            .Where(m => m.SeriesId == seriesId && !m.IsDeleted
-                && (m.Role == WorkspaceRole.Artist || m.Role == WorkspaceRole.Letterer))
-            .Select(m => m.Role).Distinct().ToListAsync(ct);
-        return (!roles.Contains(WorkspaceRole.Artist), !roles.Contains(WorkspaceRole.Letterer));
+        var types = await db.SeriesWorkSlots.AsNoTracking()
+            .Where(m => m.SeriesId == seriesId && m.EndedAt == null
+                && (m.WorkType == WorkType.Artwork || m.WorkType == WorkType.Lettering))
+            .Select(m => m.WorkType).Distinct().ToListAsync(ct);
+        return (!types.Contains(WorkType.Artwork), !types.Contains(WorkType.Lettering));
     }
 
     public static IReadOnlyList<Gate1WarningDto> Gate1Warnings(

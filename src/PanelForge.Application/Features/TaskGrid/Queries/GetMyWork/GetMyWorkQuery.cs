@@ -48,13 +48,13 @@ public sealed class GetMyWorkQueryHandler : IRequestHandler<GetMyWorkQuery, Resu
             .Select(w => new { w.Id, w.Name })
             .ToListAsync(ct);
 
-        var editorSeries = await _db.SeriesMembers.AsNoTracking()
-            .Where(sm => sm.UserId == q.UserId && !sm.IsDeleted && sm.Role == WorkspaceRole.Editor)
+        var editorSeries = await _db.SeriesWorkSlots.AsNoTracking()
+            .Where(sm => sm.UserId == q.UserId && sm.EndedAt == null && sm.WorkType == WorkType.Review)
             .Select(sm => sm.SeriesId)
             .ToListAsync(ct);
         var studioIds = studios.Select(s => s.Id).ToList();
-        var writerSeries = _db.SeriesMembers.AsNoTracking()
-            .Where(m => m.UserId == q.UserId && !m.IsDeleted && m.Role == WorkspaceRole.Writer)
+        var writerSeries = _db.SeriesWorkSlots.AsNoTracking()
+            .Where(m => m.UserId == q.UserId && m.EndedAt == null && m.WorkType == WorkType.Script)
             .Select(m => m.SeriesId);
         var scriptChapters = await (
             from series in _db.Series.AsNoTracking()
@@ -72,11 +72,11 @@ public sealed class GetMyWorkQueryHandler : IRequestHandler<GetMyWorkQuery, Resu
 
         // Một lượt cho mọi Series mà người gọi giữ vai chuyên môn có việc Bible (số truy vấn không tăng theo số Series)
         var bibleRoleSeries = await (
-            from member in _db.SeriesMembers.AsNoTracking()
+            from member in _db.SeriesWorkSlots.AsNoTracking()
             join series in _db.Series.AsNoTracking() on member.SeriesId equals series.Id
-            where member.UserId == q.UserId && !member.IsDeleted && studioIds.Contains(series.WorkspaceId)
-                && (member.Role == WorkspaceRole.Artist || member.Role == WorkspaceRole.Editor
-                    || member.Role == WorkspaceRole.Writer)
+            where member.UserId == q.UserId && studioIds.Contains(series.WorkspaceId)
+                && (member.WorkType == WorkType.Artwork || member.WorkType == WorkType.Review
+                    || member.WorkType == WorkType.Script)
             select series.Id).Distinct().ToListAsync(ct);
         var bibleByStudio = (await BibleWorkCellBuilder.BuildAsync(_db, bibleRoleSeries, q.UserId, ct))
             .Where(c => c.IsMine)

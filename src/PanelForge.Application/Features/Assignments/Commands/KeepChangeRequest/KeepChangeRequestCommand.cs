@@ -40,12 +40,6 @@ public sealed class KeepChangeRequestCommandHandler : IRequestHandler<KeepChange
 
             if (seriesId.HasValue)
             {
-                if (_db.SeriesMembers is not null)
-                {
-                    isProducer = await _db.SeriesMembers.AsNoTracking()
-                        .AnyAsync(sm => sm.SeriesId == seriesId.Value && sm.UserId == cmd.UserId && sm.Role == WorkspaceRole.Producer && !sm.IsDeleted, ct);
-                }
-
                 if (!isProducer && _db.Series is not null && _db.WorkspaceMembers is not null)
                 {
                     var wsId = await _db.Series.AsNoTracking()

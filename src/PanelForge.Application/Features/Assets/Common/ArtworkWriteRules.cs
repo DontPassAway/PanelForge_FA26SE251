@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Domain.Entities.Content;
@@ -47,9 +48,7 @@ internal static class ArtworkWriteRules
             || (db.WorkspaceMembers != null && await db.WorkspaceMembers.AsNoTracking().AnyAsync(m =>
                 m.WorkspaceId == workspaceId && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active &&
                 m.Role == WorkspaceRole.Producer, ct)) // D10: Artist chỉ tính theo vai trò Series bên dưới
-            || (db.SeriesMembers != null && await db.SeriesMembers.AsNoTracking().AnyAsync(sm =>
-                sm.SeriesId == chapter.SeriesId && sm.UserId == userId &&
-                (sm.Role == WorkspaceRole.Artist || sm.Role == WorkspaceRole.Producer), ct)));
+            || await SeriesCapabilities.HasRoleAsync(db, workspaceId, chapter.SeriesId, userId, WorkspaceRole.Artist, ct));
         return canWrite ? null : "Chỉ thành viên Artist/Producer của Series mới được tải artwork khi chương chưa giao việc.";
     }
 

@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Features.AiImages.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Enums;
 
@@ -50,13 +50,18 @@ internal static class WorkScopeGuard
         // BC-03: trang đã duyệt thì không ai sửa thẳng, kể cả người từng giữ ô; trả 409 để giao diện chỉ lối mở lại trang
         if (await IsPageApprovedAsync(db, chapterId.Value, pageId, ct))
             return new WorkScopeDenial(ApprovedPageMessage, ResultErrorCodes.PageApproved);
-        var role = await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId.Value, userId, ct); // D10
-        if (role is not { } r || !StageProgressRules.IsProductionRole(r)) return null;
-
-        // Lưới V3: trang có ô đang mở (đã giao, chưa duyệt) của vai trò này thì chỉ người giữ ô, ở trạng thái làm việc và đầu vào
-        // còn hiệu lực, mới ghi được. Ô lưới là cấp Trang nên ghi panel hay cả trang đều xét theo trang.
-        var grid = await GridDenyReasonAsync(db, userId, r, chapterId.Value, pageId, layout, ct);
-        return string.IsNullOrEmpty(grid) ? null : new WorkScopeDenial(grid, ResultErrorCodes.Forbidden);
+        // Plan 41: một người có thể giữ cả Vẽ và Chữ; ghi được khi một trong các việc sản xuất của họ cho phép.
+        string? denied = null;
+        foreach (var r in new[] { WorkspaceRole.Artist, WorkspaceRole.Letterer })
+        {
+            if (!await SeriesCapabilities.HasRoleAsync(db, workspaceId, seriesId.Value, userId, r, ct)) continue;
+            // Lưới V3: trang có ô đang mở (đã giao, chưa duyệt) của vai trò này thì chỉ người giữ ô, ở trạng thái làm việc và đầu vào
+            // còn hiệu lực, mới ghi được. Ô lưới là cấp Trang nên ghi panel hay cả trang đều xét theo trang.
+            var grid = await GridDenyReasonAsync(db, userId, r, chapterId.Value, pageId, layout, ct);
+            if (string.IsNullOrEmpty(grid)) return null;
+            denied ??= grid;
+        }
+        return denied is null ? null : new WorkScopeDenial(denied, ResultErrorCodes.Forbidden);
     }
 
     public static async Task<WorkScopeDenial?> AwaitingReviewAsync(IPanelForgeDbContext db, Guid chapterId, Guid pageId, CancellationToken ct)

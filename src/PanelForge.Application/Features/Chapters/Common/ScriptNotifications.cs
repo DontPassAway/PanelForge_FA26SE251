@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
@@ -35,7 +35,7 @@ internal static class ScriptNotifications
         if (workspaceId is null) return [];
 
         // D10: Writer của Series
-        var writers = await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, chapter.SeriesId, WorkspaceRole.Writer, ct);
+        var writers = await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId.Value, chapter.SeriesId, WorkspaceRole.Writer, ct);
         if (chapter.ScriptSubmittedById is { } submitter) writers.Add(submitter);
         return writers.Where(id => id != actorUserId).Distinct().ToList();
     }

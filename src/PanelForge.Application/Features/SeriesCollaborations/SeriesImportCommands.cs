@@ -220,10 +220,11 @@ public sealed class SeriesImportCommandHandlers(
             .OrderBy(m => m.IsDeleted)
             .FirstOrDefaultAsync(ct);
         if (member is null)
-            db.WorkspaceMembers.Add(WorkspaceMember.Create(studioId, writerId, WorkspaceRole.Writer));
+            db.WorkspaceMembers.Add(WorkspaceMember.Create(studioId, writerId, WorkspaceRole.Member));
         else if (member.IsDeleted || member.Status != WorkspaceMemberStatus.Active)
-            member.Reactivate(WorkspaceRole.Writer);
-        db.SeriesMembers.Add(SeriesMember.Create(series.Id, writerId, WorkspaceRole.Writer));
+            member.Reactivate(WorkspaceRole.Member);
+        // Plan 41 (COL-16/17): Writer vào Studio là Member, giữ khe Kịch bản của Series mang vào
+        db.SeriesWorkSlots.Add(SeriesWorkSlot.Create(series.Id, writerId, WorkType.Script, isDefault: true, writerId));
 
         // Bản chụp kịch bản đọc từ DB nên phải lưu cấu trúc đã chép trước khi tạo v1
         await db.SaveChangesAsync(ct);

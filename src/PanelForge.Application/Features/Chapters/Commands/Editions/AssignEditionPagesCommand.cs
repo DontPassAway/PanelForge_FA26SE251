@@ -40,8 +40,8 @@ public sealed class AssignEditionPagesCommandHandler : IRequestHandler<AssignEdi
         if (!edition.IsOpened || edition.Status is not (EditionStatus.Draft or EditionStatus.InReview))
             return Fail($"Chỉ chia trang khi ấn bản '{ctx.Language}' đã mở và chưa được Editor duyệt xong.", ResultErrorCodes.Conflict);
         if (cmd.AssigneeUserId is { } assignee
-            && await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, assignee, ct) is { } assigneeError)
-            return Fail(assigneeError, ResultErrorCodes.Validation);
+            && await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, assignee, cmd.UserId, ct) is { } assigneeError)
+            return Fail(assigneeError.Message, assigneeError.Code);
 
         var pages = await _db.Pages.AsNoTracking()
             .Where(p => p.ChapterId == cmd.ChapterId && pageIds.Contains(p.Id))

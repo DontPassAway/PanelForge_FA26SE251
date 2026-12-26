@@ -97,12 +97,12 @@ internal static class BibleWorkCellBuilder
             .Select(s => new { s.Id, s.Title, s.WorkspaceId, s.AllowSoloCreatorReview })
             .ToDictionaryAsync(s => s.Id, ct);
 
-        // Spec D10: quyền chuyên môn theo vai trò trong Series
-        var roles = (await db.SeriesMembers.AsNoTracking()
-                .Where(m => m.UserId == userId && !m.IsDeleted && seriesIds.Contains(m.SeriesId))
-                .Select(m => new { m.SeriesId, m.Role })
+        // Plan 41: quyền chuyên môn theo việc từng giữ trong Series (vai nghề cũ tương ứng)
+        var roles = (await db.SeriesWorkSlots.AsNoTracking()
+                .Where(m => m.UserId == userId && seriesIds.Contains(m.SeriesId))
+                .Select(m => new { m.SeriesId, m.WorkType })
                 .ToListAsync(ct))
-            .Select(m => (m.SeriesId, m.Role))
+            .Select(m => (m.SeriesId, Role: m.WorkType.ToRole()))
             .ToHashSet();
 
         var items = await BibleDesignItems.LoadAsync(db, seriesIds, includeStubs: true, ct);

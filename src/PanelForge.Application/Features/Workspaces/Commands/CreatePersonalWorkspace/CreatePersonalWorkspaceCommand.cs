@@ -39,7 +39,7 @@ public sealed class CreatePersonalWorkspaceCommandHandler(IPanelForgeDbContext d
         }
 
         db.StudioWorkspaces.Add(workspace);
-        db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, owner.Id, WorkspaceRole.Writer));
+        db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, owner.Id, WorkspaceRole.Member));
         await db.SaveChangesAsync(ct);
 
         return Result<WorkspaceDto>.Success(new WorkspaceDto(

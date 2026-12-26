@@ -39,6 +39,8 @@ public static class ResultErrorCodes
     /// <summary>D9b: ấn bản ngôn ngữ chưa phát hành → HTTP 404, không fallback về ngôn ngữ gốc.</summary>
     public const string EditionNotPublished = "EDITION_NOT_PUBLISHED";
     public const string Conflict = "CONFLICT";
+    /// <summary>Plan 41: giao việc trái luật xung đột Vẽ/Chữ/Dịch ↔ Duyệt → HTTP 409, <c>errorDetails.blockedReason</c>.</summary>
+    public const string WorkConflict = "WORK_CONFLICT";
     /// <summary>BC-03: trang/ô đã duyệt, phải mở lại trước khi sửa → HTTP 409 (khác CONFLICT để giao diện chỉ lối mở lại).</summary>
     public const string PageAwaitingReview = "PAGE_AWAITING_REVIEW";
     public const string SubmissionCanvasChanged = "SUBMISSION_CANVAS_CHANGED";

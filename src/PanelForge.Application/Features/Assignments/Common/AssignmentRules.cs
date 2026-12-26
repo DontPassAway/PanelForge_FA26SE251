@@ -4,7 +4,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 
 namespace PanelForge.Application.Features.Assignments.Common;
 
@@ -66,25 +66,11 @@ internal static class AssignmentRules
     public static async Task<List<Guid>> ReviewerUserIdsAsync(
         IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid excludeUserId, CancellationToken ct)
     {
-        var editors = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Editor, ct))
+        var editors = (await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Editor, ct))
             .Where(id => id != excludeUserId).ToList();
         return editors.Count > 0
             ? editors
-            : (await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct)).Where(id => id != excludeUserId).ToList();
+            : (await SeriesCapabilities.StudioProducerIdsAsync(db, workspaceId, ct)).Where(id => id != excludeUserId).ToList();
     }
 
-    /// <summary>
-    /// Giao việc trong Series = người nhận thành thành viên Series (role = role Workspace), để quyền theo Series
-    /// không chặn chính việc vừa giao. Từng bị gỡ thì thêm dòng mới (unique index chỉ áp cho dòng chưa xoá mềm);
-    /// không tự xoá khi việc kết thúc. Lưu cùng SaveChanges của handler.
-    /// </summary>
-    public static async Task EnsureSeriesMemberAsync(
-        IPanelForgeDbContext db, Guid seriesId, Guid userId, WorkspaceRole role, CancellationToken ct)
-    {
-        var existing = await db.SeriesMembers
-            .FirstOrDefaultAsync(m => m.SeriesId == seriesId && m.UserId == userId && !m.IsDeleted, ct);
-
-        if (existing is null) db.SeriesMembers.Add(SeriesMember.Create(seriesId, userId, role));
-        else if (existing.Role != role) existing.ChangeRole(role);
-    }
 }

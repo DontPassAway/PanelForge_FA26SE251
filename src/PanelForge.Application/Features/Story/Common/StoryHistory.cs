@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Story;
 using PanelForge.Domain.Entities.Workflow;
@@ -82,7 +82,7 @@ internal static class StoryHistory
         var title = kind == NotificationType.StoryCommentAdded ? $"Góp ý mới về {target}" : $"Cốt truyện: {target} được sửa";
         var message = $"{name}: {summary}";
         var since = DateTime.UtcNow.AddMinutes(-1);
-        foreach (var writer in await SeriesRoles.UserIdsWithRoleAsync(db, ws, series, WorkspaceRole.Writer, ct))
+        foreach (var writer in await SeriesCapabilities.UserIdsWithRoleAsync(db, ws, series, WorkspaceRole.Writer, ct))
         {
             if (writer == actor) continue;
             var group = await db.Notifications.Where(n => n.SeriesId == series && n.UserId == writer &&

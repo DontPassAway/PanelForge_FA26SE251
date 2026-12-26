@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Preview;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -20,9 +20,9 @@ internal static class PageCommentNotifications
         if (workspaceId is null) return;
 
         var recipients = new HashSet<Guid>();
-        recipients.UnionWith(await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, comment.SeriesId, WorkspaceRole.Editor, ct));
-        recipients.UnionWith(await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, comment.SeriesId, WorkspaceRole.Writer, ct));
-        recipients.UnionWith(await SeriesRoles.StudioProducerIdsAsync(db, workspaceId.Value, ct));
+        recipients.UnionWith(await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId.Value, comment.SeriesId, WorkspaceRole.Editor, ct));
+        recipients.UnionWith(await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId.Value, comment.SeriesId, WorkspaceRole.Writer, ct));
+        recipients.UnionWith(await SeriesCapabilities.StudioProducerIdsAsync(db, workspaceId.Value, ct));
         recipients.Remove(comment.AuthorUserId);
 
         foreach (var userId in recipients)

@@ -30,8 +30,8 @@ public sealed class AssignEditionCommandHandler : IRequestHandler<AssignEditionC
             return Fail("Chỉ Producer đổi được người làm ấn bản dịch.", ResultErrorCodes.Forbidden);
         if (!ctx.Edition.IsOpened || ctx.Edition.Status != EditionStatus.Draft)
             return Fail($"Chỉ đổi người làm khi ấn bản '{ctx.Language}' đã mở và đang ở Draft.", ResultErrorCodes.Conflict);
-        if (await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, cmd.AssigneeUserId, ct) is { } assigneeError)
-            return Fail(assigneeError, ResultErrorCodes.Validation);
+        if (await EditionWorkGuard.AssigneeErrorAsync(_db, ctx, cmd.AssigneeUserId, cmd.UserId, ct) is { } assigneeError)
+            return Fail(assigneeError.Message, assigneeError.Code);
         var due = cmd.DueDate?.ToUniversalTime();
         if (due is { } d && d < DateTime.UtcNow)
             return Fail("Hạn nộp bản dịch phải ở tương lai.", ResultErrorCodes.Validation);

@@ -4,7 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -58,8 +58,7 @@ public sealed class SubmitPageTranslationCommandHandler
                 "Chỉ người được giao dịch trang này mới có quyền nộp trang.",
                 ResultErrorCodes.Forbidden);
 
-        var role = await SeriesRoles.RoleOfAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct);
-        if (role != WorkspaceRole.Letterer && !(role == WorkspaceRole.Editor && EditionWorkGuard.IsAiSeries(chapter.Series)))
+        if (!await EditionWorkGuard.IsTranslatorAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct))
             return Result<PageTranslationReviewDto>.Failure(
                 "Người nộp bản dịch phải là Letterer của Series.",
                 ResultErrorCodes.Forbidden);

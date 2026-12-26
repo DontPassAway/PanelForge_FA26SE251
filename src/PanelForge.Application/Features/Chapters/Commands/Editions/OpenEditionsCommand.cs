@@ -57,7 +57,7 @@ public sealed class OpenEditionsCommandHandler(IPanelForgeDbContext db, IPageRep
                 continue;
             }
             var ctx = loaded.Value!;
-            if (await EditionOpening.ValidateAsync(db, ctx, item.AssigneeUserId, item.DueDate, ct) is { } invalid)
+            if (await EditionOpening.ValidateAsync(db, ctx, item.AssigneeUserId, item.DueDate, cmd.UserId, ct) is { } invalid)
             {
                 errors.Add(new(ctx.Language, invalid.Code, invalid.Message));
                 continue;

@@ -134,7 +134,7 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
         _dbContext.Series.Add(series);
         _dbContext.SeriesBibles.Add(bible);
         if (personalOwner)
-            _dbContext.SeriesMembers.Add(SeriesMember.Create(series.Id, command.UserId, WorkspaceRole.Writer));
+            _dbContext.SeriesWorkSlots.Add(SeriesWorkSlot.Create(series.Id, command.UserId, WorkType.Script, isDefault: true, command.UserId));
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
