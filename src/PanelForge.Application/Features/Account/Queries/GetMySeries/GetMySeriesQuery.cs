@@ -57,7 +57,14 @@ public sealed class GetMySeriesQueryHandler(IPanelForgeDbContext db)
                 s.WorkspaceId,
                 s.IsCompleted,
                 InProduction = s.Chapters.Count(c => c.Status == ChapterStatus.InProduction),
-                Role = s.Members.Where(m => m.UserId == userId && !m.IsDeleted).Select(m => (WorkspaceRole?)m.Role).FirstOrDefault()
+                // Plan 41: vai chính từ khe việc, cùng thứ ưu tiên với SeriesCapabilities.PrimaryRole
+                Role = db.SeriesWorkSlots.Where(w => w.SeriesId == s.Id && w.UserId == userId)
+                    .OrderBy(w => w.WorkType == WorkType.Review ? 0 : w.WorkType == WorkType.Script ? 1
+                        : w.WorkType == WorkType.Artwork ? 2 : w.WorkType == WorkType.Lettering ? 3 : 4)
+                    .Select(w => (WorkspaceRole?)(w.WorkType == WorkType.Review ? WorkspaceRole.Editor
+                        : w.WorkType == WorkType.Script ? WorkspaceRole.Writer
+                        : w.WorkType == WorkType.Artwork ? WorkspaceRole.Artist : WorkspaceRole.Letterer))
+                    .FirstOrDefault()
             })
             .ToListAsync(ct);
         var seriesIds = series.Select(s => s.Id).ToList();

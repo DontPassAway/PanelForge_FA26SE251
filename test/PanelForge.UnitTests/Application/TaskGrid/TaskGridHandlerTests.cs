@@ -89,7 +89,7 @@ public class TaskGridHandlerTests
         {
             _members.Add(WorkspaceMember.Create(_workspaceId, userId,
                 role == WorkspaceRole.Producer ? WorkspaceRole.Producer : WorkspaceRole.Member, status));
-            if (role != WorkspaceRole.Producer) SeriesWorkSlots.Add(TestSlot.Of(_seriesId, userId, role));
+            if (WorkTypes.FromRole(role) is not null) SeriesWorkSlots.Add(TestSlot.Of(_seriesId, userId, role));
         }
         public void RemoveMember(Guid userId)
         {

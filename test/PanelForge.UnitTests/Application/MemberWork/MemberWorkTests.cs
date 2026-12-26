@@ -92,7 +92,7 @@ public class MemberWorkTests
     private void Join(User user, WorkspaceRole role)
     {
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_studio.Id, user.Id, WorkspaceRole.Member));
-        if (role != WorkspaceRole.Producer) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user.Id, role));
+        if (WorkTypes.FromRole(role) is not null) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user.Id, role));
     }
 
     private StageTask Cell(PipelineStage stage, int page, User holder, StageTaskStatus status = StageTaskStatus.InProgress, User? reviewer = null)

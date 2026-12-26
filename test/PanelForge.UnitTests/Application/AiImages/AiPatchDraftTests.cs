@@ -211,7 +211,8 @@ public sealed class AiPatchDraftTests
         foreach (var role in new[] { WorkspaceRole.Artist, WorkspaceRole.Editor, WorkspaceRole.Producer })
         {
             var u = Guid.NewGuid();
-            _db.AddRange(WorkspaceMember.Create(s.Series.WorkspaceId, u, role), TestSlot.Of(s.Series.Id, u, role));
+            _db.Add(WorkspaceMember.Create(s.Series.WorkspaceId, u, role == WorkspaceRole.Producer ? role : WorkspaceRole.Member));
+            if (WorkTypes.FromRole(role) is not null) _db.Add(TestSlot.Of(s.Series.Id, u, role));
             await _db.SaveChangesAsync();
             Assert.Equal(ResultErrorCodes.Forbidden, (await CreatePatch(new(s.Chapter.Id, s.Page.Id, cr.Id, s.Panel.Id, u))).ErrorCode);
             Assert.Equal(ResultErrorCodes.Forbidden, (await EstimatePatch(s.Chapter.Id, s.Page.Id, Guid.Empty, u, s.Panel.Id, cr.Id)).ErrorCode);

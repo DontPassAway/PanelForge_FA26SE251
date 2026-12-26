@@ -51,7 +51,7 @@ public class AssignBibleDesignTests
                  })
         {
             _db.WorkspaceMembers.Add(WorkspaceMember.Create(studio.Id, user, role));
-            if (role != WorkspaceRole.Producer) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user, role));
+            if (WorkTypes.FromRole(role) is not null) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user, role));
         }
 
         var bible = SeriesBible.Create(_series.Id, studio.Id, "Bible");
