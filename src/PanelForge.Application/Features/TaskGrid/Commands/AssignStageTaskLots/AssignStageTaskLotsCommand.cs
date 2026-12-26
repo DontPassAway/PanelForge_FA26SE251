@@ -123,7 +123,6 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
             }
         }
         if (note?.Length > MaxNoteLength) return Fail($"Ghi chú bàn giao tối đa {MaxNoteLength} ký tự.");
-        var assigneeIds = cmd.Lots.Select(l => l.AssigneeUserId).Distinct().ToList();
         // Plan 41: mọi thành viên Studio (trừ Publisher) nhận được việc; luật xung đột kiểm sau khi dựng lô
         var assignable = await SeriesCapabilities.AssignableUserIdsAsync(_db, workspaceId, ct);
 
