@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Consistency.Commands;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -70,8 +70,8 @@ public static class BibleChangeConsistency
 
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId)
             .Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        var recipients = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Writer, ct))
-            .Concat(await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Editor, ct))
+        var recipients = (await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Writer, ct))
+            .Concat(await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, seriesId, WorkspaceRole.Editor, ct))
             .Where(id => id != actorUserId && id != Guid.Empty)
             .Distinct()
             .ToList();

@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
@@ -91,16 +91,16 @@ public static class TaskGridAutomation
         if (cells.Count == 0) return;
 
         var ownerId = await db.StudioWorkspaces.AsNoTracking().Where(w => w.Id == workspaceId).Select(w => w.OwnerId).FirstOrDefaultAsync(ct);
-        // D10: ứng viên giao tự động theo vai trò Series
-        var members = await SeriesRoles.AssignableRoleMapAsync(db, workspaceId, chapter.SeriesId, ct);
-        var names = await db.Users.AsNoTracking().Where(u => members.Keys.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
+        // Plan 41: ứng viên là người đang ở khe (hoặc đã được giao) loại việc của công đoạn, không bị luật xung đột chặn (Q-9)
+        var assignable = await SeriesCapabilities.AssignableUserIdsAsync(db, workspaceId, ct);
+        var names = await db.Users.AsNoTracking().Where(u => assignable.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
         var pageNumbers = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapter.Id).ToDictionaryAsync(p => p.Id, p => p.PageNumber, ct);
         var chapterLots = await db.StageTaskLots.AsNoTracking().Where(l => l.ChapterId == chapter.Id)
             .ToDictionaryAsync(l => l.Id, l => l.AssigneeUserId, ct);
 
         // Tải = panel chưa xong: ô chương khác đọc DB, ô chương này lấy trong bộ nhớ (đã mang trạng thái mới, không đếm trùng)
         var seriesIds = await db.Series.AsNoTracking().Where(s => s.WorkspaceId == workspaceId).Select(s => s.Id).ToListAsync(ct);
-        var memberIds = members.Keys.ToList();
+        var memberIds = assignable.ToList();
         var otherOpen = await (from t in db.StageTasks.AsNoTracking()
                                join l in db.StageTaskLots.AsNoTracking() on t.LotId equals (Guid?)l.Id
                                where t.ChapterId != chapter.Id && seriesIds.Contains(t.SeriesId) && memberIds.Contains(l.AssigneeUserId)
@@ -129,13 +129,14 @@ public static class TaskGridAutomation
                 skipped.Add($"{ordered.Count} ô {stage.Name} để trống vì công đoạn chưa cấu hình vai trò.");
                 continue;
             }
-            var exact = members.Where(m => m.Value == role).Select(m => m.Key).ToList();
+            var eligible = await WorkConflictValidator.EligibleUserIdsAsync(db, chapter.SeriesId, assignable, role, ct);
+            var exact = (await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, role, ct)).Where(eligible.Contains).ToList();
 
             // Người đang giữ nhiều ô nhất của công đoạn này trong chương (mode Theo công đoạn)
             var stageHolder = chapterTasks
                 .Where(t => t.PipelineStageId == stage.Id && t.LotId is { } lid && chapterLots.ContainsKey(lid))
                 .GroupBy(t => chapterLots[t.LotId!.Value])
-                .Where(g => members.TryGetValue(g.Key, out var r) && stage.CanBeHeldBy(r))
+                .Where(g => eligible.Contains(g.Key))
                 .OrderByDescending(g => g.Count()).ThenBy(g => g.Key)
                 .Select(g => (Guid?)g.Key).FirstOrDefault();
 
@@ -148,11 +149,11 @@ public static class TaskGridAutomation
                     .SelectMany(p => chapterTasks.Where(t => t.PipelineStageId == p.Id && t.PageId == cell.PageId))
                     .Where(t => t.LotId is { } lid && chapterLots.ContainsKey(lid))
                     .Select(t => (Guid?)chapterLots[t.LotId!.Value])
-                    .FirstOrDefault(id => id is { } u && members.TryGetValue(u, out var r) && stage.CanBeHeldBy(r));
+                    .FirstOrDefault(id => id is { } u && eligible.Contains(u));
 
                 if (SystemFlowPolicy.AssignMode == AutoAssignMode.KeepStageHolder && stageHolder is { } holder)
                     picks.Add((cell, holder, "Giữ người đang làm công đoạn này trong chương"));
-                else if (SystemFlowPolicy.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && members[keep] == role)
+                else if (SystemFlowPolicy.AssignMode == AutoAssignMode.KeepPageOwner && pageOwner is { } keep && exact.Contains(keep))
                     picks.Add((cell, keep, "Giữ người đã làm trang này ở công đoạn trước"));
                 else if (exact.Count > 0)
                 {
@@ -189,17 +190,17 @@ public static class TaskGridAutomation
             foreach (var run in runs)
             {
                 var userId = run[0].UserId;
-                var actualRole = members[userId];
                 var from = pageNumbers.GetValueOrDefault(run[0].Cell.PageId!.Value);
                 var to = pageNumbers.GetValueOrDefault(run[^1].Cell.PageId!.Value);
-                var lot = StageTaskLot.Create(chapter.SeriesId, chapter.Id, stage.Id, userId, actualRole, ownerId,
+                var lot = StageTaskLot.Create(chapter.SeriesId, chapter.Id, stage.Id, userId, role, ownerId,
                     from == to ? $"Tự động giao trang {from}" : $"Tự động giao trang {from}-{to}", due);
                 lot.MarkAutoAssigned(run[0].Reason);
                 lot.CreatedBy = ownerId.ToString();
                 db.StageTaskLots.Add(lot);
                 foreach (var (cell, _, _) in run) cell.AssignTo(lot.Id, prerequisitesApproved: true);
                 db.Notifications.Add(TaskGridNotifications.Assigned(lot, run.Count, stage.Name));
-                await AssignmentRules.EnsureSeriesMemberAsync(db, chapter.SeriesId, userId, actualRole, ct);
+                if (WorkTypes.FromRole(role) is { } type)
+                    await WorkConflictValidator.EnsureCanTakeAsync(db, chapter.SeriesId, userId, type, ownerId, ct);
             }
         }
 

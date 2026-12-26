@@ -25,7 +25,7 @@ public class ProductionHubTests
         var workspace = StudioWorkspace.Create("Studio", editor.Id);
         var series = Series.Create(workspace.Id, "Series", ReadingDirection.RightToLeft);
         var chapter = Chapter.Create(series.Id, 1m);
-        var membership = SeriesMember.Create(series.Id, artist.Id, WorkspaceRole.Artist);
+        var membership = TestSlot.Of(series.Id, artist.Id, WorkspaceRole.Artist);
         db.AddRange(artist, editor, workspace, series, chapter, membership,
             WorkspaceMember.Create(workspace.Id, artist.Id, WorkspaceRole.Artist));
         await db.SaveChangesAsync();
@@ -49,7 +49,7 @@ public class ProductionHubTests
             ProductionHub.ChapterGroup(chapter.Id), id => new CanJoinChapterStreamQuery(chapter.Id, id), default);
         (await Recipients()).Should().BeEquivalentTo("artist", "editor");
 
-        db.SeriesMembers.Remove(membership);
+        db.SeriesWorkSlots.Remove(membership);
         await db.SaveChangesAsync();
 
         (await Recipients()).Should().Equal("editor");

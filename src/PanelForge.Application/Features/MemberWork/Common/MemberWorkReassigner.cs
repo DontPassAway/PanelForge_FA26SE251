@@ -6,7 +6,7 @@ using PanelForge.Application.Features.Bible.Commands.AssignBibleDesign;
 using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
 using PanelForge.Application.Features.MemberWork.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -58,7 +58,7 @@ internal static class MemberWorkReassigner
         }
         foreach (var series in work.GroupBy(w => w.Item.SeriesId))
         {
-            var active = await SeriesRoles.ActiveUserIdsAsync(db, workspaceId, series.Key, ct);
+            var active = await SeriesCapabilities.ActiveUserIdsAsync(db, workspaceId, ct);
             if (series.Any(w => w.To == leaverId || !active.Contains(w.To)))
                 throw new MemberWorkAbortException("Người nhận không phải thành viên đang hoạt động của Series.", ResultErrorCodes.Conflict);
         }
@@ -107,12 +107,15 @@ internal static class MemberWorkReassigner
     {
         foreach (var series in work.GroupBy(w => w.Item.SeriesId))
         {
-            var roles = await SeriesRoles.AssignableRoleMapAsync(db, workspaceId, series.Key, ct);
+            var assignable = await SeriesCapabilities.AssignableUserIdsAsync(db, workspaceId, ct);
             foreach (var (item, to) in series)
             {
-                if (!roles.TryGetValue(to, out var role) || (item.ReceiverRoles.Count > 0 && !item.ReceiverRoles.Contains(role)))
-                    throw new MemberWorkAbortException($"Người nhận phiếu sửa của công đoạn '{item.StageName}' không đúng vai trò.",
+                if (!assignable.Contains(to))
+                    throw new MemberWorkAbortException($"Người nhận phiếu sửa của công đoạn '{item.StageName}' không còn trong Studio.",
                         ResultErrorCodes.Conflict);
+                if (item.ReceiverRoles.Count > 0 && WorkTypes.FromRole(item.ReceiverRoles[0]) is { } type
+                    && await WorkConflictValidator.EnsureCanTakeAsync(db, series.Key, to, type, actorId, ct) is { } conflict)
+                    throw new MemberWorkAbortException(conflict.Message, ResultErrorCodes.WorkConflict);
                 var request = await db.ChangeRequests.FirstAsync(c => c.Id == item.ItemId, ct);
                 request.TransferStageTaskTo(to);
                 request.UpdatedBy = actorId.ToString();

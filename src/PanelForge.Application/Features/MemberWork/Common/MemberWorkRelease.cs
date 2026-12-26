@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.MemberWork.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Identity;
@@ -63,7 +63,7 @@ internal static class MemberWorkRelease
     /// <summary>Producer của Studio và Owner còn hoạt động, trừ chính người rời.</summary>
     public static async Task<List<Guid>> CoordinatorsAsync(IPanelForgeDbContext db, Guid workspaceId, Guid? exceptUserId, CancellationToken ct)
     {
-        var ids = (await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct))
+        var ids = (await SeriesCapabilities.StudioProducerIdsAsync(db, workspaceId, ct))
             .Union(await db.StudioWorkspaces.Where(w => w.Id == workspaceId).Select(w => w.OwnerId).ToListAsync(ct))
             .Where(id => id != exceptUserId).ToList();
         var deactivated = await db.Users.Where(u => ids.Contains(u.Id) && !u.IsActive).Select(u => u.Id).ToListAsync(ct);

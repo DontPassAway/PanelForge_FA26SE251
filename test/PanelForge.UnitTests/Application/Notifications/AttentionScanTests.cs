@@ -40,7 +40,7 @@ public class AttentionScanTests
         db.AddRange(studio, series, setup, planned, later, thread,
             WorkspaceMember.Create(studio.Id, producer, WorkspaceRole.Producer),
             WorkspaceMember.Create(studio.Id, writer, WorkspaceRole.Writer),
-            SeriesMember.Create(series.Id, writer, WorkspaceRole.Writer));
+            TestSlot.Of(series.Id, writer, WorkspaceRole.Writer));
         await db.SaveChangesAsync();
         var now = DateTime.UtcNow;
         (await AttentionTestScan.Run(db, now)).Should().Be(0);

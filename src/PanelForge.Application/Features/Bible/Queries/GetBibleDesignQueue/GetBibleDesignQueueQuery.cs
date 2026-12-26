@@ -34,8 +34,8 @@ public sealed class GetBibleDesignQueueQueryHandler : IRequestHandler<GetBibleDe
         if (!bibleExists)
             return Result<IReadOnlyList<BibleDesignQueueItemDto>>.Failure("Series Bible không tồn tại.", ResultErrorCodes.NotFound);
 
-        if (query.AssignedTo is { } userId && !await _dbContext.SeriesMembers.AsNoTracking().AnyAsync(
-                m => m.SeriesId == query.SeriesId && m.UserId == userId && m.Role == WorkspaceRole.Artist && !m.IsDeleted, ct))
+        if (query.AssignedTo is { } userId && !await _dbContext.SeriesWorkSlots.AsNoTracking().AnyAsync(
+                s => s.SeriesId == query.SeriesId && s.UserId == userId && s.WorkType == WorkType.Artwork, ct))
             return Result<IReadOnlyList<BibleDesignQueueItemDto>>.Failure("Chỉ Artist của Series có thể xem việc vẽ của mình.", ResultErrorCodes.Forbidden);
 
         var items = await BibleDesignItems.LoadAsync(_dbContext, [query.SeriesId], includeStubs: false, ct,

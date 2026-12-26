@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Infrastructure.Services;
@@ -58,11 +59,12 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
 
         if (allowedRoles.Contains(member.Role)) return true;
 
-        // Spec D10: vai trò chuyên môn nằm ở Series; API cấp Studio (vd hàng chờ duyệt, mẫu khung) chấp nhận người
-        // giữ vai trò đó ở ít nhất một Series của Studio.
-        return await _dbContext.SeriesMembers.AnyAsync(sm =>
-            sm.UserId == userId && !sm.IsDeleted && allowedRoles.Contains(sm.Role) &&
-            _dbContext.Series.Any(s => s.Id == sm.SeriesId && s.WorkspaceId == workspaceId), cancellationToken);
+        // Plan 41: vai nghề không còn ở cấp Studio; API cấp Studio (vd hàng chờ duyệt, mẫu khung) chấp nhận người
+        // từng giữ việc tương ứng ở ít nhất một Series của Studio.
+        var types = allowedRoles.SelectMany(WorkTypes.SatisfyingRole).ToList();
+        return await _dbContext.SeriesWorkSlots.AnyAsync(s =>
+            s.UserId == userId && types.Contains(s.WorkType) &&
+            _dbContext.Series.Any(x => x.Id == s.SeriesId && x.WorkspaceId == workspaceId), cancellationToken);
     }
 
     public async Task<bool> IsMemberAsync(Guid userId, Guid workspaceId, CancellationToken cancellationToken = default)
@@ -149,14 +151,6 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         // Workspace Owner hoặc Producer luôn có toàn quyền trên các Series của Workspace
         if (await IsOwnerOrProducerAsync(userId, workspaceId.Value, cancellationToken)) return true;
 
-        // Thành viên Series được phân công riêng (chưa bị xóa mềm) VÀ còn là thành viên Active của Workspace
-        var isExplicitSeriesMember = await _dbContext.SeriesMembers
-                   .AnyAsync(sm => sm.SeriesId == seriesId && sm.UserId == userId && !sm.IsDeleted, cancellationToken)
-               && await _dbContext.WorkspaceMembers
-                   .AnyAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId
-                                  && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
-        if (isExplicitSeriesMember) return true;
-
         // Thành viên Active của Workspace được quyền truy cập Series thuộc Workspace
         return await _dbContext.WorkspaceMembers
             .AnyAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId
@@ -176,17 +170,14 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         var isOwnerOrProducer = await IsOwnerOrProducerAsync(userId, workspaceId.Value, cancellationToken);
         if (isOwnerOrProducer && allowedRoles.Contains(WorkspaceRole.Producer)) return true;
 
-        // Spec D10: quyền chuyên môn lấy theo vai trò trong Series, yêu cầu còn là thành viên Active của Workspace
+        // Plan 41: quyền nghề tính từ việc từng giữ trong Series (series_work_slots), yêu cầu còn là thành viên Active của Workspace
         var isActiveMember = isOwnerOrProducer || await _dbContext.WorkspaceMembers
             .AnyAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
         if (!isActiveMember) return false;
 
-        var seriesRole = await _dbContext.SeriesMembers
-            .Where(sm => sm.SeriesId == seriesId && sm.UserId == userId && !sm.IsDeleted)
-            .Select(sm => (WorkspaceRole?)sm.Role)
-            .FirstOrDefaultAsync(cancellationToken);
 
-        return seriesRole is { } r && allowedRoles.Contains(r);
+        var types = await SeriesCapabilities.WorkTypesOfAsync(_dbContext, seriesId, userId, cancellationToken);
+        return SeriesCapabilities.Satisfies(types, allowedRoles);
     }
 
     public async Task<WorkspaceRole?> GetSeriesMemberRoleAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default)
@@ -206,15 +197,10 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
             .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
         if (wsMember is null) return null;
 
-        var seriesMember = await _dbContext.SeriesMembers
-            .FirstOrDefaultAsync(sm => sm.SeriesId == seriesId && sm.UserId == userId && !sm.IsDeleted, cancellationToken);
+        if (SeriesCapabilities.PrimaryRole(await SeriesCapabilities.WorkTypesOfAsync(_dbContext, seriesId, userId, cancellationToken)) is { } role)
+            return role;
 
-        if (seriesMember != null)
-        {
-            return seriesMember.Role;
-        }
-
-        // Spec D10: ngoài Series chỉ Producer của Studio có vai trò; thành viên chưa được gán vào Series thì không có
+        // Ngoài việc trong Series chỉ Producer của Studio có vai trò; thành viên chưa được gán vào Series thì không có
         return wsMember.Role == WorkspaceRole.Producer ? WorkspaceRole.Producer : null;
     }
 

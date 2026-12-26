@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Bible.Common;
 using PanelForge.Application.Features.Bible.Models;
@@ -112,12 +113,9 @@ public sealed class RequestReworkBibleEntryRevisionCommandHandler : IRequestHand
             if (authRole.HasValue) return authRole;
         }
 
-        if (_dbContext.SeriesMembers is not null)
-        {
-            var sm = await _dbContext.SeriesMembers.AsNoTracking()
-                .FirstOrDefaultAsync(m => m.SeriesId == seriesId && m.UserId == userId && !m.IsDeleted, ct);
-            if (sm != null) return sm.Role;
-        }
+        if (_dbContext.SeriesWorkSlots is not null
+            && SeriesCapabilities.PrimaryRole(await SeriesCapabilities.WorkTypesOfAsync(_dbContext, seriesId, userId, ct)) is { } slotRole)
+            return slotRole;
 
         if (_dbContext.Series is not null)
         {

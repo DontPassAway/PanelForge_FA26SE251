@@ -47,6 +47,6 @@ internal sealed record AccountScope(IReadOnlyList<AccountStudio> Studios)
         var all = Studios.Select(s => s.Id).ToList();
         return db.Series.AsNoTracking().Where(s =>
             managed.Contains(s.WorkspaceId)
-            || (all.Contains(s.WorkspaceId) && s.Members.Any(m => m.UserId == userId && !m.IsDeleted)));
+            || (all.Contains(s.WorkspaceId) && db.SeriesWorkSlots.Any(w => w.SeriesId == s.Id && w.UserId == userId)));
     }
 }

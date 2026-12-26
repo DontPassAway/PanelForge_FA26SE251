@@ -71,7 +71,7 @@ public class TaskGridHandlerTests
         public readonly List<StageTaskSubmission> Submissions = [];
         public readonly List<Notification> Notifications = [];
         public readonly List<User> Users = [];
-        public readonly List<SeriesMember> SeriesMembers = [];
+        public readonly List<SeriesWorkSlot> SeriesWorkSlots = [];
         public readonly List<AssetReference> Artwork;
         public readonly List<PanelForge.Domain.Entities.Audit.AuditLog> AuditLogs = [];
         public readonly List<AiImageDraft> AiDrafts = [];
@@ -89,12 +89,12 @@ public class TaskGridHandlerTests
         {
             _members.Add(WorkspaceMember.Create(_workspaceId, userId,
                 role == WorkspaceRole.Producer ? WorkspaceRole.Producer : WorkspaceRole.Member, status));
-            if (role != WorkspaceRole.Producer) SeriesMembers.Add(SeriesMember.Create(_seriesId, userId, role));
+            if (WorkTypes.FromRole(role) is not null) SeriesWorkSlots.Add(TestSlot.Of(_seriesId, userId, role));
         }
         public void RemoveMember(Guid userId)
         {
             _members.RemoveAll(m => m.UserId == userId);
-            SeriesMembers.RemoveAll(m => m.UserId == userId);
+            SeriesWorkSlots.RemoveAll(m => m.UserId == userId);
         }
         private readonly Guid _seriesId;
         public Task<Result<AutoAssignPlanDto>> Plan() =>
@@ -167,10 +167,11 @@ public class TaskGridHandlerTests
                 .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) => ids.ToDictionary(id => id, _ => 7L));
             PageRepo.Setup(p => p.GetStreamVersionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(7);
             Db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(_members));
-            Db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(SeriesMembers));
+            Db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(SeriesWorkSlots));
             Db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
             Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
             Db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(AuditLogs));
+            Db.EnsureWorkSets();
         }
 
         /// <summary>Sinh ô, chỉ giao Pencil cả 2 trang cho Artist rồi làm xong Pencil (không cổng: nộp là duyệt).</summary>
@@ -278,7 +279,7 @@ public class TaskGridHandlerTests
 
         var lot = f.LotOf(f.Cell(f.Lettering, 0));
         lot.AssigneeUserId.Should().Be(f.ArtistId);
-        lot.AssignedRole.Should().Be(WorkspaceRole.Artist, "lưu vai trò thật của người nhận");
+        lot.AssignedRole.Should().Be(WorkspaceRole.Letterer, "plan 41: lô ghi vai của công đoạn, tức loại việc Lettering");
     }
 
     [Fact]
@@ -877,11 +878,11 @@ public class TaskGridHandlerTests
         var f = new Fixture();
         await f.Generate();
 
-        // Letterer không được giữ công đoạn vẽ (Pencil); chiều ngược lại Artist được đặt chữ (BR-31)
+        // Plan 41: không còn kiểm vai nghề; người giữ Duyệt không nhận việc vẽ, cả lần giao bị huỷ (SWS-D6)
         (await f.Assign(false,
                 f.Lot(f.Lettering, f.ArtistId, f.Cell(f.Lettering, 0)),
-                f.Lot(f.Pencil, f.LettererId, f.Cell(f.Pencil, 0))))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+                f.Lot(f.Pencil, f.EditorId, f.Cell(f.Pencil, 0))))
+            .ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
         f.Cell(f.Lettering, 0).Status.Should().Be(StageTaskStatus.Unassigned);
         f.Lots.Should().BeEmpty();
         f.Cell(f.Pencil, 0).Status.Should().Be(StageTaskStatus.Unassigned);
@@ -1602,6 +1603,35 @@ public class TaskGridHandlerTests
         color.Status.Should().Be(StageTaskStatus.Approved);
         newest.Status.Should().Be(SubmissionStatus.Approved);
         old.Status.Should().Be(SubmissionStatus.Superseded);
+    }
+
+    /// <summary>Plan 41 SWS-D4: người đang giữ việc chữ ở Series không mở duyệt được, 409 WORK_CONFLICT, ô giữ nguyên.</summary>
+    [Fact]
+    public async Task ClaimStageTaskReview_ByLetterer_Returns409()
+    {
+        var f = new Fixture();
+        var color = await SubmitColorPageOne(f);
+
+        var result = await new ClaimStageTaskReviewCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, color.Id, f.LettererId, Open: true), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
+        color.Status.Should().Be(StageTaskStatus.Submitted);
+        f.SeriesWorkSlots.Should().NotContain(s => s.UserId == f.LettererId && s.WorkType == WorkType.Review);
+    }
+
+    /// <summary>Plan 41 SWS-D4: giao lô Duyệt cho người đang giữ Vẽ bị chặn cả lần giao.</summary>
+    [Fact]
+    public async Task AssignStageTaskLots_ReviewToArtist_Returns409WorkConflict()
+    {
+        var f = new Fixture();
+        await f.Generate();
+
+        var chapterReview = f.Tasks.Single(t => t.PipelineStageId == f.Review.Id && t.PageId == null);
+        var result = await f.Assign(false, f.Lot(f.Review, f.ArtistId, chapterReview));
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
+        f.Lots.Should().BeEmpty();
     }
 
     /// <summary>TASK-38: Editor đã mở duyệt (UnderReview) thì Artist không nộp bản mới được, 409 kèm lý do; bản đang chờ giữ nguyên.</summary>
@@ -2553,7 +2583,7 @@ public class TaskGridHandlerTests
     public async Task RequestChanges_ReworkRound3_NotifiesProducer_Round2DoesNot()
     {
         var f = new Fixture();
-        f.SeriesMembers.Add(SeriesMember.Create(f.Chapter.SeriesId, f.ProducerId, WorkspaceRole.Producer));
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
         var color = (await f.SubmitColorBothPages())[0];
         var panel = f.Panels.First(p => p.PageId == color.PageId);
         var handler = new RequestStageTaskChangesCommandHandler(f.Db.Object, f.PageRepo.Object);

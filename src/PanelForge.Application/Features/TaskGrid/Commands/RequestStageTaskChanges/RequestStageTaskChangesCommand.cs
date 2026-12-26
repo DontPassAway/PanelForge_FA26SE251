@@ -6,7 +6,7 @@ using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.Assignments.Models;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Features.MemberWork.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.TaskGrid.Commands.AssignStageTaskLots;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
@@ -170,7 +170,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
 
         // UHC-P2/UHC-08: phiếu sửa không gắn cho người đã rời. Ô nhận mà người giữ đã rời thì giao người khác hoặc để Producer giao.
         var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        var activeUsers = await SeriesRoles.ActiveUserIdsAsync(_db, workspaceId, chapter.SeriesId, ct);
+        var activeUsers = await SeriesCapabilities.ActiveUserIdsAsync(_db, workspaceId, ct);
         bool HolderLeft(StageTask t) => HolderOf(t) is { } h && !activeUsers.Contains(h);
         var departed = items.Select(i => TargetFor(i.Layer) ?? task).Distinct()
             .Where(t => HolderLeft(t) || (HolderOf(t) is null && HolderLeft(task)))
@@ -244,7 +244,7 @@ public sealed class RequestStageTaskChangesCommandHandler : IRequestHandler<Requ
                     .Where(p => p.Id == pageId)
                     .Select(p => (int?)p.PageNumber)
                     .FirstOrDefaultAsync(ct);
-                var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct);
+                var producerIds = await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(_db, chapter.SeriesId, ct);
                 foreach (var rTask in highReworkTasks)
                 {
                     var stName = stageById.GetValueOrDefault(rTask.PipelineStageId)?.Name ?? "Công đoạn";

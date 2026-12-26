@@ -127,6 +127,8 @@ public static class DemoComicSeeder
         PanelForgeDbContext db, IPageRepository pages, IAssetStorage storage, Guid workspaceId, DemoSeries[] seriesList,
         CancellationToken ct)
     {
+        var crewIds = Members.Select(m => m.UserId).ToList();
+        var crew = (await db.Users.Where(u => crewIds.Contains(u.Id)).Select(u => u.Id).ToListAsync(ct)).ToHashSet();
         foreach (var d in seriesList)
         {
             var series = Series.Create(workspaceId, d.Title, d.Direction, d.Synopsis, d.Genre, d.Format);
@@ -139,6 +141,9 @@ public static class DemoComicSeeder
             series.SetCover(coverSha);
             db.Series.Add(series);
             db.SeriesBibles.Add(SeriesBible.Create(d.Id, workspaceId, "Series Bible", "Series Bible mặc định"));
+            foreach (var (userId, role) in Members.Where(m => crew.Contains(m.UserId)))
+                if (WorkTypes.FromRole(role) is { } work)
+                    db.SeriesWorkSlots.Add(SeriesWorkSlot.Create(d.Id, userId, work, isDefault: true, Guid.Empty));
         }
         await db.SaveChangesAsync(ct);
 
@@ -198,7 +203,9 @@ public static class DemoComicSeeder
         var existingMembers = await db.WorkspaceMembers.IgnoreQueryFilters()
             .Where(m => m.WorkspaceId == workspaceId).Select(m => m.UserId).ToListAsync(ct);
         foreach (var (userId, role) in Members.Where(m => existingUsers.Contains(m.UserId) && !existingMembers.Contains(m.UserId)))
-            db.WorkspaceMembers.Add(WorkspaceMember.Create(workspaceId, userId, role));
+            // Plan 41 SWS-D1: Studio chỉ có Producer, Publisher, Member; việc trong Series nằm ở khe.
+            db.WorkspaceMembers.Add(WorkspaceMember.Create(workspaceId, userId,
+                WorkTypes.FromRole(role) is null ? role : WorkspaceRole.Member));
         await db.SaveChangesAsync(ct);
     }
 

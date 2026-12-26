@@ -47,9 +47,9 @@ public sealed class StartChapterProductionTests
             Db.WorkspaceMembers.AddRange(
                 WorkspaceMember.Create(studio.Id, WriterId, WorkspaceRole.Writer),
                 WorkspaceMember.Create(studio.Id, ArtistId, WorkspaceRole.Artist));
-            Db.SeriesMembers.AddRange(
-                SeriesMember.Create(series.Id, WriterId, WorkspaceRole.Writer),
-                SeriesMember.Create(series.Id, ArtistId, WorkspaceRole.Artist));
+            Db.SeriesWorkSlots.AddRange(
+                TestSlot.Of(series.Id, WriterId, WorkspaceRole.Writer),
+                TestSlot.Of(series.Id, ArtistId, WorkspaceRole.Artist));
             for (var pageNumber = 1; pageNumber <= pageCount; pageNumber++)
                 Db.Pages.Add(Page.CreateNew(Chapter.Id, pageNumber, LayoutFormat.StandardPage, 1200, 1800, 300));
             Db.ScriptLines.Add(ScriptLine.Create(Chapter.Id, 1, stageDirection: "Opening action"));

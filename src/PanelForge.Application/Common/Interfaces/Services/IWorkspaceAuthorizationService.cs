@@ -32,7 +32,7 @@ public interface IWorkspaceAuthorizationService
     Task<Guid?> GetSeriesIdOfPanelAsync(Guid panelId, CancellationToken cancellationToken = default);
 
 
-    /// <summary>Kiểm tra xem người dùng có phải là thành viên của Series hay không (Workspace Owner / Producer luôn có quyền, thành viên khác phải có trong SeriesMember).</summary>
+    /// <summary>Kiểm tra xem người dùng có phải là thành viên của Series hay không (Workspace Owner / Producer luôn có quyền, thành viên Active khác của Studio cũng đọc được; quyền ghi theo khe việc, plan 41).</summary>
     Task<bool> IsSeriesMemberAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default);
 
     /// <summary>Kiểm tra vai trò cấp Series: Workspace Owner/Producer chỉ qua khi <paramref name="allowedRoles"/> có Producer; ngoài ra cần vai trò Series khớp (IMP-0.1).</summary>

@@ -4,7 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
 
@@ -86,8 +86,7 @@ public sealed class UpsertTranslationElementCommandHandler
         var expectedVersion = cmd.ExpectedVersion;
         if (cmd.AcceptanceToken is { } token)
         {
-            var role = await SeriesRoles.RoleOfAsync(_db, guard.Value!.WorkspaceId, chapter.SeriesId, cmd.UserId, ct);
-            if (role != WorkspaceRole.Letterer && !(role == WorkspaceRole.Editor && EditionWorkGuard.IsAiSeries(chapter.Series)))
+            if (!await EditionWorkGuard.IsTranslatorAsync(_db, guard.Value!.WorkspaceId, chapter.SeriesId, cmd.UserId, ct))
                 return Fail("Chỉ Letterer được giao trang mới có thể chấp nhận gợi ý.", ResultErrorCodes.Forbidden);
             ticket = token.Length is > 0 and <= 32_768 ? _suggestionTokens?.Read(token) : null;
             if (ticket is null)

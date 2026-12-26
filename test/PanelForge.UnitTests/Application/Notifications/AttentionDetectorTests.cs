@@ -32,8 +32,8 @@ public class AttentionDetectorTests
         var pipeline = PipelineDefinition.Create(studio.Id, "Manga", seriesId: _series.Id);
         _ink = pipeline.AddStage("Ink", "ink", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
         _db.AddRange(studio, _series, pipeline,
-            WorkspaceMember.Create(studio.Id, _editor, WorkspaceRole.Member), SeriesMember.Create(_series.Id, _editor, WorkspaceRole.Editor),
-            WorkspaceMember.Create(studio.Id, _artist, WorkspaceRole.Member), SeriesMember.Create(_series.Id, _artist, WorkspaceRole.Artist),
+            WorkspaceMember.Create(studio.Id, _editor, WorkspaceRole.Member), TestSlot.Of(_series.Id, _editor, WorkspaceRole.Editor),
+            WorkspaceMember.Create(studio.Id, _artist, WorkspaceRole.Member), TestSlot.Of(_series.Id, _artist, WorkspaceRole.Artist),
             WorkspaceMember.Create(studio.Id, _publisher, WorkspaceRole.Publisher));
         _db.SaveChanges();
     }

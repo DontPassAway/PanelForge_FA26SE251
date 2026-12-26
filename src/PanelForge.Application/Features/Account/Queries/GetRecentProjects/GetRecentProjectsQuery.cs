@@ -36,7 +36,14 @@ public sealed class GetRecentProjectsQueryHandler(IPanelForgeDbContext db)
                 SeriesAt = s.UpdatedAt ?? s.CreatedAt,
                 ChapterAt = s.Chapters.Max(c => (DateTime?)(c.UpdatedAt ?? c.CreatedAt)),
                 ChapterCount = s.Chapters.Count,
-                Role = s.Members.Where(m => m.UserId == query.UserId && !m.IsDeleted).Select(m => (WorkspaceRole?)m.Role).FirstOrDefault()
+                // Plan 41: vai chính từ khe việc, cùng thứ ưu tiên với SeriesCapabilities.PrimaryRole
+                Role = db.SeriesWorkSlots.Where(w => w.SeriesId == s.Id && w.UserId == query.UserId)
+                    .OrderBy(w => w.WorkType == WorkType.Review ? 0 : w.WorkType == WorkType.Script ? 1
+                        : w.WorkType == WorkType.Artwork ? 2 : w.WorkType == WorkType.Lettering ? 3 : 4)
+                    .Select(w => (WorkspaceRole?)(w.WorkType == WorkType.Review ? WorkspaceRole.Editor
+                        : w.WorkType == WorkType.Script ? WorkspaceRole.Writer
+                        : w.WorkType == WorkType.Artwork ? WorkspaceRole.Artist : WorkspaceRole.Letterer))
+                    .FirstOrDefault()
             })
             .OrderByDescending(s => s.ChapterAt > s.SeriesAt ? s.ChapterAt : s.SeriesAt).ThenBy(s => s.Id)
             .Take(Math.Clamp(query.Limit, 1, 50))

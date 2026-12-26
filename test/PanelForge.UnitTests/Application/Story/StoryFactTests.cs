@@ -36,7 +36,7 @@ public class StoryFactTests
         db.SeriesBibles.Add(bible);
         db.WorkspaceMembers.AddRange(WorkspaceMember.Create(studio.Id, writer, WorkspaceRole.Member),
             WorkspaceMember.Create(studio.Id, reader, WorkspaceRole.Member));
-        db.SeriesMembers.Add(SeriesMember.Create(series.Id, writer, WorkspaceRole.Writer));
+        db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, writer, WorkspaceRole.Writer));
         db.SaveChanges();
     }
 
@@ -63,12 +63,12 @@ public class StoryFactTests
         Assert.Throws<ArgumentException>(() => new StoryFact(series.Id, hero.Id, predicate, null, value, 2, end, "Manual", writer));
 
     [Theory]
-    [InlineData(WorkspaceRole.Publisher)]
     [InlineData(WorkspaceRole.Letterer)]
     [InlineData(WorkspaceRole.Artist)]
     public async Task WriterControlsFactsAndReadersSeeEffectiveInterval(WorkspaceRole role)
     {
-        db.SeriesMembers.Add(SeriesMember.Create(series.Id, reader, role));
+        // Plan 41: Publisher không còn dòng ở Series (vai cấp Studio, Q44); quyền đọc của Publisher nằm ở StudioPublisherMembershipTests
+        db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, reader, role));
         await db.SaveChangesAsync();
         var body = new FactInput(hero.Id, "Status", null, "Dead", 1.5m, null);
         Assert.Equal(ResultErrorCodes.Forbidden, (await Handler.Handle(new CreateFactCommand(series.Id, reader, body), default)).ErrorCode);

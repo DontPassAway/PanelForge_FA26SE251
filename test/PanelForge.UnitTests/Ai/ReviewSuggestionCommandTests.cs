@@ -254,7 +254,7 @@ public class ReviewSuggestionCommandTests
         h.Db.Series.Add(otherSeries);
         h.Db.WorkspaceMembers.Add(PanelForge.Domain.Entities.Workspaces.WorkspaceMember.Create(
             AiDemoSeeder.WorkspaceId, foreignWriter, WorkspaceRole.Writer));
-        h.Db.SeriesMembers.Add(SeriesMember.Create(otherSeries.Id, foreignWriter, WorkspaceRole.Writer));
+        h.Db.SeriesWorkSlots.Add(TestSlot.Of(otherSeries.Id, foreignWriter, WorkspaceRole.Writer));
         await h.Db.SaveChangesAsync();
 
         var result = await h.ReviewAsync(script.Id, AiSuggestionStatus.Rejected, foreignWriter, reason: "Không phải series của tôi");

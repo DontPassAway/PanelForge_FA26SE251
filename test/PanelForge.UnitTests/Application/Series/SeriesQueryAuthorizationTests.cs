@@ -18,6 +18,7 @@ public class SeriesQueryAuthorizationTests
 {
     private readonly Mock<IPanelForgeDbContext> _dbContextMock;
     private readonly Mock<IWorkspaceAuthorizationService> _authServiceMock;
+    private readonly List<SeriesWorkSlot> _slots = [];
 
     public SeriesQueryAuthorizationTests()
     {
@@ -30,6 +31,7 @@ public class SeriesQueryAuthorizationTests
         // COL-07, COL-16: tên nguyên tác và quyền sửa thông tin Series
         _dbContextMock.Setup(db => db.Users).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Identity.User>()));
         _dbContextMock.Setup(db => db.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
+        _dbContextMock.Setup(db => db.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(_slots));
     }
 
     [Fact]
@@ -69,12 +71,12 @@ public class SeriesQueryAuthorizationTests
         var writerId = Guid.NewGuid();
 
         var s1 = Series.Create(workspaceId, "Assigned Series", ReadingDirection.RightToLeft);
-        s1.Members.Add(SeriesMember.Create(s1.Id, Guid.NewGuid(), WorkspaceRole.Editor));
-        var member = SeriesMember.Create(s1.Id, writerId, WorkspaceRole.Writer);
-        s1.Members.Add(member);
+        _slots.Add(TestSlot.Of(s1.Id, Guid.NewGuid(), WorkspaceRole.Editor));
+        var member = TestSlot.Of(s1.Id, writerId, WorkspaceRole.Writer);
+        _slots.Add(member);
 
         var s2 = Series.Create(workspaceId, "Unassigned Series", ReadingDirection.RightToLeft);
-        s2.Members.Add(SeriesMember.Create(s2.Id, Guid.NewGuid(), WorkspaceRole.Artist));
+        _slots.Add(TestSlot.Of(s2.Id, Guid.NewGuid(), WorkspaceRole.Artist));
 
         var seriesList = new List<Series> { s1, s2 };
         _dbContextMock.Setup(db => db.Series).Returns(DbSetMockHelper.CreateDbSetMock(seriesList));

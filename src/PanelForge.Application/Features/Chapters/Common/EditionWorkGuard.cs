@@ -6,7 +6,7 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.CanvasElements.Common;
 using PanelForge.Application.Features.Chapters.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -136,18 +136,22 @@ internal static class EditionWorkGuard
             e.Gloss, e.GlossX, e.GlossY);
     }
 
-    /// <summary>Quyết định 11: Người được giao bắt buộc phải là Letterer của Series. Null = hợp lệ.</summary>
-    public static async Task<string?> AssigneeErrorAsync(
-        IPanelForgeDbContext db, EditionWorkContext ctx, Guid assigneeUserId, CancellationToken ct)
+    /// <summary>
+    /// Plan 41 (SWS-D10): người dịch là thành viên Studio nhận được việc (không phải Publisher) và không bị luật xung đột chặn
+    /// (đã nhận Duyệt ở Series thì không dịch được). Qua thì thêm khe Translation. Null = hợp lệ.
+    /// </summary>
+    public static async Task<(string Message, string Code)?> AssigneeErrorAsync(
+        IPanelForgeDbContext db, EditionWorkContext ctx, Guid assigneeUserId, Guid assignedById, CancellationToken ct)
     {
-        var role = await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, assigneeUserId, ct);
-        // Quyết định 2026-12-06 (Plan 19): series dùng AI không có Letterer, Editor tự chèn chữ và dịch trước khi nộp chương.
-        if (role == WorkspaceRole.Letterer || (role == WorkspaceRole.Editor && IsAiSeries(ctx.Chapter.Series)))
-            return null;
-        return IsAiSeries(ctx.Chapter.Series)
-            ? "Người làm bản dịch phải là Letterer hoặc Editor của Series."
-            : "Người làm bản dịch phải là Letterer của Series.";
+        if (!(await SeriesCapabilities.AssignableUserIdsAsync(db, ctx.WorkspaceId, ct)).Contains(assigneeUserId))
+            return ("Người làm bản dịch phải là thành viên đang hoạt động của Studio (không phải Publisher).", ResultErrorCodes.Validation);
+        return await WorkConflictValidator.EnsureCanTakeAsync(db, ctx.Chapter.SeriesId, assigneeUserId, WorkType.Translation, assignedById, ct)
+            is { } conflict ? (conflict.Message, ResultErrorCodes.WorkConflict) : null;
     }
+
+    /// <summary>Người dịch của Series: giữ việc Dịch (hoặc Chữ). Cùng với kiểm người được giao trang.</summary>
+    public static Task<bool> IsTranslatorAsync(IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct) =>
+        SeriesCapabilities.HasRoleAsync(db, workspaceId, seriesId, userId, WorkspaceRole.Letterer, ct);
 
     /// <summary>Báo người được giao (dùng loại AssignmentAssigned, gắn chương).</summary>
     public static Notification AssignedNotification(EditionWorkContext ctx, Guid assigneeUserId) =>
@@ -177,8 +181,8 @@ internal static class EditionWorkGuard
         CancellationToken ct)
     {
         var recipients = new HashSet<Guid>();
-        recipients.UnionWith(await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, chapter.SeriesId, ct));
-        recipients.UnionWith(await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct));
+        recipients.UnionWith(await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(db, chapter.SeriesId, ct));
+        recipients.UnionWith(await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct));
         recipients.Remove(actorUserId);
 
         var langUpper = language.ToUpperInvariant();
@@ -204,7 +208,7 @@ internal static class EditionWorkGuard
     public static async Task<bool> IsSeriesProducerAsync(
         IPanelForgeDbContext db, Guid workspaceId, Guid seriesId, Guid userId, CancellationToken ct)
     {
-        var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
+        var producerIds = await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
         if (producerIds.Contains(userId)) return true;
 
         return await IsProducerAsync(db, workspaceId, userId, ct);
@@ -247,7 +251,7 @@ internal static class EditionWorkGuard
         var approvedPencils = tasks.Where(t => t.PipelineStageId == pencil.Id && !t.IsInputOutdated
             && t.Status == StageTaskStatus.Approved).ToList();
         if (approvedPencils.Count == 0) return locks;
-        var editors = (await SeriesRoles.UserIdsWithRoleAsync(db, chapter.Series.WorkspaceId,
+        var editors = (await SeriesCapabilities.UserIdsWithRoleAsync(db, chapter.Series.WorkspaceId,
             chapter.SeriesId, WorkspaceRole.Editor, ct)).ToHashSet();
 
         // Pencil nay luôn có cổng Editor. Pencil tự duyệt khi series còn tắt cổng (không có người duyệt) vẫn tính là đã duyệt
@@ -263,10 +267,6 @@ internal static class EditionWorkGuard
     public const string AiSubmittedLock = "aiSubmitted";
 
     public static bool IsAiSeries(PanelForge.Domain.Entities.Content.Series? series) => series is not null && series.AiImageLevel != AiImageLevel.Off;
-
-    /// <summary>Vai trò được làm bản dịch: Letterer; series bật ảnh AI thì cả Editor (Plan 19 §6.7).</summary>
-    public static bool IsTranslatorRole(WorkspaceRole? role, PanelForge.Domain.Entities.Content.Series? series)
-        => role == WorkspaceRole.Letterer || (role == WorkspaceRole.Editor && IsAiSeries(series));
 
     public static string TranslationLockMessage(string reason) => reason == AiSubmittedLock
         ? "Chương chưa có lưới việc. Nhờ Producer tạo lưới việc để dịch tiếp."

@@ -67,11 +67,12 @@ public static class DemoProductionSeeder
         SetId(series, SeriesId);
         db.Series.Add(series);
         db.SeriesBibles.Add(SeriesBible.Create(SeriesId, workspaceId, "Series Bible", "Series Bible mặc định"));
-        db.SeriesMembers.AddRange(
-            SeriesMember.Create(SeriesId, Writer, WorkspaceRole.Writer),
-            SeriesMember.Create(SeriesId, Artist, WorkspaceRole.Artist),
-            SeriesMember.Create(SeriesId, Letterer, WorkspaceRole.Letterer),
-            SeriesMember.Create(SeriesId, Editor, WorkspaceRole.Editor));
+        // Plan 41: mỗi người một loại việc; Editor chỉ Duyệt, không ai vừa làm vừa duyệt.
+        db.SeriesWorkSlots.AddRange(
+            SeriesWorkSlot.Create(SeriesId, Writer, WorkType.Script, isDefault: true, Guid.Empty),
+            SeriesWorkSlot.Create(SeriesId, Artist, WorkType.Artwork, isDefault: true, Guid.Empty),
+            SeriesWorkSlot.Create(SeriesId, Letterer, WorkType.Lettering, isDefault: true, Guid.Empty),
+            SeriesWorkSlot.Create(SeriesId, Editor, WorkType.Review, isDefault: true, Guid.Empty));
         await db.SaveChangesAsync(ct);
         await DemoPipelineSeeder.EnsureAsync(db, ct, [SeriesId]);
 

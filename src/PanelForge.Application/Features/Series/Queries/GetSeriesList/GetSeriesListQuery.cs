@@ -6,6 +6,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Features.Series.Models;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Series.Queries.GetSeriesList;
@@ -41,10 +42,10 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
             .AsNoTracking()
             .Where(s => s.WorkspaceId == query.WorkspaceId);
 
-        // 2. Nếu là vai trò chuyên môn khác (Writer, Artist, Letterer, Editor), chỉ thấy những Series được phân công (SeriesMember)
+        // 2. Member chỉ thấy Series mình từng có việc (plan 41: khe việc, kể cả khe đã kết thúc để còn đọc, SWS-D12)
         if (!seesAllSeries)
         {
-            dbQuery = dbQuery.Where(s => s.Members.Any(sm => sm.UserId == query.UserId && !sm.IsDeleted));
+            dbQuery = dbQuery.Where(s => _dbContext.SeriesWorkSlots.Any(w => w.SeriesId == s.Id && w.UserId == query.UserId));
         }
 
         if (!string.IsNullOrWhiteSpace(query.SearchTerm))
@@ -80,10 +81,7 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 s.AllowSoloCreatorReview,
                 s.Workspace != null && s.Workspace.OwnerId == query.UserId
                     ? WorkspaceRole.Producer
-                    : s.Members
-                        .Where(sm => sm.UserId == query.UserId && !sm.IsDeleted)
-                        .Select(sm => (WorkspaceRole?)sm.Role)
-                        .FirstOrDefault() ?? (isOwnerOrProducer ? WorkspaceRole.Producer : (WorkspaceRole?)null),
+                    : isOwnerOrProducer ? WorkspaceRole.Producer : null,
                 s.AiImageLevel,
                 s.AiReviewMode,
                 s.ColorMode,
@@ -101,6 +99,18 @@ public sealed class GetSeriesListQueryHandler : IRequestHandler<GetSeriesListQue
                 s.OwnershipMode == SeriesOwnershipMode.CoProduced ? s.Chapters.Any(c => c.IsScriptFrozen) : s.Chapters.Any()
             ))
             .ToListAsync(cancellationToken);
+
+        // Plan 41: vai trong Series lấy từ khe việc của người gọi (ưu tiên hơn vai Producer của Studio, như trước)
+        var ids = list.Select(s => s.Id).ToList();
+        var work = (await _dbContext.SeriesWorkSlots.AsNoTracking()
+                .Where(w => w.UserId == query.UserId && ids.Contains(w.SeriesId))
+                .Select(w => new { w.SeriesId, w.WorkType })
+                .ToListAsync(cancellationToken))
+            .GroupBy(w => w.SeriesId)
+            .ToDictionary(g => g.Key, g => SeriesCapabilities.PrimaryRole(g.Select(w => w.WorkType).ToHashSet()));
+        var isOwner = await _dbContext.StudioWorkspaces.AnyAsync(w => w.Id == query.WorkspaceId && w.OwnerId == query.UserId, cancellationToken);
+        if (!isOwner)
+            list = [.. list.Select(s => s with { CurrentUserRole = work.GetValueOrDefault(s.Id) ?? s.CurrentUserRole })];
 
         return Result<IReadOnlyList<SeriesDto>>.Success(list);
     }

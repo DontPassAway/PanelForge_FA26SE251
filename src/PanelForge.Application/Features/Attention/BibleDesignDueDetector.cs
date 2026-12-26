@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -36,7 +36,7 @@ public sealed class BibleDesignDueDetector(IPanelForgeDbContext db) : IAttention
                         row.entry.AssignmentDueDateFor(revision) is not { } due || due > dueDay) continue;
                     var overdue = due < DateOnly.FromDateTime(ctx.Now);
                     var recipients = new List<Guid> { artist };
-                    if (overdue) recipients.AddRange(await SeriesRoles.UserIdsWithRoleAsync(db, row.WorkspaceId, row.SeriesId, WorkspaceRole.Editor, ct));
+                    if (overdue) recipients.AddRange(await SeriesCapabilities.UserIdsWithRoleAsync(db, row.WorkspaceId, row.SeriesId, WorkspaceRole.Editor, ct));
                     Add(AttentionKind.BibleDesignDue, NotificationType.BibleDesignDue, overdue, recipients.Distinct(),
                         overdue ? $"Thiết kế {name} đã quá hạn" : $"Thiết kế {name} sắp đến hạn", $"Hạn nộp concept {due:yyyy-MM-dd}.");
                 }

@@ -143,7 +143,7 @@ public sealed class UseDownloadAndRule2Tests
         var artist2 = User.Create("artist2@panelforge.local", "Artist 2");
         _db.Users.Add(artist2);
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(s.Series.WorkspaceId, artist2.Id, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(s.Series.Id, artist2.Id, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(s.Series.Id, artist2.Id, WorkspaceRole.Artist));
         var lot2 = StageTaskLot.Create(s.Series.Id, s.Chapter.Id, s.Stage.Id, artist2.Id, WorkspaceRole.Artist, s.Producer, null, null);
         _db.StageTaskLots.Add(lot2);
         s.Cell.AssignTo(lot2.Id, true);
@@ -764,7 +764,7 @@ public sealed class UseDownloadAndRule2Tests
         var artist2 = User.Create("ink2@panelforge.local", "Ink 2");
         _db.AddRange(pencilCell, pencilDraft, pencilArt, pencilSub, manualInkRef, artist2,
             WorkspaceMember.Create(s.Series.WorkspaceId, artist2.Id, WorkspaceRole.Member),
-            SeriesMember.Create(s.Series.Id, artist2.Id, WorkspaceRole.Artist));
+            TestSlot.Of(s.Series.Id, artist2.Id, WorkspaceRole.Artist));
         await _db.SaveChangesAsync();
 
         // Bàn giao ô Ink cho Artist 2 với chế độ Restart -> chép bản Pencil AI sang Ink v2 kèm nguồn AI
@@ -807,7 +807,7 @@ public sealed class UseDownloadAndRule2Tests
         Assert.Equal(ResultErrorCodes.Forbidden, (await UseAsync(s.Series.Id, preexisting.Id, s.Producer)).ErrorCode);
 
         // Thêm SeriesMember Artist cho chủ Studio (ROLE-04) -> cả Create và Use đều thành công
-        _db.SeriesMembers.Add(SeriesMember.Create(s.Series.Id, s.Producer, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(s.Series.Id, s.Producer, WorkspaceRole.Artist));
         await _db.SaveChangesAsync();
 
         var ownerCmd = new CreateAiPageDraftCommand(s.Chapter.Id, s.Page.Id, s.Stage.Id, s.Producer);

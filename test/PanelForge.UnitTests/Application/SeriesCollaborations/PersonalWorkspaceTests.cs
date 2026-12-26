@@ -55,7 +55,7 @@ public class PersonalWorkspaceTests
         first.IsSuccess.Should().BeTrue(first.ErrorMessage);
         first.Value!.Kind.Should().Be(WorkspaceKind.Personal);
         first.Value.CurrentUserRole.Should().Be(WorkspaceRole.Writer);
-        _db.WorkspaceMembers.Single(m => m.WorkspaceId == first.Value.Id).Role.Should().Be(WorkspaceRole.Writer);
+        _db.WorkspaceMembers.Single(m => m.WorkspaceId == first.Value.Id).Role.Should().Be(WorkspaceRole.Member, "plan 41: Studio chỉ có Producer, Publisher, Member");
         (await Auth.GetMemberRoleAsync(_writer.Id, first.Value.Id)).Should().Be(WorkspaceRole.Writer);
 
         var second = await new CreatePersonalWorkspaceCommandHandler(_db).Handle(new CreatePersonalWorkspaceCommand(_writer.Id), default);
@@ -79,8 +79,8 @@ public class PersonalWorkspaceTests
     {
         var (_, seriesId) = await PersonalSeriesAsync();
 
-        _db.SeriesMembers.Single(m => m.SeriesId == seriesId).Should().Match<PanelForge.Domain.Entities.Content.SeriesMember>(
-            m => m.UserId == _writer.Id && m.Role == WorkspaceRole.Writer);
+        _db.SeriesWorkSlots.Single(m => m.SeriesId == seriesId).Should().Match<PanelForge.Domain.Entities.Content.SeriesWorkSlot>(
+            m => m.UserId == _writer.Id && m.WorkType == WorkType.Script && m.IsDefault);
         (await Auth.GetSeriesMemberRoleAsync(_writer.Id, seriesId)).Should().Be(WorkspaceRole.Writer);
         (await Auth.HasSeriesRoleAsync(_writer.Id, seriesId, [WorkspaceRole.Producer])).Should().BeFalse();
     }

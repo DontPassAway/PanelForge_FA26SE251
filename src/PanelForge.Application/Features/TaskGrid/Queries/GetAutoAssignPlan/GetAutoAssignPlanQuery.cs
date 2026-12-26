@@ -1,5 +1,5 @@
 using MediatR;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -8,6 +8,7 @@ using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
+using PanelForge.Domain.Rules;
 
 namespace PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
 
@@ -40,10 +41,9 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
         var seriesIds = await _db.Series.AsNoTracking()
             .Where(s => s.WorkspaceId == workspaceId).Select(s => s.Id).ToListAsync(ct);
-        // D10: ứng viên theo vai trò Series (Producer của Studio vẫn tính)
-        var members = (await SeriesRoles.AssignableRoleMapAsync(_db, workspaceId, chapter.SeriesId, ct))
-            .Select(kv => new { UserId = kv.Key, Role = kv.Value }).ToList();
-        var memberIds = members.Select(m => m.UserId).ToList();
+        // Plan 41: ứng viên là thành viên Studio nhận được việc; theo từng công đoạn lọc luật xung đột (risk 6)
+        var assignable = await SeriesCapabilities.AssignableUserIdsAsync(_db, workspaceId, ct);
+        var memberIds = assignable.ToList();
         var names = await _db.Users.AsNoTracking().Where(u => memberIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.FullName, ct);
 
@@ -89,6 +89,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
         var skipped = new List<AutoAssignSkippedDto>();
         var unassigned = tasks.Where(t => t.AwaitsAssignee).ToList();
 
+        var planned = new Dictionary<Guid, HashSet<WorkType>>();
         foreach (var stage in stages.Where(s => s.IsEnabled))
         {
             var cells = unassigned.Where(t => t.PipelineStageId == stage.Id)
@@ -100,10 +101,15 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
                 skipped.Add(new(stage.Id, stage.Name, cells.Count, "Công đoạn chưa cấu hình vai trò phụ trách."));
                 continue;
             }
-            // Ưu tiên đúng vai trò của stage; stage Letterer không có Letterer thì giao Artist (BR-31)
-            var holders = members.Where(m => m.Role == role).ToList();
-            if (holders.Count == 0) holders = members.Where(m => stage.CanBeHeldBy(m.Role)).ToList();
-            var candidates = holders.Select(m => m.UserId).Distinct()
+            // Ưu tiên người đang ở khe loại việc của stage; khe trống thì mọi người không bị luật xung đột chặn
+            var eligible = await WorkConflictValidator.EligibleUserIdsAsync(_db, chapter.SeriesId, assignable, role, ct);
+            // Cùng một phương án không xếp một người vừa Vẽ/Chữ vừa Duyệt (áp phương án sẽ bị 409 cả lô)
+            if (WorkTypes.FromRole(role) is { } stageType)
+                eligible.RemoveWhere(id => planned.TryGetValue(id, out var taken)
+                    && WorkConflictRules.Check(taken, taken.Contains(WorkType.Review), stageType) is not null);
+            var holders = (await SeriesCapabilities.UserIdsWithRoleAsync(_db, workspaceId, chapter.SeriesId, role, ct)).Where(eligible.Contains).ToList();
+            if (holders.Count == 0) holders = [.. eligible];
+            var candidates = holders.Distinct()
                 .OrderBy(id => lastAssigned.TryGetValue(id, out var at) ? at : DateTime.MinValue).ThenBy(id => id).ToList();
             if (candidates.Count == 0)
             {
@@ -152,6 +158,8 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
             var stageDue = PlanDueDate(chapter.TargetReleaseDate, stage, generated, DateTime.UtcNow);
             foreach (var userId in candidates.Where(id => picked[id].Count > 0))
             {
+                if (WorkTypes.FromRole(role) is { } plannedType)
+                    (planned.TryGetValue(userId, out var set) ? set : planned[userId] = []).Add(plannedType);
                 var due = stageDue;
                 var part = picked[userId].OrderBy(t => t.PageId is { } id ? pageNumbers.GetValueOrDefault(id) : 0).ToList();
                 var pages = part.Where(t => t.PageId is not null && pageNumbers.ContainsKey(t.PageId.Value))

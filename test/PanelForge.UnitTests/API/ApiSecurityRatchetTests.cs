@@ -58,9 +58,9 @@ public class ApiSecurityRatchetTests
         "AiImageDraftsController.ReopenAiChapter", "AiImageDraftsController.ReviewAiPage", "AiImageDraftsController.SeriesAiProgress",
         "AiImageDraftsController.SubmitAiChapter",
         // Đọc: IsSeriesMember; sửa: IsOwnerOrProducer
-        "SeriesMembersController.AddSeriesMember", "SeriesMembersController.GetSeriesCandidates", "SeriesMembersController.GetSeriesMembers",
-        "SeriesMembersController.GetMemberOpenWork", // handler: IsOwnerOrProducerAsync theo studio của series
-        "SeriesMembersController.RemoveSeriesMember", "SeriesMembersController.UpdateSeriesMemberRole",
+        // Plan 41: assignable-members và PUT work-slots chỉ Owner/Producer; GET work-slots: IsSeriesMember
+        "SeriesWorkController.GetAssignableMembers", "SeriesWorkController.GetWorkSlots", "SeriesWorkController.SetWorkSlot",
+        "SeriesWorkController.GetMemberOpenWork", // handler: IsOwnerOrProducerAsync theo studio của series
         // Hành động của người đọc trên truyện đã phát hành (handler trả 404 nếu chưa phát hành)
         "ChapterRatingsController.Rate", "SeriesRatingsController.Rate", "ReaderLibraryController.Add", "ReaderLibraryController.Remove",
         // Rà 2026-12-19, hợp tác Writer–Studio
@@ -219,9 +219,7 @@ public class ApiSecurityRatchetTests
         "PreviewLinksController.Revoke",                      // lọc l.Id == linkId && l.ChapterId == chapterId
         "PreviewLinksController.Triage",                      // lọc f.Id == feedbackId && f.ChapterId == chapterId
         "PublisherMonetizationController.GetPageImage",       // [RequireStudioPublisher] kiểm studio của chapterId (Q44); page lọc theo chapterId
-        "SeriesMembersController.GetMemberOpenWork",          // kiểm Owner/Producer studio của series; việc lọc theo series đó
-        "SeriesMembersController.RemoveSeriesMember",         // kiểm Owner/Producer studio của series; lọc sm.SeriesId
-        "SeriesMembersController.UpdateSeriesMemberRole",     // kiểm Owner/Producer studio của series; lọc sm.SeriesId
+        "SeriesWorkController.GetMemberOpenWork",             // kiểm Owner/Producer studio của series; việc lọc theo series đó
         "StoryController.AbandonThread",                      // lọc t.Id == threadId && t.SeriesId == seriesId
         "StoryController.AddBeat",                            // tuyến lọc SeriesId; chương lọc SeriesId; dòng phải cùng chương (L7)
         "StoryController.LinkEntry",                          // tuyến lọc SeriesId; mục lọc SeriesBible.SeriesId == seriesId
@@ -260,6 +258,7 @@ public class ApiSecurityRatchetTests
     // Đường dẫn tính từ src/. Rà 2026-12-08 (TASK-63); "CÒN MỞ" = lỗ hổng đã ghi ở TASK-63, chờ Kiên quyết rồi sửa và xoá dòng.
     private static readonly HashSet<string> ReviewedUnfilteredWorkspaceMemberReads =
     [
+        "PanelForge.Application/Features/SeriesWork/Common/SeriesCapabilities.cs", // chỉ kiểm DbSet null (mock); mọi truy vấn đều lọc Active
         // Quản lý lời mời/thành viên: cố ý thao tác trên mọi trạng thái
         "PanelForge.Application/Features/Workspaces/Commands/AcceptInvitation/AcceptWorkspaceInvitationCommand.cs", // lời mời của chính người gọi
         "PanelForge.Application/Features/Workspaces/Commands/RejectInvitation/RejectWorkspaceInvitationCommand.cs", // lời mời của chính người gọi

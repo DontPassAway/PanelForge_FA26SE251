@@ -46,7 +46,7 @@ public sealed class CheckPanelImageConsistencyArtistTests
     {
         var user = Guid.NewGuid();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_workspaceId, user, workspaceRole));
-        if (seriesRole is { } role) _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, user, role));
+        if (seriesRole is { } role) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user, role));
         _db.SaveChanges();
         return user;
     }
@@ -75,8 +75,10 @@ public sealed class CheckPanelImageConsistencyArtistTests
     }
 
     [Fact]
-    public async Task Editor_IsNotLimitedBySeriesMembership()
+    public async Task EditorOfSeries_CanCheck_EditorOfOtherSeriesCannot()
     {
-        (await Run(Member(WorkspaceRole.Editor, seriesRole: null))).IsSuccess.Should().BeTrue();
+        // Plan 41: vai Duyệt nằm ở khe của từng Series
+        (await Run(Member(WorkspaceRole.Member, WorkspaceRole.Editor))).IsSuccess.Should().BeTrue();
+        (await Run(Member(WorkspaceRole.Member, seriesRole: null))).ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 }

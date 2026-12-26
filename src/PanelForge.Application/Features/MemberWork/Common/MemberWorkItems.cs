@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.MemberWork.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using SeriesEntity = PanelForge.Domain.Entities.Content.Series;
@@ -39,7 +39,7 @@ internal static class MemberWorkItems
         var left = new List<MemberWorkItemDto>(items.Count);
         foreach (var group in items.GroupBy(i => i.SeriesId))
         {
-            var active = await SeriesRoles.ActiveUserIdsAsync(db, workspaceId, group.Key, ct);
+            var active = await SeriesCapabilities.ActiveUserIdsAsync(db, workspaceId, ct);
             left.AddRange(group.Where(i => !active.Contains(i.HolderUserId)));
         }
         return left;

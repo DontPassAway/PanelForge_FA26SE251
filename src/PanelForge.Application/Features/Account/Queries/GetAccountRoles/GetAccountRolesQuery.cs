@@ -35,12 +35,14 @@ public sealed class GetAccountRolesQueryHandler(IPanelForgeDbContext db)
 
         var scope = await AccountScope.LoadAsync(db, query.UserId, ct);
         var studioIds = scope.Studios.Select(s => s.Id).ToList();
-        var seriesRoles = (await db.SeriesMembers.AsNoTracking()
-                .Where(m => m.UserId == query.UserId && !m.IsDeleted && studioIds.Contains(m.Series.WorkspaceId))
-                .OrderBy(m => m.Series.Title)
-                .Select(m => new { m.Series.WorkspaceId, m.SeriesId, m.Series.Title, m.Role })
-                .ToListAsync(ct))
-            .ToLookup(m => m.WorkspaceId, m => new AccountSeriesRoleDto(m.SeriesId, m.Title, m.Role));
+        // Plan 41: một dòng cho mỗi loại việc người dùng từng giữ trong Series (vai nghề cũ tương ứng)
+        var seriesRoles = (await (from s in db.SeriesWorkSlots.AsNoTracking()
+                                  join x in db.Series.AsNoTracking() on s.SeriesId equals x.Id
+                                  where s.UserId == query.UserId && studioIds.Contains(x.WorkspaceId)
+                                  select new { x.WorkspaceId, s.SeriesId, x.Title, s.WorkType })
+                .Distinct().ToListAsync(ct))
+            .OrderBy(m => m.Title)
+            .ToLookup(m => m.WorkspaceId, m => new AccountSeriesRoleDto(m.SeriesId, m.Title, m.WorkType.ToRole()));
 
         return Result<AccountRolesDto>.Success(new AccountRolesDto(
             user.Role.ToString(),

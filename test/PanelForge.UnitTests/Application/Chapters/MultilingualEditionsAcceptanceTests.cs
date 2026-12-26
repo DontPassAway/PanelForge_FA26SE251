@@ -44,9 +44,9 @@ public class MultilingualEditionsAcceptanceTests
         var series = DomainSeries.Create(studio.Id, "Moon Blade", ReadingDirection.RightToLeft);
         series.SetLanguages("vi", ["vi", "en", "ja"]);
         _db.Series.Add(series);
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(series.Id, _enTranslator, WorkspaceRole.Letterer),
-            SeriesMember.Create(series.Id, _jaTranslator, WorkspaceRole.Letterer));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(series.Id, _enTranslator, WorkspaceRole.Letterer),
+            TestSlot.Of(series.Id, _jaTranslator, WorkspaceRole.Letterer));
         _chapter = Chapter.Create(series.Id, 1, "Khởi đầu").InProduction();
         _db.Chapters.Add(_chapter);
         _page = Page.CreateNew(_chapter.Id, 1, default, 1200, 1800, 300);

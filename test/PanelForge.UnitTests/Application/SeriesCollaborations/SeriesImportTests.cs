@@ -209,14 +209,14 @@ public class SeriesImportTests
     }
 
     [Fact]
-    public async Task Accept_MakesWriterStudioAndSeriesWriter()
+    public async Task SeriesImport_AddsWriterAsMemberWithScriptSlot()
     {
         var result = await Accept(await Propose());
 
         (await _db.WorkspaceMembers.SingleAsync(m => m.WorkspaceId == _studio.Id && m.UserId == _writer.Id))
-            .Should().Match<WorkspaceMember>(m => m.Role == WorkspaceRole.Writer && m.Status == WorkspaceMemberStatus.Active);
-        (await _db.SeriesMembers.SingleAsync(m => m.SeriesId == result.Value!.StudioSeriesId && m.UserId == _writer.Id))
-            .Role.Should().Be(WorkspaceRole.Writer);
+            .Should().Match<WorkspaceMember>(m => m.Role == WorkspaceRole.Member && m.Status == WorkspaceMemberStatus.Active);
+        (await _db.SeriesWorkSlots.SingleAsync(m => m.SeriesId == result.Value!.StudioSeriesId && m.UserId == _writer.Id))
+            .WorkType.Should().Be(WorkType.Script);
     }
 
     [Fact]

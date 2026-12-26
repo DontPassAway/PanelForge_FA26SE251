@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Workflow;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Attention;
@@ -21,8 +21,8 @@ public sealed class ThreadOverdueDetector(IPanelForgeDbContext db) : IAttentionD
         foreach (var row in rows)
         {
             var thread = row.thread;
-            var writers = await SeriesRoles.UserIdsWithRoleAsync(db, row.WorkspaceId, thread.SeriesId, WorkspaceRole.Writer, ct);
-            var producers = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, thread.SeriesId, ct);
+            var writers = await SeriesCapabilities.UserIdsWithRoleAsync(db, row.WorkspaceId, thread.SeriesId, WorkspaceRole.Writer, ct);
+            var producers = await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(db, thread.SeriesId, ct);
             var active = await ctx.ActiveUsersAsync(row.WorkspaceId, thread.SeriesId, ct);
             var recipients = writers.Union(producers).Where(active.Contains);
             result.Add(new(new(AttentionKind.ThreadOverdue, "PlotThread", thread.Id), row.WorkspaceId, thread.SeriesId, null,

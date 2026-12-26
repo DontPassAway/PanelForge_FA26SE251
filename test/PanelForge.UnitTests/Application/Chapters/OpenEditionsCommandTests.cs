@@ -37,10 +37,10 @@ public class OpenEditionsCommandTests
         _series = DomainSeries.Create(studio.Id, "Moon Blade", ReadingDirection.RightToLeft);
         _series.SetLanguages("vi", ["vi", "en", "ja"]);
         _db.Series.Add(_series);
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _letterer1, WorkspaceRole.Letterer),
-            SeriesMember.Create(_series.Id, _letterer2, WorkspaceRole.Letterer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _letterer1, WorkspaceRole.Letterer),
+            TestSlot.Of(_series.Id, _letterer2, WorkspaceRole.Letterer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor));
         _chapter = Chapter.Create(_series.Id, 1, "Khởi đầu").InProduction();
         _db.Chapters.Add(_chapter);
         _db.SaveChanges();
@@ -120,11 +120,11 @@ public class OpenEditionsCommandTests
     }
 
     [Fact]
-    public async Task TranslatorWithWrongRole_OpensNothing()
+    public async Task TranslatorHoldingReview_OpensNothing()
     {
         var result = await Open(null, new("en", _letterer1), new("ja", _editorId));
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
         ((IReadOnlyList<OpenEditionError>)result.ErrorDetails!).Single().LanguageCode.Should().Be("ja");
         Edition("en").Should().BeNull();
     }

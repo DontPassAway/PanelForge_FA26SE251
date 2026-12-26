@@ -6,7 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Audit;
 using PanelForge.Domain.Entities.Workflow;
 
@@ -64,7 +64,7 @@ public sealed class ResolveStageTaskImpactCommandHandler : IRequestHandler<Resol
         var stageName = stage?.Name ?? "?";
         if (lot is not null) _db.Notifications.Add(TaskGridNotifications.ImpactResolved(lot.AssigneeUserId, chapter.Id, stageName, cmd.Keep, byEditor));
         if (byEditor)
-            foreach (var producerId in (await SeriesRoles.StudioProducerIdsAsync(_db, workspaceId, ct)).Where(id => id != cmd.UserId))
+            foreach (var producerId in (await SeriesCapabilities.StudioProducerIdsAsync(_db, workspaceId, ct)).Where(id => id != cmd.UserId))
                 _db.Notifications.Add(TaskGridNotifications.ImpactResolvedByEditor(producerId, chapter.Id, chapter.ChapterNumber, stageName, cmd.Keep));
         _db.AuditLogs.Add(AuditLog.Create("RESOLVE_IMPACT_REVIEW", nameof(StageTask), task.Id.ToString(), workspaceId, cmd.UserId,
             changesJson: JsonSerializer.Serialize(new { cmd.Keep, DecidedBy = cmd.UserId, ByEditor = byEditor, Stage = stageName }),

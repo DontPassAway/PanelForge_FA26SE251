@@ -6,7 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Chapters.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.Translation;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -42,8 +42,7 @@ public sealed class SuggestSfxCommandHandler(
         var guard = await EditionWorkGuard.ForWriteAsync(db, cmd.ChapterId, cmd.Language, cmd.PageId, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorCode!, guard.ErrorMessage!);
         var ctx = guard.Value!;
-        if (!EditionWorkGuard.IsTranslatorRole(
-                await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct), ctx.Chapter.Series))
+        if (!await EditionWorkGuard.IsTranslatorAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct))
             return Fail(ResultErrorCodes.Forbidden, "Chỉ người được giao dịch trang mới có thể gọi gợi ý SFX.");
         if (await db.PageTranslationReviews.AsNoTracking().AnyAsync(r => r.EditionId == ctx.Edition.Id
             && r.PageId == cmd.PageId && r.Status == PageTranslationStatus.Submitted, ct))

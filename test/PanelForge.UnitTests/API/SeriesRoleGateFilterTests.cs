@@ -49,10 +49,10 @@ public class SeriesRoleGateFilterTests
             WorkspaceMember.Create(workspace.Id, _producerWriterId, WorkspaceRole.Producer),
             WorkspaceMember.Create(workspace.Id, _writerId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member));
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _producerWriterId, WorkspaceRole.Writer),
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _producerWriterId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor));
         _db.SaveChanges();
     }
 

@@ -101,7 +101,9 @@ public sealed record SeriesDetailDto(
     string? OriginAuthorName = null,
     /// <summary>COL-16: người gọi sửa được tên, giới thiệu, ảnh của Series.</summary>
     bool CanEditBasics = false,
-    int AiTriesPerPageStage = 5
+    int AiTriesPerPageStage = 5,
+    /// <summary>Plan 41: loại việc người gọi từng giữ ở Series (chọn bàn làm việc). Thay dần <see cref="CurrentUserRole"/>.</summary>
+    IReadOnlyList<WorkType>? CurrentUserWorkTypes = null
 );
 
 public sealed record CreateSeriesRequest(

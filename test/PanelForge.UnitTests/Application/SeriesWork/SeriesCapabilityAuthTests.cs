@@ -2,7 +2,6 @@ using FluentAssertions;
 using Moq;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
-using PanelForge.Application.Features.SeriesMembers.Commands.AddSeriesMember;
 using PanelForge.Application.Features.Workspaces.Commands.UpdateMemberRole;
 using PanelForge.Application.Common;
 using PanelForge.Domain.Entities.Workflow;
@@ -14,20 +13,20 @@ using PanelForge.Infrastructure.Services;
 using PanelForge.UnitTests.Common;
 using Xunit;
 
-namespace PanelForge.UnitTests.Application.SeriesMembers;
+namespace PanelForge.UnitTests.Application.SeriesWork;
 
-/// <summary>Spec D10: Studio chỉ có Producer / Member; vai trò chuyên môn nằm ở Series Membership.</summary>
-public class SeriesMembershipRulesTests
+/// <summary>Plan 41: Studio chỉ có Producer / Publisher / Member; quyền theo vai nghề trong Series lấy từ khe việc.</summary>
+public class SeriesCapabilityAuthTests
 {
     private readonly Guid _ownerId = Guid.NewGuid();
     private readonly User _artist = User.Create("artist@test.com", "Artist");
     private readonly StudioWorkspace _workspace;
     private readonly Series _series;
     private readonly List<WorkspaceMember> _wsMembers = [];
-    private readonly List<SeriesMember> _seriesMembers = [];
+    private readonly List<SeriesWorkSlot> _seriesMembers = [];
     private readonly Mock<IPanelForgeDbContext> _db = new();
 
-    public SeriesMembershipRulesTests()
+    public SeriesCapabilityAuthTests()
     {
         _workspace = StudioWorkspace.Create("Studio", _ownerId);
         _series = Series.Create(_workspace.Id, "S", ReadingDirection.RightToLeft);
@@ -35,7 +34,7 @@ public class SeriesMembershipRulesTests
         _db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { _workspace }));
         _db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<Series> { _series }));
         _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(_wsMembers));
-        _db.Setup(d => d.SeriesMembers).Returns(DbSetMockHelper.CreateDbSetMock(_seriesMembers));
+        _db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(_seriesMembers));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
     }
 
@@ -63,7 +62,7 @@ public class SeriesMembershipRulesTests
     public async Task StaleSeriesMembership_WithoutActiveWorkspaceMembership_IsDenied(WorkspaceMemberStatus status)
     {
         _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Artist, status));
-        _seriesMembers.Add(SeriesMember.Create(_series.Id, _artist.Id, WorkspaceRole.Artist));
+        _seriesMembers.Add(TestSlot.Of(_series.Id, _artist.Id, WorkspaceRole.Artist));
 
         (await Auth.IsSeriesMemberAsync(_artist.Id, _series.Id)).Should().BeFalse();
         (await Auth.HasSeriesRoleAsync(_artist.Id, _series.Id, [WorkspaceRole.Artist])).Should().BeFalse();
@@ -72,7 +71,7 @@ public class SeriesMembershipRulesTests
     [Fact]
     public async Task RemovedFromWorkspace_LosesSeriesAccess()
     {
-        _seriesMembers.Add(SeriesMember.Create(_series.Id, _artist.Id, WorkspaceRole.Artist)); // không còn dòng Workspace
+        _seriesMembers.Add(TestSlot.Of(_series.Id, _artist.Id, WorkspaceRole.Artist)); // không còn dòng Workspace
 
         (await Auth.IsSeriesMemberAsync(_artist.Id, _series.Id)).Should().BeFalse();
     }
@@ -81,7 +80,7 @@ public class SeriesMembershipRulesTests
     public async Task HasWorkspaceRole_AcceptsSpecialistRoleHeldInAnySeriesOfStudio()
     {
         _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Member));
-        _seriesMembers.Add(SeriesMember.Create(_series.Id, _artist.Id, WorkspaceRole.Editor));
+        _seriesMembers.Add(TestSlot.Of(_series.Id, _artist.Id, WorkspaceRole.Editor));
 
         (await Auth.HasWorkspaceRoleAsync(_artist.Id, _workspace.Id, [WorkspaceRole.Editor])).Should().BeTrue();
         (await Auth.HasWorkspaceRoleAsync(_artist.Id, _workspace.Id, [WorkspaceRole.Artist])).Should().BeFalse();
@@ -96,47 +95,10 @@ public class SeriesMembershipRulesTests
     public async Task HasSeriesRole_UsesSeriesRole()
     {
         _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Member));
-        _seriesMembers.Add(SeriesMember.Create(_series.Id, _artist.Id, WorkspaceRole.Writer));
+        _seriesMembers.Add(TestSlot.Of(_series.Id, _artist.Id, WorkspaceRole.Writer));
 
         (await Auth.HasSeriesRoleAsync(_artist.Id, _series.Id, [WorkspaceRole.Writer])).Should().BeTrue();
         (await Auth.HasSeriesRoleAsync(_artist.Id, _series.Id, [WorkspaceRole.Artist])).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ManualAddToSeries_UsesRequestedRole()
-    {
-        _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Member));
-
-        var result = await new AddSeriesMemberCommandHandler(_db.Object, ProducerActor().Object)
-            .Handle(new AddSeriesMemberCommand(_ownerId, _series.Id, _artist.Id, WorkspaceRole.Editor), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.Role.Should().Be(WorkspaceRole.Editor);
-        _seriesMembers.Should().ContainSingle(m => m.UserId == _artist.Id && m.Role == WorkspaceRole.Editor);
-    }
-
-    [Fact]
-    public async Task ManualAddToSeries_WithMemberRole_IsRejected()
-    {
-        _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Member));
-
-        var result = await new AddSeriesMemberCommandHandler(_db.Object, ProducerActor().Object)
-            .Handle(new AddSeriesMemberCommand(_ownerId, _series.Id, _artist.Id, WorkspaceRole.Member), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        _seriesMembers.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task ManualAddToSeries_PendingWorkspaceMember_IsRejected()
-    {
-        _wsMembers.Add(WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Artist, WorkspaceMemberStatus.Pending));
-
-        var result = await new AddSeriesMemberCommandHandler(_db.Object, ProducerActor().Object)
-            .Handle(new AddSeriesMemberCommand(_ownerId, _series.Id, _artist.Id, WorkspaceRole.Artist), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        _seriesMembers.Should().BeEmpty();
     }
 
     [Fact]
@@ -157,16 +119,16 @@ public class SeriesMembershipRulesTests
         var wsMember = WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Member);
         typeof(WorkspaceMember).GetProperty(nameof(WorkspaceMember.User))!.SetValue(wsMember, _artist); // mock không chạy Include
         _wsMembers.Add(wsMember);
-        _seriesMembers.Add(SeriesMember.Create(_series.Id, _artist.Id, WorkspaceRole.Artist));
-        var otherSeriesMember = SeriesMember.Create(Guid.NewGuid(), _artist.Id, WorkspaceRole.Artist); // Series của Workspace khác
+        _seriesMembers.Add(TestSlot.Of(_series.Id, _artist.Id, WorkspaceRole.Artist));
+        var otherSeriesMember = TestSlot.Of(Guid.NewGuid(), _artist.Id, WorkspaceRole.Artist); // Series của Workspace khác
         _seriesMembers.Add(otherSeriesMember);
 
         var result = await new UpdateMemberRoleCommandHandler(_db.Object, ProducerActor().Object)
             .Handle(new UpdateMemberRoleCommand(_ownerId, _workspace.Id, _artist.Id, WorkspaceRole.Producer), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _seriesMembers.Single(m => m.SeriesId == _series.Id).Role.Should().Be(WorkspaceRole.Artist);
-        otherSeriesMember.Role.Should().Be(WorkspaceRole.Artist);
+        _seriesMembers.Single(m => m.SeriesId == _series.Id).IsActive.Should().BeTrue();
+        otherSeriesMember.IsActive.Should().BeTrue();
         _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 }

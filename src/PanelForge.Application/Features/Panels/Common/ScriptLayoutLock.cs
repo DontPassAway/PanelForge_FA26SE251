@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Panels.Common;
@@ -70,7 +70,7 @@ internal static class ScriptLayoutLock
         else
         {
             var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-            role = await SeriesRoles.RoleOfAsync(db, workspaceId, seriesId, uid, ct);
+            role = await SeriesCapabilities.RoleOfAsync(db, workspaceId, seriesId, uid, ct);
         }
         return role is { } r && PreProductionBlockedRoles.Contains(r) ? new(PreProductionMessage, ResultErrorCodes.Forbidden) : null;
     }

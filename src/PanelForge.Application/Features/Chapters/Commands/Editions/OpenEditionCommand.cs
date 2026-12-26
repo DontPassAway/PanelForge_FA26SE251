@@ -35,7 +35,7 @@ public sealed class OpenEditionCommandHandler : IRequestHandler<OpenEditionComma
 
         if (!await EditionWorkGuard.IsSeriesProducerAsync(_db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct))
             return Fail("Chỉ Producer mở được ấn bản dịch.", ResultErrorCodes.Forbidden);
-        if (await EditionOpening.ValidateAsync(_db, ctx, cmd.AssigneeUserId, cmd.DueDate, ct) is { } invalid)
+        if (await EditionOpening.ValidateAsync(_db, ctx, cmd.AssigneeUserId, cmd.DueDate, cmd.UserId, ct) is { } invalid)
             return Fail(invalid.Message, invalid.Code);
         if (await EditionOpening.OpenAsync(_db, _pages, ctx, cmd.AssigneeUserId, cmd.DueDate, cmd.UserId, ct) is { } failed)
             return Fail(failed.Message, failed.Code);

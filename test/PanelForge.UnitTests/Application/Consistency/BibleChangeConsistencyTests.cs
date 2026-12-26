@@ -32,7 +32,7 @@ public sealed class BibleChangeConsistencyTests
         foreach (var (user, role) in new[] { (_editor, WorkspaceRole.Editor), (_writer, WorkspaceRole.Writer), (_artist, WorkspaceRole.Artist) })
         {
             _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, user, role));
-            _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, user, role));
+            if (WorkTypes.FromRole(role) is not null) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user, role));
         }
 
         var bible = SeriesBible.Create(_series.Id, workspace.Id, "Bible");

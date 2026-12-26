@@ -51,7 +51,7 @@ public class AssignBibleDesignTests
                  })
         {
             _db.WorkspaceMembers.Add(WorkspaceMember.Create(studio.Id, user, role));
-            _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, user, role));
+            if (WorkTypes.FromRole(role) is not null) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, user, role));
         }
 
         var bible = SeriesBible.Create(_series.Id, studio.Id, "Bible");
@@ -61,6 +61,24 @@ public class AssignBibleDesignTests
         _term = bible.AddEntry(BibleEntryCategory.Terminology, "TRM-01", "Ki", "Năng lượng");
         _db.SeriesBibles.Add(bible);
         _db.SaveChanges();
+    }
+
+    /// <summary>Plan 41 SWS-D6: người đã từng Duyệt (khe Duyệt đã kết thúc) không nhận vẽ thiết kế Bible.</summary>
+    [Fact]
+    public async Task AssignBibleDesign_ToFormerReviewer_Returns409()
+    {
+        var former = User.Create("former.com", "Former Editor");
+        _db.Users.Add(former);
+        _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, former.Id, WorkspaceRole.Member));
+        var review = TestSlot.Of(_series.Id, former.Id, WorkspaceRole.Editor);
+        review.End();
+        _db.SeriesWorkSlots.Add(review);
+        await _db.SaveChangesAsync();
+
+        var result = await Assign(new BibleDesignAssignmentItem(_goku.Id, _gokuKid.Id, former.Id, null));
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
+        _gokuKid.AssignedArtistUserId.Should().BeNull();
     }
 
     private Task<Result<IReadOnlyList<BibleDesignAssignmentDto>>> Assign(params BibleDesignAssignmentItem[] items) =>
@@ -203,8 +221,9 @@ public class AssignBibleDesignTests
     [Fact]
     public async Task NonArtistOrNonDesignEntry_IsRejected_AndNothingSaved()
     {
-        (await Assign(new BibleDesignAssignmentItem(_goku.Id, null, _writerId, null)))
-            .IsSuccess.Should().BeFalse("người được giao phải là Artist của Series");
+        // Plan 41: người giữ Duyệt không nhận vẽ (SWS-D6); Writer thì nhận được
+        (await Assign(new BibleDesignAssignmentItem(_goku.Id, null, _editorId, null)))
+            .ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
 
         var result = await Assign(
             new BibleDesignAssignmentItem(_goku.Id, null, _artistA.Id, null),

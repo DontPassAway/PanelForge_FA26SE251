@@ -5,7 +5,7 @@ using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherChapters;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherSeries;
 using PanelForge.Application.Features.Publisher.Queries.GetPublisherWorkspaces;
-using PanelForge.Application.Features.SeriesMembers.Commands.AddSeriesMember;
+using PanelForge.Application.Features.SeriesWork.Commands.SetWorkSlot;
 using PanelForge.Application.Features.Workspaces.Commands.AddMember;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
@@ -105,11 +105,11 @@ public class StudioPublisherMembershipTests
     {
         await JoinAsPublisherAsync(_studioA.Id, _publisher.Id);
 
-        var result = await new AddSeriesMemberCommandHandler(_db, new WorkspaceAuthorizationService(_db))
-            .Handle(new AddSeriesMemberCommand(_producer.Id, _seriesA.Id, _publisher.Id, WorkspaceRole.Writer), default);
+        var result = await new SetWorkSlotCommandHandler(_db, new WorkspaceAuthorizationService(_db))
+            .Handle(new SetWorkSlotCommand(_producer.Id, _seriesA.Id, WorkType.Script, [_publisher.Id]), default);
 
         result.IsSuccess.Should().BeFalse();
-        _db.SeriesMembers.Should().BeEmpty();
+        _db.SeriesWorkSlots.Should().BeEmpty();
     }
 
     [Fact]

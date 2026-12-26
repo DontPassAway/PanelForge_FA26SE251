@@ -11,14 +11,14 @@ internal static class EditionOpening
 {
     /// <summary>Lỗi (thông điệp, mã) nếu ấn bản không mở được cho người dịch và hạn này; null = hợp lệ.</summary>
     public static async Task<(string Message, string Code)?> ValidateAsync(
-        IPanelForgeDbContext db, EditionWorkContext ctx, Guid assigneeUserId, DateTime? dueDate, CancellationToken ct)
+        IPanelForgeDbContext db, EditionWorkContext ctx, Guid assigneeUserId, DateTime? dueDate, Guid assignedById, CancellationToken ct)
     {
         if (ctx.Edition.IsOpened)
             return ($"Ấn bản '{ctx.Language}' đã được mở.", ResultErrorCodes.Conflict);
         if (ctx.Edition.Status != EditionStatus.Draft)
             return ($"Ấn bản '{ctx.Language}' đang ở trạng thái {ctx.Edition.Status}, không mở được.", ResultErrorCodes.Conflict);
-        if (await EditionWorkGuard.AssigneeErrorAsync(db, ctx, assigneeUserId, ct) is { } assigneeError)
-            return (assigneeError, ResultErrorCodes.Validation);
+        if (await EditionWorkGuard.AssigneeErrorAsync(db, ctx, assigneeUserId, assignedById, ct) is { } assigneeError)
+            return assigneeError;
         if (dueDate is { } due && due.ToUniversalTime() < DateTime.UtcNow)
             return ("Hạn nộp bản dịch phải ở tương lai.", ResultErrorCodes.Validation);
         return null;

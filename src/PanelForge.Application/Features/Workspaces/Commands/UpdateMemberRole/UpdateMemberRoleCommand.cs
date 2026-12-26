@@ -66,12 +66,18 @@ public sealed class UpdateMemberRoleCommandHandler : IRequestHandler<UpdateMembe
                 $"Thành viên còn {open} việc chưa xong theo vai trò {member.Role}. Hãy giao lại hoặc hoàn tất các việc đó trước khi đổi vai trò.",
                 ResultErrorCodes.Conflict);
 
-        // Spec Q44: Publisher không giữ vai sản xuất trong Series, nên phải gỡ khỏi các Series trước khi đổi sang Publisher.
-        if (command.NewRole == WorkspaceRole.Publisher && member.Role != WorkspaceRole.Publisher
-            && await _dbContext.SeriesMembers.AnyAsync(sm => sm.UserId == command.TargetUserId && seriesIds.Contains(sm.SeriesId), cancellationToken))
-            return Result<WorkspaceMemberDto>.Failure(
-                "Thành viên đang có vai trong Series của Studio. Hãy gỡ khỏi các Series trước khi đổi sang Publisher.",
-                ResultErrorCodes.Conflict);
+        // Spec Q44: Publisher không giữ việc trong Series (Q-6). Còn việc mở thì phải giao lại trước; không còn thì kết thúc các khe.
+        if (command.NewRole == WorkspaceRole.Publisher && member.Role != WorkspaceRole.Publisher)
+        {
+            if (await Assignments.Common.AssignmentRules.OpenWorkCountAsync(_dbContext, command.TargetUserId, seriesIds, cancellationToken) is var held and > 0)
+                return Result<WorkspaceMemberDto>.Failure(
+                    $"Thành viên còn {held} việc chưa xong trong Series của Studio. Hãy giao lại trước khi đổi sang Publisher.",
+                    ResultErrorCodes.Conflict);
+            foreach (var slot in await _dbContext.SeriesWorkSlots
+                         .Where(s => s.UserId == command.TargetUserId && seriesIds.Contains(s.SeriesId) && s.EndedAt == null)
+                         .ToListAsync(cancellationToken))
+                slot.End();
+        }
 
         if (member.Role == WorkspaceRole.Editor && command.NewRole != WorkspaceRole.Editor)
             await TaskGrid.Common.TaskGridRules.ReleaseReviewerAsync(_dbContext, command.TargetUserId, seriesIds, cancellationToken);

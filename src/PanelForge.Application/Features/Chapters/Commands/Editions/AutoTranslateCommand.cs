@@ -6,7 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.Chapters.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.Translation;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -47,8 +47,7 @@ public sealed class AutoTranslateCommandHandler(
         var guard = await EditionWorkGuard.ForWriteAsync(db, cmd.ChapterId, cmd.Language, cmd.PageId, cmd.UserId, ct);
         if (!guard.IsSuccess) return Fail(guard.ErrorCode!, guard.ErrorMessage!);
         var ctx = guard.Value!;
-        if (!EditionWorkGuard.IsTranslatorRole(
-                await SeriesRoles.RoleOfAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct), ctx.Chapter.Series))
+        if (!await EditionWorkGuard.IsTranslatorAsync(db, ctx.WorkspaceId, ctx.Chapter.SeriesId, cmd.UserId, ct))
             return Fail(ResultErrorCodes.Forbidden, "Chỉ người được giao dịch trang mới có thể gọi dịch.");
         if (!await db.Pages.AnyAsync(p => p.Id == cmd.PageId && p.ChapterId == cmd.ChapterId, ct))
             return Fail(ResultErrorCodes.NotFound, "Trang không thuộc chương này.");

@@ -46,13 +46,13 @@ public class GetMySeriesQueryTests
             WorkspaceMember.Create(_studio.Id, _member.Id, WorkspaceRole.Member),
             WorkspaceMember.Create(_leftStudio.Id, _member.Id, WorkspaceRole.Member, WorkspaceMemberStatus.Rejected));
 
-        var leftMembership = SeriesMember.Create(_left.Id, _member.Id, WorkspaceRole.Artist);
+        var leftMembership = TestSlot.Of(_left.Id, _member.Id, WorkspaceRole.Artist);
         leftMembership.IsDeleted = true;
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_drawn.Id, _member.Id, WorkspaceRole.Artist),
-            SeriesMember.Create(_lettered.Id, _member.Id, WorkspaceRole.Letterer),
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_drawn.Id, _member.Id, WorkspaceRole.Artist),
+            TestSlot.Of(_lettered.Id, _member.Id, WorkspaceRole.Letterer),
             leftMembership,
-            SeriesMember.Create(otherStudioSeries.Id, _member.Id, WorkspaceRole.Writer));
+            TestSlot.Of(otherStudioSeries.Id, _member.Id, WorkspaceRole.Writer));
 
         // Drawn: chương 1 đang sản xuất có đủ 5 trạng thái + 1 ô huỷ; chương 2 chưa sản xuất có lô hạn xa hơn
         var ch1 = Chapter.Create(_drawn.Id, 1).InProduction();

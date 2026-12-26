@@ -39,7 +39,7 @@ public sealed class ScriptPoolTests
         var pipeline = PipelineDefinition.Create(studio.Id, "Production", seriesId: _series.Id);
         var pencil = pipeline.AddStage("Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
         _db.AddRange(studio, _series, pipeline, pencil);
-        _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, _artistId, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, _artistId, WorkspaceRole.Artist));
         _db.SaveChanges();
 
         foreach (var (user, role) in new[]

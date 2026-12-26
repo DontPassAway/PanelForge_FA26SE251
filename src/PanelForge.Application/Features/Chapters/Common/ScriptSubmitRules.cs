@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -39,8 +39,8 @@ internal static class ScriptSubmitRules
 
         if (!notify) return null;
         // D10: Editor của Series + Producer của Studio
-        var recipients = (await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct))
-            .Concat(await SeriesRoles.StudioProducerIdsAsync(db, workspaceId, ct))
+        var recipients = (await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, WorkspaceRole.Editor, ct))
+            .Concat(await SeriesCapabilities.StudioProducerIdsAsync(db, workspaceId, ct))
             .Where(id => id != userId).Distinct().ToList();
         // MK-5: một nút Gửi duyệt, nhưng lần gửi lại báo khác để người duyệt biết có bản mới
         var (title, message) = isResubmit

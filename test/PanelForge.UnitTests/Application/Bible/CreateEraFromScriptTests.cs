@@ -39,9 +39,9 @@ public class CreateEraFromScriptTests
         _db.WorkspaceMembers.AddRange(
             WorkspaceMember.Create(workspace.Id, _writerId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _artistId, WorkspaceRole.Member));
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(series.Id, _writerId, WorkspaceRole.Artist),
-            SeriesMember.Create(series.Id, _artistId, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(series.Id, _writerId, WorkspaceRole.Artist),
+            TestSlot.Of(series.Id, _artistId, WorkspaceRole.Artist));
 
         var bible = SeriesBible.Create(series.Id, workspace.Id, "Bible");
         _entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-01", "Akira", "Hero");
@@ -132,7 +132,7 @@ public class CreateEraFromScriptTests
         var workspace = await _db.StudioWorkspaces.SingleAsync();
         var writer = Guid.NewGuid();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, writer, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(_seriesId, writer, WorkspaceRole.Writer));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_seriesId, writer, WorkspaceRole.Writer));
         var extra = Chapter.Create(_seriesId, 2.5m, "Interlude");
         _db.Chapters.Add(extra);
         _db.ChapterBibleBindings.Add(ChapterBibleBinding.Create(extra.Id, _entry.Id, _baseRevision.Id, ChapterBibleBindingSource.Speaker));
@@ -171,7 +171,7 @@ public class CreateEraFromScriptTests
         var assigneeId = Guid.NewGuid();
         var workspaceId = await _db.Series.Where(s => s.Id == _seriesId).Select(s => s.WorkspaceId).SingleAsync();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(workspaceId, assigneeId, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(_seriesId, assigneeId, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_seriesId, assigneeId, WorkspaceRole.Artist));
         _entry.SetDesignAssignee(assigneeId, null, Guid.NewGuid());
         await _db.SaveChangesAsync();
 

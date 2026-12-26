@@ -55,12 +55,12 @@ public static class AiDemoSeeder
         if (await db.Users.AnyAsync(u => u.Id == LettererUser, ct))
             db.WorkspaceMembers.Add(WorkspaceMember.Create(WorkspaceId, LettererUser, WorkspaceRole.Letterer));
         // Spec D10: vai trò chuyên môn nằm ở Series
-        db.SeriesMembers.AddRange(
-            SeriesMember.Create(SeriesId, WriterUser, WorkspaceRole.Writer),
-            SeriesMember.Create(SeriesId, EditorUser, WorkspaceRole.Editor),
-            SeriesMember.Create(SeriesId, ArtistUser, WorkspaceRole.Artist));
+        db.SeriesWorkSlots.AddRange(
+            PanelForge.UnitTests.TestSlot.Of(SeriesId, WriterUser, WorkspaceRole.Writer),
+            PanelForge.UnitTests.TestSlot.Of(SeriesId, EditorUser, WorkspaceRole.Editor),
+            PanelForge.UnitTests.TestSlot.Of(SeriesId, ArtistUser, WorkspaceRole.Artist));
         if (await db.Users.AnyAsync(u => u.Id == LettererUser, ct))
-            db.SeriesMembers.Add(SeriesMember.Create(SeriesId, LettererUser, WorkspaceRole.Letterer));
+            db.SeriesWorkSlots.Add(PanelForge.UnitTests.TestSlot.Of(SeriesId, LettererUser, WorkspaceRole.Letterer));
 
         // TASK-350: Studio chỉ dùng API dùng chung; key giả được IAiKeyProtector mock giải mã
         var cred = AiProviderCredential.Create("Gemini demo", AiProviderCredential.Gemini, null, "enc:demo",

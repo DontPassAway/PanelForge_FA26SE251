@@ -1,6 +1,6 @@
 using System.Text.Json;
 using MediatR;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
@@ -123,23 +123,17 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
             }
         }
         if (note?.Length > MaxNoteLength) return Fail($"Ghi chú bàn giao tối đa {MaxNoteLength} ký tự.");
-        var assigneeIds = cmd.Lots.Select(l => l.AssigneeUserId).Distinct().ToList();
-        // D10: vai trò người nhận lấy theo Series (Producer của Studio vẫn nhận được)
-        var members = await SeriesRoles.AssignableRoleMapAsync(_db, workspaceId, chapter.SeriesId, ct);
-        var studioProducers = (await SeriesRoles.StudioProducerIdsAsync(_db, workspaceId, ct)).ToHashSet();
+        // Plan 41: mọi thành viên Studio (trừ Publisher) nhận được việc; luật xung đột kiểm sau khi dựng lô
+        var assignable = await SeriesCapabilities.AssignableUserIdsAsync(_db, workspaceId, ct);
 
         var lots = new List<(StageTaskLot Lot, List<StageTask> Tasks)>();
         foreach (var request in cmd.Lots)
         {
             if (!stages.TryGetValue(request.PipelineStageId, out var stage) || !stage.IsEnabled)
                 return Fail($"Công đoạn {request.PipelineStageId} không tồn tại hoặc đang tắt.", ResultErrorCodes.NotFound);
-            if (!members.TryGetValue(request.AssigneeUserId, out var role))
+            if (!assignable.Contains(request.AssigneeUserId))
                 return Fail("Người nhận không phải thành viên đang hoạt động của Workspace.", ResultErrorCodes.Conflict);
-            // Producer của Studio có vai khác trong Series vẫn tự nhận được ô duyệt cả chương (quyết định 2026-12-10)
-            if (!stage.CanBeHeldBy(role) && studioProducers.Contains(request.AssigneeUserId) && stage.CanBeHeldBy(WorkspaceRole.Producer))
-                role = WorkspaceRole.Producer;
-            if (!stage.CanBeHeldBy(role))
-                return Fail($"Công đoạn '{stage.Name}' cần vai trò {stage.AllowedRole}, người nhận đang là {role}.", ResultErrorCodes.Conflict);
+            var role = stage.AllowedRole ?? WorkspaceRole.Member;
 
             var lotTasks = tasks.Where(t => request.TaskIds.Contains(t.Id)).ToList();
             if (lotTasks.Any(t => t.PipelineStageId != stage.Id))
@@ -160,6 +154,14 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
             }
             catch (ArgumentException ex) { return Fail(ex.Message); }
             lots.Add((lot, lotTasks));
+        }
+
+        // Plan 41 §3.3: chặn xung đột Vẽ/Chữ/Dịch ↔ Duyệt trên cả Series, xét cả các lô cùng lần giao; qua thì thêm khe việc.
+        foreach (var byUser in lots.GroupBy(x => x.Lot.AssigneeUserId))
+        {
+            var types = byUser.Select(x => WorkTypes.FromRole(x.Lot.AssignedRole)).OfType<WorkType>().ToList();
+            if (await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, byUser.Key, types, cmd.UserId, ct) is { } conflict)
+                return conflict.ToFailure<AssignStageTaskLotsResultDto>();
         }
 
         var now = DateTime.UtcNow;
@@ -201,7 +203,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         if (moves.Count > 0)
         {
             if (byEditor)
-                foreach (var producerId in (await SeriesRoles.StudioProducerIdsAsync(_db, workspaceId, ct)).Where(id => id != cmd.UserId))
+                foreach (var producerId in (await SeriesCapabilities.StudioProducerIdsAsync(_db, workspaceId, ct)).Where(id => id != cmd.UserId))
                     _db.Notifications.Add(TaskGridNotifications.HandoverByEditor(producerId, chapter.Id, chapter.ChapterNumber,
                         moves.Sum(m => m.TaskIds.Count)));
             _db.AuditLogs.Add(AuditLog.Create(
@@ -223,9 +225,6 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
                 && c.Status != ChangeRequestStatus.Verified && c.Status != ChangeRequestStatus.Rejected)
             .ToListAsync(ct);
         foreach (var request in openRequests) request.TransferStageTaskTo(newHolder[request.StageTaskId!.Value]);
-        // Người nhận phải có trong SeriesMembers, nếu không vào trang/chương sẽ bị RequireWorkspaceRole chặn 403 (như V2).
-        foreach (var (lot, _) in lots.DistinctBy(x => (x.Lot.AssigneeUserId, x.Lot.AssignedRole)))
-            await AssignmentRules.EnsureSeriesMemberAsync(_db, chapter.SeriesId, lot.AssigneeUserId, lot.AssignedRole, ct);
         await TaskGridRules.RefreshLotsAsync(_db, oldLotIds, tasks, ct);
 
         await _db.SaveChangesAsync(ct);

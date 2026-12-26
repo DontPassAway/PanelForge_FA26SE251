@@ -4,7 +4,7 @@ using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.Consistency.Models;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Consistency.Commands.CheckPanelImageConsistency;
@@ -47,8 +47,9 @@ public sealed class CheckPanelImageConsistencyCommandHandler
         var workspaceRole = await _db.WorkspaceMembers.AsNoTracking()
             .Where(m => m.WorkspaceId == workspaceId && m.UserId == cmd.UserId && m.Status == WorkspaceMemberStatus.Active)
             .Select(m => (WorkspaceRole?)m.Role).FirstOrDefaultAsync(ct);
-        if (workspaceRole == WorkspaceRole.Artist
-            && await SeriesRoles.RoleOfAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, ct) != WorkspaceRole.Artist)
+        if (workspaceRole is { } studioRole && studioRole != WorkspaceRole.Producer
+            && !await SeriesCapabilities.HasRoleAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, WorkspaceRole.Artist, ct)
+            && !await SeriesCapabilities.HasRoleAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, WorkspaceRole.Editor, ct))
             return Result<ImageConsistencyResultDto>.Failure(
                 "Chỉ Artist của series này mới tự kiểm ảnh panel được.", ResultErrorCodes.Forbidden);
 

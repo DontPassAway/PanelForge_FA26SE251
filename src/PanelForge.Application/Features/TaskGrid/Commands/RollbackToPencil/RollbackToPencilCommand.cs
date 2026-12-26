@@ -1,5 +1,5 @@
 using PanelForge.Domain.Entities.Audit;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -138,9 +138,9 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
     /// <summary>"Producer" hoặc "Editor" nếu người gọi được mở lại Pencil đã duyệt; null nếu không.</summary>
     private async Task<string?> ReopenerRoleAsync(Guid seriesId, Guid userId, CancellationToken ct)
     {
-        if ((await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(_db, seriesId, ct)).Contains(userId)) return "Producer";
+        if ((await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(_db, seriesId, ct)).Contains(userId)) return "Producer";
         var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
-        return await SeriesRoles.RoleOfAsync(_db, workspaceId, seriesId, userId, ct) == WorkspaceRole.Editor ? "Editor" : null;
+        return await SeriesCapabilities.HasRoleAsync(_db, workspaceId, seriesId, userId, WorkspaceRole.Editor, ct) ? "Editor" : null;
     }
 
     private static bool IsLettering(PipelineStage s) =>

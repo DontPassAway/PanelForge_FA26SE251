@@ -57,7 +57,7 @@ internal sealed record PageSeed(SeriesEntity Series, Chapter Chapter, Page Page,
         var cred = AiProviderCredential.Create("IT", AiProviderCredential.Gemini, null, "mock", "text", "gemini-2.5-flash-image");
         db.AddRange(producer, artist, workspace, series, chapter, page, panel, pipeline, lot, cell, config, cred,
             WorkspaceMember.Create(workspace.Id, artist.Id, WorkspaceRole.Artist),
-            SeriesMember.Create(series.Id, artist.Id, WorkspaceRole.Artist),
+            TestSlot.Of(series.Id, artist.Id, WorkspaceRole.Artist),
             AiRoute.Create(AiCapability.Image, cred.Id, null, null, DateTime.UtcNow));
         await db.SaveChangesAsync();
         return new(series, chapter, page, panel, stage, cell, artist.Id, producer.Id, config);

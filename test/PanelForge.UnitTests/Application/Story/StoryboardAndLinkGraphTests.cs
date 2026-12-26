@@ -46,10 +46,10 @@ public class StoryboardAndLinkGraphTests
             WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _artistId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _publisherId, WorkspaceRole.Publisher));
-        _db.SeriesMembers.AddRange(
-            SeriesMember.Create(_series.Id, _writerId, WorkspaceRole.Writer),
-            SeriesMember.Create(_series.Id, _editorId, WorkspaceRole.Editor),
-            SeriesMember.Create(_series.Id, _artistId, WorkspaceRole.Artist));
+        _db.SeriesWorkSlots.AddRange(
+            TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor),
+            TestSlot.Of(_series.Id, _artistId, WorkspaceRole.Artist));
 
         _chapter = Chapter.Create(_series.Id, 1, "Mở đầu");
         var page = Page.CreateNew(_chapter.Id, 1, LayoutFormat.StandardPage, 1000, 1500, 300);

@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
-using PanelForge.Application.Features.SeriesMembers.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
@@ -30,16 +30,16 @@ internal static class BibleNotifications
         // Q-a: mục đã giao người vẽ thì thời kỳ mới (chưa có người riêng) là việc của người đó; Artist khác không nộp được (403).
         if (entry.AssignedArtistUserId is { } assignee)
             artistIds.Add(assignee);
-        else if (workspaceId.HasValue && db.SeriesMembers is not null && db.WorkspaceMembers is not null)
+        else if (workspaceId.HasValue && db.SeriesWorkSlots is not null && db.WorkspaceMembers is not null)
         {
-            foreach (var id in await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Artist, ct))
+            foreach (var id in await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Artist, ct))
                 artistIds.Add(id);
         }
 
-        if (artistIds.Count == 0 && db.SeriesMembers is not null)
+        if (artistIds.Count == 0 && db.SeriesWorkSlots is not null)
         {
-            var fallbackIds = await db.SeriesMembers.AsNoTracking()
-                .Where(sm => sm.SeriesId == seriesId && sm.Role == WorkspaceRole.Artist && !sm.IsDeleted)
+            var fallbackIds = await db.SeriesWorkSlots.AsNoTracking()
+                .Where(sm => sm.SeriesId == seriesId && sm.EndedAt == null && sm.WorkType == WorkType.Artwork)
                 .Select(sm => sm.UserId)
                 .ToListAsync(ct);
             foreach (var id in fallbackIds) artistIds.Add(id);
@@ -57,8 +57,8 @@ internal static class BibleNotifications
                                       select chapter.ChapterNumber).Distinct().OrderBy(number => number).ToListAsync(ct);
         if (affectedChapters.Count > 0 && workspaceId.HasValue)
         {
-            var recipients = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
-            var writers = await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Writer, ct);
+            var recipients = await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
+            var writers = await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Writer, ct);
             var chapters = string.Join(", ", affectedChapters.Select(number => $"{number:0.##}"));
             foreach (var id in recipients.Union(writers))
             {
@@ -128,16 +128,16 @@ internal static class BibleNotifications
             : null;
 
         var editorIds = new HashSet<Guid>();
-        if (workspaceId.HasValue && db.SeriesMembers is not null && db.WorkspaceMembers is not null)
+        if (workspaceId.HasValue && db.SeriesWorkSlots is not null && db.WorkspaceMembers is not null)
         {
-            var editors = await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Editor, ct);
+            var editors = await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Editor, ct);
             foreach (var id in editors) editorIds.Add(id);
         }
 
-        if (editorIds.Count == 0 && db.SeriesMembers is not null)
+        if (editorIds.Count == 0 && db.SeriesWorkSlots is not null)
         {
-            var editors = await db.SeriesMembers.AsNoTracking()
-                .Where(sm => sm.SeriesId == seriesId && sm.Role == WorkspaceRole.Editor && !sm.IsDeleted)
+            var editors = await db.SeriesWorkSlots.AsNoTracking()
+                .Where(sm => sm.SeriesId == seriesId && sm.EndedAt == null && sm.WorkType == WorkType.Review)
                 .Select(sm => sm.UserId)
                 .ToListAsync(ct);
             foreach (var id in editors) editorIds.Add(id);
@@ -189,16 +189,16 @@ internal static class BibleNotifications
             : null;
 
         var writerIds = new HashSet<Guid>();
-        if (workspaceId.HasValue && db.SeriesMembers is not null && db.WorkspaceMembers is not null)
+        if (workspaceId.HasValue && db.SeriesWorkSlots is not null && db.WorkspaceMembers is not null)
         {
-            var writers = await SeriesRoles.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Writer, ct);
+            var writers = await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId.Value, seriesId, WorkspaceRole.Writer, ct);
             foreach (var id in writers) writerIds.Add(id);
         }
 
-        if (writerIds.Count == 0 && db.SeriesMembers is not null)
+        if (writerIds.Count == 0 && db.SeriesWorkSlots is not null)
         {
-            var writers = await db.SeriesMembers.AsNoTracking()
-                .Where(sm => sm.SeriesId == seriesId && sm.Role == WorkspaceRole.Writer && !sm.IsDeleted)
+            var writers = await db.SeriesWorkSlots.AsNoTracking()
+                .Where(sm => sm.SeriesId == seriesId && sm.EndedAt == null && sm.WorkType == WorkType.Script)
                 .Select(sm => sm.UserId)
                 .ToListAsync(ct);
             foreach (var id in writers) writerIds.Add(id);
@@ -232,7 +232,7 @@ internal static class BibleNotifications
         CancellationToken ct)
     {
         if (db.Notifications is null) return;
-        var producerIds = await SeriesRoles.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
+        var producerIds = await SeriesCapabilities.GetSeriesAndStudioProducerIdsAsync(db, seriesId, ct);
         var title = $"Cảnh báo vòng sửa Bible: {entry.Name}";
         var message = $"Mục '{entry.Name}' đã bước vào vòng sửa thứ {revision.ReworkRound}.";
 

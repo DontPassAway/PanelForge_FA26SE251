@@ -32,8 +32,7 @@ public class AssignmentReminderTests
         // Chỉ người còn trong đội ngũ mới được nhắc (UHC-P5)
         _db.WorkspaceMembers.AddRange(WorkspaceMember.Create(studio.Id, _artist, WorkspaceRole.Member),
             WorkspaceMember.Create(studio.Id, _assigner, WorkspaceRole.Member));
-        _db.SeriesMembers.AddRange(SeriesMember.Create(_series.Id, _artist, WorkspaceRole.Artist),
-            SeriesMember.Create(_series.Id, _assigner, WorkspaceRole.Producer));
+        _db.SeriesWorkSlots.AddRange(TestSlot.Of(_series.Id, _artist, WorkspaceRole.Artist));
         _db.SaveChanges();
     }
 
@@ -177,7 +176,7 @@ public class AssignmentReminderTests
     {
         var editor = Guid.NewGuid();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, editor, WorkspaceRole.Member));
-        _db.SeriesMembers.Add(SeriesMember.Create(_series.Id, editor, WorkspaceRole.Editor));
+        _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, editor, WorkspaceRole.Editor));
         var cr = ChangeRequest.CreateForStageTask(Guid.NewGuid(), _chapter.Id, _artist, editor,
             "Chỉnh sửa bubble thoại trang 3", dueDate: Now.AddHours(-4));
         _db.ChangeRequests.Add(cr);

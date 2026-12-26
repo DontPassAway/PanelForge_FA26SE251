@@ -66,10 +66,11 @@ public static class DemoWriterStorySeeder
 
         if (await db.Series.IgnoreQueryFilters().AnyAsync(s => s.Id == def.SeriesId, ct))
         {
-            // Bộ đã seed trước khi có dòng thành viên: bù dòng Writer để chủ không gian sửa được.
-            if (!await db.SeriesMembers.AnyAsync(m => m.SeriesId == def.SeriesId && m.UserId == writer.Id, ct))
+            // Bộ đã seed trước khi có khe việc: bù khe Script để chủ không gian sửa được (plan 41).
+            if (!await db.SeriesWorkSlots.AnyAsync(s => s.SeriesId == def.SeriesId && s.UserId == writer.Id
+                    && s.WorkType == WorkType.Script && s.EndedAt == null, ct))
             {
-                db.SeriesMembers.Add(SeriesMember.Create(def.SeriesId, writer.Id, WorkspaceRole.Writer));
+                db.SeriesWorkSlots.Add(SeriesWorkSlot.Create(def.SeriesId, writer.Id, WorkType.Script, isDefault: true, writer.Id));
                 await db.SaveChangesAsync(ct);
             }
             return false;
@@ -81,7 +82,7 @@ public static class DemoWriterStorySeeder
         {
             workspace = StudioWorkspace.CreatePersonal(writer.FullName, writer.Id);
             db.StudioWorkspaces.Add(workspace);
-            db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, writer.Id, WorkspaceRole.Writer));
+            db.WorkspaceMembers.Add(WorkspaceMember.Create(workspace.Id, writer.Id, WorkspaceRole.Member));
         }
 
         var series = Series.Create(workspace.Id, def.Title, ReadingDirection.RightToLeft, def.Synopsis, def.Genre, "MANGA");
@@ -96,7 +97,7 @@ public static class DemoWriterStorySeeder
         var bible = SeriesBible.Create(series.Id, workspace.Id, $"{series.Title} - Bible", "Thiết lập nhân vật, bối cảnh và luật thế giới");
         series.AttachBible(bible);
         db.Series.Add(series);
-        db.SeriesMembers.Add(SeriesMember.Create(series.Id, writer.Id, WorkspaceRole.Writer));
+        db.SeriesWorkSlots.Add(SeriesWorkSlot.Create(series.Id, writer.Id, WorkType.Script, isDefault: true, writer.Id));
         db.SeriesBibles.Add(bible);
         AddBible(db, bible, def.Bible, writer.Id);
         await db.SaveChangesAsync(ct);
