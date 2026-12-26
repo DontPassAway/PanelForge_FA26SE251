@@ -27,6 +27,7 @@ using PanelForge.Application.Features.AiImages.Queries.GetChapterAiReview;
 using PanelForge.Application.Features.AiImages.Queries.GetSeriesAiProgress;
 using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Application.Features.Chapters.Commands.Editions;
+using PanelForge.Application.Features.Chapters.Models;
 using PanelForge.Application.Features.AiImages.Commands.UseAiImageDraft;
 using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.AiImages.Models;
@@ -1067,6 +1068,10 @@ public sealed class AiImageDraftTests
         new ReviewAiPageCommandHandler(c.H.Db, c.H.Auth).Handle(
             new ReviewAiPageCommand(AiDemoSeeder.ChapterId, c.Panel.PageId, user, decision, note), default);
 
+    private static Task<Result<PageTranslationReviewDto>> SubmitTranslationPageAsync(Ctx c, string lang, Guid pageId) =>
+        new SubmitPageTranslationCommandHandler(c.H.Db, c.H.Pages.Object).Handle(
+            new SubmitPageTranslationCommand(AiDemoSeeder.ChapterId, lang, pageId, AiHarness.Letterer), default);
+
     private static Task<Result<AiChapterSubmissionDto>> SubmitAsync(Ctx c, Guid? user = null) =>
         new SubmitAiChapterCommandHandler(c.H.Db, c.H.Auth, c.H.Pages.Object).Handle(new SubmitAiChapterCommand(AiDemoSeeder.ChapterId, user ?? AiHarness.Editor), default);
 
@@ -1106,7 +1111,7 @@ public sealed class AiImageDraftTests
     }
 
     [Fact]
-    public async Task AiSeries_EditorTranslatesOpenedEdition_BeforeSubmit_ProducerApprovesWithPages()
+    public async Task AiSeries_LettererTranslatesOpenedEdition_BeforeSubmit_ProducerApprovesWithPages()
     {
         var c = await SetupAsync();
         var chapter = await c.H.Db.Chapters.Include(x => x.Series).SingleAsync(x => x.Id == AiDemoSeeder.ChapterId);
@@ -1120,14 +1125,14 @@ public sealed class AiImageDraftTests
         await LetterAllLinesAsync(c);
         var lang = chapter.Series.ReleaseLanguages.First(l => l != chapter.Series.OriginalLanguage);
 
-        // Series AI không có Letterer làm chữ: Producer mở ấn bản và giao cho Editor
+        // Editor giữ việc Duyệt nên không dịch được (REVIEWER_LOCKED): Producer giao ấn bản cho Letterer
         var opened = await new OpenEditionCommandHandler(c.H.Db, c.H.Pages.Object).Handle(
-            new OpenEditionCommand(AiDemoSeeder.ChapterId, lang, AiHarness.Editor, AiHarness.Producer), default);
+            new OpenEditionCommand(AiDemoSeeder.ChapterId, lang, AiHarness.Letterer, AiHarness.Producer), default);
         opened.IsSuccess.Should().BeTrue(opened.ErrorMessage);
 
         var untranslated = await SubmitAsync(c);
         untranslated.ErrorCode.Should().Be(ResultErrorCodes.Conflict, "ngôn ngữ đã mở phải dịch xong trước khi nộp");
-        untranslated.ErrorMessage.Should().Contain($"Bản dịch {lang.ToUpperInvariant()}");
+        untranslated.ErrorMessage.Should().Contain("chưa được người dịch nộp");
 
         var pageIds = await c.H.Db.Pages.Where(p => p.ChapterId == AiDemoSeeder.ChapterId).Select(p => p.Id).ToListAsync();
         foreach (var pageId in pageIds)
@@ -1140,10 +1145,11 @@ public sealed class AiImageDraftTests
                 var upsert = await new UpsertTranslationElementCommandHandler(c.H.Db, c.H.Pages.Object).Handle(
                     new UpsertTranslationElementCommand(pageId, lang, target?.ElementId ?? source.ElementId, source.ElementType,
                         source.X, source.Y, source.Width, source.Height, 0, source.ZIndex, "Hi", null, null, target?.Version,
-                        AiHarness.Editor), default);
+                        AiHarness.Letterer), default);
                 upsert.IsSuccess.Should().BeTrue(upsert.ErrorMessage);
                 agg = (await c.H.Pages.Object.GetAsync(pageId, default))!;
             }
+            (await SubmitTranslationPageAsync(c, lang, pageId)).IsSuccess.Should().BeTrue();
         }
 
         var submitted = await SubmitAsync(c);
@@ -1154,7 +1160,7 @@ public sealed class AiImageDraftTests
             .Should().Be(pageIds.Count);
         (await new UpsertTranslationElementCommandHandler(c.H.Db, c.H.Pages.Object).Handle(
                 new UpsertTranslationElementCommand(pageIds[0], lang, null, "SPEECH_BALLOON", 0, 0, 100, 100, 0, 1, "x", null, null, null,
-                    AiHarness.Editor), default))
+                    AiHarness.Letterer), default))
             .ErrorCode.Should().Be(ResultErrorCodes.Conflict, "bản dịch khoá khi chương đã nộp");
 
         // Rút về: các trang dịch chờ duyệt trở lại để sửa; nộp lại thì nộp lại cả bản dịch
@@ -1163,6 +1169,8 @@ public sealed class AiImageDraftTests
         edition.Status.Should().Be(EditionStatus.Draft);
         (await c.H.Db.PageTranslationReviews.AnyAsync(r => r.EditionId == edition.Id && r.Status == PageTranslationStatus.Submitted))
             .Should().BeFalse();
+        foreach (var pageId in pageIds)
+            (await SubmitTranslationPageAsync(c, lang, pageId)).IsSuccess.Should().BeTrue();
         (await SubmitAsync(c)).IsSuccess.Should().BeTrue();
 
         // Producer duyệt cả chương = duyệt luôn bản dịch; ấn bản sang bước nghiệm thu của Producer
