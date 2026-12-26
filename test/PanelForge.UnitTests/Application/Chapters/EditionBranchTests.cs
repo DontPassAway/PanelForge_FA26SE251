@@ -180,7 +180,7 @@ public class EditionBranchTests
     {
         var assignee = Guid.NewGuid();
         _db.WorkspaceMembers.Add(WorkspaceMember.Create(_series.WorkspaceId, assignee, WorkspaceRole.Member));
-        _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, assignee, role));
+        if (role != WorkspaceRole.Producer) _db.SeriesWorkSlots.Add(TestSlot.Of(_series.Id, assignee, role));
         await _db.SaveChangesAsync();
         var result = await Open(_producerId, assignee);
 

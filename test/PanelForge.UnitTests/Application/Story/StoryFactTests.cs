@@ -68,7 +68,7 @@ public class StoryFactTests
     [InlineData(WorkspaceRole.Artist)]
     public async Task WriterControlsFactsAndReadersSeeEffectiveInterval(WorkspaceRole role)
     {
-        db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, reader, role));
+        if (role != WorkspaceRole.Producer) db.SeriesWorkSlots.Add(TestSlot.Of(series.Id, reader, role));
         await db.SaveChangesAsync();
         var body = new FactInput(hero.Id, "Status", null, "Dead", 1.5m, null);
         Assert.Equal(ResultErrorCodes.Forbidden, (await Handler.Handle(new CreateFactCommand(series.Id, reader, body), default)).ErrorCode);

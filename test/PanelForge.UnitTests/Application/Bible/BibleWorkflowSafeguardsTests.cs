@@ -360,6 +360,8 @@ public class BibleWorkflowSafeguardsTests
             TestSlot.Of(seriesId, artist.Id, WorkspaceRole.Artist),
             TestSlot.Of(seriesId, editor.Id, WorkspaceRole.Editor)
         );
+        // Plan 41: Producer lấy quyền từ Studio, không có khe
+        db.WorkspaceMembers.Add(WorkspaceMember.Create(db.Series.Local.Single(s => s.Id == seriesId).WorkspaceId, producer.Id, WorkspaceRole.Producer));
 
         var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-ROLES", "RoleTest", "Desc");
         var rev = entry.AddRevision("v1", "{}", "hash-roles", isInitialVersion: true);
@@ -494,6 +496,7 @@ public class BibleWorkflowSafeguardsTests
         db.Users.AddRange(producer, writer, artist);
         db.SeriesWorkSlots.Add(TestSlot.Of(seriesId, writer.Id, WorkspaceRole.Writer));
         db.SeriesWorkSlots.Add(TestSlot.Of(seriesId, artist.Id, WorkspaceRole.Artist));
+        db.WorkspaceMembers.Add(WorkspaceMember.Create(series.WorkspaceId, producer.Id, WorkspaceRole.Producer));
 
         var entry = bible.AddEntry(BibleEntryCategory.Character, "CHR-KAI", "Kaito", "Protagonist");
         var rev = entry.AddRevision("v1", "{}", "hash-1", authorId: writer.Id, isInitialVersion: true);

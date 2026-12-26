@@ -13,6 +13,7 @@ using PanelForge.Application.Features.Bible.Models;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
+using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.UnitTests.Common;
 using Xunit;
@@ -58,6 +59,15 @@ public class BibleConceptVersioningAndConfirmTests
             TestSlot.Of(_seriesId, _editorId, WorkspaceRole.Editor),
             TestSlot.Of(_seriesId, _writerId, WorkspaceRole.Writer),
             TestSlot.Of(_seriesId, _artistId, WorkspaceRole.Artist)
+        }));
+        // Plan 41: Producer không có khe, quyền Producer lấy từ Studio
+        var workspaceId = Guid.NewGuid();
+        var series = PanelForge.Domain.Entities.Content.Series.Create(workspaceId, "S", ReadingDirection.RightToLeft);
+        typeof(PanelForge.Domain.Entities.Content.Series).GetProperty("Id")!.SetValue(series, _seriesId);
+        _db.Setup(d => d.Series).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Content.Series> { series }));
+        _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(new List<WorkspaceMember>
+        {
+            WorkspaceMember.Create(workspaceId, _producerId, WorkspaceRole.Producer)
         }));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
     }

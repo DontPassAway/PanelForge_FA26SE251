@@ -47,7 +47,7 @@ public sealed class CheckPanelImageConsistencyCommandHandler
         var workspaceRole = await _db.WorkspaceMembers.AsNoTracking()
             .Where(m => m.WorkspaceId == workspaceId && m.UserId == cmd.UserId && m.Status == WorkspaceMemberStatus.Active)
             .Select(m => (WorkspaceRole?)m.Role).FirstOrDefaultAsync(ct);
-        if (workspaceRole == WorkspaceRole.Member
+        if (workspaceRole is { } studioRole && studioRole != WorkspaceRole.Producer
             && !await SeriesCapabilities.HasRoleAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, WorkspaceRole.Artist, ct)
             && !await SeriesCapabilities.HasRoleAsync(_db, workspaceId, chapter.SeriesId, cmd.UserId, WorkspaceRole.Editor, ct))
             return Result<ImageConsistencyResultDto>.Failure(
