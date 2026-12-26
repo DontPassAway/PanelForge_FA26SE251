@@ -202,4 +202,21 @@ public class PersonalWorkspaceTests
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
         result.Value!.ScriptStatus.Should().Be(ScriptStatus.Draft);
     }
+
+    [Fact]
+    public async Task FreezeScript_InPersonalWorkspace_Is403_EvenForChapterLeftInReview()
+    {
+        var (_, seriesId) = await PersonalSeriesAsync();
+        var created = await new CreateChapterCommandHandler(_db).Handle(new CreateChapterCommand(seriesId, _writer.Id, 1), default);
+        var chapter = _db.Chapters.Single(c => c.Id == created.Value!.Id);
+        chapter.SubmitScript(_writer.Id, Guid.NewGuid());
+        await _db.SaveChangesAsync();
+
+        var result = await new FreezeChapterScriptCommandHandler(_db, Mock.Of<IChapterCastGate>())
+            .Handle(new FreezeChapterScriptCommand(chapter.Id, _writer.Id), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        result.ErrorMessage.Should().Be(StudioWorkspace.PersonalTextOnlyMessage);
+        _db.Chapters.Single(c => c.Id == chapter.Id).ScriptStatus.Should().Be(ScriptStatus.InReview);
+    }
 }

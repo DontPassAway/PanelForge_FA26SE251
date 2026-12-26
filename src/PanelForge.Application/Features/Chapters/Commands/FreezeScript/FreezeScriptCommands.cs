@@ -9,6 +9,7 @@ using PanelForge.Application.Features.Chapters.Services;
 using PanelForge.Application.Features.ScriptVersions;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
+using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Chapters.Commands.FreezeScript;
@@ -41,6 +42,9 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
 
         if (chapter is null)
             return Result<ChapterDetailDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        // COL-01: không gian viết riêng không có Gate 1 (cùng luật StartChapterProduction, chặn cả khi lệnh được gọi riêng)
+        if (await _dbContext.Series.AnyAsync(s => s.Id == chapter.SeriesId && s.Workspace.Kind == WorkspaceKind.Personal, ct))
+            return Result<ChapterDetailDto>.Failure(StudioWorkspace.PersonalTextOnlyMessage, ResultErrorCodes.Forbidden);
         if (!chapter.IsContentEditable)
             return Result<ChapterDetailDto>.Failure($"Chương đang ở trạng thái {chapter.Status}, không thể bắt đầu sản xuất.", ResultErrorCodes.Conflict);
         if (chapter.ScriptStatus != ScriptStatus.InReview)
