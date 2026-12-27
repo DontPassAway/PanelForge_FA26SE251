@@ -210,12 +210,12 @@ public sealed class StoryController(IMediator mediator) : ControllerBase
         ToResult(await mediator.Send(new StoryCommentsQuery(seriesId, CurrentUserId, targetType, targetId), ct));
 
     [HttpPost("comments")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, AllowFormerHolders = true)]
     public async Task<IActionResult> AddComment(Guid seriesId, StoryCommentInput body, CancellationToken ct) =>
         ToResult(await mediator.Send(new AddStoryComment(seriesId, CurrentUserId, body.TargetType, body.TargetId, body.Body, null), ct));
 
     [HttpPost("comments/{commentId:guid}/replies")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer, AllowFormerHolders = true)]
     public async Task<IActionResult> Reply(Guid seriesId, Guid commentId, StoryReplyInput body, CancellationToken ct) =>
         ToResult(await mediator.Send(new AddStoryComment(seriesId, CurrentUserId, default, default, body.Body, commentId), ct));
 

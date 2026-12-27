@@ -33,8 +33,9 @@ public sealed class StoryDiscussionHandlers(IPanelForgeDbContext db, IWorkspaceA
             .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync(ct));
     }
 
+    // SWS-D12: người đã hết việc vẫn góp ý được
     private Task<bool> CanComment(Guid actor, Guid series, CancellationToken ct) =>
-        auth.HasSeriesRoleAsync(actor, series, [WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer], ct);
+        auth.HasSeriesReadRoleAsync(actor, series, [WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Producer, WorkspaceRole.Artist, WorkspaceRole.Letterer], ct);
 
     public async Task<Result<StoryComment>> Handle(AddStoryComment c, CancellationToken ct)
     {

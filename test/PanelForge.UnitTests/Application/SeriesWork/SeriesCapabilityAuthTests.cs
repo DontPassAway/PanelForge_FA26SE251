@@ -36,6 +36,7 @@ public class SeriesCapabilityAuthTests
         _db.Setup(d => d.WorkspaceMembers).Returns(DbSetMockHelper.CreateDbSetMock(_wsMembers));
         _db.Setup(d => d.SeriesWorkSlots).Returns(DbSetMockHelper.CreateDbSetMock(_seriesMembers));
         _db.Setup(d => d.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        _db.EnsureWorkSets();
     }
 
     private WorkspaceAuthorizationService Auth => new(_db.Object);

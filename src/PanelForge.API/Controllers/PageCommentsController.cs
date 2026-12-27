@@ -44,7 +44,7 @@ public sealed class PageCommentsController : ControllerBase
 
     /// <summary>POST /api/chapters/{chapterId}/page-comments</summary>
     [HttpPost("api/chapters/{chapterId:guid}/page-comments")]
-    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer)]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor, WorkspaceRole.Writer, AllowFormerHolders = true)]
     [ProducesResponseType(typeof(PageCommentDto), StatusCodes.Status201Created)]
     public async Task<IActionResult> Create(
         Guid chapterId,

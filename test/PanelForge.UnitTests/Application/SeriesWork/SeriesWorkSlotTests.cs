@@ -156,8 +156,9 @@ public class SeriesWorkSlotTests
     {
         await SetSlot(WorkType.Review);
 
-        // SWS-D12: hết việc vẫn đọc và góp ý được
-        (await Auth.HasSeriesRoleAsync(_editor.Id, _series.Id, [WorkspaceRole.Editor])).Should().BeTrue();
+        // SWS-D12: hết việc vẫn đọc và góp ý được, nhưng thao tác ghi đòi việc đang giữ
+        (await Auth.HasSeriesReadRoleAsync(_editor.Id, _series.Id, [WorkspaceRole.Editor])).Should().BeTrue();
+        (await Auth.HasSeriesRoleAsync(_editor.Id, _series.Id, [WorkspaceRole.Editor])).Should().BeFalse();
         (await SeriesCapabilities.UserIdsWithRoleAsync(_db, _series.WorkspaceId, _series.Id, WorkspaceRole.Editor, default))
             .Should().NotContain(_editor.Id);
     }

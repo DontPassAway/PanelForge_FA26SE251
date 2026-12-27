@@ -10,8 +10,9 @@ namespace PanelForge.Application.Features.SeriesWork.Common;
 /// <summary>
 /// Quyền trong Series tính từ việc người đó giữ (plan 41, SWS-D2). Studio chỉ còn Producer, Publisher, Member.
 /// <list type="bullet">
-/// <item>Cổng quyền theo vai nghề (<see cref="WorkTypesOfAsync"/>): mọi dòng <c>series_work_slots</c> của người đó, kể cả đã kết thúc,
-/// vì hết việc vẫn xem và góp ý được (SWS-D12). Thao tác ghi còn bị chặn theo người giữ việc (WorkScopeGuard).</item>
+/// <item>Quyền đọc và góp ý theo vai nghề (<see cref="WorkTypesOfAsync"/>): mọi dòng <c>series_work_slots</c> của người đó,
+/// kể cả đã kết thúc, vì hết việc vẫn xem và góp ý được (SWS-D12).</item>
+/// <item>Quyền ghi theo vai nghề (<see cref="HoldsActiveWorkAsync"/>): khe mặc định còn hiệu lực và việc còn mở.</item>
 /// <item>Luật xung đột (<see cref="HeldWorkTypesAsync"/>): khe mặc định còn hiệu lực, việc còn mở, và mọi dòng Review.</item>
 /// </list>
 /// </summary>
@@ -88,19 +89,44 @@ public static class SeriesCapabilities
         AssignableUserIdsAsync(db, workspaceId, ct);
 
     /// <summary>
+    /// Quyền ghi theo vai (SWS-D12): người đó đang giữ việc ứng với một trong các vai, tức khe mặc định còn hiệu lực hoặc việc còn mở.
+    /// Không tính dòng Review đã kết thúc (chỉ là dấu cho luật xung đột) và khe không mặc định thêm lúc giao (không bao giờ kết thúc).
+    /// Đọc khe trước, chỉ đọc việc còn mở khi khe chưa đủ.
+    /// </summary>
+    public static async Task<bool> HoldsActiveWorkAsync(
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, IEnumerable<WorkspaceRole> roles, CancellationToken ct)
+    {
+        var roleList = roles as IReadOnlyCollection<WorkspaceRole> ?? roles.ToList();
+        var active = await SlotTypesAsync(db, seriesId, userId, includeReviewMarks: false, ct);
+        if (Satisfies(active, roleList)) return true;
+        await AddOpenWorkTypesAsync(db, seriesId, userId, active, ct);
+        return Satisfies(active, roleList);
+    }
+
+    /// <summary>
     /// Loại việc đang giữ ở Series, dùng cho luật xung đột: khe mặc định còn hiệu lực, việc còn mở (ô lưới, phiếu sửa, bản dịch,
     /// thiết kế Bible), và mọi dòng Review (luật dính Duyệt, SWS-D5).
     /// </summary>
     public static async Task<HashSet<WorkType>> HeldWorkTypesAsync(
         IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct)
     {
-        var held = (await db.SeriesWorkSlots.AsNoTracking()
-            .Where(s => s.SeriesId == seriesId && s.UserId == userId
-                        && ((s.IsDefault && s.EndedAt == null) || s.WorkType == WorkType.Review))
-            .Select(s => s.WorkType).ToListAsync(ct)).ToHashSet();
-        foreach (var item in await MemberWorkItems.HeldAsync(db, db.Series.Where(s => s.Id == seriesId), userId, ct))
-            if (WorkTypeOf(item) is { } type) held.Add(type);
+        var held = await SlotTypesAsync(db, seriesId, userId, includeReviewMarks: true, ct);
+        await AddOpenWorkTypesAsync(db, seriesId, userId, held, ct);
         return held;
+    }
+
+    private static async Task<HashSet<WorkType>> SlotTypesAsync(
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, bool includeReviewMarks, CancellationToken ct) =>
+        (await db.SeriesWorkSlots.AsNoTracking()
+            .Where(s => s.SeriesId == seriesId && s.UserId == userId
+                        && ((s.IsDefault && s.EndedAt == null) || (includeReviewMarks && s.WorkType == WorkType.Review)))
+            .Select(s => s.WorkType).ToListAsync(ct)).ToHashSet();
+
+    private static async Task AddOpenWorkTypesAsync(
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, HashSet<WorkType> types, CancellationToken ct)
+    {
+        foreach (var item in await MemberWorkItems.HeldAsync(db, db.Series.Where(s => s.Id == seriesId), userId, ct))
+            if (WorkTypeOf(item) is { } type) types.Add(type);
     }
 
     public static Task<bool> HasEverReviewedAsync(IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct) =>
