@@ -15,8 +15,10 @@ public sealed class LotDetector(IPanelForgeDbContext db) : IAttentionDetector
         var rows = await (from lot in db.StageTaskLots.AsNoTracking()
             join chapter in ctx.ProductionChapters on lot.ChapterId equals chapter.Id
             where lot.Status == StageTaskLotStatus.Active && lot.DueDate <= ctx.DueThrough
-            let count = db.StageTasks.Count(t => t.LotId == lot.Id && (t.Status == StageTaskStatus.Assigned ||
-                t.Status == StageTaskStatus.InProgress || t.Status == StageTaskStatus.ReworkRequired))
+            // Ô Assigned chưa có ReadyAt là đang chờ khâu trước, chưa làm được nên không tính vào nhắc hạn.
+            // Ô InProgress luôn có ReadyAt null (Start xoá mốc) nên vẫn tính.
+            let count = db.StageTasks.Count(t => t.LotId == lot.Id && (t.Status == StageTaskStatus.InProgress ||
+                t.Status == StageTaskStatus.ReworkRequired || (t.Status == StageTaskStatus.Assigned && t.ReadyAt != null)))
             where count > 0
             select new { lot, chapter, count }).ToListAsync(ct);
         var result = new List<AttentionCandidate>();

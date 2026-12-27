@@ -117,6 +117,34 @@ public class AttentionDetectorTests
         (await Detect(new CellsStaleDetector(_db), In(49))).Should().BeEmpty();
     }
 
+    private StageTaskLot AddLot(Chapter chapter, int cells, int readyCells)
+    {
+        var lot = StageTaskLot.Create(_series.Id, chapter.Id, _ink.Id, _artist, WorkspaceRole.Artist, _owner, "Ink", In(-1));
+        _db.Add(lot);
+        for (var i = 0; i < cells; i++)
+        {
+            var cell = StageTask.Create(_series.Id, chapter.Id, _ink.Id, Guid.NewGuid());
+            cell.AssignTo(lot.Id, prerequisitesApproved: i < readyCells);
+            _db.Add(cell);
+        }
+        _db.SaveChanges();
+        return lot;
+    }
+
+    [Fact]
+    public async Task LotDetector_AllCellsWaitingUpstream_RaisesNothing()
+    {
+        AddLot(AddChapter(), cells: 3, readyCells: 0);
+        (await Detect(new LotDetector(_db), In(0))).Should().BeEmpty("ô chờ khâu trước chưa làm được nên không nhắc hạn");
+    }
+
+    [Fact]
+    public async Task LotDetector_OneReadyCell_RaisesOverdue()
+    {
+        AddLot(AddChapter(), cells: 3, readyCells: 1);
+        (await Detect(new LotDetector(_db), In(0))).Single().Key.Kind.Should().Be(AttentionKind.LotOverdue);
+    }
+
     [Fact]
     public async Task ReviewQueue_OnlyWarnsSuggestedReviewer()
     {
