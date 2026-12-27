@@ -67,19 +67,22 @@ public sealed class UpdateMemberRoleCommandHandler : IRequestHandler<UpdateMembe
                 ResultErrorCodes.Conflict);
 
         // Spec Q44: Publisher không giữ việc trong Series (Q-6). Còn việc mở thì phải giao lại trước; không còn thì kết thúc các khe.
+        var endsReview = false;
         if (command.NewRole == WorkspaceRole.Publisher && member.Role != WorkspaceRole.Publisher)
         {
             if (await Assignments.Common.AssignmentRules.OpenWorkCountAsync(_dbContext, command.TargetUserId, seriesIds, cancellationToken) is var held and > 0)
                 return Result<WorkspaceMemberDto>.Failure(
                     $"Thành viên còn {held} việc chưa xong trong Series của Studio. Hãy giao lại trước khi đổi sang Publisher.",
                     ResultErrorCodes.Conflict);
-            foreach (var slot in await _dbContext.SeriesWorkSlots
-                         .Where(s => s.UserId == command.TargetUserId && seriesIds.Contains(s.SeriesId) && s.EndedAt == null)
-                         .ToListAsync(cancellationToken))
-                slot.End();
+            var slots = await _dbContext.SeriesWorkSlots
+                .Where(s => s.UserId == command.TargetUserId && seriesIds.Contains(s.SeriesId) && s.EndedAt == null)
+                .ToListAsync(cancellationToken);
+            endsReview = slots.Any(s => s.WorkType == WorkType.Review);
+            foreach (var slot in slots) slot.End();
         }
 
-        if (member.Role == WorkspaceRole.Editor && command.NewRole != WorkspaceRole.Editor)
+        // Plan 41: vai Studio không còn Editor; việc Duyệt nằm ở khe Review. Kết thúc khe Review thì nhả các ô đang chờ người này duyệt.
+        if (endsReview)
             await TaskGrid.Common.TaskGridRules.ReleaseReviewerAsync(_dbContext, command.TargetUserId, seriesIds, cancellationToken);
 
         member.ChangeRole(command.NewRole);

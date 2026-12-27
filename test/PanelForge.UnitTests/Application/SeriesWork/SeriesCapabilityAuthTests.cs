@@ -132,4 +132,27 @@ public class SeriesCapabilityAuthTests
         otherSeriesMember.IsActive.Should().BeTrue();
         _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+    [Fact]
+    public async Task StudioRoleChangeToPublisher_FormerEditorWithActiveReview_ReleasesReviewLocks()
+    {
+        var wsMember = WorkspaceMember.Create(_workspace.Id, _artist.Id, WorkspaceRole.Member);
+        typeof(WorkspaceMember).GetProperty(nameof(WorkspaceMember.User))!.SetValue(wsMember, _artist); // mock không chạy Include
+        _wsMembers.Add(wsMember);
+        var review = TestSlot.Of(_series.Id, _artist.Id, WorkspaceRole.Editor);
+        _seriesMembers.Add(review);
+        var cell = StageTask.Create(_series.Id, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        cell.AssignTo(Guid.NewGuid(), true);
+        cell.Start(true);
+        cell.Submit(null, true);
+        cell.OpenReview(_artist.Id);
+        _db.Setup(d => d.StageTasks).Returns(DbSetMockHelper.CreateDbSetMock(new List<StageTask> { cell }));
+
+        var result = await new UpdateMemberRoleCommandHandler(_db.Object, ProducerActor().Object)
+            .Handle(new UpdateMemberRoleCommand(_ownerId, _workspace.Id, _artist.Id, WorkspaceRole.Publisher), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        review.IsActive.Should().BeFalse();
+        cell.Status.Should().Be(StageTaskStatus.Submitted);
+        cell.ReviewerUserId.Should().BeNull();
+    }
 }
