@@ -81,7 +81,12 @@ public sealed record ChapterBibleSummaryDto(
     int ReworkCount,
     int CrowdOptionalCount,
     int NonVisualReadyCount,
-    IReadOnlyList<BibleCategoryCountDto> ByCategory
+    IReadOnlyList<BibleCategoryCountDto> ByCategory,
+    // BSC D2 (plan 42): dòng tóm tắt Gate 1 "X mục (a kế thừa · b quần chúng · c chờ khoá). Y mục khác không chặn chương này".
+    int EntityCount = 0,
+    int InheritedCount = 0,
+    int BlockingCount = 0,
+    int OtherEntryCount = 0
 );
 
 public sealed record StageProgressBreakdownDto(
@@ -225,6 +230,12 @@ public sealed class GetChapterReadinessQueryHandler
         var missingArtCount = requiredEntities.Count(e => e.BibleStatus == "WaitingForArtist");
         var pendingApprovalCount = requiredEntities.Count(e => e.BibleStatus == "WaitingForConfirmation");
         var reworkCount = requiredEntities.Count(e => e.BibleStatus == "ReworkRequired");
+
+        var inheritedCount = castEntities.Count(e => e.InheritedFromChapterNumber is not null);
+        var blockingCount = bibleGate.Blockers.Select(b => b.BibleEntryId).Distinct().Count();
+        var seriesEntryCount = await _db.BibleEntries.AsNoTracking()
+            .CountAsync(e => _db.SeriesBibles.Any(b => b.Id == e.SeriesBibleId && b.SeriesId == chapter.SeriesId), ct);
+        var otherEntryCount = Math.Max(0, seriesEntryCount - castEntities.Count);
 
         var byCategory = requiredEntities
             .GroupBy(e => e.Category.ToString())
@@ -562,7 +573,11 @@ public sealed class GetChapterReadinessQueryHandler
                 ReworkCount: reworkCount,
                 CrowdOptionalCount: crowdCount,
                 NonVisualReadyCount: nonVisualReady,
-                ByCategory: byCategory),
+                ByCategory: byCategory,
+                EntityCount: castEntities.Count,
+                InheritedCount: inheritedCount,
+                BlockingCount: blockingCount,
+                OtherEntryCount: otherEntryCount),
             Production: new ChapterProductionProgressDto(
                 TotalTasks: totalTasks,
                 ApprovedTasks: approvedTasks,

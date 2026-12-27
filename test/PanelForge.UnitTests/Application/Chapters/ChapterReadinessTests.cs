@@ -118,6 +118,10 @@ public class ChapterReadinessTests
         var term = _bible.AddEntry(BibleEntryCategory.StyleRule, "RULE1", "Quy tắc Ki", "Ki không vượt giới hạn");
         term.AddRevision("Mặc định", "Mô tả quy tắc", "hash-rule-1");
 
+        // Mục chưa chương nào dùng: không chặn, chỉ vào số "mục khác" (BSC D2).
+        var unused = _bible.AddEntry(BibleEntryCategory.Character, "VEGETA", "Vegeta", "Hoàng tử Saiyan");
+        unused.AddRevision("Mặc định", "Nháp", "hash-vegeta");
+
         var line1 = ScriptLine.Create(chapter.Id, 1, "Tới đây!", speakerLabel: "Goku");
         line1.AssignToPanel(panel.Id);
         var line2 = ScriptLine.Create(chapter.Id, 2, "Ối!", speakerLabel: "Người qua đường");
@@ -152,6 +156,10 @@ public class ChapterReadinessTests
         dto.Bible.CrowdOptionalCount.Should().Be(1);
         dto.Bible.RequiredTotal.Should().Be(2); // Goku + Quy tắc Ki
         dto.Bible.ReadyCount.Should().Be(2);    // Both satisfied (Goku CanonLocked, StyleRule non-visual defined)
+        dto.Bible.EntityCount.Should().Be(3);
+        dto.Bible.InheritedCount.Should().Be(0);
+        dto.Bible.BlockingCount.Should().Be(0);
+        dto.Bible.OtherEntryCount.Should().Be(1);
     }
 
     [Fact]
