@@ -325,6 +325,9 @@ using (var scope = app.Services.CreateScope())
         var writerStories = await DemoWriterStorySeeder.SeedAsync(db);
         if (writerStories > 0)
             app.Logger.LogInformation("DemoWriterStorySeeder: đã seed {Count} bộ truyện trong không gian viết riêng.", writerStories);
+        if (await BibleScaleDemoSeeder.SeedAsync(db, scope.ServiceProvider.GetRequiredService<MediatR.ISender>(),
+                scope.ServiceProvider.GetRequiredService<IPasswordHasher>()))
+            app.Logger.LogInformation("BibleScaleDemoSeeder: đã seed Series Cổng Muối (plan 42).");
     }
 
     // Sau DevUserSeeder để DB dev mới có Admin seed làm người tạo gói.
