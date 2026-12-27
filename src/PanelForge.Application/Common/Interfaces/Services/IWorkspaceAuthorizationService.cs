@@ -35,8 +35,17 @@ public interface IWorkspaceAuthorizationService
     /// <summary>Kiểm tra xem người dùng có phải là thành viên của Series hay không (Workspace Owner / Producer luôn có quyền, thành viên Active khác của Studio cũng đọc được; quyền ghi theo khe việc, plan 41).</summary>
     Task<bool> IsSeriesMemberAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default);
 
-    /// <summary>Kiểm tra vai trò cấp Series: Workspace Owner/Producer chỉ qua khi <paramref name="allowedRoles"/> có Producer; ngoài ra cần vai trò Series khớp (IMP-0.1).</summary>
+    /// <summary>
+    /// Quyền GHI theo vai cấp Series: Workspace Owner/Producer chỉ qua khi <paramref name="allowedRoles"/> có Producer (IMP-0.1);
+    /// ngoài ra cần đang giữ việc khớp vai: khe mặc định còn hiệu lực hoặc việc còn mở (SWS-D12).
+    /// </summary>
     Task<bool> HasSeriesRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Quyền ĐỌC và góp ý theo vai cấp Series: như <see cref="HasSeriesRoleAsync"/> nhưng tính cả khe đã kết thúc,
+    /// vì hết việc vẫn xem Series, lịch sử và góp ý được (SWS-D12).
+    /// </summary>
+    Task<bool> HasSeriesReadRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default);
     Task<WorkspaceRole?> GetSeriesMemberRoleAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default);
 
     /// <summary>Thành viên Active vai Publisher của Studio (spec Q44). Quyền phủ mọi Series của Studio.</summary>

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using PanelForge.API.Common.Attributes;
 using PanelForge.API.Controllers;
+using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
@@ -30,12 +31,15 @@ public class SeriesRoleGateFilterTests
     private readonly Guid _producerWriterId = Guid.NewGuid();
     private readonly Guid _writerId = Guid.NewGuid();
     private readonly Guid _editorId = Guid.NewGuid();
+    private readonly Guid _formerArtistId = Guid.NewGuid();
+    private readonly Guid _formerEditorId = Guid.NewGuid();
+    private readonly StudioWorkspace _workspace;
     private readonly Series _series;
     private readonly Chapter _chapter;
 
     public SeriesRoleGateFilterTests()
     {
-        var workspace = StudioWorkspace.Create("Studio", _ownerId);
+        var workspace = _workspace = StudioWorkspace.Create("Studio", _ownerId);
         _series = Series.Create(workspace.Id, "S", ReadingDirection.RightToLeft);
         _chapter = Chapter.Create(_series.Id, 1, "Chương 1");
         _db.StudioWorkspaces.Add(workspace);
@@ -48,11 +52,20 @@ public class SeriesRoleGateFilterTests
             WorkspaceMember.Create(workspace.Id, _producerId, WorkspaceRole.Producer),
             WorkspaceMember.Create(workspace.Id, _producerWriterId, WorkspaceRole.Producer),
             WorkspaceMember.Create(workspace.Id, _writerId, WorkspaceRole.Member),
-            WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member));
+            WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member),
+            WorkspaceMember.Create(workspace.Id, _formerArtistId, WorkspaceRole.Member),
+            WorkspaceMember.Create(workspace.Id, _formerEditorId, WorkspaceRole.Member));
+        // SWS-D12: Producer gỡ khỏi khe thì khe kết thúc, dòng vẫn còn
+        var endedArtwork = TestSlot.Of(_series.Id, _formerArtistId, WorkspaceRole.Artist);
+        endedArtwork.End();
+        var endedReview = TestSlot.Of(_series.Id, _formerEditorId, WorkspaceRole.Editor);
+        endedReview.End();
         _db.SeriesWorkSlots.AddRange(
             TestSlot.Of(_series.Id, _producerWriterId, WorkspaceRole.Writer),
             TestSlot.Of(_series.Id, _writerId, WorkspaceRole.Writer),
-            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor));
+            TestSlot.Of(_series.Id, _editorId, WorkspaceRole.Editor),
+            endedArtwork,
+            endedReview);
         _db.SaveChanges();
     }
 
@@ -65,7 +78,8 @@ public class SeriesRoleGateFilterTests
         return (WorkspaceRole[])attr!.Arguments![0]!;
     }
 
-    private async Task<IActionResult?> RunAsync(Type controller, string action, Guid userId, string routeKey, Guid routeId)
+    private async Task<IActionResult?> RunAsync(Type controller, string action, Guid userId, string routeKey, Guid routeId,
+        string httpMethod = "POST", bool withActionMetadata = false)
     {
         var routeData = new RouteData();
         routeData.Values.Add(routeKey, routeId.ToString());
@@ -73,9 +87,12 @@ public class SeriesRoleGateFilterTests
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Test"))
         };
-        httpContext.Request.Method = HttpMethods.Post;
+        httpContext.Request.Method = httpMethod;
+        var metadata = withActionMetadata
+            ? controller.GetMethod(action, BindingFlags.Public | BindingFlags.Instance)!.GetCustomAttributes(true).ToList()
+            : new List<object>();
         var context = new ActionExecutingContext(
-            new ActionContext(httpContext, routeData, new ActionDescriptor { EndpointMetadata = new List<object>() }),
+            new ActionContext(httpContext, routeData, new ActionDescriptor { EndpointMetadata = metadata }),
             new List<IFilterMetadata>(), new Dictionary<string, object?>(), new object());
 
         var filter = new RequireWorkspaceRoleFilter(RolesOf(controller, action), new WorkspaceAuthorizationService(_db));
@@ -90,8 +107,42 @@ public class SeriesRoleGateFilterTests
         return context.Result;
     }
 
-    private Task<IActionResult?> RunBibleAsync(string action, Guid userId) =>
-        RunAsync(typeof(BibleController), action, userId, "seriesId", _series.Id);
+    private Task<IActionResult?> RunBibleAsync(string action, Guid userId, string httpMethod = "POST", bool withActionMetadata = false) =>
+        RunAsync(typeof(BibleController), action, userId, "seriesId", _series.Id, httpMethod, withActionMetadata);
+
+    [Fact]
+    public async Task EndedArtworkSlot_CanRead_ButCannotWrite()
+    {
+        (await RunBibleAsync(nameof(BibleController.StartBibleDesign), _formerArtistId, HttpMethods.Get)).Should().BeNull();
+        ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.StartBibleDesign), _formerArtistId, withActionMetadata: true));
+    }
+
+    [Fact]
+    public async Task EndedReviewSlot_CannotLockCanon()
+    {
+        ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.ConfirmBibleEntryRevision), _formerEditorId));
+    }
+
+    [Fact]
+    public async Task EndedSlot_WithOpenWork_CanWrite()
+    {
+        var bible = SeriesBible.Create(_series.Id, _workspace.Id, "Bible");
+        var entry = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "Goku", "Main");
+        entry.SetDesignAssignee(_formerArtistId, new DateOnly(2027, 1, 5), _editorId);
+        _db.AddRange(bible, entry);
+        _db.SaveChanges();
+
+        (await RunBibleAsync(nameof(BibleController.StartBibleDesign), _formerArtistId, withActionMetadata: true)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CommentEndpointWithFlag_FormerHolderCanStillComment()
+    {
+        (await RunBibleAsync(nameof(BibleController.ReplyConceptComment), _formerArtistId, withActionMetadata: true)).Should().BeNull();
+        (await RunBibleAsync(nameof(BibleController.CreateConceptComment), _formerEditorId, withActionMetadata: true)).Should().BeNull();
+        // Cùng endpoint, không đọc cờ thì là thao tác ghi thường
+        ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.ReplyConceptComment), _formerArtistId));
+    }
 
     private static void ShouldBeForbidden(IActionResult? result) =>
         result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);

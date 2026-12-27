@@ -175,7 +175,7 @@ public sealed class ChapterScriptController : ControllerBase
 
     /// <summary>POST /api/chapters/{chapterId}/script-comments — D12: Editor / Producer góp ý theo dòng, không đổi trạng thái kịch bản.</summary>
     [HttpPost("api/chapters/{chapterId:guid}/script-comments")]
-    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
+    [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer, AllowFormerHolders = true)]
     [ProducesResponseType(typeof(ScriptCommentDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> AddScriptComment(
         [FromRoute] Guid chapterId,

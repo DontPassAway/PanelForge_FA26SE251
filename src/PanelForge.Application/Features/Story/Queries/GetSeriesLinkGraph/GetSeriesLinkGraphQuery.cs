@@ -44,7 +44,7 @@ public sealed class GetSeriesLinkGraphQueryHandler(IPanelForgeDbContext db, IWor
 
     public async Task<Result<SeriesLinkGraphDto>> Handle(GetSeriesLinkGraphQuery q, CancellationToken ct)
     {
-        if (!await auth.HasSeriesRoleAsync(q.UserId, q.SeriesId, Readers, ct))
+        if (!await auth.HasSeriesReadRoleAsync(q.UserId, q.SeriesId, Readers, ct))
             return StoryAccess.Forbidden<SeriesLinkGraphDto>("Chỉ thành viên sản xuất của Series xem bảng Liên kết.");
 
         var arcs = await db.StoryArcs.AsNoTracking()

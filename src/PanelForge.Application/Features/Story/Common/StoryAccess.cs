@@ -24,7 +24,7 @@ internal static class StoryAccess
         auth.HasSeriesRoleAsync(userId, seriesId, ContentEditors, ct);
 
     public static async Task<bool> CanReadAsync(IWorkspaceAuthorizationService auth, Guid userId, Guid seriesId, CancellationToken ct) =>
-        await auth.HasSeriesRoleAsync(userId, seriesId, Readers, ct)
+        await auth.HasSeriesReadRoleAsync(userId, seriesId, Readers, ct)
         || (await auth.GetWorkspaceIdOfSeriesAsync(seriesId, ct) is { } workspaceId
             && await auth.IsStudioPublisherAsync(userId, workspaceId, ct));
 

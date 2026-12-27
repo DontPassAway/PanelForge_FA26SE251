@@ -157,7 +157,19 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
                            && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
     }
 
-    public async Task<bool> HasSeriesRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default)
+    public Task<bool> HasSeriesRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default)
+        => HasSeriesRoleCoreAsync(userId, seriesId, allowedRoles,
+            // SWS-D12: thao tác ghi đòi việc đang giữ (khe mặc định còn hiệu lực hoặc việc còn mở)
+            ct => SeriesCapabilities.HoldsActiveWorkAsync(_dbContext, seriesId, userId, allowedRoles, ct), cancellationToken);
+
+    public Task<bool> HasSeriesReadRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default)
+        => HasSeriesRoleCoreAsync(userId, seriesId, allowedRoles,
+            // SWS-D12: hết việc vẫn xem Series, lịch sử và góp ý được, nên tính mọi khe từng có
+            async ct => SeriesCapabilities.Satisfies(
+                await SeriesCapabilities.WorkTypesOfAsync(_dbContext, seriesId, userId, ct), allowedRoles), cancellationToken);
+
+    private async Task<bool> HasSeriesRoleCoreAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles,
+        Func<CancellationToken, Task<bool>> holdsWork, CancellationToken cancellationToken)
     {
         if (await IsAdminAsync(userId, cancellationToken)) return false;
 
@@ -170,14 +182,12 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         var isOwnerOrProducer = await IsOwnerOrProducerAsync(userId, workspaceId.Value, cancellationToken);
         if (isOwnerOrProducer && allowedRoles.Contains(WorkspaceRole.Producer)) return true;
 
-        // Plan 41: quyền nghề tính từ việc từng giữ trong Series (series_work_slots), yêu cầu còn là thành viên Active của Workspace
+        // Plan 41: quyền nghề tính từ việc trong Series (series_work_slots), yêu cầu còn là thành viên Active của Workspace
         var isActiveMember = isOwnerOrProducer || await _dbContext.WorkspaceMembers
             .AnyAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
         if (!isActiveMember) return false;
 
-
-        var types = await SeriesCapabilities.WorkTypesOfAsync(_dbContext, seriesId, userId, cancellationToken);
-        return SeriesCapabilities.Satisfies(types, allowedRoles);
+        return await holdsWork(cancellationToken);
     }
 
     public async Task<WorkspaceRole?> GetSeriesMemberRoleAsync(Guid userId, Guid seriesId, CancellationToken cancellationToken = default)
