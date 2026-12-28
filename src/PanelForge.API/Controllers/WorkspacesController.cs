@@ -38,6 +38,7 @@ using PanelForge.Application.Features.Audit.Models;
 using PanelForge.Domain.Enums;
 using PanelForge.API.Common;
 using PanelForge.Application.Features.Workspaces.Commands.SetWorkspaceCover;
+using PanelForge.Application.Features.Workspaces.Schedule;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceCover;
 using PanelForge.Application.Features.Workspaces.Queries.GetWorkspaceReaderStats;
 using PanelForge.Application.Features.Quotas.Models;
@@ -566,6 +567,72 @@ public class WorkspacesController : ControllerBase
             return UnknownUser();
 
         var result = await _mediator.Send(new GetAutomationActivityQuery(userId, workspaceId, take), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    /// <summary>PUT /api/workspaces/{id}/schedule — Plan 43 D4: múi giờ, giờ bản tin, bỏ cuối tuần (Owner/Producer).</summary>
+    [HttpPut("{id:guid}/schedule")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(WorkspaceScheduleDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateSchedule(Guid id, [FromBody] UpdateWorkspaceScheduleRequest request, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(
+            new UpdateWorkspaceScheduleCommand(userId, id, request.TimeZone, request.DigestHour, request.SkipWeekends), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpGet("{id:guid}/holidays")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<StudioHolidayDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetHolidays(Guid id, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new GetStudioHolidaysQuery(userId, id), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpPost("{id:guid}/holidays")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(StudioHolidayDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> AddHoliday(Guid id, [FromBody] AddStudioHolidayRequest request, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new AddStudioHolidayCommand(userId, id, request.Date, request.Name), cancellationToken);
+        if (result.ErrorCode == ResultErrorCodes.Conflict)
+            return Conflict(new { message = result.ErrorMessage, code = result.ErrorCode });
+        return result.IsSuccess ? Ok(result.Value) : ToError(result);
+    }
+
+    [HttpDelete("{id:guid}/holidays/{holidayId:guid}")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> DeleteHoliday(Guid id, Guid holidayId, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new DeleteStudioHolidayCommand(userId, id, holidayId), cancellationToken);
+        return result.IsSuccess ? NoContent() : ToError(result);
+    }
+
+    /// <summary>POST /api/workspaces/{id}/holidays/fill-vietnam?year= — thêm lễ Việt Nam của năm, bỏ qua ngày đã có.</summary>
+    [HttpPost("{id:guid}/holidays/fill-vietnam")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(IReadOnlyList<StudioHolidayDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> FillVietnamHolidays(Guid id, [FromQuery] int year, CancellationToken cancellationToken)
+    {
+        if (GetCurrentUserId() is not { } userId)
+            return UnknownUser();
+
+        var result = await _mediator.Send(new FillVietnamHolidaysCommand(userId, id, year), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToError(result);
     }
 
