@@ -29,7 +29,7 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
         {
             var chapter = group.First().chapter;
             var queueHours = ctx.Thresholds(chapter.SlaPreset).ReviewQueueHours;
-            var cutoff = ctx.Now.AddHours(-queueHours);
+            var calendar = await ctx.CalendarAsync(chapter.WorkspaceId, ct);
             var stages = await TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct);
             var chapterTasks = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
             var submissionIds = chapterTasks.Where(t => t.CurrentSubmissionId != null).Select(t => t.CurrentSubmissionId!.Value).ToList();
@@ -37,7 +37,7 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
                 .ToDictionaryAsync(s => s.Id, s => s.SubmittedAt, ct);
             var waiting = group.Where(r => TaskGridRules.AwaitingSiblingBranch(r.task, stages, chapterTasks) is null)
                 .Select(r => r with { SubmittedAt = WaitingSince(r.task, r.SubmittedAt, stages, chapterTasks, submittedAt) })
-                .Where(r => r.SubmittedAt <= cutoff).ToList();
+                .Where(r => calendar.WorkingHoursBetween(r.SubmittedAt, ctx.Now) >= queueHours).ToList();
             if (waiting.Count == 0) continue;
 
             var counts = new Dictionary<Guid, int>();
@@ -49,7 +49,7 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
                 if (row.task.ReviewerUserId is { } suggested)
                 {
                     var producers = await ctx.ProducersAsync(chapter.WorkspaceId, ct);
-                    recipients = row.SubmittedAt <= ctx.Now.AddHours(-2 * queueHours)
+                    recipients = calendar.WorkingHoursBetween(row.SubmittedAt, ctx.Now) >= 2 * queueHours
                         ? producers.Append(suggested).Distinct().ToList() : [suggested];
                 }
                 foreach (var id in recipients) counts[id] = counts.GetValueOrDefault(id) + 1;

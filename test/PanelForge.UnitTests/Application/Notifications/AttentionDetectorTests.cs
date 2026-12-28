@@ -29,6 +29,8 @@ public class AttentionDetectorTests
     public AttentionDetectorTests()
     {
         var studio = StudioWorkspace.Create("Studio", _owner);
+        // Ngày tính theo giờ thật so với hôm nay, nên đếm cả cuối tuần để ca test không phụ thuộc thứ trong tuần (SWS-D18).
+        studio.SetSchedule(StudioWorkspace.DefaultTimeZone, StudioWorkspace.DefaultDigestHour, skipWeekends: false);
         _series = DomainSeries.Create(studio.Id, "Moon", ReadingDirection.RightToLeft);
         _pipeline = PipelineDefinition.Create(studio.Id, "Manga", seriesId: _series.Id);
         _ink = _pipeline.AddStage("Ink", "ink", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
@@ -171,7 +173,8 @@ public class AttentionDetectorTests
         await AttentionTestScan.Run(_db, In(0));
         await AttentionTestScan.Run(_db, In(1));
 
-        _db.Notifications.Where(n => n.UserId == downstreamHolder)
+        // SWS-D19: mục Warning vào bản tin đầu ngày thay vì báo ngay.
+        _db.AttentionDigestEntries.Where(n => n.UserId == downstreamHolder)
             .Should().ContainSingle(n => n.Title == "Ink trang 1-2 đang trễ.");
     }
 

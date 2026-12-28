@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.SeriesWork.Common;
+using PanelForge.Application.Features.Workspaces.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -53,6 +54,18 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
         where chapter.Status == ChapterStatus.InProduction
         select new AttentionChapter { Id = chapter.Id, SeriesId = series.Id, WorkspaceId = series.WorkspaceId, Number = chapter.ChapterNumber, SlaPreset = series.SlaPreset };
 
+    private readonly Dictionary<Guid, StudioCalendar> calendars = [];
+    public async Task<StudioCalendar> CalendarAsync(Guid workspaceId, CancellationToken ct)
+    {
+        if (!calendars.TryGetValue(workspaceId, out var calendar))
+            calendars.Add(workspaceId, calendar = await StudioCalendar.LoadAsync(db, workspaceId, ct));
+        return calendar;
+    }
+
+    /// <summary>SWS-D18: số giờ chờ tính theo ngày làm việc của Studio, cuối tuần và ngày nghỉ không cộng giờ.</summary>
+    public async Task<bool> WaitedHoursAsync(Guid workspaceId, DateTime since, int hours, CancellationToken ct) =>
+        (await CalendarAsync(workspaceId, ct)).WorkingHoursBetween(since, Now) >= hours;
+
     private readonly Dictionary<Guid, List<Guid>> producers = [];
     public async Task<List<Guid>> ProducersAsync(Guid workspaceId, CancellationToken ct)
     {
@@ -75,15 +88,13 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
         return users;
     }
 
-    public DateTime ReviewQueueCutoff => Now.AddHours(-Options.ReviewQueueHours);
-
     /// <summary>UHC-S2: bài chờ duyệt quá N giờ thì nhắc người duyệt, quá 2N thì thêm Producer.</summary>
     public async Task<IReadOnlyList<Guid>> ReviewQueueRecipientsAsync(Guid workspaceId, Guid seriesId, Guid? submitterId,
         DateTime waitingSince, CancellationToken ct, int? reviewQueueHours = null)
     {
         var users = await AssignmentRules.ReviewerUserIdsAsync(db, workspaceId, seriesId, submitterId ?? Guid.Empty, ct);
         var hours = reviewQueueHours ?? Options.ReviewQueueHours;
-        if (waitingSince <= Now.AddHours(-2 * hours)) users.AddRange(await ProducersAsync(workspaceId, ct));
+        if (await WaitedHoursAsync(workspaceId, waitingSince, 2 * hours, ct)) users.AddRange(await ProducersAsync(workspaceId, ct));
         return users.Distinct().ToList();
     }
 }

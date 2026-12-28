@@ -152,5 +152,7 @@ public enum NotificationType
     /// <summary>UHC-P1: Editor bị gỡ hoặc đổi vai, ô đang giữ để duyệt về lại hàng đợi; gửi Producer và Owner.</summary>
     ReviewLockReleased = 74,
     /// <summary>UHC-08: ô bị yêu cầu sửa nhưng người nộp đã rời, chờ Producer giao người; gửi Producer và Owner.</summary>
-    ReworkNeedsAssignee = 75
+    ReworkNeedsAssignee = 75,
+    /// <summary>SWS-D19: bản tin đầu ngày gom các nhắc việc không gấp (Warning/Info).</summary>
+    AttentionDigest = 76
 }

@@ -32,6 +32,14 @@ public class StudioWorkspace : BaseEntity
     /// <summary>SHA-256 của ảnh bìa Studio lưu trong IAssetStorage (R2); null nếu dùng bìa mặc định.</summary>
     public string? CoverImageSha256 { get; private set; }
 
+    public const string DefaultTimeZone = "Asia/Ho_Chi_Minh";
+    public const int DefaultDigestHour = 8;
+
+    /// <summary>SWS-D18/D19: múi giờ IANA, giờ gửi bản tin đầu ngày (0..23) và cờ bỏ cuối tuần khi tính hạn.</summary>
+    public string TimeZone { get; private set; } = DefaultTimeZone;
+    public int DigestHour { get; private set; } = DefaultDigestHour;
+    public bool SkipWeekends { get; private set; } = true;
+
     public User Owner { get; private set; } = default!;
     public ICollection<WorkspaceMember> Members { get; private set; } = [];
     public ICollection<Series> Series { get; private set; } = [];
@@ -66,6 +74,20 @@ public class StudioWorkspace : BaseEntity
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newName);
         Name = newName.Trim();
+    }
+
+    public void SetSchedule(string timeZone, int digestHour, bool skipWeekends)
+    {
+        var trimmed = timeZone?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > 64 || !TimeZoneInfo.TryFindSystemTimeZoneById(trimmed, out _))
+            throw new DomainException($"Múi giờ '{timeZone}' không hợp lệ.");
+        if (digestHour is < 0 or > 23)
+            throw new DomainException("Giờ gửi bản tin phải từ 0 đến 23.");
+
+        TimeZone = trimmed;
+        DigestHour = digestHour;
+        SkipWeekends = skipWeekends;
+        UpdatedAt = DateTime.UtcNow;
     }
 
     public void SetStorageQuota(long quotaBytes)

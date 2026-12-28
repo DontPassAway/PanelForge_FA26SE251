@@ -2,9 +2,11 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.TaskGrid.Commands.UpdateStageTaskLot;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
 using PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
+using PanelForge.Application.Features.Workspaces.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 
@@ -36,6 +38,8 @@ public sealed class PreviewLotDueChangeQueryHandler(IPanelForgeDbContext db)
             ? DateTime.SpecifyKind(q.NewDueDate, DateTimeKind.Utc)
             : q.NewDueDate.ToUniversalTime();
 
+        var workspaceId = await db.Series.AsNoTracking().Where(x => x.Id == chapter.SeriesId).Select(x => x.WorkspaceId).FirstAsync(ct);
+        var calendar = await StudioCalendar.LoadAsync(db, workspaceId, ct);
         var stages = await TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct);
         var stageById = stages.ToDictionary(s => s.Id);
         var generated = stages.Where(s => s.IsEnabled && !(s.IsTerminal && !s.IsApprovalGate)).ToList();
@@ -89,7 +93,7 @@ public sealed class PreviewLotDueChangeQueryHandler(IPanelForgeDbContext db)
 
             effectivePredDue[item.Lot.Id] = predDue > currentDue ? predDue : currentDue;
 
-            var availableDaysAfter = (currentDue - predDue).Days;
+            var availableDaysAfter = calendar.WorkdaysBetween(predDue, currentDue);
             var need = dStage.EstimatedDurationDays ?? GetAutoAssignPlanQueryHandler.DefaultStageDays;
             var pages = item.Tasks
                 .Where(t => t.PageId is not null && pageNumbers.ContainsKey(t.PageId.Value))
@@ -99,23 +103,21 @@ public sealed class PreviewLotDueChangeQueryHandler(IPanelForgeDbContext db)
                 item.Lot.Id, dStage.Name, currentDue, availableDaysAfter, availableDaysAfter < need, pages, need));
         }
 
-        var deltaDays = lot.DueDate is { } oldDue
-            ? (newDue.Date - oldDue.ToUniversalTime().Date).Days
-            : 0;
+        var deltaDays = lot.DueDate is { } oldDue ? UpdateStageTaskLotCommandHandler.ShiftWorkdays(calendar, oldDue, newDue) : 0;
         var finishDates = new List<DateOnly>();
         if (stageById.TryGetValue(lot.PipelineStageId, out var lotStage))
         {
             var daysAfter = generated.Any(s => s.Id == lotStage.Id)
                 ? GetAutoAssignPlanQueryHandler.DaysAfter(lotStage, generated) : 0;
-            finishDates.Add(DateOnly.FromDateTime(newDue.AddDays(daysAfter)));
+            finishDates.Add(DateOnly.FromDateTime(calendar.AddWorkdays(newDue, daysAfter)));
         }
         foreach (var item in downstreamGroups)
         {
             var dStage = item.Stage!;
             var daysAfter = generated.Any(s => s.Id == dStage.Id)
                 ? GetAutoAssignPlanQueryHandler.DaysAfter(dStage, generated) : 0;
-            var shiftedDue = item.Lot.DueDate!.Value.ToUniversalTime().AddDays(deltaDays);
-            finishDates.Add(DateOnly.FromDateTime(shiftedDue.AddDays(daysAfter)));
+            var shiftedDue = calendar.AddWorkdays(item.Lot.DueDate!.Value, deltaDays);
+            finishDates.Add(DateOnly.FromDateTime(calendar.AddWorkdays(shiftedDue, daysAfter)));
         }
 
         DateOnly? projectedFinish = finishDates.Count > 0 ? finishDates.Max() : DateOnly.FromDateTime(newDue);

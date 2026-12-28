@@ -7,6 +7,7 @@ using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
+using PanelForge.Application.Features.Workspaces.Common;
 
 namespace PanelForge.Application.Features.TaskGrid.Common;
 
@@ -119,6 +120,7 @@ public static class TaskGridAutomation
         var generated = stages.Where(s => s.IsEnabled && !(s.IsTerminal && !s.IsApprovalGate)).ToList();
         var skipped = new List<string>();
         var now = DateTime.UtcNow;
+        var calendar = await StudioCalendar.LoadAsync(db, workspaceId, ct);
 
         foreach (var stageCells in cells.GroupBy(c => c.PipelineStageId))
         {
@@ -171,8 +173,8 @@ public static class TaskGridAutomation
             }
             if (noOne > 0) skipped.Add($"{noOne} ô {stage.Name} để trống vì chưa có {role} Active.");
 
-            var suggested = GetAutoAssignPlanQueryHandler.SuggestedDueDate(chapter.TargetReleaseDate, stage, generated);
-            DateTime? byEstimate = stage.EstimatedDurationDays is { } days ? now.AddDays(days) : null;
+            var suggested = GetAutoAssignPlanQueryHandler.SuggestedDueDate(chapter.TargetReleaseDate, stage, generated, calendar);
+            DateTime? byEstimate = stage.EstimatedDurationDays is { } days ? calendar.AddWorkdays(now, days) : null;
             var due = suggested is { } s && s > now
                 ? (byEstimate is { } e && e < s ? e : s)
                 : byEstimate;

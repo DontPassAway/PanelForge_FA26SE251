@@ -49,8 +49,9 @@ public class AttentionScanTests
         later.StartProduction(owner, null);
         await db.SaveChangesAsync();
         (await AttentionTestScan.Run(db, now)).Should().Be(3);
-        db.Notifications.Select(n => n.UserId).Should().BeEquivalentTo([writer, producer, owner]);
-        db.Notifications.Should().OnlyContain(n => n.Type == NotificationType.ThreadOverdue && n.SeriesId == series.Id);
+        // SWS-D19: mục Warning vào bản tin đầu ngày thay vì báo ngay.
+        db.AttentionDigestEntries.Select(n => n.UserId).Should().BeEquivalentTo([writer, producer, owner]);
+        db.AttentionDigestEntries.Should().OnlyContain(n => n.Kind == AttentionKind.ThreadOverdue && n.SeriesId == series.Id);
 
         if (abandon) thread.Abandon("Story changed");
         else thread.MovePlannedPayoff(2, _ => new(1, null));
@@ -101,7 +102,7 @@ public class AttentionScanTests
         (await AttentionTestScan.Run(loser, now)).Should().Be(0);
         loser.ChangeTracker.HasChanges().Should().BeFalse();
         winner.AttentionItems.Should().ContainSingle(i => i.ResolvedAt == null && i.NotifyCount == 1);
-        winner.Notifications.Should().ContainSingle();
+        winner.AttentionDigestEntries.Should().ContainSingle(); // SWS-D19: mục Warning vào bản tin đầu ngày
     }
 
     private sealed class InsertConflict(Func<Task> commitWinner) : SaveChangesInterceptor

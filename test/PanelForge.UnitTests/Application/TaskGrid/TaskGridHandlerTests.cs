@@ -717,6 +717,11 @@ public class TaskGridHandlerTests
     {
         var f = new Fixture();
         f.Chapter.UpdateDetails("Chương 1", new DateOnly(2027, 1, 20));
+        // Ca này kiểm đường găng theo ngày lịch giờ UTC; lịch làm việc Studio có test riêng (StudioCalendarTests).
+        var studio = StudioWorkspace.Create("Studio A", f.ProducerId);
+        typeof(StudioWorkspace).GetProperty(nameof(StudioWorkspace.Id))!.SetValue(studio, f.WorkspaceId);
+        studio.SetSchedule("UTC", StudioWorkspace.DefaultDigestHour, skipWeekends: false);
+        f.Db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace> { studio }));
         f.Ink.UpdateDetails("Ink", null, WorkspaceRole.Artist, false, 2);
         f.Color.UpdateDetails("Color", null, WorkspaceRole.Artist, true, 3);
         f.Lettering.UpdateDetails("Lettering", null, WorkspaceRole.Letterer, false, 1);

@@ -3,6 +3,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workflow;
+using PanelForge.Domain.Entities.Workspaces;
 
 namespace PanelForge.UnitTests.Common;
 
@@ -27,6 +28,9 @@ public static class WorkSetMocks
         if (o.Pages is null) db.Setup(d => d.Pages).Returns(DbSetMockHelper.CreateDbSetMock(new List<Page>()));
         if (o.PipelineStages is null) db.Setup(d => d.PipelineStages).Returns(DbSetMockHelper.CreateDbSetMock(new List<PipelineStage>()));
         if (o.Chapters is null) db.Setup(d => d.Chapters).Returns(DbSetMockHelper.CreateDbSetMock(new List<Chapter>()));
+        // SWS-D18: lịch Studio đọc múi giờ và ngày nghỉ; thiếu Studio thì dùng mặc định.
+        if (o.StudioWorkspaces is null) db.Setup(d => d.StudioWorkspaces).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioWorkspace>()));
+        if (o.StudioHolidays is null) db.Setup(d => d.StudioHolidays).Returns(DbSetMockHelper.CreateDbSetMock(new List<StudioHoliday>()));
         if (o.AuditLogs is null) db.Setup(d => d.AuditLogs).Returns(DbSetMockHelper.CreateDbSetMock(new List<PanelForge.Domain.Entities.Audit.AuditLog>()));
     }
 }

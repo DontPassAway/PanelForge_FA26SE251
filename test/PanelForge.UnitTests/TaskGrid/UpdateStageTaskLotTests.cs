@@ -21,6 +21,8 @@ public class UpdateStageTaskLotTests
         var artist = Guid.NewGuid();
         var db = InMemoryDb.Create(new FakeCurrentUser(producer, "producer@panelforge.local"));
         var studio = StudioWorkspace.Create("Studio", producer);
+        // Ngày tính theo giờ thật so với hôm nay, nên đếm cả cuối tuần để ca test không phụ thuộc thứ trong tuần (SWS-D18).
+        studio.SetSchedule(StudioWorkspace.DefaultTimeZone, StudioWorkspace.DefaultDigestHour, skipWeekends: false);
         var series = DomainSeries.Create(studio.Id, "Manga", ReadingDirection.RightToLeft);
         var pipeline = PipelineDefinition.Create(studio.Id, "Standard", seriesId: series.Id);
         var pencil = pipeline.AddStage("Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, estimatedDurationDays: 3);

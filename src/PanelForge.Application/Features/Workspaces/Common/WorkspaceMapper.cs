@@ -43,7 +43,10 @@ internal static class WorkspaceMapper
             SeriesCount: activity?.SeriesCount ?? 0,
             SeriesPreviews: activity?.SeriesPreviews,
             LastActivityAt: activity?.LastActivityAt,
-            Kind: workspace.Kind);
+            Kind: workspace.Kind,
+            TimeZone: workspace.TimeZone,
+            DigestHour: workspace.DigestHour,
+            SkipWeekends: workspace.SkipWeekends);
 
     /// <summary>Tóm tắt series và hoạt động gần nhất của một Studio cho danh sách Studio.</summary>
     public sealed record WorkspaceActivity(int SeriesCount, IReadOnlyList<WorkspaceSeriesPreviewDto> SeriesPreviews, DateTime? LastActivityAt);

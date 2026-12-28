@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Domain.Entities.Workflow;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.Attention;
 
@@ -37,13 +38,23 @@ public sealed class ScanAttentionItemsCommandHandler(IPanelForgeDbContext db, IE
             else if (item.LastNotifiedAt.AddHours(options.Value.RenotifyHours) > now) continue;
 
             item.MarkNotified(now);
-            if (await db.TrySaveAttentionAsync(item, candidate.Notifications, ct)) sent += candidate.Notifications.Count;
+            // SWS-D19: chỉ Critical báo ngay; Warning/Info vào bản tin đầu ngày, cùng luật chống trùng và nhắc lại.
+            if (candidate.Severity == AttentionSeverity.Critical)
+            {
+                if (await db.TrySaveAttentionAsync(item, candidate.Notifications, [], ct)) sent += candidate.Notifications.Count;
+            }
+            else
+            {
+                var digest = candidate.Notifications.Select(n => AttentionDigestEntry.Create(candidate.WorkspaceId, n.UserId,
+                    key.Kind, n.Title, n.Message, n.ChapterId, n.SeriesId, now)).ToList();
+                if (await db.TrySaveAttentionAsync(item, [], digest, ct)) sent += digest.Count;
+            }
         }
         foreach (var item in open.Values)
         {
             item.AutoClose(now);
-            await db.TrySaveAttentionAsync(item, [], ct);
+            await db.TrySaveAttentionAsync(item, [], [], ct);
         }
-        return sent;
+        return sent + await new AttentionDigestSender(db).SendDueAsync(now, ct);
     }
 }

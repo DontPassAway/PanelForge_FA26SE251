@@ -29,7 +29,7 @@ public sealed class BibleDesignDueDetector(IPanelForgeDbContext db) : IAttention
         foreach (var row in rows)
         {
             var queueHours = ctx.Thresholds(row.SlaPreset).ReviewQueueHours;
-            var queueCutoff = ctx.Now.AddHours(-queueHours);
+            var calendar = await ctx.CalendarAsync(row.WorkspaceId, ct);
             foreach (var revision in row.entry.LatestRevisionPerStage())
             {
                 var name = $"{row.entry.Name} ({revision.StageName})";
@@ -44,7 +44,7 @@ public sealed class BibleDesignDueDetector(IPanelForgeDbContext db) : IAttention
                         overdue ? $"Thiết kế {name} đã quá hạn" : $"Thiết kế {name} sắp đến hạn", $"Hạn nộp concept {due:yyyy-MM-dd}.");
                 }
                 else if (revision.ReviewStatus == BibleRevisionStatus.ConceptSubmitted && revision.CurrentConceptEventId is { } eventId
-                    && submittedAt.TryGetValue(eventId, out var since) && since <= queueCutoff)
+                    && submittedAt.TryGetValue(eventId, out var since) && calendar.WorkingHoursBetween(since, ctx.Now) >= queueHours)
                 {
                     Add(AttentionKind.ReviewQueueStale, NotificationType.ReviewQueueStale, true,
                         await ctx.ReviewQueueRecipientsAsync(row.WorkspaceId, row.SeriesId, revision.ArtistUserId, since, ct, queueHours),

@@ -27,6 +27,7 @@ public sealed class DownstreamSqueezeDetector(IPanelForgeDbContext db) : IAttent
         foreach (var chapterGroup in candidateLots.GroupBy(x => x.chapter.Id))
         {
             var chapter = chapterGroup.First().chapter;
+            var calendar = await ctx.CalendarAsync(chapter.WorkspaceId, ct);
             var stages = await TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct);
             var stageById = stages.ToDictionary(s => s.Id);
             var chapterTasks = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
@@ -49,7 +50,7 @@ public sealed class DownstreamSqueezeDetector(IPanelForgeDbContext db) : IAttent
                 if (bestUpstream is null) continue;
 
                 var effectiveStart = bestUpstream.Value.Due > ctx.Now ? bestUpstream.Value.Due : ctx.Now;
-                var availableDays = (lot.DueDate!.Value - effectiveStart).Days;
+                var availableDays = calendar.WorkdaysBetween(effectiveStart, lot.DueDate!.Value);
                 var need = stage.EstimatedDurationDays ?? GetAutoAssignPlanQueryHandler.DefaultStageDays;
                 if (availableDays > 0 && availableDays >= need) continue;
 
