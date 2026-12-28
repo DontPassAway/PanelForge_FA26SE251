@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.AI.Contracts;
@@ -222,16 +223,16 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         // một nơi giữ key/gọi provider, cùng timeout/retry/giãn cách. Key chỉ lấy từ Workspace (không còn key dự phòng cấp hệ thống).
         var availability = await _usageService.CheckAvailabilityAsync(input.WorkspaceId, cancellationToken);
         if (!availability.IsAvailable)
-            throw new InvalidOperationException(availability.Message ?? "AI không khả dụng cho Workspace này.");
+            throw new AiCallException(availability.ErrorCode, availability.Message ?? "AI không khả dụng cho Workspace này.");
         var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Text, cancellationToken);
         if (!route.IsSuccess)
-            throw new InvalidOperationException(route.ErrorMessage);
+            throw new AiCallException(route.ErrorCode ?? ResultErrorCodes.AiUnavailable, route.ErrorMessage ?? "Chưa cấu hình AI.");
         var primary = route.Value!.Primary;
 
         // OPS-24: một lần so ảnh là một lượt gọi AI của Studio (giới hạn tháng/phút)
         var started = await _usageService.TryStartRequestAsync(input.WorkspaceId, 0, cancellationToken);
         if (!started.IsAvailable)
-            throw new InvalidOperationException(started.Message);
+            throw new AiCallException(started.ErrorCode, started.Message ?? "AI không khả dụng cho Workspace này.");
 
         // Tiền tố loại đối tượng: prompt vision_compare.md dùng để chọn tiêu chí chấm (nhân vật / địa điểm / đạo cụ)
         var subject = input.Category switch
@@ -265,7 +266,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
 
         // Không đoán điểm khi AI lỗi / trả kết quả không đọc được: báo lỗi thay vì "đạt" giả
         if (!response.Succeeded || response.Score is not { } score)
-            throw new InvalidOperationException(response.ErrorMessage ?? "AI Vision không trả được kết quả, thử lại sau.");
+            throw new AiCallException(ResultErrorCodes.AiUnavailable, response.ErrorMessage ?? "AI Vision không trả được kết quả, thử lại sau.");
 
         var deviations = response.Deviations.Select(d => new ImageConsistencyDeviationDto(d.Aspect, d.Description, d.RegionHint)).ToList();
         var summaryReason = string.IsNullOrWhiteSpace(response.SummaryReason) ? "Khớp với tạo hình nhân vật." : response.SummaryReason;

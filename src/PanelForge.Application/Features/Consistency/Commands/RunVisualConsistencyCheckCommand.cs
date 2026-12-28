@@ -67,7 +67,8 @@ public sealed class RunVisualConsistencyCheckCommandHandler
             {
                 await RetireLegacyAsync(chapter.Id, ct);
                 return Result<VisualConsistencyReportDto>.Failure(
-                    $"Dừng sau {evaluated} panel đã kiểm do lỗi AI: {ex.Message}", ResultErrorCodes.AiUnavailable);
+                    $"Dừng sau {evaluated} panel đã kiểm do lỗi AI: {ex.Message}",
+                    (ex as AiCallException)?.Code ?? ResultErrorCodes.AiUnavailable);
             }
         }
 

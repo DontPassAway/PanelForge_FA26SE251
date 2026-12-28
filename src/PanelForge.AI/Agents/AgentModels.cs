@@ -88,13 +88,14 @@ public static class PromptText
     }
 
     /// <summary>
-    /// Bỏ nhãn của <see cref="BibleBlock"/> mà model chép lẫn vào trích dẫn ("Tên | category=.. | description: nội dung").
+    /// Bỏ nhãn của <see cref="BibleBlock"/> mà model chép lẫn vào trích dẫn ("Tên | category=.. | description: nội dung"),
+    /// và nhãn của bản rút gọn trong ContextMemoryCache ("[B1] Tên (@mã): nội dung | Ràng buộc: chi tiết").
     /// Phần còn lại vẫn phải qua kiểm tra nguyên văn trong ContentRules.
     /// </summary>
     public static string StripBibleLabels(string? quote)
     {
-        var text = Regex.Replace(quote ?? "", @"^(?:[^|]*\|)*?\s*description:\s*|^\s*\|?\s*details:\s*", "");
-        return Regex.Replace(text, @"\s*\|\s*details:\s*", " ").Trim();
+        var text = Regex.Replace(quote ?? "", @"^(?:[^|]*\|)*?\s*description:\s*|^[^|]*?\(@[^)|]*\):\s*|^\s*\|?\s*(?:details|Ràng buộc):\s*", "");
+        return Regex.Replace(text, @"\s*\|\s*(?:details|Ràng buộc):\s*", " ").Trim();
     }
 
     public static string ScriptBlock(ScriptDraft draft, KeyMaps keys)

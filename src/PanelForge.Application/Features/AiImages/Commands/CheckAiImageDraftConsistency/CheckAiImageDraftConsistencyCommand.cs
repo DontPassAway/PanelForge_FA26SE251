@@ -90,7 +90,7 @@ public sealed class CheckAiImageDraftConsistencyCommandHandler
             }
             catch (InvalidOperationException ex)
             {
-                return Fail(ex.Message, ResultErrorCodes.Validation);
+                return Fail(ex.Message, (ex as AiCallException)?.Code ?? ResultErrorCodes.Validation);
             }
         }
 

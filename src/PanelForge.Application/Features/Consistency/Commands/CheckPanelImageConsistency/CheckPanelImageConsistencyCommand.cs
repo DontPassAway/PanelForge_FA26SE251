@@ -63,7 +63,7 @@ public sealed class CheckPanelImageConsistencyCommandHandler
         }
         catch (InvalidOperationException ex)
         {
-            return Result<ImageConsistencyResultDto>.Failure(ex.Message, ResultErrorCodes.Validation);
+            return Result<ImageConsistencyResultDto>.Failure(ex.Message, (ex as AiCallException)?.Code ?? ResultErrorCodes.Validation);
         }
     }
 }

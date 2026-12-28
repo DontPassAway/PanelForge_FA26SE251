@@ -51,6 +51,7 @@ public sealed class CheckPageVisualContinuityCommandHandler
 
         var results = new List<PanelVisualContinuityDto>();
         string? stopReason = null;
+        var errorCode = ResultErrorCodes.AiUnavailable;
         foreach (var panel in panels)
         {
             if (stopReason is not null)
@@ -66,12 +67,13 @@ public sealed class CheckPageVisualContinuityCommandHandler
             catch (InvalidOperationException ex)
             {
                 results.Add(new(panel.Id, panel.PanelNumber, "Failed", null, ex.Message));
+                errorCode = (ex as AiCallException)?.Code ?? errorCode;
                 stopReason = "Dừng sau lỗi AI ở panel trước: " + ex.Message;
             }
         }
 
         if (panels.Count > 0 && results.All(r => r.Status is "Failed" or "NotChecked"))
-            return Result<PageVisualContinuityDto>.Failure(results[0].Error!, ResultErrorCodes.AiUnavailable);
+            return Result<PageVisualContinuityDto>.Failure(results[0].Error!, errorCode);
 
         return Result<PageVisualContinuityDto>.Success(new PageVisualContinuityDto(cmd.PageId,
             results.Count(r => r.Status == "Passed"), results.Count(r => r.Status == "Warning"),
