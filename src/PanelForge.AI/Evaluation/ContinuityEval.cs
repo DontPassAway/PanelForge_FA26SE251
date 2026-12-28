@@ -9,6 +9,7 @@ using OpenAI;
 using PanelForge.AI.Agents;
 using PanelForge.AI.Contracts;
 using PanelForge.AI.Gateway;
+using PanelForge.AI.Validators;
 
 namespace PanelForge.AI.Evaluation;
 
@@ -38,7 +39,8 @@ public sealed record EvalMetrics(int Tp, int Fp, int Tn, int Fn, int Failed)
 /// <summary>
 /// Chấm Continuity Agent trên bộ 80 mẫu có lỗi gieo sẵn (docs/eval). Mỗi mẫu = một ScriptLine, đi qua ĐÚNG đường
 /// production (prompt continuity.md, AgentRunner, ContentRules, LlmGateway) — không qua DB/Backend.
-/// Chạy: dotnet run --project src/PanelForge.AI -- eval [--dataset f] [--bible f] [--out f] [--limit n] [--only SMP-001,..] [--model m]
+/// Chạy: dotnet run --project src/PanelForge.AI -- eval [--dataset f] [--bible f] [--out f] [--limit n] [--only SMP-001,..] [--model m] [--baseline]
+/// --baseline: hỏi thẳng model bằng MỘT prompt ngắn (không 4 nhóm lỗi, không bắt trích dẫn, không sửa lại) để so với agent.
 /// Key Gemini lấy từ biến môi trường GEMINI_API_KEY.
 /// </summary>
 public static class ContinuityEval
@@ -72,7 +74,12 @@ public static class ContinuityEval
                 var cells = m.Groups[2].Value.Split('|').Select(c => c.Trim()).ToArray();
                 var category = code.Split('-')[0] switch
                 {
-                    "CHR" => "Character", "LOC" => "Location", "PRP" => "Item", "TRM" => "Term", "FACT" => "PlotFact", _ => "WorldRule"
+                    "CHR" => "Character",
+                    "LOC" => "Location",
+                    "PRP" => "Item",
+                    "TRM" => "Term",
+                    "FACT" => "PlotFact",
+                    _ => "WorldRule"
                 };
                 // Bảng CHR/LOC/PRP/TRM có cột tên; RULE/STY/FACT không có
                 var hasName = category is "Character" or "Location" or "Item" or "Term";
@@ -121,6 +128,49 @@ public static class ContinuityEval
         return new EvalMetrics(tp, fp, tn, fn, failed);
     }
 
+    public const string BaselinePrompt =
+        "Bạn kiểm tra kịch bản truyện tranh. Cho Bible của truyện và một dòng kịch bản, hãy cho biết dòng đó có mâu thuẫn với Bible hay không. "
+        + "Chỉ trả về JSON: {\"hasError\": true hoặc false, \"reason\": \"giải thích ngắn\"}";
+
+    private sealed record BaselineOutput(bool? HasError, string? Reason);
+
+    /// <summary>Cùng Bible, dòng kịch bản, model và tham số với agent; chỉ khác prompt và không có bước kiểm tra bằng code.</summary>
+    public static async Task<EvalResult> RunBaselineAsync(
+        IChatClient chat, EvalSample s, AgentContext ctx, ScriptDraft draft, ProviderOptions options, CancellationToken ct)
+    {
+        var started = DateTime.UtcNow;
+        var keys = new KeyMaps(ctx);
+        EvalResult Done(bool? predicted, string? code, string? message, string? reason, string? raw, long tokens) =>
+            new(s.Id, s.Category, s.SeededErrorType, s.SeededErrorType != "None", predicted, code,
+                predicted == true ? [reason ?? ""] : [], tokens, (DateTime.UtcNow - started).TotalSeconds, message,
+                predicted is null && raw is not null ? [raw] : null);
+        try
+        {
+            var response = await chat.GetResponseAsync(
+                [
+                    new ChatMessage(ChatRole.System, BaselinePrompt),
+                    new ChatMessage(ChatRole.User, $"## Bible\n{PromptText.BibleBlock(ctx, keys)}\n\n## Dòng kịch bản (chương {ctx.ChapterNumber})\n{PromptText.ScriptBlock(draft, keys)}")
+                ],
+                new ChatOptions
+                {
+                    Temperature = options.Temperature,
+                    MaxOutputTokens = options.MaxOutputTokens,
+                    ResponseFormat = ChatResponseFormat.Json,
+                    Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low }
+                }, ct);
+            var tokens = (response.Usage?.InputTokenCount ?? 0) + (response.Usage?.OutputTokenCount ?? 0);
+            var output = OutputParser.Parse<BaselineOutput>(response.Text, out var error);
+            return output?.HasError is { } hasError
+                ? Done(hasError, null, null, output.Reason, null, tokens)
+                : Done(null, "INVALID_OUTPUT", error ?? "Thiếu hasError.", null, response.Text, tokens);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var (code, message) = LlmGateway.Classify(ex);
+            return Done(null, code, message, null, null, 0);
+        }
+    }
+
     public static async Task<int> RunAsync(string[] args)
     {
         string Arg(string name, string fallback)
@@ -135,6 +185,7 @@ public static class ContinuityEval
         var outPath = Path.GetFullPath(Arg("--out", Path.Combine("docs", "eval", $"result-{DateTime.Now:yyyyMMdd-HHmmss}.json")), root);
         var resumePath = Arg("--resume", "");
         var model = Arg("--model", "gemini-3.8-flash");
+        var baseline = args.Contains("--baseline");
         var limit = int.Parse(Arg("--limit", "0"));
         var only = Arg("--only", "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
 
@@ -144,16 +195,17 @@ public static class ContinuityEval
         var bible = ParseBible(await File.ReadAllTextAsync(biblePath));
 
         var options = Options.Create(new ProviderOptions { MinCallIntervalMs = 6500, Temperature = 0f });
-            // --endpoint: provider OpenAI-compatible khác (Groq, OpenRouter...) chỉ để so sánh; key từ AI_API_KEY
-            var endpoint = Arg("--endpoint", options.Value.GeminiOpenAiEndpoint);
-            var key = Environment.GetEnvironmentVariable("AI_API_KEY") ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-            if (string.IsNullOrWhiteSpace(key)) { Console.Error.WriteLine("Thiếu AI_API_KEY/GEMINI_API_KEY."); return 2; }
-            var client = new OpenAIClient(new ApiKeyCredential(key), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
+        // --endpoint: provider OpenAI-compatible khác (Groq, OpenRouter...) chỉ để so sánh; key từ AI_API_KEY
+        var endpoint = Arg("--endpoint", options.Value.GeminiOpenAiEndpoint);
+        var key = Environment.GetEnvironmentVariable("AI_API_KEY") ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
+        if (string.IsNullOrWhiteSpace(key)) { Console.Error.WriteLine("Thiếu AI_API_KEY/GEMINI_API_KEY."); return 2; }
+        var client = new OpenAIClient(new ApiKeyCredential(key), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
         var recorder = new OutputRecorder(new LlmGateway(client.GetChatClient(model).AsIChatClient(), new LlmResilience(options)));
         IChatClient chat = recorder;
         var agent = new ContinuityAgent(new AgentRunner(chat, options));
+        var promptRef = baseline ? "single-prompt baseline" : ContinuityAgent.Prompt.Ref;
 
-        Console.WriteLine($"Bible: {bible.Count} mục | Mẫu: {samples.Count} | Model: {model} | Prompt: {ContinuityAgent.Prompt.Ref}");
+        Console.WriteLine($"Bible: {bible.Count} mục | Mẫu: {samples.Count} | Model: {model} | Prompt: {promptRef}");
         // --resume: giữ kết quả đã chấm (Predicted != null) của lần trước, chỉ chạy mẫu còn thiếu/lỗi
         var results = new List<EvalResult>();
         if (resumePath.Length > 0)
@@ -170,17 +222,23 @@ public static class ContinuityEval
             if (consecutiveProviderFailures >= 3) { Console.WriteLine("Provider lỗi liên tiếp (thường là hết quota) → dừng, chạy lại với --resume."); break; }
             var (ctx, draft) = BuildCase(s, bible, model);
             recorder.Outputs.Clear();
-            var call = (await agent.RunAsync(ctx, new KeyMaps(ctx), draft, CancellationToken.None)).Call;
-            var findings = call.Payload?.Findings ?? [];
-            bool? predicted = call.Succeeded ? findings.Any(f => f.Severity is "Blocking" or "Warning") : null;
-            var r = new EvalResult(s.Id, s.Category, s.SeededErrorType, s.SeededErrorType != "None", predicted,
-                call.ErrorCode, findings.Select(f => $"[{f.Severity}/{f.Category}] {f.Description}").ToList(),
-                (call.PromptTokens ?? 0) + (call.CompletionTokens ?? 0),
-                (call.CompletedAtUtc - call.StartedAtUtc).TotalSeconds,
-                call.ErrorMessage, call.Succeeded ? null : [.. recorder.Outputs]);
-            consecutiveProviderFailures = call.ErrorCode is "PROVIDER_UNAVAILABLE" or "QUOTA_EXCEEDED" ? consecutiveProviderFailures + 1 : 0;
+            var r = baseline
+                ? await RunBaselineAsync(chat, s, ctx, draft, options.Value, CancellationToken.None)
+                : await RunAgentAsync();
+            async Task<EvalResult> RunAgentAsync()
+            {
+                var call = (await agent.RunAsync(ctx, new KeyMaps(ctx), draft, CancellationToken.None)).Call;
+                var findings = call.Payload?.Findings ?? [];
+                bool? predicted = call.Succeeded ? findings.Any(f => f.Severity is "Blocking" or "Warning") : null;
+                return new EvalResult(s.Id, s.Category, s.SeededErrorType, s.SeededErrorType != "None", predicted,
+                    call.ErrorCode, findings.Select(f => $"[{f.Severity}/{f.Category}] {f.Description}").ToList(),
+                    (call.PromptTokens ?? 0) + (call.CompletionTokens ?? 0),
+                    (call.CompletedAtUtc - call.StartedAtUtc).TotalSeconds,
+                    call.ErrorMessage, call.Succeeded ? null : [.. recorder.Outputs]);
+            }
+            consecutiveProviderFailures = r.ErrorCode is "PROVIDER_UNAVAILABLE" or "QUOTA_EXCEEDED" ? consecutiveProviderFailures + 1 : 0;
             if (consecutiveProviderFailures == 0) results.Add(r);
-            var mark = predicted is null ? $"FAIL {call.ErrorCode}" : predicted == r.Expected ? "ok" : "MISS";
+            var mark = r.Predicted is null ? $"FAIL {r.ErrorCode}" : r.Predicted == r.Expected ? "ok" : "MISS";
             Console.WriteLine($"{s.Id} {s.Category,-17} expected={(r.Expected ? "err" : "clean"),-5} -> {mark}");
         }
 
@@ -197,12 +255,19 @@ public static class ContinuityEval
 
         var report = new
         {
-            ranAt = DateTime.UtcNow, model, promptRef = ContinuityAgent.Prompt.Ref,
-            dataset = Path.GetFileName(datasetPath), bibleEntries = bible.Count, samples = samples.Count, notRun = missing,
-            rule = "predicted error = >=1 finding Blocking/Warning",
-            overall = Metrics(overall), byCategory = byCategory.ToDictionary(kv => kv.Key, kv => Metrics(kv.Value)),
+            ranAt = DateTime.UtcNow,
+            model,
+            promptRef,
+            dataset = Path.GetFileName(datasetPath),
+            bibleEntries = bible.Count,
+            samples = samples.Count,
+            notRun = missing,
+            rule = baseline ? "predicted error = hasError" : "predicted error = >=1 finding Blocking/Warning",
+            overall = Metrics(overall),
+            byCategory = byCategory.ToDictionary(kv => kv.Key, kv => Metrics(kv.Value)),
             byErrorType = byErrorType.ToDictionary(kv => kv.Key, kv => Metrics(kv.Value)),
-            totalTokens = results.Sum(r => r.Tokens ?? 0), results
+            totalTokens = results.Sum(r => r.Tokens ?? 0),
+            results
         };
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(report, JsonWeb));
@@ -226,14 +291,22 @@ public static class ContinuityEval
 
     private static readonly JsonSerializerOptions JsonWeb = new(JsonSerializerDefaults.Web)
     {
-        WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     private static object Metrics(EvalMetrics m) => new
     {
-        m.Tp, m.Fp, m.Tn, m.Fn, m.Failed,
-        accuracy = Math.Round(m.Accuracy, 4), precision = Math.Round(m.Precision, 4), recall = Math.Round(m.Recall, 4),
-        f1 = Math.Round(m.F1, 4), falsePositiveRate = Math.Round(m.FalsePositiveRate, 4)
+        m.Tp,
+        m.Fp,
+        m.Tn,
+        m.Fn,
+        m.Failed,
+        accuracy = Math.Round(m.Accuracy, 4),
+        precision = Math.Round(m.Precision, 4),
+        recall = Math.Round(m.Recall, 4),
+        f1 = Math.Round(m.F1, 4),
+        falsePositiveRate = Math.Round(m.FalsePositiveRate, 4)
     };
 
     private static string FindRepoRoot()
