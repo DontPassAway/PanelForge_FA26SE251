@@ -129,7 +129,7 @@ public static class TaskGridAutomation
                 skipped.Add($"{ordered.Count} ô {stage.Name} để trống vì công đoạn chưa cấu hình vai trò.");
                 continue;
             }
-            var eligible = await WorkConflictValidator.EligibleUserIdsAsync(db, chapter.SeriesId, assignable, role, ct);
+            var eligible = await WorkConflictValidator.EligibleUserIdsAsync(db, chapter.SeriesId, assignable, role, ct, chapter.Id);
             var exact = (await SeriesCapabilities.UserIdsWithRoleAsync(db, workspaceId, chapter.SeriesId, role, ct)).Where(eligible.Contains).ToList();
 
             // Người đang giữ nhiều ô nhất của công đoạn này trong chương (mode Theo công đoạn)
@@ -200,7 +200,7 @@ public static class TaskGridAutomation
                 foreach (var (cell, _, _) in run) cell.AssignTo(lot.Id, prerequisitesApproved: true);
                 db.Notifications.Add(TaskGridNotifications.Assigned(lot, run.Count, stage.Name));
                 if (WorkTypes.FromRole(role) is { } type)
-                    await WorkConflictValidator.EnsureCanTakeAsync(db, chapter.SeriesId, userId, type, ownerId, ct);
+                    await WorkConflictValidator.EnsureCanTakeAsync(db, chapter.SeriesId, userId, type, ownerId, ct, chapter.Id);
             }
         }
 

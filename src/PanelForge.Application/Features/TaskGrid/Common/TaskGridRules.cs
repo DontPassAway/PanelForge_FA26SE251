@@ -261,7 +261,7 @@ internal static class TaskGridRules
             candidates = (await SeriesCapabilities.StudioProducerIdsAsync(db, workspaceId, ct)).Append(ownerId)
                 .Where(id => id != submitterId && id != Guid.Empty).Distinct().ToList();
         // Plan 41: không gợi ý người đang giữ Vẽ/Chữ/Dịch ở Series
-        candidates = [.. await WorkConflictValidator.EligibleUserIdsAsync(db, seriesId, candidates, WorkspaceRole.Editor, ct)];
+        candidates = [.. await WorkConflictValidator.EligibleUserIdsAsync(db, seriesId, candidates, WorkspaceRole.Editor, ct, chapterId)];
         if (candidates.Count == 0) return false;
 
         var cellIds = cells.Select(c => c.Id).ToList();

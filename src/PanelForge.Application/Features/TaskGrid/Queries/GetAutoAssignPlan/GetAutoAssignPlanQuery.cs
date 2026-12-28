@@ -102,7 +102,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
                 continue;
             }
             // Ưu tiên người đang ở khe loại việc của stage; khe trống thì mọi người không bị luật xung đột chặn
-            var eligible = await WorkConflictValidator.EligibleUserIdsAsync(_db, chapter.SeriesId, assignable, role, ct);
+            var eligible = await WorkConflictValidator.EligibleUserIdsAsync(_db, chapter.SeriesId, assignable, role, ct, chapter.Id);
             // Cùng một phương án không xếp một người vừa Vẽ/Chữ vừa Duyệt (áp phương án sẽ bị 409 cả lô)
             if (WorkTypes.FromRole(role) is { } stageType)
                 eligible.RemoveWhere(id => planned.TryGetValue(id, out var taken)

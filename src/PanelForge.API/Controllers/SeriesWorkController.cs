@@ -27,8 +27,8 @@ public sealed class SeriesWorkController(IMediator mediator) : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<AssignableMemberDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetAssignableMembers(Guid seriesId, [FromQuery] WorkType workType, CancellationToken ct) =>
-        ToResult(await mediator.Send(new GetAssignableMembersQuery(CurrentUserId, seriesId, workType), ct));
+    public async Task<IActionResult> GetAssignableMembers(Guid seriesId, [FromQuery] WorkType workType, [FromQuery] Guid? chapterId, CancellationToken ct) =>
+        ToResult(await mediator.Send(new GetAssignableMembersQuery(CurrentUserId, seriesId, workType, chapterId), ct));
 
     [HttpGet("work-slots")]
     [ProducesResponseType(typeof(IReadOnlyList<WorkSlotDto>), StatusCodes.Status200OK)]

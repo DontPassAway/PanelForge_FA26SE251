@@ -160,7 +160,7 @@ public sealed class AssignStageTaskLotsCommandHandler : IRequestHandler<AssignSt
         foreach (var byUser in lots.GroupBy(x => x.Lot.AssigneeUserId))
         {
             var types = byUser.Select(x => WorkTypes.FromRole(x.Lot.AssignedRole)).OfType<WorkType>().ToList();
-            if (await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, byUser.Key, types, cmd.UserId, ct) is { } conflict)
+            if (await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, byUser.Key, types, cmd.UserId, ct, chapter.Id) is { } conflict)
                 return conflict.ToFailure<AssignStageTaskLotsResultDto>();
         }
 
