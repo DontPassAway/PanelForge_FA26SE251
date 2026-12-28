@@ -16,18 +16,20 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
 
     public async Task<IReadOnlyList<AttentionCandidate>> DetectAsync(AttentionScanContext ctx, CancellationToken ct)
     {
-        var cutoff = ctx.ReviewQueueCutoff;
+        var minCutoff = ctx.Now.AddHours(-ctx.MinReviewQueueHours);
         var rows = await (from task in db.StageTasks.AsNoTracking()
             join chapter in ctx.ProductionChapters on task.ChapterId equals chapter.Id
             join stage in db.PipelineStages on task.PipelineStageId equals stage.Id
             join submission in db.StageTaskSubmissions on task.CurrentSubmissionId equals (Guid?)submission.Id
-            where task.Status == StageTaskStatus.Submitted && stage.IsEnabled && submission.SubmittedAt <= cutoff
+            where task.Status == StageTaskStatus.Submitted && stage.IsEnabled && submission.SubmittedAt <= minCutoff
             select new { task, chapter, submission.SubmittedAt, submission.SubmittedByUserId }).ToListAsync(ct);
 
         var result = new List<AttentionCandidate>();
         foreach (var group in rows.GroupBy(r => r.chapter.Id))
         {
             var chapter = group.First().chapter;
+            var queueHours = ctx.Thresholds(chapter.SlaPreset).ReviewQueueHours;
+            var cutoff = ctx.Now.AddHours(-queueHours);
             var stages = await TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct);
             var chapterTasks = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
             var submissionIds = chapterTasks.Where(t => t.CurrentSubmissionId != null).Select(t => t.CurrentSubmissionId!.Value).ToList();
@@ -42,12 +44,12 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
             foreach (var row in waiting)
             {
                 var recipients = await ctx.ReviewQueueRecipientsAsync(
-                    chapter.WorkspaceId, chapter.SeriesId, row.SubmittedByUserId, row.SubmittedAt, ct);
+                    chapter.WorkspaceId, chapter.SeriesId, row.SubmittedByUserId, row.SubmittedAt, ct, queueHours);
                 // Có người được gợi ý thì chỉ nhắc người đó, cộng Producer khi đã quá 2N.
                 if (row.task.ReviewerUserId is { } suggested)
                 {
                     var producers = await ctx.ProducersAsync(chapter.WorkspaceId, ct);
-                    recipients = row.SubmittedAt <= ctx.Now.AddHours(-2 * ctx.Options.ReviewQueueHours)
+                    recipients = row.SubmittedAt <= ctx.Now.AddHours(-2 * queueHours)
                         ? producers.Append(suggested).Distinct().ToList() : [suggested];
                 }
                 foreach (var id in recipients) counts[id] = counts.GetValueOrDefault(id) + 1;
@@ -55,7 +57,7 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
             var oldest = waiting.Min(r => r.SubmittedAt);
             result.Add(new(new(AttentionKind.ReviewQueueStale, "Chapter", chapter.Id), chapter.WorkspaceId, chapter.SeriesId,
                 chapter.Id, AttentionSeverity.Warning, counts.Select(c => Notification.Create(c.Key, NotificationType.ReviewQueueStale,
-                    $"Chương {chapter.Number:0.##}: {c.Value} ô chờ duyệt quá {ctx.Options.ReviewQueueHours} giờ",
+                    $"Chương {chapter.Number:0.##}: {c.Value} ô chờ duyệt quá {queueHours} giờ",
                     $"Bài nộp sớm nhất từ {oldest:yyyy-MM-dd HH:mm} UTC. Mở hàng đợi duyệt để xử lý.",
                     chapterId: chapter.Id, seriesId: chapter.SeriesId)).ToList()));
         }

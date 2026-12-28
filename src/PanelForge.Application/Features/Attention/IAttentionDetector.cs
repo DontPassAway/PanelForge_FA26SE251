@@ -23,6 +23,7 @@ public sealed class AttentionChapter
     public Guid SeriesId { get; init; }
     public Guid WorkspaceId { get; init; }
     public decimal Number { get; init; }
+    public SlaPreset SlaPreset { get; init; }
 }
 
 public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producerId, DateTime now, AttentionOptions options)
@@ -31,6 +32,10 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
     public AttentionOptions Options { get; } = options;
     public bool IsPlatformScan => producerId == null;
     public DateTime DueThrough => Now.AddHours(Options.LeadHours);
+
+    public AttentionThresholds Thresholds(SlaPreset preset) => AttentionThresholds.For(preset, Options);
+    public int MinReviewLockHours => Math.Min(Options.ReviewLockHours, 8);
+    public int MinReviewQueueHours => Math.Min(Options.ReviewQueueHours, 12);
 
     private List<Guid>? admins;
     public async Task<IReadOnlyList<Guid>> AdminsAsync(CancellationToken ct) =>
@@ -46,7 +51,7 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
         from chapter in db.Chapters
         join series in Series on chapter.SeriesId equals series.Id
         where chapter.Status == ChapterStatus.InProduction
-        select new AttentionChapter { Id = chapter.Id, SeriesId = series.Id, WorkspaceId = series.WorkspaceId, Number = chapter.ChapterNumber };
+        select new AttentionChapter { Id = chapter.Id, SeriesId = series.Id, WorkspaceId = series.WorkspaceId, Number = chapter.ChapterNumber, SlaPreset = series.SlaPreset };
 
     private readonly Dictionary<Guid, List<Guid>> producers = [];
     public async Task<List<Guid>> ProducersAsync(Guid workspaceId, CancellationToken ct)
@@ -74,10 +79,11 @@ public sealed class AttentionScanContext(IPanelForgeDbContext db, Guid? producer
 
     /// <summary>UHC-S2: bài chờ duyệt quá N giờ thì nhắc người duyệt, quá 2N thì thêm Producer.</summary>
     public async Task<IReadOnlyList<Guid>> ReviewQueueRecipientsAsync(Guid workspaceId, Guid seriesId, Guid? submitterId,
-        DateTime waitingSince, CancellationToken ct)
+        DateTime waitingSince, CancellationToken ct, int? reviewQueueHours = null)
     {
         var users = await AssignmentRules.ReviewerUserIdsAsync(db, workspaceId, seriesId, submitterId ?? Guid.Empty, ct);
-        if (waitingSince <= Now.AddHours(-2 * Options.ReviewQueueHours)) users.AddRange(await ProducersAsync(workspaceId, ct));
+        var hours = reviewQueueHours ?? Options.ReviewQueueHours;
+        if (waitingSince <= Now.AddHours(-2 * hours)) users.AddRange(await ProducersAsync(workspaceId, ct));
         return users.Distinct().ToList();
     }
 }

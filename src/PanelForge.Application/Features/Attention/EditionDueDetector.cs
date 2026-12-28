@@ -16,15 +16,15 @@ public sealed class EditionDueDetector(IPanelForgeDbContext db) : IAttentionDete
 
     public async Task<IReadOnlyList<AttentionCandidate>> DetectAsync(AttentionScanContext ctx, CancellationToken ct)
     {
-        var cutoff = ctx.ReviewQueueCutoff;
+        var minQueueCutoff = ctx.Now.AddHours(-ctx.MinReviewQueueHours);
         var editions = await (from edition in db.ChapterEditions.AsNoTracking()
             join chapter in db.Chapters on edition.ChapterId equals chapter.Id
             join series in ctx.Series on chapter.SeriesId equals series.Id
             where edition.OpenedAt != null && chapter.Status != ChapterStatus.Archived
                 && (edition.Status == EditionStatus.Draft || edition.Status == EditionStatus.InReview)
                 && (edition.DueDate <= ctx.DueThrough || db.PageTranslationReviews.Any(r => r.EditionId == edition.Id
-                    && r.Status == PageTranslationStatus.Submitted && r.SubmittedAt <= cutoff))
-            select new { edition, Number = chapter.ChapterNumber, SeriesId = series.Id, series.WorkspaceId }).ToListAsync(ct);
+                    && r.Status == PageTranslationStatus.Submitted && r.SubmittedAt <= minQueueCutoff))
+            select new { edition, Number = chapter.ChapterNumber, SeriesId = series.Id, series.WorkspaceId, series.SlaPreset }).ToListAsync(ct);
 
         var result = new List<AttentionCandidate>();
         foreach (var row in editions)
@@ -55,15 +55,17 @@ public sealed class EditionDueDetector(IPanelForgeDbContext db) : IAttentionDete
                             chapterId: edition.ChapterId, seriesId: row.SeriesId)).ToList()));
             }
 
+            var queueHours = ctx.Thresholds(row.SlaPreset).ReviewQueueHours;
+            var cutoff = ctx.Now.AddHours(-queueHours);
             var waiting = reviews.Where(r => r.Status == PageTranslationStatus.Submitted && r.SubmittedAt <= cutoff).ToList();
             if (waiting.Count == 0) continue;
             var reviewers = new HashSet<Guid>();
             foreach (var page in waiting)
                 reviewers.UnionWith(await ctx.ReviewQueueRecipientsAsync(row.WorkspaceId, row.SeriesId, page.SubmittedByUserId,
-                    page.SubmittedAt!.Value, ct));
+                    page.SubmittedAt!.Value, ct, queueHours));
             result.Add(new(new(AttentionKind.ReviewQueueStale, "ChapterEdition", edition.Id), row.WorkspaceId, row.SeriesId,
                 edition.ChapterId, AttentionSeverity.Warning, reviewers.Select(id => Notification.Create(id, NotificationType.ReviewQueueStale,
-                    $"{name}: {waiting.Count} trang chờ duyệt quá {ctx.Options.ReviewQueueHours} giờ",
+                    $"{name}: {waiting.Count} trang chờ duyệt quá {queueHours} giờ",
                     $"Trang nộp sớm nhất từ {waiting.Min(r => r.SubmittedAt):yyyy-MM-dd HH:mm} UTC.",
                     chapterId: edition.ChapterId, seriesId: row.SeriesId)).ToList()));
         }

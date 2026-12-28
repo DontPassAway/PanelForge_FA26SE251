@@ -19,7 +19,7 @@ public sealed class BibleDesignDueDetector(IPanelForgeDbContext db) : IAttention
             join series in ctx.Series on bible.SeriesId equals series.Id
             where !entry.IsStub && !entry.IsCrowd && (entry.AssignmentDueDate <= dueDay || entry.Revisions.Any(r =>
                 r.AssignmentDueDate <= dueDay || r.ReviewStatus == BibleRevisionStatus.ConceptSubmitted))
-            select new { entry, SeriesId = series.Id, series.WorkspaceId }).ToListAsync(ct);
+            select new { entry, SeriesId = series.Id, series.WorkspaceId, series.SlaPreset }).ToListAsync(ct);
         var conceptIds = rows.SelectMany(r => r.entry.Revisions).Where(r => r.ReviewStatus == BibleRevisionStatus.ConceptSubmitted)
             .Select(r => r.CurrentConceptEventId).OfType<Guid>().ToList();
         var submittedAt = await db.BibleRevisionEvents.AsNoTracking().Where(e => conceptIds.Contains(e.Id))
@@ -27,6 +27,9 @@ public sealed class BibleDesignDueDetector(IPanelForgeDbContext db) : IAttention
 
         var result = new List<AttentionCandidate>();
         foreach (var row in rows)
+        {
+            var queueHours = ctx.Thresholds(row.SlaPreset).ReviewQueueHours;
+            var queueCutoff = ctx.Now.AddHours(-queueHours);
             foreach (var revision in row.entry.LatestRevisionPerStage())
             {
                 var name = $"{row.entry.Name} ({revision.StageName})";
@@ -41,11 +44,11 @@ public sealed class BibleDesignDueDetector(IPanelForgeDbContext db) : IAttention
                         overdue ? $"Thiết kế {name} đã quá hạn" : $"Thiết kế {name} sắp đến hạn", $"Hạn nộp concept {due:yyyy-MM-dd}.");
                 }
                 else if (revision.ReviewStatus == BibleRevisionStatus.ConceptSubmitted && revision.CurrentConceptEventId is { } eventId
-                    && submittedAt.TryGetValue(eventId, out var since) && since <= ctx.ReviewQueueCutoff)
+                    && submittedAt.TryGetValue(eventId, out var since) && since <= queueCutoff)
                 {
                     Add(AttentionKind.ReviewQueueStale, NotificationType.ReviewQueueStale, true,
-                        await ctx.ReviewQueueRecipientsAsync(row.WorkspaceId, row.SeriesId, revision.ArtistUserId, since, ct),
-                        $"Concept {name} chờ khoá Canon quá {ctx.Options.ReviewQueueHours} giờ",
+                        await ctx.ReviewQueueRecipientsAsync(row.WorkspaceId, row.SeriesId, revision.ArtistUserId, since, ct, queueHours),
+                        $"Concept {name} chờ khoá Canon quá {queueHours} giờ",
                         $"Đã nộp từ {since:yyyy-MM-dd HH:mm} UTC. Khoá Canon hoặc yêu cầu vẽ lại.");
                 }
 
@@ -54,6 +57,7 @@ public sealed class BibleDesignDueDetector(IPanelForgeDbContext db) : IAttention
                         warning ? AttentionSeverity.Warning : AttentionSeverity.Info, users.Select(id => Notification.Create(
                             id, type, title, message, seriesId: row.SeriesId, bibleEntryId: row.entry.Id)).ToList()));
             }
+        }
         return result;
     }
 }
