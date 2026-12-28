@@ -176,6 +176,18 @@ internal static class TaskGridRules
             .ToList();
     }
 
+    /// <summary>
+    /// Các ô hạ nguồn (bắc cầu theo BR-19) của toàn bộ ô đang hoạt động trong <paramref name="lotId"/>,
+    /// không gồm ô thuộc chính lô đó.
+    /// </summary>
+    public static List<StageTask> DownstreamTasksForLot(Guid lotId, IReadOnlyList<PipelineStage> stages, IReadOnlyList<StageTask> chapterTasks) =>
+        chapterTasks
+            .Where(t => t.LotId == lotId && t.Status != StageTaskStatus.Cancelled)
+            .SelectMany(t => Downstream(t, stages, chapterTasks))
+            .Where(t => t.LotId != lotId)
+            .DistinctBy(t => t.Id)
+            .ToList();
+
     /// <summary>Theo ô: nhận xét của lần bị yêu cầu sửa gần nhất và số lần đã nộp (để người làm thấy ngay cần sửa gì).</summary>
     public static async Task<Dictionary<Guid, (string? Comment, int Attempts)>> SubmissionSummaryAsync(
         IPanelForgeDbContext db, IReadOnlyCollection<Guid> taskIds, CancellationToken ct)

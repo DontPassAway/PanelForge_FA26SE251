@@ -3,13 +3,16 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
+using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.TaskGrid.Commands.UpdateStageTaskLot;
 
 /// <summary>Producer sửa brief / hạn của lô (gia hạn khi trễ). Brief null = giữ nguyên; ClearDueDate = bỏ hạn.</summary>
 public sealed record UpdateStageTaskLotCommand(
-    Guid ChapterId, Guid LotId, Guid UserId, string? Brief, DateTime? DueDate, bool ClearDueDate, uint? ExpectedRowVersion = null)
+    Guid ChapterId, Guid LotId, Guid UserId, string? Brief, DateTime? DueDate, bool ClearDueDate,
+    uint? ExpectedRowVersion = null, bool ShiftDownstream = false)
     : IRequest<Result<StageTaskLotDto>>, ITransactionalCommand;
 
 public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateStageTaskLotCommand, Result<StageTaskLotDto>>
@@ -31,6 +34,7 @@ public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateSta
         if (cmd.ExpectedRowVersion is { } expected && expected != lot.RowVersion)
             return Fail("Lô vừa được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
 
+        var oldDueDate = lot.DueDate;
         var dueDate = cmd.ClearDueDate ? null : cmd.DueDate ?? lot.DueDate;
         if (dueDate is { } due && dueDate != lot.DueDate && due < DateTime.UtcNow)
             return Fail("Hạn mới phải ở tương lai.", ResultErrorCodes.Validation);
@@ -40,6 +44,34 @@ public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateSta
         catch (InvalidOperationException ex) { return Fail(ex.Message, ResultErrorCodes.Conflict); }
 
         lot.UpdatedBy = cmd.UserId.ToString();
+
+        if (cmd.ShiftDownstream && !cmd.ClearDueDate && oldDueDate is { } oldDue && dueDate is { } newDue)
+        {
+            var deltaDays = (newDue.ToUniversalTime().Date - oldDue.ToUniversalTime().Date).Days;
+            if (deltaDays != 0)
+            {
+                var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
+                var chapterTasks = await _db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
+                var downstreamLotIds = TaskGridRules.DownstreamTasksForLot(lot.Id, stages, chapterTasks)
+                    .Select(t => t.LotId)
+                    .OfType<Guid>()
+                    .Distinct()
+                    .ToList();
+                if (downstreamLotIds.Count > 0)
+                {
+                    var downstreamLots = await _db.StageTaskLots
+                        .Where(l => downstreamLotIds.Contains(l.Id) && l.ChapterId == chapter.Id
+                            && l.Status == StageTaskLotStatus.Active && l.DueDate != null)
+                        .ToListAsync(ct);
+                    foreach (var downstreamLot in downstreamLots)
+                    {
+                        downstreamLot.UpdateDetails(downstreamLot.Brief, downstreamLot.DueDate!.Value.AddDays(deltaDays));
+                        downstreamLot.UpdatedBy = cmd.UserId.ToString();
+                    }
+                }
+            }
+        }
+
         await _db.SaveChangesAsync(ct);
         var tasks = await _db.StageTasks.AsNoTracking().Where(t => t.LotId == lot.Id).ToListAsync(ct);
         return Result<StageTaskLotDto>.Success(StageTaskLotDto.From(lot, tasks, DateTime.UtcNow));

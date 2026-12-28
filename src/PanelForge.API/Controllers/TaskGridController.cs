@@ -35,6 +35,7 @@ using PanelForge.Application.Features.TaskGrid.Queries.GetMyWork;
 using PanelForge.Application.Features.TaskGrid.Queries.GetSeriesActiveTasks;
 using PanelForge.Application.Features.TaskGrid.Queries.GetTaskGridReviewQueue;
 using PanelForge.Application.Features.TaskGrid.Queries.GetUnreviewedAiMarks;
+using PanelForge.Application.Features.TaskGrid.Queries.PreviewLotDueChange;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.API.Controllers;
@@ -200,12 +201,19 @@ public sealed class TaskGridController : ControllerBase
     public async Task<IActionResult> ResolveImpact(Guid chapterId, Guid taskId, [FromBody] ResolveStageTaskImpactRequest body, CancellationToken ct) =>
         ToResult(await _mediator.Send(new ResolveStageTaskImpactCommand(chapterId, taskId, CurrentUserId, body.Keep), ct));
 
+    /// <summary>GET /lots/{lotId}/due-change-preview — xem trước tác động lên khâu sau khi dời hạn lô.</summary>
+    [HttpGet("lots/{lotId:guid}/due-change-preview")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
+    [ProducesResponseType(typeof(LotDueChangePreviewDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> PreviewLotDueChange(Guid chapterId, Guid lotId, [FromQuery] DateTime newDueDate, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new PreviewLotDueChangeQuery(chapterId, lotId, newDueDate), ct));
+
     /// <summary>PATCH /lots/{lotId} — Producer/Editor sửa brief / hạn của lô.</summary>
     [HttpPatch("lots/{lotId:guid}")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(StageTaskLotDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdateLot(Guid chapterId, Guid lotId, [FromBody] UpdateStageTaskLotRequest body, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new UpdateStageTaskLotCommand(chapterId, lotId, CurrentUserId, body.Brief, body.DueDate, body.ClearDueDate, body.ExpectedRowVersion), ct));
+        ToResult(await _mediator.Send(new UpdateStageTaskLotCommand(chapterId, lotId, CurrentUserId, body.Brief, body.DueDate, body.ClearDueDate, body.ExpectedRowVersion, body.ShiftDownstream), ct));
 
     /// <summary>POST /tasks/{taskId}/withdraw — người giữ ô rút bài đã nộp (chỉ khi còn Submitted).</summary>
     [HttpPost("tasks/{taskId:guid}/withdraw")]
