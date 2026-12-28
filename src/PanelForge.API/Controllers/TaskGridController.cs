@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -224,8 +225,8 @@ public sealed class TaskGridController : ControllerBase
     [HttpPost("tasks/{taskId:guid}/release-review")]
     [RequireWorkspaceRole(WorkspaceRole.Editor, WorkspaceRole.Producer)]
     [ProducesResponseType(typeof(StageTaskDto), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ReleaseReview(Guid chapterId, Guid taskId, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new ClaimStageTaskReviewCommand(chapterId, taskId, CurrentUserId, Open: false), ct));
+    public async Task<IActionResult> ReleaseReview(Guid chapterId, Guid taskId, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ReleaseReviewRequest? body, CancellationToken ct) =>
+        ToResult(await _mediator.Send(new ClaimStageTaskReviewCommand(chapterId, taskId, CurrentUserId, Open: false, body?.Reason), ct));
 
     /// <summary>POST /tasks/unassign — Producer/Editor gỡ người khỏi danh sách ô, tất cả hoặc không.</summary>
     [HttpPost("tasks/unassign")]

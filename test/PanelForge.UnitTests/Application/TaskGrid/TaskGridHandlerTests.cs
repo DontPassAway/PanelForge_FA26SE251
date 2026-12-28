@@ -1620,6 +1620,69 @@ public class TaskGridHandlerTests
         f.SeriesWorkSlots.Should().NotContain(s => s.UserId == f.LettererId && s.WorkType == WorkType.Review);
     }
 
+    private static async Task<StageTask> ColorUnderReviewByEditor(Fixture f)
+    {
+        f.AddMember(f.ProducerId, WorkspaceRole.Producer);
+        var color = await SubmitColorPageOne(f);
+        (await new ClaimStageTaskReviewCommandHandler(f.Db.Object).Handle(new(f.Chapter.Id, color.Id, f.EditorId, Open: true), default))
+            .IsSuccess.Should().BeTrue();
+        return color;
+    }
+
+    /// <summary>Plan 43 A6: Producer gỡ khoá của người khác mà thiếu lý do (hoặc dưới 10 ký tự) → 400, ô giữ khoá.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ngắn  ")]
+    public async Task ProducerReleasesOthersLock_WithoutReason_Is400(string? reason)
+    {
+        var f = new Fixture();
+        var color = await ColorUnderReviewByEditor(f);
+
+        var result = await new ClaimStageTaskReviewCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, color.Id, f.ProducerId, Open: false, Reason: reason), default);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
+        result.ErrorMessage.Should().Be("Ghi lý do để thu hồi khoá.");
+        color.Status.Should().Be(StageTaskStatus.UnderReview);
+        f.AuditLogs.Should().NotContain(a => a.Action == "REVIEW_LOCK_RELEASED");
+    }
+
+    /// <summary>Plan 43 A6: có lý do thì nhả khoá, ghi AuditLog và báo người giữ khoá cũ (C-09).</summary>
+    [Fact]
+    public async Task ProducerReleasesOthersLock_WithReason_NotifiesHolder()
+    {
+        var f = new Fixture();
+        var color = await ColorUnderReviewByEditor(f);
+        f.Notifications.Clear();
+
+        var result = await new ClaimStageTaskReviewCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, color.Id, f.ProducerId, Open: false, Reason: "Lan nghỉ ốm cả tuần"), default);
+
+        result.IsSuccess.Should().BeTrue();
+        color.Status.Should().Be(StageTaskStatus.Submitted);
+        f.Notifications.Should().ContainSingle(n => n.UserId == f.EditorId)
+            .Which.Title.Should().EndWith("thu hồi khoá trang 1: Lan nghỉ ốm cả tuần");
+        f.AuditLogs.Should().ContainSingle(a => a.Action == "REVIEW_LOCK_RELEASED" && a.EntityId == color.Id.ToString()
+            && a.UserId == f.ProducerId && a.Details == "Lan nghỉ ốm cả tuần");
+    }
+
+    /// <summary>Plan 43 A6: người đang giữ khoá tự nhả thì không cần lý do, không báo ai.</summary>
+    [Fact]
+    public async Task HolderReleasesOwnLock_NoReasonNeeded()
+    {
+        var f = new Fixture();
+        var color = await ColorUnderReviewByEditor(f);
+        f.Notifications.Clear();
+
+        var result = await new ClaimStageTaskReviewCommandHandler(f.Db.Object)
+            .Handle(new(f.Chapter.Id, color.Id, f.EditorId, Open: false), default);
+
+        result.IsSuccess.Should().BeTrue();
+        color.Status.Should().Be(StageTaskStatus.Submitted);
+        f.Notifications.Should().BeEmpty();
+        f.AuditLogs.Should().NotContain(a => a.Action == "REVIEW_LOCK_RELEASED");
+    }
+
     /// <summary>Plan 41 SWS-D4: giao lô Duyệt cho người đang giữ Vẽ bị chặn cả lần giao.</summary>
     [Fact]
     public async Task AssignStageTaskLots_ReviewToArtist_Returns409WorkConflict()

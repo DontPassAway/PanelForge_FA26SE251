@@ -150,6 +150,9 @@ public sealed record StageTaskSubmissionDto(Guid Id, int AttemptNumber, string S
 
 public sealed record UnassignStageTasksRequest(IReadOnlyList<Guid> TaskIds);
 
+/// <summary>Plan 43 A6: lý do khi Producer gỡ khoá duyệt của người khác (≥ 10 ký tự). Người giữ khoá tự nhả thì bỏ trống.</summary>
+public sealed record ReleaseReviewRequest(string? Reason);
+
 /// <summary>Reason bắt buộc; ghi vào OutdatedReason của các ô hạ nguồn bị gắn cờ.</summary>
 /// <param name="PanelIds">Q27/REV-09: chỉ các Panel lỗi của trang cần sửa; bỏ trống = cả trang.</param>
 public sealed record ReopenStageTaskRequest(string Reason, IReadOnlyList<Guid>? PanelIds = null,
