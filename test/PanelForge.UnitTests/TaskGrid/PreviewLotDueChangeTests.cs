@@ -66,7 +66,7 @@ public class PreviewLotDueChangeTests
         inkImpact.CurrentDue.Should().Be(inkDue);
         inkImpact.AvailableDaysAfter.Should().Be(1);
         inkImpact.Squeezed.Should().BeTrue();
-        inkImpact.Pages.Should().Be("3-5, 8");
+        inkImpact.Pages.Should().Equal(3, 4, 5, 8);
         preview.ProjectedFinish.Should().Be(new DateOnly(2027, 1, 15));
         preview.PassesRelease.Should().BeFalse();
 

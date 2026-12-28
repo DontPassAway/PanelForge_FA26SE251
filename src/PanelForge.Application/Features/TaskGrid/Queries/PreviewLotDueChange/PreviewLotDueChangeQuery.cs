@@ -91,13 +91,12 @@ public sealed class PreviewLotDueChangeQueryHandler(IPanelForgeDbContext db)
 
             var availableDaysAfter = (currentDue - predDue).Days;
             var need = dStage.EstimatedDurationDays ?? GetAutoAssignPlanQueryHandler.DefaultStageDays;
-            var pagesText = TaskGridRules.FormatPages(item.Tasks
+            var pages = item.Tasks
                 .Where(t => t.PageId is not null && pageNumbers.ContainsKey(t.PageId.Value))
-                .Select(t => pageNumbers[t.PageId!.Value]));
-            if (pagesText.Length == 0) pagesText = "Cả chương";
+                .Select(t => pageNumbers[t.PageId!.Value]).Distinct().Order().ToList();
 
             impacts.Add(new LotDueImpactDto(
-                item.Lot.Id, dStage.Name, currentDue, availableDaysAfter, availableDaysAfter < need, pagesText, need));
+                item.Lot.Id, dStage.Name, currentDue, availableDaysAfter, availableDaysAfter < need, pages, need));
         }
 
         var deltaDays = lot.DueDate is { } oldDue

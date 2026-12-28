@@ -84,7 +84,7 @@ public sealed record UpdateStageTaskLotRequest(
 
 /// <summary>Plan 43 C3: tác động lên một lô khâu sau khi dời hạn lô khâu trước.</summary>
 public sealed record LotDueImpactDto(
-    Guid LotId, string StageName, DateTime CurrentDue, int AvailableDaysAfter, bool Squeezed, string Pages, int NeedDays);
+    Guid LotId, string StageName, DateTime CurrentDue, int AvailableDaysAfter, bool Squeezed, IReadOnlyList<int> Pages, int NeedDays);
 
 /// <summary>Plan 43 C3: xem trước tác động khi Producer dời hạn lô.</summary>
 public sealed record LotDueChangePreviewDto(
