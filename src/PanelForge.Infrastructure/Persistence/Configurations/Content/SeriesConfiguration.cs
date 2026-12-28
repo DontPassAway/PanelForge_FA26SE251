@@ -97,6 +97,24 @@ internal sealed class SeriesConfiguration : IEntityTypeConfiguration<Series>
                .HasDefaultValue(SeriesColorMode.Monochrome)
                .IsRequired();
 
+        builder.Property(s => s.ReviewerLockPolicy)
+               .HasColumnName("reviewer_lock_policy")
+               .HasColumnType("varchar(24)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<ReviewerLockPolicy>(v))
+               .HasDefaultValue(ReviewerLockPolicy.SeriesScoped)
+               .IsRequired();
+
+        builder.Property(s => s.SlaPreset)
+               .HasColumnName("sla_preset")
+               .HasColumnType("varchar(16)")
+               .HasConversion(
+                   v => v.ToString(),
+                   v => Enum.Parse<SlaPreset>(v))
+               .HasDefaultValue(SlaPreset.Monthly)
+               .IsRequired();
+
         builder.Property(s => s.ColorFirstPageCount)
                .HasColumnName("color_first_page_count")
                .HasColumnType("integer");
