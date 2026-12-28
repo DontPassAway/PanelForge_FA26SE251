@@ -12,7 +12,7 @@ namespace PanelForge.Application.Features.SeriesWork.Commands.SetWorkSlot;
 
 /// <summary>
 /// Plan 41 §3.4: Producer thay cả khe mặc định của một loại việc. Người mới qua <see cref="WorkConflictValidator"/> (409 khi bị chặn);
-/// người bị gỡ thì đặt <c>ended_at</c>, không xoá dòng (dòng Review còn lại là dấu đã từng Duyệt). Việc đang giao không bị gỡ.
+/// người bị gỡ thì đặt <c>ended_at</c>, không xoá dòng. Việc đang giao không bị gỡ.
 /// </summary>
 public sealed record SetWorkSlotCommand(Guid UserId, Guid SeriesId, WorkType WorkType, IReadOnlyList<Guid> UserIds)
     : IRequest<Result<IReadOnlyList<WorkSlotDto>>>, ITransactionalCommand;

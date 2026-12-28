@@ -13,7 +13,7 @@ namespace PanelForge.Application.Features.SeriesWork.Common;
 /// <item>Quyền đọc và góp ý theo vai nghề (<see cref="WorkTypesOfAsync"/>): mọi dòng <c>series_work_slots</c> của người đó,
 /// kể cả đã kết thúc, vì hết việc vẫn xem và góp ý được (SWS-D12).</item>
 /// <item>Quyền ghi theo vai nghề (<see cref="HoldsActiveWorkAsync"/>): khe mặc định còn hiệu lực và việc còn mở.</item>
-/// <item>Luật xung đột (<see cref="HeldWorkTypesAsync"/>): khe mặc định còn hiệu lực, việc còn mở, và mọi dòng Review.</item>
+/// <item>Luật xung đột (<see cref="HeldWorkTypesAsync"/>): khe mặc định còn hiệu lực và việc còn mở, cộng <see cref="HasEverReviewedAsync"/>.</item>
 /// </list>
 /// </summary>
 public static class SeriesCapabilities
@@ -90,14 +90,14 @@ public static class SeriesCapabilities
 
     /// <summary>
     /// Quyền ghi theo vai (SWS-D12): người đó đang giữ việc ứng với một trong các vai, tức khe mặc định còn hiệu lực hoặc việc còn mở.
-    /// Không tính dòng Review đã kết thúc (chỉ là dấu cho luật xung đột) và khe không mặc định thêm lúc giao (không bao giờ kết thúc).
+    /// Không tính khe đã kết thúc và khe không mặc định thêm lúc giao (không bao giờ kết thúc).
     /// Đọc khe trước, chỉ đọc việc còn mở khi khe chưa đủ.
     /// </summary>
     public static async Task<bool> HoldsActiveWorkAsync(
         IPanelForgeDbContext db, Guid seriesId, Guid userId, IEnumerable<WorkspaceRole> roles, CancellationToken ct)
     {
         var roleList = roles as IReadOnlyCollection<WorkspaceRole> ?? roles.ToList();
-        var active = await SlotTypesAsync(db, seriesId, userId, includeReviewMarks: false, ct);
+        var active = await ActiveSlotTypesAsync(db, seriesId, userId, ct);
         if (Satisfies(active, roleList)) return true;
         await AddOpenWorkTypesAsync(db, seriesId, userId, active, ct);
         return Satisfies(active, roleList);
@@ -105,21 +105,20 @@ public static class SeriesCapabilities
 
     /// <summary>
     /// Loại việc đang giữ ở Series, dùng cho luật xung đột: khe mặc định còn hiệu lực, việc còn mở (ô lưới, phiếu sửa, bản dịch,
-    /// thiết kế Bible), và mọi dòng Review (luật dính Duyệt, SWS-D5).
+    /// thiết kế Bible). Đã duyệt thật thì xét riêng ở <see cref="HasEverReviewedAsync"/> (SWS-D14).
     /// </summary>
     public static async Task<HashSet<WorkType>> HeldWorkTypesAsync(
         IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct)
     {
-        var held = await SlotTypesAsync(db, seriesId, userId, includeReviewMarks: true, ct);
+        var held = await ActiveSlotTypesAsync(db, seriesId, userId, ct);
         await AddOpenWorkTypesAsync(db, seriesId, userId, held, ct);
         return held;
     }
 
-    private static async Task<HashSet<WorkType>> SlotTypesAsync(
-        IPanelForgeDbContext db, Guid seriesId, Guid userId, bool includeReviewMarks, CancellationToken ct) =>
+    private static async Task<HashSet<WorkType>> ActiveSlotTypesAsync(
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct) =>
         (await db.SeriesWorkSlots.AsNoTracking()
-            .Where(s => s.SeriesId == seriesId && s.UserId == userId
-                        && ((s.IsDefault && s.EndedAt == null) || (includeReviewMarks && s.WorkType == WorkType.Review)))
+            .Where(s => s.SeriesId == seriesId && s.UserId == userId && s.IsDefault && s.EndedAt == null)
             .Select(s => s.WorkType).ToListAsync(ct)).ToHashSet();
 
     private static async Task AddOpenWorkTypesAsync(
@@ -129,8 +128,23 @@ public static class SeriesCapabilities
             if (WorkTypeOf(item) is { } type) types.Add(type);
     }
 
-    public static Task<bool> HasEverReviewedAsync(IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct) =>
-        db.SeriesWorkSlots.AsNoTracking().AnyAsync(s => s.SeriesId == seriesId && s.UserId == userId && s.WorkType == WorkType.Review, ct);
+    /// <summary>
+    /// SWS-D14: đã duyệt thật ở Series (quyết định bài nộp, mở yêu cầu sửa, khoá Canon, duyệt trang dịch).
+    /// Chỉ được gán khe Duyệt rồi gỡ thì chưa tính. Bài tự thông qua ghi người nộp làm người quyết định nên bỏ qua.
+    /// </summary>
+    public static async Task<bool> HasEverReviewedAsync(IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct)
+    {
+        var chapters = db.Chapters.Where(c => c.SeriesId == seriesId).Select(c => c.Id);
+        return await db.StageTaskSubmissions.AnyAsync(s => s.DecidedByUserId == userId && s.SubmittedByUserId != userId
+                   && chapters.Contains(s.ChapterId), ct)
+               || await db.ChangeRequests.AnyAsync(c => c.CreatedByUserId == userId && chapters.Contains(c.ChapterId), ct)
+               || await db.PageTranslationReviews.AnyAsync(r => r.ReviewedByUserId == userId && chapters.Contains(r.ChapterId), ct)
+               || await (from revision in db.BibleEntryRevisions
+                   join entry in db.BibleEntries on revision.BibleEntryId equals entry.Id
+                   join bible in db.SeriesBibles on entry.SeriesBibleId equals bible.Id
+                   where revision.LockedById == userId && bible.SeriesId == seriesId
+                   select revision.Id).AnyAsync(ct);
+    }
 
     private static WorkType? WorkTypeOf(MemberWorkItemDto item) => item.ItemType switch
     {

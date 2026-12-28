@@ -63,7 +63,7 @@ public class AssignBibleDesignTests
         _db.SaveChanges();
     }
 
-    /// <summary>Plan 41 SWS-D6: người đã từng Duyệt (khe Duyệt đã kết thúc) không nhận vẽ thiết kế Bible.</summary>
+    /// <summary>SWS-D14: người đã duyệt thật (khe Duyệt đã kết thúc) không nhận vẽ thiết kế Bible.</summary>
     [Fact]
     public async Task AssignBibleDesign_ToFormerReviewer_Returns409()
     {
@@ -73,6 +73,10 @@ public class AssignBibleDesignTests
         var review = TestSlot.Of(_series.Id, former.Id, WorkspaceRole.Editor);
         review.End();
         _db.SeriesWorkSlots.Add(review);
+        var chapter = Chapter.Create(_series.Id, 1);
+        var decided = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(Guid.NewGuid(), chapter.Id, _artistA.Id, 1, null, autoApproved: false);
+        decided.Approve(former.Id);
+        _db.AddRange(chapter, decided);
         await _db.SaveChangesAsync();
 
         var result = await Assign(new BibleDesignAssignmentItem(_goku.Id, _gokuKid.Id, former.Id, null));

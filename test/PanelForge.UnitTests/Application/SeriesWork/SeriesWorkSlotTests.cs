@@ -5,6 +5,7 @@ using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Application.Features.SeriesWork.Queries.GetAssignableMembers;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
 using PanelForge.Domain.Rules;
@@ -77,7 +78,7 @@ public class SeriesWorkSlotTests
     }
 
     [Fact]
-    public async Task Validator_ReviewerTakingArtwork_IsLocked()
+    public async Task ActiveReviewSlot_StillBlocksArtwork()
     {
         var conflict = await WorkConflictValidator.EnsureCanTakeAsync(_db, _series.Id, _editor.Id, WorkType.Artwork, _producer.Id, default);
 
@@ -141,14 +142,63 @@ public class SeriesWorkSlotTests
     [Fact]
     public async Task PutWorkSlots_EndsRemovedReviewSlot_KeepsReviewMarker()
     {
+        var chapter = Chapter.Create(_series.Id, 1);
+        _db.Chapters.Add(chapter);
+        _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(Guid.NewGuid(), chapter.Id, _artist.Id, _editor.Id, "Sửa mắt"));
+        await _db.SaveChangesAsync();
         (await SetSlot(WorkType.Review)).IsSuccess.Should().BeTrue();
 
         var review = await _db.SeriesWorkSlots.SingleAsync(s => s.UserId == _editor.Id && s.WorkType == WorkType.Review);
         review.IsActive.Should().BeFalse();
 
-        // SWS-D6: đã từng Duyệt thì không quay lại Vẽ/Chữ/Dịch, kể cả khi khe Duyệt đã kết thúc
+        // SWS-D14: đã duyệt thật (mở phiếu sửa) thì không quay lại Vẽ/Chữ/Dịch, kể cả khi khe Duyệt đã kết thúc
         var result = await SetSlot(WorkType.Artwork, _artist.Id, _editor.Id);
         result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
+    }
+
+    [Fact]
+    public async Task ReviewSlotEndedWithoutDecision_CanTakeArtwork()
+    {
+        (await SetSlot(WorkType.Review)).IsSuccess.Should().BeTrue();
+
+        // SWS-D14: chỉ được gán khe Duyệt rồi gỡ, chưa duyệt gì, thì không bị khoá
+        (await SetSlot(WorkType.Artwork, _artist.Id, _editor.Id)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ReviewSlotEndedAfterDecision_IsReviewerLocked()
+    {
+        var chapter = Chapter.Create(_series.Id, 1);
+        var decided = StageTaskSubmission.Create(Guid.NewGuid(), chapter.Id, _artist.Id, 1, null, autoApproved: false);
+        decided.Approve(_editor.Id);
+        _db.AddRange(chapter, decided);
+        await _db.SaveChangesAsync();
+        (await SetSlot(WorkType.Review)).IsSuccess.Should().BeTrue();
+
+        var result = await SetSlot(WorkType.Artwork, _artist.Id, _editor.Id);
+
+        result.ErrorCode.Should().Be(ResultErrorCodes.WorkConflict);
+    }
+
+    [Fact]
+    public async Task ReviewDecisionInAnotherSeries_DoesNotLock()
+    {
+        var other = Chapter.Create(Guid.NewGuid(), 1);
+        _db.Chapters.Add(other);
+        _db.ChangeRequests.Add(ChangeRequest.CreateForStageTask(Guid.NewGuid(), other.Id, _artist.Id, _editor.Id, "Sửa mắt"));
+        await _db.SaveChangesAsync();
+
+        (await SeriesCapabilities.HasEverReviewedAsync(_db, _series.Id, _editor.Id, default)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AutoApprovedOwnSubmission_DoesNotCountAsReview()
+    {
+        var chapter = Chapter.Create(_series.Id, 1);
+        _db.AddRange(chapter, StageTaskSubmission.Create(Guid.NewGuid(), chapter.Id, _writer.Id, 1, null, autoApproved: true));
+        await _db.SaveChangesAsync();
+
+        (await SeriesCapabilities.HasEverReviewedAsync(_db, _series.Id, _writer.Id, default)).Should().BeFalse();
     }
 
     [Fact]

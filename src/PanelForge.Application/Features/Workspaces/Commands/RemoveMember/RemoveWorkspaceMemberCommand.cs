@@ -61,7 +61,7 @@ public sealed class RemoveWorkspaceMemberCommandHandler : IRequestHandler<Remove
             var owned = reassignments.Count == 0 ? [] : await MemberWorkItems.HeldAsync(_dbContext, series, command.TargetUserId, ct);
 
             _dbContext.WorkspaceMembers.Remove(member);
-            // Plan 41: kết thúc mọi khe việc của người này trong Studio; dòng vẫn giữ (dòng Review là dấu đã từng Duyệt, Q-8)
+            // Plan 41: kết thúc mọi khe việc của người này trong Studio; dòng vẫn giữ để tra lịch sử (Q-8)
             foreach (var slot in await _dbContext.SeriesWorkSlots
                          .Where(s => series.Any(x => x.Id == s.SeriesId) && s.UserId == command.TargetUserId && s.EndedAt == null)
                          .ToListAsync(ct))

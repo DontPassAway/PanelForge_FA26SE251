@@ -7,7 +7,7 @@ namespace PanelForge.Domain.Entities.Content;
 /// Một người giữ một loại việc trong Series (plan 41, thay <c>series_members</c>).
 /// <see cref="IsDefault"/> = khe mặc định Producer đặt ở màn Phân việc. Dòng không mặc định do giao việc tự thêm, ghi lại
 /// "từng giữ việc loại này" để vẫn xem và góp ý sau khi hết việc (SWS-D12).
-/// Không xoá dòng nào: gỡ thì đặt <see cref="EndedAt"/>. Dòng Review còn lại sau khi kết thúc là dấu "đã từng Duyệt" (SWS-D5).
+/// Không xoá dòng nào: gỡ thì đặt <see cref="EndedAt"/>. Khoá Duyệt tính theo việc duyệt thật, không theo dòng khe (SWS-D14).
 /// </summary>
 public class SeriesWorkSlot : BaseEntity
 {

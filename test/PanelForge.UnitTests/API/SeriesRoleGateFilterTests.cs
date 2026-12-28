@@ -33,6 +33,7 @@ public class SeriesRoleGateFilterTests
     private readonly Guid _editorId = Guid.NewGuid();
     private readonly Guid _formerArtistId = Guid.NewGuid();
     private readonly Guid _formerEditorId = Guid.NewGuid();
+    private readonly Guid _memberWithoutSlotId = Guid.NewGuid();
     private readonly StudioWorkspace _workspace;
     private readonly Series _series;
     private readonly Chapter _chapter;
@@ -54,7 +55,8 @@ public class SeriesRoleGateFilterTests
             WorkspaceMember.Create(workspace.Id, _writerId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _editorId, WorkspaceRole.Member),
             WorkspaceMember.Create(workspace.Id, _formerArtistId, WorkspaceRole.Member),
-            WorkspaceMember.Create(workspace.Id, _formerEditorId, WorkspaceRole.Member));
+            WorkspaceMember.Create(workspace.Id, _formerEditorId, WorkspaceRole.Member),
+            WorkspaceMember.Create(workspace.Id, _memberWithoutSlotId, WorkspaceRole.Member));
         // SWS-D12: Producer gỡ khỏi khe thì khe kết thúc, dòng vẫn còn
         var endedArtwork = TestSlot.Of(_series.Id, _formerArtistId, WorkspaceRole.Artist);
         endedArtwork.End();
@@ -142,6 +144,16 @@ public class SeriesRoleGateFilterTests
         (await RunBibleAsync(nameof(BibleController.CreateConceptComment), _formerEditorId, withActionMetadata: true)).Should().BeNull();
         // Cùng endpoint, không đọc cờ thì là thao tác ghi thường
         ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.ReplyConceptComment), _formerArtistId));
+    }
+
+    [Fact]
+    public async Task MemberWithoutSlot_CanReadAndComment_ButCannotWrite()
+    {
+        // SWS-D16: thành viên Studio xem và góp ý mọi Series, ghi vẫn đòi việc đang giữ
+        (await RunBibleAsync(nameof(BibleController.StartBibleDesign), _memberWithoutSlotId, HttpMethods.Get)).Should().BeNull();
+        (await RunBibleAsync(nameof(BibleController.CreateConceptComment), _memberWithoutSlotId, withActionMetadata: true)).Should().BeNull();
+        (await RunBibleAsync(nameof(BibleController.CreateConceptComment), _producerId, withActionMetadata: true)).Should().BeNull();
+        ShouldBeForbidden(await RunBibleAsync(nameof(BibleController.StartBibleDesign), _memberWithoutSlotId, withActionMetadata: true));
     }
 
     private static void ShouldBeForbidden(IActionResult? result) =>

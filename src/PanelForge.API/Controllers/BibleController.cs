@@ -847,7 +847,7 @@ public sealed class BibleController : ControllerBase
     /// Thêm góp ý gốc cho một phiên bản ConceptArt (chỉ Writer và Editor).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}/comments")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, AllowFormerHolders = true)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, AllowStudioReaders = true)]
     [ProducesResponseType(typeof(BibleConceptCommentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -880,7 +880,7 @@ public sealed class BibleController : ControllerBase
     /// Trả lời góp ý (chỉ Writer, Editor, Artist).
     /// </summary>
     [HttpPost("api/series/{seriesId:guid}/bible/entries/{entryId:guid}/revisions/{revisionId:guid}/comments/{commentId:guid}/replies")]
-    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Artist, AllowFormerHolders = true)]
+    [RequireWorkspaceRole(WorkspaceRole.Writer, WorkspaceRole.Editor, WorkspaceRole.Artist, AllowStudioReaders = true)]
     [ProducesResponseType(typeof(BibleConceptCommentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

@@ -164,9 +164,15 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
 
     public Task<bool> HasSeriesReadRoleAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles, CancellationToken cancellationToken = default)
         => HasSeriesRoleCoreAsync(userId, seriesId, allowedRoles,
-            // SWS-D12: hết việc vẫn xem Series, lịch sử và góp ý được, nên tính mọi khe từng có
-            async ct => SeriesCapabilities.Satisfies(
+            // SWS-D16: thành viên Studio (Member/Producer) xem và góp ý mọi Series, không cần khe; Publisher giữ luật cũ
+            async ct => await IsStudioReaderAsync(userId, seriesId, ct) || SeriesCapabilities.Satisfies(
                 await SeriesCapabilities.WorkTypesOfAsync(_dbContext, seriesId, userId, ct), allowedRoles), cancellationToken);
+
+    private async Task<bool> IsStudioReaderAsync(Guid userId, Guid seriesId, CancellationToken ct) =>
+        await _dbContext.WorkspaceMembers.AnyAsync(m =>
+            m.UserId == userId && m.Status == WorkspaceMemberStatus.Active
+            && (m.Role == WorkspaceRole.Member || m.Role == WorkspaceRole.Producer)
+            && _dbContext.Series.Any(s => s.Id == seriesId && s.WorkspaceId == m.WorkspaceId), ct);
 
     private async Task<bool> HasSeriesRoleCoreAsync(Guid userId, Guid seriesId, WorkspaceRole[] allowedRoles,
         Func<CancellationToken, Task<bool>> holdsWork, CancellationToken cancellationToken)
