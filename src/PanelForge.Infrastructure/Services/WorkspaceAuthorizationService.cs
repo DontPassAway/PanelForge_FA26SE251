@@ -213,7 +213,7 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
             .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId.Value && m.UserId == userId && m.Status == WorkspaceMemberStatus.Active, cancellationToken);
         if (wsMember is null) return null;
 
-        if (SeriesCapabilities.PrimaryRole(await SeriesCapabilities.WorkTypesOfAsync(_dbContext, seriesId, userId, cancellationToken)) is { } role)
+        if (SeriesCapabilities.PrimaryRole(await SeriesCapabilities.HeldWorkTypesAsync(_dbContext, seriesId, userId, cancellationToken)) is { } role)
             return role;
 
         // Ngoài việc trong Series chỉ Producer của Studio có vai trò; thành viên chưa được gán vào Series thì không có
