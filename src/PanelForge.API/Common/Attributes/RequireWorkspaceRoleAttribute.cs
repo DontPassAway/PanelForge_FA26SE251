@@ -19,7 +19,7 @@ public class RequireWorkspaceRoleAttribute : TypeFilterAttribute
     /// SWS-D12: thao tác ghi mà người đã hết việc ở Series vẫn được làm (góp ý, trả lời góp ý). Vai Series được tính theo mọi khe
     /// từng có, như GET/HEAD. Mặc định false: thao tác ghi đòi việc đang giữ.
     /// </summary>
-    public bool AllowFormerHolders { get; set; }
+    public bool AllowStudioReaders { get; set; }
 
     public RequireWorkspaceRoleAttribute(params WorkspaceRole[] allowedRoles) 
         : base(typeof(RequireWorkspaceRoleFilter))
@@ -198,7 +198,7 @@ public class RequireWorkspaceRoleFilter : IAsyncActionFilter
             {
                 var method = context.HttpContext.Request.Method;
                 bool readAccess = HttpMethods.IsGet(method) || HttpMethods.IsHead(method)
-                    || context.ActionDescriptor.EndpointMetadata?.OfType<RequireWorkspaceRoleAttribute>().Any(a => a.AllowFormerHolders) == true;
+                    || context.ActionDescriptor.EndpointMetadata?.OfType<RequireWorkspaceRoleAttribute>().Any(a => a.AllowStudioReaders) == true;
                 hasPermission = readAccess
                     ? await _authorizationService.HasSeriesReadRoleAsync(userId, resolvedSeriesId.Value, _allowedRoles, context.HttpContext.RequestAborted)
                     : await _authorizationService.HasSeriesRoleAsync(userId, resolvedSeriesId.Value, _allowedRoles, context.HttpContext.RequestAborted);

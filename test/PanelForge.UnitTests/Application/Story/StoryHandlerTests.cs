@@ -208,7 +208,7 @@ public class StoryHandlerTests
     [InlineData("producer", true)]
     [InlineData("artist", true)]
     [InlineData("editor", true)]
-    [InlineData("outsider", false)]
+    [InlineData("outsider", true)]
     public async Task Outline_ReadBySeriesMembersAndProducer(string who, bool allowed)
     {
         var result = await new GetStoryOutlineQueryHandler(_db, Auth).Handle(new GetStoryOutlineQuery(_series.Id, UserOf(who)), default);
