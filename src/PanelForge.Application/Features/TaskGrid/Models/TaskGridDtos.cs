@@ -29,7 +29,8 @@ public sealed record StageTaskDto(
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
     string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0,
     IReadOnlyList<Guid>? FlaggedPanelIds = null, DateTime? LastActivityAt = null, int ArtPanelCount = 0, int PanelCount = 0,
-    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null, Guid? CurrentSubmissionId = null)
+    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null, Guid? CurrentSubmissionId = null,
+    int? UpstreamDelayDays = null)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,

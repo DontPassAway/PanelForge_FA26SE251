@@ -105,6 +105,24 @@ internal static class TaskGridRules
     private static IEnumerable<StageTask> LivePageCells(IEnumerable<StageTask> chapterTasks) =>
         chapterTasks.Where(t => t.Status != StageTaskStatus.Cancelled && t.PageId != null);
 
+    /// <summary>Định dạng danh sách số trang thành dải gọn, vd [3, 4, 5, 8] → "3-5, 8".</summary>
+    public static string FormatPages(IEnumerable<int> pageNumbers)
+    {
+        var sorted = pageNumbers.Distinct().OrderBy(n => n).ToList();
+        if (sorted.Count == 0) return "";
+        var parts = new List<string>();
+        var start = sorted[0];
+        var prev = sorted[0];
+        for (var i = 1; i < sorted.Count; i++)
+        {
+            if (sorted[i] == prev + 1) { prev = sorted[i]; continue; }
+            parts.Add(start == prev ? $"{start}" : $"{start}-{prev}");
+            start = prev = sorted[i];
+        }
+        parts.Add(start == prev ? $"{start}" : $"{start}-{prev}");
+        return string.Join(", ", parts);
+    }
+
     /// <summary>
     /// Gate 2 ghép (Module 3 mục 1): ô bước cuối của một nhánh chỉ được duyệt khi bước cuối các nhánh song song của cùng trang
     /// (hoặc ô cấp Chương của chúng) đã nộp, đang duyệt hoặc đã duyệt, để Editor xem trang có cả tranh lẫn chữ.

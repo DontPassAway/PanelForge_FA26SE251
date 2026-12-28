@@ -2700,4 +2700,33 @@ public class TaskGridHandlerTests
         (await RequestChanges(f, review, new StageTaskChangeItemRequest(Guid.NewGuid(), ChangeRequestLayer.Artwork, "x")))
             .ErrorCode.Should().Be(ResultErrorCodes.Validation);
     }
+
+    [Fact]
+    public async Task GetChapterTaskGrid_UpstreamDelayDays_ReturnsDelayWhenReadyAfterUpstreamDue()
+    {
+        var f = new Fixture();
+        (await f.Generate()).IsSuccess.Should().BeTrue();
+        var pencil1 = f.Cell(f.Pencil, 0);
+        var pencil2 = f.Cell(f.Pencil, 1);
+        var ink1 = f.Cell(f.Ink, 0);
+        var ink2 = f.Cell(f.Ink, 1);
+        var color1 = f.Cell(f.Color, 0);
+
+        var pencilDue = DateTime.UtcNow.AddDays(3);
+        (await f.Assign(false,
+            new StageTaskLotRequest(f.Pencil.Id, f.ArtistId, [pencil1.Id, pencil2.Id], DueDate: pencilDue),
+            f.Lot(f.Ink, f.ArtistId, ink1, ink2),
+            f.Lot(f.Color, f.ArtistId, color1))).IsSuccess.Should().BeTrue();
+
+        await f.Start(pencil1, f.ArtistId);
+        await f.Submit(f.ArtistId, pencil1);
+        // Ink trang 1 sẵn sàng sau hạn Pencil đúng 2 ngày; Ink trang 2 vẫn chờ khâu trước (ReadyAt null).
+        typeof(StageTask).GetProperty(nameof(StageTask.ReadyAt))!.SetValue(ink1, pencilDue.AddDays(2));
+
+        var grid = await new GetChapterTaskGridQueryHandler(f.Db.Object).Handle(new(f.Chapter.Id), default);
+        grid.IsSuccess.Should().BeTrue();
+        grid.Value!.Tasks.Single(t => t.Id == ink1.Id).UpstreamDelayDays.Should().Be(2);
+        grid.Value.Tasks.Single(t => t.Id == ink2.Id).UpstreamDelayDays.Should().BeNull();
+        grid.Value.Tasks.Single(t => t.Id == color1.Id).UpstreamDelayDays.Should().BeNull();
+    }
 }

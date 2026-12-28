@@ -52,6 +52,24 @@ public sealed class GetChapterTaskGridQueryHandler : IRequestHandler<GetChapterT
                         && c.Status != ChangeRequestStatus.Verified && c.Status != ChangeRequestStatus.Rejected)
             .GroupBy(c => c.StageTaskId!.Value).Select(g => new { g.Key, Count = g.Count(), Due = g.Min(c => c.DueDate) })
             .ToDictionaryAsync(x => x.Key, ct);
+        var stageById = stages.ToDictionary(s => s.Id);
+        var lotById = lots.ToDictionary(l => l.Id);
+        int? UpstreamDelayDays(StageTask t)
+        {
+            if (t.ReadyAt is not { } readyAt || !stageById.TryGetValue(t.PipelineStageId, out var stage)) return null;
+            var prereqIds = StageDependencies.DirectPrerequisites(stage, TaskGridRules.StagesForPage(t.PageId, stages, tasks))
+                .Select(p => p.Id).ToHashSet();
+            if (prereqIds.Count == 0) return null;
+            var delays = tasks
+                .Where(u => prereqIds.Contains(u.PipelineStageId) && u.Status != StageTaskStatus.Cancelled
+                            && (t.PageId is null || u.PageId is null || u.PageId == t.PageId))
+                .Select(u => u.LotId is { } uLotId && lotById.TryGetValue(uLotId, out var uLot) ? uLot.DueDate : null)
+                .OfType<DateTime>()
+                .Select(uDue => (readyAt - uDue).Days)
+                .ToList();
+            return delays.Count == 0 ? null : Math.Max(0, delays.Max());
+        }
+
         var taskDtos = tasks.Select(t => StageTaskDto.From(
             t,
             t.LotId is { } lotId && assigneeByLot.TryGetValue(lotId, out var assignee) ? assignee : null,
@@ -69,6 +87,7 @@ public sealed class GetChapterTaskGridQueryHandler : IRequestHandler<GetChapterT
                     t.StartedAt, t.UpdatedAt,
                     art.FirstOrDefault(x => x.PageId == t.PageId && x.PipelineStageId == t.PipelineStageId)?.Last
                 }.Max(),
+                UpstreamDelayDays = UpstreamDelayDays(t),
             }).ToList();
 
         var now = DateTime.UtcNow;

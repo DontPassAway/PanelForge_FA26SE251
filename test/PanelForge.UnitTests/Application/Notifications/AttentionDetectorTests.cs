@@ -146,6 +146,35 @@ public class AttentionDetectorTests
         (await Detect(new LotDetector(_db), In(0))).Single().Key.Kind.Should().Be(AttentionKind.LotOverdue);
     }
 
+    [Fact]
+    public async Task LotDetector_OverdueUpstream_NotifiesDownstreamHolderWithC25Once()
+    {
+        var chapter = AddChapter();
+        var color = _pipeline.AddStage("Color", "color", 2, allowedRole: WorkspaceRole.Artist);
+        var downstreamHolder = Guid.NewGuid();
+        var p1 = Page.CreateNew(chapter.Id, 1, LayoutFormat.StandardPage, 800, 1200, 300);
+        var p2 = Page.CreateNew(chapter.Id, 2, LayoutFormat.StandardPage, 800, 1200, 300);
+        var upstreamLot = StageTaskLot.Create(_series.Id, chapter.Id, _ink.Id, _artist, WorkspaceRole.Artist, _owner, "Ink", In(-2));
+        var downstreamLot = StageTaskLot.Create(_series.Id, chapter.Id, color.Id, downstreamHolder, WorkspaceRole.Artist, _owner, "Color", In(48));
+        var u1 = StageTask.Create(_series.Id, chapter.Id, _ink.Id, p1.Id);
+        var u2 = StageTask.Create(_series.Id, chapter.Id, _ink.Id, p2.Id);
+        u1.AssignTo(upstreamLot.Id, prerequisitesApproved: true);
+        u2.AssignTo(upstreamLot.Id, prerequisitesApproved: true);
+        var d1 = StageTask.Create(_series.Id, chapter.Id, color.Id, p1.Id);
+        var d2 = StageTask.Create(_series.Id, chapter.Id, color.Id, p2.Id);
+        d1.AssignTo(downstreamLot.Id, prerequisitesApproved: false);
+        d2.AssignTo(downstreamLot.Id, prerequisitesApproved: false);
+        _db.AddRange(p1, p2, WorkspaceMember.Create(_series.WorkspaceId, downstreamHolder, WorkspaceRole.Member),
+            upstreamLot, downstreamLot, u1, u2, d1, d2);
+        _db.SaveChanges();
+
+        await AttentionTestScan.Run(_db, In(0));
+        await AttentionTestScan.Run(_db, In(1));
+
+        _db.Notifications.Where(n => n.UserId == downstreamHolder)
+            .Should().ContainSingle(n => n.Title == "Ink trang 1-2 đang trễ.");
+    }
+
     private void AddSubmittedBranchCell(Chapter chapter, PipelineStage stage, Guid pageId, double submittedHoursAgo)
     {
         var lot = StageTaskLot.Create(_series.Id, chapter.Id, stage.Id, _artist, WorkspaceRole.Artist, _owner, stage.Name, In(-1));
