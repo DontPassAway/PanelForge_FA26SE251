@@ -30,7 +30,12 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
             var chapter = group.First().chapter;
             var stages = await TaskGridRules.LoadStagesAsync(db, chapter.SeriesId, ct);
             var chapterTasks = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
-            var waiting = group.Where(r => TaskGridRules.AwaitingSiblingBranch(r.task, stages, chapterTasks) is null).ToList();
+            var submissionIds = chapterTasks.Where(t => t.CurrentSubmissionId != null).Select(t => t.CurrentSubmissionId!.Value).ToList();
+            var submittedAt = await db.StageTaskSubmissions.AsNoTracking().Where(s => submissionIds.Contains(s.Id))
+                .ToDictionaryAsync(s => s.Id, s => s.SubmittedAt, ct);
+            var waiting = group.Where(r => TaskGridRules.AwaitingSiblingBranch(r.task, stages, chapterTasks) is null)
+                .Select(r => r with { SubmittedAt = WaitingSince(r.task, r.SubmittedAt, stages, chapterTasks, submittedAt) })
+                .Where(r => r.SubmittedAt <= cutoff).ToList();
             if (waiting.Count == 0) continue;
 
             var counts = new Dictionary<Guid, int>();
@@ -55,5 +60,23 @@ public sealed class ReviewQueueDetector(IPanelForgeDbContext db) : IAttentionDet
                     chapterId: chapter.Id, seriesId: chapter.SeriesId)).ToList()));
         }
         return result;
+    }
+
+    /// <summary>
+    /// Gate 2 ghép: trang chỉ duyệt được khi nhánh song song cuối cùng nộp, nên giờ chờ tính từ bài nộp muộn nhất
+    /// trong các ô cuối nhánh cùng trang (hoặc ô cấp Chương).
+    /// </summary>
+    private static DateTime WaitingSince(StageTask task, DateTime own, IReadOnlyList<PipelineStage> stages,
+        IReadOnlyList<StageTask> chapterTasks, IReadOnlyDictionary<Guid, DateTime> submittedAt)
+    {
+        var pageStages = TaskGridRules.StagesForPage(task.PageId, stages, chapterTasks);
+        var stage = pageStages.FirstOrDefault(s => s.Id == task.PipelineStageId);
+        if (stage is null) return own;
+        var siblingIds = StageDependencies.SiblingBranchEnds(stage, pageStages).Select(s => s.Id).ToHashSet();
+        return chapterTasks
+            .Where(t => siblingIds.Contains(t.PipelineStageId) && t.Status != StageTaskStatus.Cancelled
+                        && (task.PageId is null || t.PageId == task.PageId || t.PageId == null))
+            .Select(t => t.CurrentSubmissionId is { } id && submittedAt.TryGetValue(id, out var at) ? at : own)
+            .Append(own).Max();
     }
 }

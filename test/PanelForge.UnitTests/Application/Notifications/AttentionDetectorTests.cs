@@ -23,15 +23,16 @@ public class AttentionDetectorTests
     private readonly Guid _artist = Guid.NewGuid();
     private readonly Guid _publisher = Guid.NewGuid();
     private readonly DomainSeries _series;
+    private readonly PipelineDefinition _pipeline;
     private readonly PipelineStage _ink;
 
     public AttentionDetectorTests()
     {
         var studio = StudioWorkspace.Create("Studio", _owner);
         _series = DomainSeries.Create(studio.Id, "Moon", ReadingDirection.RightToLeft);
-        var pipeline = PipelineDefinition.Create(studio.Id, "Manga", seriesId: _series.Id);
-        _ink = pipeline.AddStage("Ink", "ink", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
-        _db.AddRange(studio, _series, pipeline,
+        _pipeline = PipelineDefinition.Create(studio.Id, "Manga", seriesId: _series.Id);
+        _ink = _pipeline.AddStage("Ink", "ink", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        _db.AddRange(studio, _series, _pipeline,
             WorkspaceMember.Create(studio.Id, _editor, WorkspaceRole.Member), TestSlot.Of(_series.Id, _editor, WorkspaceRole.Editor),
             WorkspaceMember.Create(studio.Id, _artist, WorkspaceRole.Member), TestSlot.Of(_series.Id, _artist, WorkspaceRole.Artist),
             WorkspaceMember.Create(studio.Id, _publisher, WorkspaceRole.Publisher));
@@ -115,6 +116,67 @@ public class AttentionDetectorTests
 
         (await Detect(new LotDetector(_db), In(49))).Should().BeEmpty("mọi ô đã nộp thì không nhắc người làm");
         (await Detect(new CellsStaleDetector(_db), In(49))).Should().BeEmpty();
+    }
+
+    private StageTaskLot AddLot(Chapter chapter, int cells, int readyCells)
+    {
+        var lot = StageTaskLot.Create(_series.Id, chapter.Id, _ink.Id, _artist, WorkspaceRole.Artist, _owner, "Ink", In(-1));
+        _db.Add(lot);
+        for (var i = 0; i < cells; i++)
+        {
+            var cell = StageTask.Create(_series.Id, chapter.Id, _ink.Id, Guid.NewGuid());
+            cell.AssignTo(lot.Id, prerequisitesApproved: i < readyCells);
+            _db.Add(cell);
+        }
+        _db.SaveChanges();
+        return lot;
+    }
+
+    [Fact]
+    public async Task LotDetector_AllCellsWaitingUpstream_RaisesNothing()
+    {
+        AddLot(AddChapter(), cells: 3, readyCells: 0);
+        (await Detect(new LotDetector(_db), In(0))).Should().BeEmpty("ô chờ khâu trước chưa làm được nên không nhắc hạn");
+    }
+
+    [Fact]
+    public async Task LotDetector_OneReadyCell_RaisesOverdue()
+    {
+        AddLot(AddChapter(), cells: 3, readyCells: 1);
+        (await Detect(new LotDetector(_db), In(0))).Single().Key.Kind.Should().Be(AttentionKind.LotOverdue);
+    }
+
+    private void AddSubmittedBranchCell(Chapter chapter, PipelineStage stage, Guid pageId, double submittedHoursAgo)
+    {
+        var lot = StageTaskLot.Create(_series.Id, chapter.Id, stage.Id, _artist, WorkspaceRole.Artist, _owner, stage.Name, In(-1));
+        var cell = StageTask.Create(_series.Id, chapter.Id, stage.Id, pageId);
+        cell.AssignTo(lot.Id, prerequisitesApproved: true);
+        cell.Start(prerequisitesApproved: true);
+        var submission = StageTaskSubmission.Create(cell.Id, chapter.Id, _artist, 1, null, autoApproved: false);
+        cell.Submit(submission.Id, isApprovalGate: true);
+        _db.AddRange(lot, cell, submission);
+        _db.Entry(submission).Property(s => s.SubmittedAt).CurrentValue = In(-submittedHoursAgo);
+        _db.SaveChanges();
+    }
+
+    [Theory]
+    [InlineData(10, false)]
+    [InlineData(50, true)]
+    public async Task ReviewQueue_BranchesMerge_ClockStartsAtLastSubmission(double letteringHoursAgo, bool stale)
+    {
+        var branchInk = _pipeline.AddStage("Ink nhánh", "ink-branch", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        branchInk.SetTrack("A");
+        var lettering = _pipeline.AddStage("Lettering", "lettering", 3, allowedRole: WorkspaceRole.Letterer, isApprovalGate: true);
+        lettering.SetTrack("B");
+        _db.SaveChanges();
+        var chapter = AddChapter();
+        var page = Guid.NewGuid();
+        AddSubmittedBranchCell(chapter, branchInk, page, 60);
+        AddSubmittedBranchCell(chapter, lettering, page, letteringHoursAgo);
+
+        var found = await Detect(new ReviewQueueDetector(_db), In(0));
+        found.Where(c => c.Key.Kind == AttentionKind.ReviewQueueStale).Should().HaveCount(stale ? 1 : 0,
+            "trang chỉ duyệt được khi nhánh sau cùng nộp, nên giờ chờ tính từ lúc đó");
     }
 
     [Fact]

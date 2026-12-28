@@ -178,24 +178,46 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
     internal const int DefaultStageDays = 3;
 
     /// <summary>
-    /// Hạn gợi ý = ngày phát hành dự kiến trừ thời lượng ước tính của các công đoạn phía sau (nhánh song song cũng cộng dồn, nên hạn hơi sớm).
-    /// Không có ngày phát hành thì không gợi ý.
+    /// Hạn gợi ý = ngày phát hành dự kiến trừ số ngày của đường dài nhất từ sau công đoạn này tới công đoạn cuối
+    /// (nhánh song song chạy cùng lúc nên chỉ tính nhánh dài nhất). Không có ngày phát hành thì không gợi ý.
     /// </summary>
     internal static DateTime? SuggestedDueDate(DateOnly? releaseDate, PipelineStage stage, IReadOnlyList<PipelineStage> generated)
     {
         if (releaseDate is not { } release) return null;
-        var laterDays = generated.Where(s => s.StageOrder > stage.StageOrder).Sum(s => s.EstimatedDurationDays ?? DefaultStageDays);
-        return DateTime.SpecifyKind(release.AddDays(-laterDays).ToDateTime(new TimeOnly(23, 59)), DateTimeKind.Utc);
+        return DateTime.SpecifyKind(release.AddDays(-DaysAfter(stage, generated)).ToDateTime(new TimeOnly(23, 59)), DateTimeKind.Utc);
     }
 
     /// <summary>
     /// ASG-09: phương án giao luôn có hạn. Hạn theo ngày phát hành nếu còn ở tương lai,
-    /// không thì cộng dồn số ngày ước tính các công đoạn tới công đoạn này tính từ hôm nay.
+    /// không thì tính từ hôm nay cộng số ngày của đường dài nhất từ đầu tới hết công đoạn này.
     /// </summary>
     internal static DateTime PlanDueDate(DateOnly? releaseDate, PipelineStage stage, IReadOnlyList<PipelineStage> generated, DateTime now)
     {
         if (SuggestedDueDate(releaseDate, stage, generated) is { } byRelease && byRelease > now) return byRelease;
-        var days = generated.Where(s => s.StageOrder <= stage.StageOrder).Sum(s => s.EstimatedDurationDays ?? DefaultStageDays);
-        return now.Date.AddDays(Math.Max(1, days)).AddHours(23).AddMinutes(59);
+        return now.Date.AddDays(Math.Max(1, DaysThrough(stage, generated))).AddHours(23).AddMinutes(59);
+    }
+
+    private static int Days(PipelineStage stage) => stage.EstimatedDurationDays ?? DefaultStageDays;
+
+    /// <summary>R(s): số ngày dài nhất từ sau <paramref name="stage"/> tới công đoạn cuối.</summary>
+    internal static int DaysAfter(PipelineStage stage, IReadOnlyList<PipelineStage> generated)
+    {
+        var successors = generated.ToDictionary(s => s.Id, _ => new List<PipelineStage>());
+        foreach (var s in generated)
+            foreach (var p in StageDependencies.DirectPrerequisites(s, generated))
+                if (successors.TryGetValue(p.Id, out var list)) list.Add(s);
+        var memo = new Dictionary<Guid, int>();
+        int After(PipelineStage s) => memo.TryGetValue(s.Id, out var d) ? d
+            : memo[s.Id] = successors.GetValueOrDefault(s.Id, []).Select(n => Days(n) + After(n)).DefaultIfEmpty(0).Max();
+        return After(stage);
+    }
+
+    /// <summary>C(s): số ngày dài nhất từ đầu tới hết <paramref name="stage"/>.</summary>
+    internal static int DaysThrough(PipelineStage stage, IReadOnlyList<PipelineStage> generated)
+    {
+        var memo = new Dictionary<Guid, int>();
+        int Through(PipelineStage s) => memo.TryGetValue(s.Id, out var d) ? d
+            : memo[s.Id] = Days(s) + StageDependencies.DirectPrerequisites(s, generated).Select(Through).DefaultIfEmpty(0).Max();
+        return Through(stage);
     }
 }

@@ -726,7 +726,7 @@ public class TaskGridHandlerTests
         var plan = (await f.Plan()).Value!;
 
         plan.Lots.First(l => l.PipelineStageId == f.Pencil.Id).SuggestedDueDate
-            .Should().Be(new DateTime(2027, 1, 12, 23, 59, 0, DateTimeKind.Utc), "trừ 2 + 3 + 1 + 2 ngày của các công đoạn sau");
+            .Should().Be(new DateTime(2027, 1, 13, 23, 59, 0, DateTimeKind.Utc), "trừ max(Ink 2 + Color 3, Lettering 1) + Review 2 ngày");
         plan.Lots.Single(l => l.PipelineStageId == f.Review.Id).SuggestedDueDate
             .Should().Be(new DateTime(2027, 1, 20, 23, 59, 0, DateTimeKind.Utc));
     }
