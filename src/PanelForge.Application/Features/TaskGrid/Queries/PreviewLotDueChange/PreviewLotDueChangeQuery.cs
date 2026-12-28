@@ -97,7 +97,7 @@ public sealed class PreviewLotDueChangeQueryHandler(IPanelForgeDbContext db)
             if (pagesText.Length == 0) pagesText = "Cả chương";
 
             impacts.Add(new LotDueImpactDto(
-                item.Lot.Id, dStage.Name, currentDue, availableDaysAfter, availableDaysAfter < need, pagesText));
+                item.Lot.Id, dStage.Name, currentDue, availableDaysAfter, availableDaysAfter < need, pagesText, need));
         }
 
         var deltaDays = lot.DueDate is { } oldDue
