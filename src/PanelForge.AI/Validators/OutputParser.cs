@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using PanelForge.AI.Contracts;
 
@@ -13,7 +14,7 @@ public static class OutputParser
         if (json is null) { error = "Không tìm thấy đối tượng JSON trong output."; return null; }
         try
         {
-            var value = JsonSerializer.Deserialize<T>(json, AiJson.Options);
+            var value = JsonSerializer.Deserialize<T>(Repair(json), AiJson.Options);
             if (value is null) error = "JSON rỗng.";
             return value;
         }
@@ -29,7 +30,7 @@ public static class OutputParser
     {
         var json = ExtractObject(text);
         if (json is null) return false;
-        try { using var doc = JsonDocument.Parse(json); return Walk(doc.RootElement, name); }
+        try { using var doc = JsonDocument.Parse(Repair(json)); return Walk(doc.RootElement, name); }
         catch (JsonException) { return false; }
     }
 
@@ -40,6 +41,47 @@ public static class OutputParser
         JsonValueKind.Array => e.EnumerateArray().Any(x => Walk(x, name)),
         _ => false
     };
+
+    /// <summary>
+    /// Bỏ dấu đóng ngoặc thừa ("}]}],\"summary\"") mà model nhỏ hay sinh. Chỉ đụng tới JSON đang hỏng và chỉ bỏ dấu } hoặc ]
+    /// nằm ngoài chuỗi; không đoán giá trị, không thêm phần thiếu. Sửa không được thì trả nguyên bản để báo đúng lỗi gốc.
+    /// </summary>
+    private static string Repair(string json)
+    {
+        if (IsValid(json)) return json;
+        var sb = new StringBuilder(json.Length);
+        var open = new Stack<char>();
+        var inString = false;
+        for (var i = 0; i < json.Length; i++)
+        {
+            var c = json[i];
+            if (inString)
+            {
+                sb.Append(c);
+                if (c == '\\' && i + 1 < json.Length) sb.Append(json[++i]);
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') inString = true;
+            else if (c is '{' or '[') open.Push(c);
+            else if (c is '}' or ']')
+            {
+                var matches = open.TryPeek(out var top) && top == (c == '}' ? '{' : '[');
+                // Đóng đối tượng gốc khi phía sau vẫn còn nội dung cũng là dấu thừa
+                if (!matches || (open.Count == 1 && i < json.Length - 1)) continue;
+                open.Pop();
+            }
+            sb.Append(c);
+        }
+        var repaired = sb.ToString();
+        return IsValid(repaired) ? repaired : json;
+    }
+
+    private static bool IsValid(string json)
+    {
+        try { using var _ = JsonDocument.Parse(json); return true; }
+        catch (JsonException) { return false; }
+    }
 
     internal static string? ExtractObject(string? text)
     {

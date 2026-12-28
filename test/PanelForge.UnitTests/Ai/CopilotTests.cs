@@ -289,6 +289,9 @@ public sealed class CopilotTests
     [InlineData("prp-day-do", "không tạo năng lượng", true)]
     [InlineData("PRP-DAY-DO", "tự phát ra linh lực", false)]  // mã đúng nhưng trích dẫn bịa: vẫn bị loại
     [InlineData("PRP-KHONG-CO", "không tạo năng lượng", false)]
+    [InlineData("B1", "Dây đo | category=Item | name=Dây đo | description: Dùng để đo, không tạo năng lượng.", true)]  // chép cả nhãn (SMP-036)
+    [InlineData("B1", "description: tự phát ra linh lực", false)]  // bỏ nhãn xong vẫn phải đúng nguyên văn
+    [InlineData("B1", "description:", false)]
     [InlineData("DUP", "Bản một", false)]                     // mã trùng ở hai mục: mơ hồ
     public async Task ContinuityAgent_AcceptsRealBibleCode_ButStillVerifiesQuote(string bibleKey, string quote, bool accepted)
     {

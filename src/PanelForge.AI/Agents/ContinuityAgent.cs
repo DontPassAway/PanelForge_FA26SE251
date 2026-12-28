@@ -75,7 +75,7 @@ public sealed class ContinuityAgent
             foreach (var e in f.Evidence ?? [])
             {
                 if (keys.FindBible(e?.BibleKey) is { } b)
-                    evidence.Add(new BibleEvidence(b.EntryId, b.RevisionId, e!.Quote?.Trim() ?? ""));
+                    evidence.Add(new BibleEvidence(b.EntryId, b.RevisionId, PromptText.StripBibleLabels(e!.Quote)));
                 else errors.Add($"Finding {idx}: bibleKey '{e?.BibleKey}' không có trong Bible (dùng khoá dạng B1, B2...).");
             }
             findings.Add(new ContinuityFinding($"F{draft.Round}-{idx}", f.Severity?.Trim() ?? "", f.Category?.Trim() ?? "Other",

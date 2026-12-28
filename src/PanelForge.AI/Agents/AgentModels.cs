@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using PanelForge.AI.Contracts;
 
 namespace PanelForge.AI.Agents;
@@ -84,6 +85,16 @@ public static class PromptText
             sb.AppendLine();
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Bỏ nhãn của <see cref="BibleBlock"/> mà model chép lẫn vào trích dẫn ("Tên | category=.. | description: nội dung").
+    /// Phần còn lại vẫn phải qua kiểm tra nguyên văn trong ContentRules.
+    /// </summary>
+    public static string StripBibleLabels(string? quote)
+    {
+        var text = Regex.Replace(quote ?? "", @"^(?:[^|]*\|)*?\s*description:\s*|^\s*\|?\s*details:\s*", "");
+        return Regex.Replace(text, @"\s*\|\s*details:\s*", " ").Trim();
     }
 
     public static string ScriptBlock(ScriptDraft draft, KeyMaps keys)
