@@ -50,6 +50,19 @@ public sealed class KeyMaps
             .ToDictionary(b => b.Code.ToUpperInvariant(), b => b);
     }
 
+    /// <summary>
+    /// Tìm mục Bible theo khoá ngắn (B3) hoặc mã thật (PRP-DAY-DO): model hay chép mã thật vì cả hai cùng nằm trên một dòng prompt.
+    /// Mã trùng ở nhiều mục là mơ hồ nên không nhận.
+    /// </summary>
+    public BibleEntryContext? FindBible(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var k = key.Trim();
+        if (Bible.TryGetValue(k.ToUpperInvariant(), out var byKey)) return byKey;
+        var byCode = Bible.Values.Where(b => string.Equals(b.Code, k, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return byCode.Count == 1 ? byCode[0] : null;
+    }
+
     public static Dictionary<string, Guid> LineKeys(ScriptDraft draft) =>
         draft.Lines.ToDictionary(l => $"L{l.Order}", l => l.LineId);
 

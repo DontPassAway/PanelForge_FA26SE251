@@ -22,7 +22,8 @@ public sealed record EvalSample(
 
 public sealed record EvalResult(
     string Id, string Category, string SeededErrorType, bool Expected, bool? Predicted,
-    string? ErrorCode, IReadOnlyList<string> Findings, long? Tokens, double Seconds);
+    string? ErrorCode, IReadOnlyList<string> Findings, long? Tokens, double Seconds,
+    string? ErrorMessage = null, IReadOnlyList<string>? RawOutputs = null);
 
 public sealed record EvalMetrics(int Tp, int Fp, int Tn, int Fn, int Failed)
 {
@@ -148,7 +149,8 @@ public static class ContinuityEval
             var key = Environment.GetEnvironmentVariable("AI_API_KEY") ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
             if (string.IsNullOrWhiteSpace(key)) { Console.Error.WriteLine("Thiếu AI_API_KEY/GEMINI_API_KEY."); return 2; }
             var client = new OpenAIClient(new ApiKeyCredential(key), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
-        IChatClient chat = new LlmGateway(client.GetChatClient(model).AsIChatClient(), new LlmResilience(options));
+        var recorder = new OutputRecorder(new LlmGateway(client.GetChatClient(model).AsIChatClient(), new LlmResilience(options)));
+        IChatClient chat = recorder;
         var agent = new ContinuityAgent(new AgentRunner(chat, options));
 
         Console.WriteLine($"Bible: {bible.Count} mục | Mẫu: {samples.Count} | Model: {model} | Prompt: {ContinuityAgent.Prompt.Ref}");
@@ -167,13 +169,15 @@ public static class ContinuityEval
             // Hết quota ngày (429 kéo dài) → dừng sớm, vẫn ghi phần đã chạy để --resume hôm sau
             if (consecutiveProviderFailures >= 3) { Console.WriteLine("Provider lỗi liên tiếp (thường là hết quota) → dừng, chạy lại với --resume."); break; }
             var (ctx, draft) = BuildCase(s, bible, model);
+            recorder.Outputs.Clear();
             var call = (await agent.RunAsync(ctx, new KeyMaps(ctx), draft, CancellationToken.None)).Call;
             var findings = call.Payload?.Findings ?? [];
             bool? predicted = call.Succeeded ? findings.Any(f => f.Severity is "Blocking" or "Warning") : null;
             var r = new EvalResult(s.Id, s.Category, s.SeededErrorType, s.SeededErrorType != "None", predicted,
                 call.ErrorCode, findings.Select(f => $"[{f.Severity}/{f.Category}] {f.Description}").ToList(),
                 (call.PromptTokens ?? 0) + (call.CompletionTokens ?? 0),
-                (call.CompletedAtUtc - call.StartedAtUtc).TotalSeconds);
+                (call.CompletedAtUtc - call.StartedAtUtc).TotalSeconds,
+                call.ErrorMessage, call.Succeeded ? null : [.. recorder.Outputs]);
             consecutiveProviderFailures = call.ErrorCode is "PROVIDER_UNAVAILABLE" or "QUOTA_EXCEEDED" ? consecutiveProviderFailures + 1 : 0;
             if (consecutiveProviderFailures == 0) results.Add(r);
             var mark = predicted is null ? $"FAIL {call.ErrorCode}" : predicted == r.Expected ? "ok" : "MISS";
@@ -204,6 +208,20 @@ public static class ContinuityEval
         await File.WriteAllTextAsync(outPath, JsonSerializer.Serialize(report, JsonWeb));
         Console.WriteLine($"Đã ghi {outPath}");
         return 0;
+    }
+
+    /// <summary>Giữ câu trả lời thô của từng lượt gọi, để mẫu bị loại (INVALID_OUTPUT) còn tra được nguyên nhân.</summary>
+    private sealed class OutputRecorder(IChatClient inner) : DelegatingChatClient(inner)
+    {
+        public List<string> Outputs { get; } = [];
+
+        public override async Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var response = await base.GetResponseAsync(messages, options, cancellationToken);
+            Outputs.Add(response.Text);
+            return response;
+        }
     }
 
     private static readonly JsonSerializerOptions JsonWeb = new(JsonSerializerDefaults.Web)

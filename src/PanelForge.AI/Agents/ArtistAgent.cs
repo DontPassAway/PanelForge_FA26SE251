@@ -87,11 +87,11 @@ public sealed class ArtistAgent
             var refs = new List<Guid>();
             foreach (var key in p.ReferenceKeys ?? [])
             {
-                if (!string.IsNullOrWhiteSpace(key) && keys.Bible.TryGetValue(key.Trim().ToUpperInvariant(), out var b))
+                if (keys.FindBible(key) is { } b)
                 {
                     if (!refs.Contains(b.EntryId)) refs.Add(b.EntryId);
                 }
-                else errors.Add($"Panel {panel.PageNumber}.{panel.PanelNumber}: referenceKey '{key}' không có trong Bible.");
+                else errors.Add($"Panel {panel.PageNumber}.{panel.PanelNumber}: referenceKey '{key}' không có trong Bible (dùng khoá dạng B1, B2...).");
             }
             result.Add(new ArtistPanelPrompt(panel.PanelId, panel.PageNumber, panel.PanelNumber,
                 p.Prompt?.Trim() ?? "", refs, string.IsNullOrWhiteSpace(p.ConsistencyNotes) ? null : p.ConsistencyNotes.Trim()));
