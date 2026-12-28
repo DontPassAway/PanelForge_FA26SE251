@@ -145,6 +145,21 @@ public class Series : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
+    /// <summary>SWS-D15: phạm vi khoá Duyệt.</summary>
+    public ReviewerLockPolicy ReviewerLockPolicy { get; private set; } = ReviewerLockPolicy.SeriesScoped;
+    /// <summary>SWS-D17: ngưỡng nhắc việc theo nhịp ra chương.</summary>
+    public SlaPreset SlaPreset { get; private set; } = SlaPreset.Monthly;
+
+    public void SetSchedulePolicy(ReviewerLockPolicy reviewerLockPolicy, SlaPreset slaPreset)
+    {
+        if (!Enum.IsDefined(reviewerLockPolicy)) throw new ArgumentOutOfRangeException(nameof(reviewerLockPolicy));
+        if (!Enum.IsDefined(slaPreset)) throw new ArgumentOutOfRangeException(nameof(slaPreset));
+        if (ReviewerLockPolicy == reviewerLockPolicy && SlaPreset == slaPreset) return;
+        ReviewerLockPolicy = reviewerLockPolicy;
+        SlaPreset = slaPreset;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     public void SetCompleted(bool isCompleted)
     {
         if (IsCompleted == isCompleted) return;

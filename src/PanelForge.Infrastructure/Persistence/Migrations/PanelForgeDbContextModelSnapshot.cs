@@ -4519,9 +4519,23 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("release_schedule_json");
 
+                    b.Property<string>("ReviewerLockPolicy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(24)")
+                        .HasDefaultValue("SeriesScoped")
+                        .HasColumnName("reviewer_lock_policy");
+
                     b.Property<int>("ScriptPoolReminderDays")
                         .HasColumnType("integer")
                         .HasColumnName("script_pool_reminder_days");
+
+                    b.Property<string>("SlaPreset")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("varchar(16)")
+                        .HasDefaultValue("Monthly")
+                        .HasColumnName("sla_preset");
 
                     b.Property<Guid?>("SourceSeriesId")
                         .HasColumnType("uuid")
