@@ -163,7 +163,9 @@ public sealed class CreateSeriesCommandHandler : IRequestHandler<CreateSeriesCom
             ColorMode: series.ColorMode,
             ColorFirstPageCount: series.ColorFirstPageCount,
             ReaderLayout: series.ReaderLayout,
-            CanEditBasics: true
+            CanEditBasics: true,
+            ReviewerLockPolicy: series.ReviewerLockPolicy,
+            SlaPreset: series.SlaPreset
         ));
     }
 }

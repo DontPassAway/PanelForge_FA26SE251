@@ -7,6 +7,7 @@ using PanelForge.API.Common.Attributes;
 using PanelForge.Application.Features.Series.Commands.CreateSeries;
 using PanelForge.Application.Features.Series.Commands.DeleteSeries;
 using PanelForge.Application.Features.Series.Commands.SetSeriesCover;
+using PanelForge.Application.Features.Series.Commands.SetSeriesSchedulePolicy;
 using PanelForge.Application.Features.Series.Commands.SetSeriesStoryArc;
 using PanelForge.Application.Features.Series.Queries.GetSeriesCover;
 using PanelForge.Application.Features.Series.Commands.SetSeriesImage;
@@ -191,6 +192,38 @@ public sealed class SeriesController : ControllerBase
         return result.IsSuccess ? Ok(new TextValueResponse(result.Value)) : NotFound(new { error = result.ErrorMessage });
     }
 
+    /// <summary>PUT /api/series/{seriesId}/schedule-policy — SWS-D15/D17: Producer đặt khoá duyệt và nhịp nhắc việc.</summary>
+    [HttpPut("api/series/{seriesId:guid}/schedule-policy")]
+    [RequireWorkspaceRole(WorkspaceRole.Producer)]
+    [ProducesResponseType(typeof(SeriesDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetSchedulePolicy(
+        [FromRoute] Guid seriesId,
+        [FromBody] SetSeriesSchedulePolicyRequest body,
+        CancellationToken cancellationToken)
+    {
+        if (body.ReviewerLockPolicy is not { } lockPolicy || body.SlaPreset is not { } slaPreset
+            || !Enum.IsDefined(lockPolicy) || !Enum.IsDefined(slaPreset))
+            return BadRequest(new { error = "Chính sách khoá duyệt hoặc nhịp nhắc việc không hợp lệ." });
+
+        var result = await _mediator.Send(
+            new SetSeriesSchedulePolicyCommand(seriesId, GetCurrentUserId(), lockPolicy, slaPreset),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            if (result.ErrorCode == ResultErrorCodes.NotFound)
+                return NotFound(new { error = result.ErrorMessage });
+            if (result.ErrorCode == ResultErrorCodes.Forbidden)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage });
+            return BadRequest(new { error = result.ErrorMessage });
+        }
+
+        return Ok(result.Value);
+    }
+
     /// <summary>
     /// PUT /api/series/{seriesId}/cover (multipart/form-data: file) — Producer đặt ảnh bìa (PNG/JPEG/WebP, giới hạn theo upload-limits).
     /// Trả <c>value</c> = coverUrl mới (cũng có trong SeriesDto.coverUrl).
@@ -357,5 +390,7 @@ public sealed class SeriesController : ControllerBase
 }
 
 public sealed record SetSeriesStoryArcRequest(string? StoryArc);
+
+public sealed record SetSeriesSchedulePolicyRequest(ReviewerLockPolicy? ReviewerLockPolicy, SlaPreset? SlaPreset);
 
 public sealed record SeriesImagePresetRequest(string? PresetId);

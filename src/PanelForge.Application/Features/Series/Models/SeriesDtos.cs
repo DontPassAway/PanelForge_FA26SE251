@@ -38,7 +38,9 @@ public sealed record SeriesDto(
     /// <summary>COL-16: người gọi sửa được tên, giới thiệu, ảnh của Series.</summary>
     bool CanEditBasics = false,
     int AiTriesPerPageStage = 5,
-    bool ReadingDirectionLocked = false
+    bool ReadingDirectionLocked = false,
+    ReviewerLockPolicy ReviewerLockPolicy = ReviewerLockPolicy.SeriesScoped,
+    SlaPreset SlaPreset = SlaPreset.Monthly
 );
 
 public sealed record SeriesChapterSummaryDto(
@@ -103,7 +105,9 @@ public sealed record SeriesDetailDto(
     bool CanEditBasics = false,
     int AiTriesPerPageStage = 5,
     /// <summary>Plan 41: loại việc người gọi từng giữ ở Series (chọn bàn làm việc). Thay dần <see cref="CurrentUserRole"/>.</summary>
-    IReadOnlyList<WorkType>? CurrentUserWorkTypes = null
+    IReadOnlyList<WorkType>? CurrentUserWorkTypes = null,
+    ReviewerLockPolicy ReviewerLockPolicy = ReviewerLockPolicy.SeriesScoped,
+    SlaPreset SlaPreset = SlaPreset.Monthly
 );
 
 public sealed record CreateSeriesRequest(

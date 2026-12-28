@@ -105,7 +105,9 @@ public sealed class GetSeriesByIdQueryHandler : IRequestHandler<GetSeriesByIdQue
             AiTriesPerPageStage: series.AiTriesPerPageStage,
             CurrentUserWorkTypes: query.UserId is { } workerId
                 ? [.. (await SeriesCapabilities.WorkTypesOfAsync(_dbContext, series.Id, workerId, cancellationToken)).Order()]
-                : null
+                : null,
+            ReviewerLockPolicy: series.ReviewerLockPolicy,
+            SlaPreset: series.SlaPreset
         );
 
         return Result<SeriesDetailDto>.Success(detail);
