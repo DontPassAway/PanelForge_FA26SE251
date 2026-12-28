@@ -1,11 +1,17 @@
 using FluentAssertions;
-using PanelForge.Domain.Entities.Content;
+using Microsoft.EntityFrameworkCore;
 using Moq;
+using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
+using PanelForge.Application.Features.AiImages.Commands.CreateBibleAiImageDraft;
+using PanelForge.Domain.Entities.Bible;
+using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Identity;
 using PanelForge.Domain.Entities.Workspaces;
 using PanelForge.Domain.Enums;
+using PanelForge.Infrastructure.Persistence.Seeders;
 using PanelForge.Infrastructure.Services;
+using PanelForge.UnitTests.Ai;
 using PanelForge.UnitTests.Common;
 using Xunit;
 
@@ -150,5 +156,35 @@ public class WorkspaceAuthorizationServiceTests
 
         var role = await _service.GetMemberRoleAsync(ownerId, workspace.Id);
         role.Should().Be(WorkspaceRole.Producer);
+    }
+
+    [Fact]
+    public async Task GetSeriesMemberRoleAsync_EndedArtworkSlot_ReturnsNull_AndBlocksArtistOnlyAiCommand()
+    {
+        var h = await AiHarness.CreateAsync();
+        var endedArtistId = Guid.NewGuid();
+        var endedSlot = TestSlot.Of(AiDemoSeeder.SeriesId, endedArtistId, WorkspaceRole.Artist);
+        endedSlot.End();
+        h.Db.WorkspaceMembers.Add(WorkspaceMember.Create(AiDemoSeeder.WorkspaceId, endedArtistId, WorkspaceRole.Member));
+        h.Db.SeriesWorkSlots.Add(endedSlot);
+
+        var bible = await h.Db.SeriesBibles.SingleAsync(b => b.SeriesId == AiDemoSeeder.SeriesId);
+        var entry = BibleEntry.Create(bible.Id, BibleEntryCategory.Character, "MAI", "Mai", "Cô gái tóc ngắn");
+        h.Db.BibleEntries.Add(entry);
+        h.Db.BibleEntryRevisions.Add(entry.AddRevision("Bản đầu", "{}", "hash-mai", isInitialVersion: true));
+        await h.Db.SaveChangesAsync();
+
+        (await h.Auth.GetSeriesMemberRoleAsync(endedArtistId, AiDemoSeeder.SeriesId)).Should().BeNull();
+        (await h.Auth.GetSeriesMemberRoleAsync(AiHarness.Artist, AiDemoSeeder.SeriesId)).Should().Be(WorkspaceRole.Artist);
+
+        var handler = new CreateBibleAiImageDraftCommandHandler(h.Db, h.Auth, h.Settings, h.KeyProtector.Object);
+        var endedResult = await handler.Handle(
+            new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, entry.Id, endedArtistId, "thêm ô dù"), default);
+        var activeResult = await handler.Handle(
+            new CreateBibleAiImageDraftCommand(AiDemoSeeder.SeriesId, entry.Id, AiHarness.Artist, "thêm ô dù"), default);
+
+        endedResult.IsSuccess.Should().BeFalse();
+        endedResult.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
+        activeResult.IsSuccess.Should().BeTrue(activeResult.ErrorMessage);
     }
 }
