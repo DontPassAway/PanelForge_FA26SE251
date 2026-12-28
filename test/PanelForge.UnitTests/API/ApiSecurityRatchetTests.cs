@@ -236,6 +236,7 @@ public class ApiSecurityRatchetTests
         "TaskGridController.AcknowledgeBalloonCheck",         // kiểm Page.ChapterId == chapterId
         "TaskGridController.Approve",                         // task lọc ChapterId == chapterId
         "TaskGridController.OpenReview",                      // lọc t.Id == taskId && t.ChapterId == chapterId
+        "TaskGridController.PreviewLotDueChange",             // lọc lot.Id == lotId && lot.ChapterId == chapterId
         "TaskGridController.ReleaseReview",                   // lọc t.Id == taskId && t.ChapterId == chapterId
         "TaskGridController.Reopen",                          // task lọc ChapterId; panel phải thuộc page của task
         "TaskGridController.RequestChanges",                  // task lọc ChapterId; panel phải thuộc page của task

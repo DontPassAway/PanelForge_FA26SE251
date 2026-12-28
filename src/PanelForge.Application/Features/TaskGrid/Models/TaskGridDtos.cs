@@ -29,7 +29,8 @@ public sealed record StageTaskDto(
     bool IsInputOutdated, string? OutdatedReason, Guid? ReviewerUserId, bool IsStartable, DateTime? StartedAt, uint RowVersion,
     string? LastDecisionComment = null, int AttemptCount = 0, string? ReopenReason = null, int ReworkRound = 0,
     IReadOnlyList<Guid>? FlaggedPanelIds = null, DateTime? LastActivityAt = null, int ArtPanelCount = 0, int PanelCount = 0,
-    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null, Guid? CurrentSubmissionId = null)
+    int OpenChangeRequestCount = 0, DateTime? ReworkDueDate = null, Guid? CurrentSubmissionId = null,
+    int? UpstreamDelayDays = null)
 {
     public static StageTaskDto From(StageTask t, Guid? assigneeUserId, bool isStartable) => new(
         t.Id, t.PipelineStageId, t.PageId, t.Status, t.LotId, assigneeUserId,
@@ -78,7 +79,16 @@ public enum StageTaskCheckOutcome
 public sealed record StageTaskCheckDto(Guid TaskId, StageTaskCheckOutcome Outcome, string? Reason = null);
 
 /// <summary>Sửa hạn / brief của lô (Producer). Trường null = giữ nguyên; ClearDueDate = true để bỏ hạn.</summary>
-public sealed record UpdateStageTaskLotRequest(string? Brief, DateTime? DueDate, bool ClearDueDate = false, uint? ExpectedRowVersion = null);
+public sealed record UpdateStageTaskLotRequest(
+    string? Brief, DateTime? DueDate, bool ClearDueDate = false, uint? ExpectedRowVersion = null, bool ShiftDownstream = false);
+
+/// <summary>Plan 43 C3: tác động lên một lô khâu sau khi dời hạn lô khâu trước.</summary>
+public sealed record LotDueImpactDto(
+    Guid LotId, string StageName, DateTime CurrentDue, int AvailableDaysAfter, bool Squeezed, IReadOnlyList<int> Pages, int NeedDays);
+
+/// <summary>Plan 43 C3: xem trước tác động khi Producer dời hạn lô.</summary>
+public sealed record LotDueChangePreviewDto(
+    IReadOnlyList<LotDueImpactDto> Downstream, DateOnly? ProjectedFinish, bool PassesRelease);
 
 /// <summary>Nộp ô. <c>AiBackgroundAnswers</c>: trả lời "giữ nền AI" cho panel được hỏi (GET ai-background-questions), TASK-425.29.</summary>
 public sealed record SubmitStageTasksRequest(IReadOnlyList<Guid> TaskIds, IReadOnlyList<AiBackgroundAnswerDto>? AiBackgroundAnswers = null);
