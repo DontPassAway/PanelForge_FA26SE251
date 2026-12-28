@@ -30,6 +30,7 @@ public static class DependencyInjection
         services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.BibleDesignDueDetector>();
         services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.PreProductionIdleDetector>();
         services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.OrphanWorkDetector>();
+        services.AddScoped<Features.Attention.IAttentionDetector, Features.Attention.DownstreamSqueezeDetector>();
         services.AddScoped<Common.ChapterChangeBatch>();
 
         services.AddScoped<Features.Chapters.Services.IChapterCastService, Features.Chapters.Services.ChapterCastService>();
