@@ -184,8 +184,9 @@ public class GetBibleWorkCellsTests
         queue.Select(q => q.RevisionId).Should().BeEquivalentTo(cells
             .Where(c => c.Kind is BibleWorkCellKind.ArtistDesign or BibleWorkCellKind.EditorLock)
             .Select(c => c.RevisionId));
+        // D4 (BSC-3): mục chặn Ch1 (Draft) lên trước các mục chưa chặn chương nào (ReworkRequired, ConceptSubmitted)
         queue.Select(q => q.Status).Should().Equal(
-            BibleRevisionStatus.ReworkRequired, BibleRevisionStatus.Draft, BibleRevisionStatus.ConceptSubmitted);
+            BibleRevisionStatus.Draft, BibleRevisionStatus.ReworkRequired, BibleRevisionStatus.ConceptSubmitted);
         queue.Should().NotContain(q => q.IsStub);
     }
 
