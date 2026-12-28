@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
+using PanelForge.Application.Features.Workspaces.Common;
 using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.Domain.Rules;
@@ -85,6 +86,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
                 owners.Add((pageId, order, owner));
 
         var generated = stages.Where(s => s.IsEnabled && !(s.IsTerminal && !s.IsApprovalGate)).ToList();
+        var calendar = await StudioCalendar.LoadAsync(_db, workspaceId, ct);
         var lots = new List<AutoAssignLotDto>();
         var skipped = new List<AutoAssignSkippedDto>();
         var unassigned = tasks.Where(t => t.AwaitsAssignee).ToList();
@@ -155,7 +157,7 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
                 }
             }
 
-            var stageDue = PlanDueDate(chapter.TargetReleaseDate, stage, generated, DateTime.UtcNow);
+            var stageDue = PlanDueDate(chapter.TargetReleaseDate, stage, generated, DateTime.UtcNow, calendar);
             foreach (var userId in candidates.Where(id => picked[id].Count > 0))
             {
                 if (WorkTypes.FromRole(role) is { } plannedType)
@@ -178,23 +180,26 @@ public sealed class GetAutoAssignPlanQueryHandler : IRequestHandler<GetAutoAssig
     internal const int DefaultStageDays = 3;
 
     /// <summary>
-    /// Hạn gợi ý = ngày phát hành dự kiến trừ số ngày của đường dài nhất từ sau công đoạn này tới công đoạn cuối
-    /// (nhánh song song chạy cùng lúc nên chỉ tính nhánh dài nhất). Không có ngày phát hành thì không gợi ý.
+    /// Hạn gợi ý = 23:59 giờ Studio của ngày phát hành dự kiến, lùi số ngày làm việc của đường dài nhất từ sau công đoạn này
+    /// tới công đoạn cuối (nhánh song song chạy cùng lúc nên chỉ tính nhánh dài nhất). Rơi vào ngày nghỉ thì lùi về ngày làm
+    /// việc trước (SWS-D18). Không có ngày phát hành thì không gợi ý.
     /// </summary>
-    internal static DateTime? SuggestedDueDate(DateOnly? releaseDate, PipelineStage stage, IReadOnlyList<PipelineStage> generated)
+    internal static DateTime? SuggestedDueDate(DateOnly? releaseDate, PipelineStage stage, IReadOnlyList<PipelineStage> generated,
+        StudioCalendar calendar)
     {
         if (releaseDate is not { } release) return null;
-        return DateTime.SpecifyKind(release.AddDays(-DaysAfter(stage, generated)).ToDateTime(new TimeOnly(23, 59)), DateTimeKind.Utc);
+        return calendar.PreviousWorkdayEnd(calendar.AddWorkdays(calendar.DayEnd(release), -DaysAfter(stage, generated)));
     }
 
     /// <summary>
     /// ASG-09: phương án giao luôn có hạn. Hạn theo ngày phát hành nếu còn ở tương lai,
-    /// không thì tính từ hôm nay cộng số ngày của đường dài nhất từ đầu tới hết công đoạn này.
+    /// không thì 23:59 giờ Studio hôm nay cộng số ngày làm việc của đường dài nhất từ đầu tới hết công đoạn này.
     /// </summary>
-    internal static DateTime PlanDueDate(DateOnly? releaseDate, PipelineStage stage, IReadOnlyList<PipelineStage> generated, DateTime now)
+    internal static DateTime PlanDueDate(DateOnly? releaseDate, PipelineStage stage, IReadOnlyList<PipelineStage> generated,
+        DateTime now, StudioCalendar calendar)
     {
-        if (SuggestedDueDate(releaseDate, stage, generated) is { } byRelease && byRelease > now) return byRelease;
-        return now.Date.AddDays(Math.Max(1, DaysThrough(stage, generated))).AddHours(23).AddMinutes(59);
+        if (SuggestedDueDate(releaseDate, stage, generated, calendar) is { } byRelease && byRelease > now) return byRelease;
+        return calendar.AddWorkdays(calendar.DayEnd(calendar.LocalDate(now)), Math.Max(1, DaysThrough(stage, generated)));
     }
 
     private static int Days(PipelineStage stage) => stage.EstimatedDurationDays ?? DefaultStageDays;

@@ -1,5 +1,6 @@
 using FluentAssertions;
 using PanelForge.Application.Features.TaskGrid.Queries.GetAutoAssignPlan;
+using PanelForge.Application.Features.Workspaces.Common;
 using PanelForge.Domain.Entities.Workflow;
 using Xunit;
 
@@ -9,6 +10,8 @@ namespace PanelForge.UnitTests.Application.TaskGrid;
 public class AutoAssignDueDateTests
 {
     private static readonly Guid Definition = Guid.NewGuid();
+    // Các ca này kiểm đường găng, không kiểm lịch: đếm cả cuối tuần, giờ UTC.
+    private static readonly StudioCalendar CalendarDays = new(TimeZoneInfo.Utc, false, new HashSet<DateOnly>());
 
     private static PipelineStage Stage(string name, int order, int days, string? track = null)
     {
@@ -42,7 +45,7 @@ public class AutoAssignDueDateTests
     public void SuggestedDueDate_UsesCriticalPath()
     {
         var (pencil, _, all) = Branched();
-        GetAutoAssignPlanQueryHandler.SuggestedDueDate(new DateOnly(2027, 1, 20), pencil, all)
+        GetAutoAssignPlanQueryHandler.SuggestedDueDate(new DateOnly(2027, 1, 20), pencil, all, CalendarDays)
             .Should().Be(new DateTime(2027, 1, 15, 23, 59, 0, DateTimeKind.Utc));
     }
 
@@ -56,7 +59,7 @@ public class AutoAssignDueDateTests
 
         GetAutoAssignPlanQueryHandler.DaysAfter(a, all).Should().Be(6);
         GetAutoAssignPlanQueryHandler.DaysThrough(c, all).Should().Be(9);
-        GetAutoAssignPlanQueryHandler.PlanDueDate(null, b, all, new DateTime(2027, 1, 1, 8, 0, 0, DateTimeKind.Utc))
+        GetAutoAssignPlanQueryHandler.PlanDueDate(null, b, all, new DateTime(2027, 1, 1, 8, 0, 0, DateTimeKind.Utc), CalendarDays)
             .Should().Be(new DateTime(2027, 1, 6, 23, 59, 0, DateTimeKind.Utc));
     }
 }

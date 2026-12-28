@@ -5,6 +5,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Assignments.Common;
 using PanelForge.Application.Features.TaskGrid.Common;
 using PanelForge.Application.Features.TaskGrid.Models;
+using PanelForge.Application.Features.Workspaces.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.TaskGrid.Commands.UpdateStageTaskLot;
@@ -47,7 +48,9 @@ public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateSta
 
         if (cmd.ShiftDownstream && !cmd.ClearDueDate && oldDueDate is { } oldDue && dueDate is { } newDue)
         {
-            var deltaDays = (newDue.ToUniversalTime().Date - oldDue.ToUniversalTime().Date).Days;
+            var workspaceId = await _db.Series.AsNoTracking().Where(x => x.Id == chapter.SeriesId).Select(x => x.WorkspaceId).FirstAsync(ct);
+            var calendar = await StudioCalendar.LoadAsync(_db, workspaceId, ct);
+            var deltaDays = ShiftWorkdays(calendar, oldDue, newDue);
             if (deltaDays != 0)
             {
                 var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
@@ -65,7 +68,7 @@ public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateSta
                         .ToListAsync(ct);
                     foreach (var downstreamLot in downstreamLots)
                     {
-                        downstreamLot.UpdateDetails(downstreamLot.Brief, downstreamLot.DueDate!.Value.AddDays(deltaDays));
+                        downstreamLot.UpdateDetails(downstreamLot.Brief, calendar.AddWorkdays(downstreamLot.DueDate!.Value, deltaDays));
                         downstreamLot.UpdatedBy = cmd.UserId.ToString();
                     }
                 }
@@ -75,5 +78,12 @@ public sealed class UpdateStageTaskLotCommandHandler : IRequestHandler<UpdateSta
         await _db.SaveChangesAsync(ct);
         var tasks = await _db.StageTasks.AsNoTracking().Where(t => t.LotId == lot.Id).ToListAsync(ct);
         return Result<StageTaskLotDto>.Success(StageTaskLotDto.From(lot, tasks, DateTime.UtcNow));
+    }
+
+    /// <summary>SWS-D18: số ngày làm việc giữa ngày hạn cũ và mới theo lịch Studio, để dời khâu sau đúng số ngày làm việc đó.</summary>
+    internal static int ShiftWorkdays(StudioCalendar calendar, DateTime oldDue, DateTime newDue)
+    {
+        DateTime DayStart(DateTime utc) => calendar.ToUtc(calendar.LocalDate(utc), TimeOnly.MinValue);
+        return calendar.WorkdaysBetween(DayStart(oldDue), DayStart(newDue));
     }
 }

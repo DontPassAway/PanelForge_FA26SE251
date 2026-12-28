@@ -56,8 +56,9 @@ public sealed class EditionDueDetector(IPanelForgeDbContext db) : IAttentionDete
             }
 
             var queueHours = ctx.Thresholds(row.SlaPreset).ReviewQueueHours;
-            var cutoff = ctx.Now.AddHours(-queueHours);
-            var waiting = reviews.Where(r => r.Status == PageTranslationStatus.Submitted && r.SubmittedAt <= cutoff).ToList();
+            var calendar = await ctx.CalendarAsync(row.WorkspaceId, ct);
+            var waiting = reviews.Where(r => r.Status == PageTranslationStatus.Submitted && r.SubmittedAt is { } at
+                && calendar.WorkingHoursBetween(at, ctx.Now) >= queueHours).ToList();
             if (waiting.Count == 0) continue;
             var reviewers = new HashSet<Guid>();
             foreach (var page in waiting)

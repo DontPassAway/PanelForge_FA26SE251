@@ -29,6 +29,8 @@ public class AttentionDetectorTests
     public AttentionDetectorTests()
     {
         var studio = StudioWorkspace.Create("Studio", _owner);
+        // Ngày tính theo giờ thật so với hôm nay, nên đếm cả cuối tuần để ca test không phụ thuộc thứ trong tuần (SWS-D18).
+        studio.SetSchedule(StudioWorkspace.DefaultTimeZone, StudioWorkspace.DefaultDigestHour, skipWeekends: false);
         _series = DomainSeries.Create(studio.Id, "Moon", ReadingDirection.RightToLeft);
         _pipeline = PipelineDefinition.Create(studio.Id, "Manga", seriesId: _series.Id);
         _ink = _pipeline.AddStage("Ink", "ink", 1, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);

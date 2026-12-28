@@ -32,9 +32,9 @@ public sealed class ReviewLockDetector(IPanelForgeDbContext db) : IAttentionDete
         foreach (var row in rows)
         {
             var hours = ctx.Thresholds(row.chapter.SlaPreset).ReviewLockHours;
-            if (row.ClaimedAt > ctx.Now.AddHours(-hours)) continue;
+            if (!await ctx.WaitedHoursAsync(row.chapter.WorkspaceId, row.ClaimedAt, hours, ct)) continue;
             var recipients = new List<Guid> { row.Reviewer };
-            var escalated = row.ClaimedAt <= ctx.Now.AddHours(-2 * hours);
+            var escalated = await ctx.WaitedHoursAsync(row.chapter.WorkspaceId, row.ClaimedAt, 2 * hours, ct);
             if (escalated) recipients.AddRange(await ctx.ProducersAsync(row.chapter.WorkspaceId, ct));
             var cell = row.Page is { } page ? $"{row.Stage} trang {page}" : row.Stage;
             result.Add(new(new(AttentionKind.ReviewLockHeld, "StageTask", row.Id), row.chapter.WorkspaceId, row.chapter.SeriesId,
