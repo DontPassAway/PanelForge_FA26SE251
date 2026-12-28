@@ -15,11 +15,15 @@ public sealed class PreProductionIdleDetector(IPanelForgeDbContext db) : IAttent
 
     public async Task<IReadOnlyList<AttentionCandidate>> DetectAsync(AttentionScanContext ctx, CancellationToken ct)
     {
-        var days = ctx.Options.PreProductionIdleDays;
-        var cutoff = ctx.Now.AddDays(-days);
+        var weeklyCutoff = ctx.Now.AddDays(-ctx.Thresholds(SlaPreset.Weekly).PreProductionIdleDays);
+        var biWeeklyCutoff = ctx.Now.AddDays(-ctx.Thresholds(SlaPreset.BiWeekly).PreProductionIdleDays);
+        var monthlyCutoff = ctx.Now.AddDays(-ctx.Thresholds(SlaPreset.Monthly).PreProductionIdleDays);
         var rows = await (from chapter in db.Chapters
             join series in ctx.Series on chapter.SeriesId equals series.Id
             join workspace in db.StudioWorkspaces on series.WorkspaceId equals workspace.Id
+            let cutoff = series.SlaPreset == SlaPreset.Weekly ? weeklyCutoff
+                : series.SlaPreset == SlaPreset.BiWeekly ? biWeeklyCutoff
+                : monthlyCutoff
             where chapter.Status == ChapterStatus.PreProduction && workspace.Kind == WorkspaceKind.Studio
                 && (chapter.UpdatedAt ?? chapter.CreatedAt) <= cutoff
                 && (chapter.TargetReleaseDate != null || db.ScriptLines.Any(l => l.ChapterId == chapter.Id)
@@ -30,10 +34,11 @@ public sealed class PreProductionIdleDetector(IPanelForgeDbContext db) : IAttent
                 && !db.ScriptComments.Any(c => c.ChapterId == chapter.Id && (c.UpdatedAt ?? c.CreatedAt) > cutoff)
                 && !db.ChapterBibleBindings.Any(b => b.ChapterId == chapter.Id && (b.BoundAt > cutoff
                     || db.BibleEntryRevisions.Any(r => r.BibleEntryId == b.BibleEntryId && (r.UpdatedAt ?? r.CreatedAt) > cutoff)))
-            select new { chapter.Id, chapter.SeriesId, chapter.ChapterNumber, series.WorkspaceId }).ToListAsync(ct);
+            select new { chapter.Id, chapter.SeriesId, chapter.ChapterNumber, series.WorkspaceId, series.SlaPreset }).ToListAsync(ct);
         var result = new List<AttentionCandidate>();
         foreach (var row in rows)
         {
+            var days = ctx.Thresholds(row.SlaPreset).PreProductionIdleDays;
             var producers = await ctx.ProducersAsync(row.WorkspaceId, ct);
             result.Add(new(new(AttentionKind.PreProductionIdle, "Chapter", row.Id), row.WorkspaceId, row.SeriesId, row.Id,
                 AttentionSeverity.Info, producers.Select(id => Notification.Create(id, NotificationType.PreProductionIdle,

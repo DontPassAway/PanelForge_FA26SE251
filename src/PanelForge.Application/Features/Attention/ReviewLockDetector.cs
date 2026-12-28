@@ -12,14 +12,13 @@ public sealed class ReviewLockDetector(IPanelForgeDbContext db) : IAttentionDete
 
     public async Task<IReadOnlyList<AttentionCandidate>> DetectAsync(AttentionScanContext ctx, CancellationToken ct)
     {
-        var hours = ctx.Options.ReviewLockHours;
-        var cutoff = ctx.Now.AddHours(-hours);
+        var minCutoff = ctx.Now.AddHours(-ctx.MinReviewLockHours);
         // Ô mở duyệt trước khi có cột ReviewClaimedAt thì lấy lần sửa cuối.
         var rows = await (from task in db.StageTasks.AsNoTracking()
             join chapter in ctx.ProductionChapters on task.ChapterId equals chapter.Id
             join stage in db.PipelineStages on task.PipelineStageId equals stage.Id
             where task.Status == StageTaskStatus.UnderReview && task.ReviewerUserId != null
-                && (task.ReviewClaimedAt ?? task.UpdatedAt ?? task.CreatedAt) <= cutoff
+                && (task.ReviewClaimedAt ?? task.UpdatedAt ?? task.CreatedAt) <= minCutoff
             select new
             {
                 task.Id,
@@ -32,6 +31,8 @@ public sealed class ReviewLockDetector(IPanelForgeDbContext db) : IAttentionDete
         var result = new List<AttentionCandidate>();
         foreach (var row in rows)
         {
+            var hours = ctx.Thresholds(row.chapter.SlaPreset).ReviewLockHours;
+            if (row.ClaimedAt > ctx.Now.AddHours(-hours)) continue;
             var recipients = new List<Guid> { row.Reviewer };
             var escalated = row.ClaimedAt <= ctx.Now.AddHours(-2 * hours);
             if (escalated) recipients.AddRange(await ctx.ProducersAsync(row.chapter.WorkspaceId, ct));

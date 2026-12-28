@@ -15,7 +15,7 @@ namespace PanelForge.Application.Features.SeriesWork.Queries.GetAssignableMember
 /// Plan 41 §3.4: thành viên Studio nhận được việc loại <paramref name="WorkType"/> ở Series (trừ Publisher), kèm lý do bị chặn để
 /// dropdown giao việc làm mờ. Chỉ Producer/Owner gọi được.
 /// </summary>
-public sealed record GetAssignableMembersQuery(Guid UserId, Guid SeriesId, WorkType WorkType)
+public sealed record GetAssignableMembersQuery(Guid UserId, Guid SeriesId, WorkType WorkType, Guid? ChapterId = null)
     : IRequest<Result<IReadOnlyList<AssignableMemberDto>>>;
 
 public sealed class GetAssignableMembersQueryHandler(IPanelForgeDbContext db, IWorkspaceAuthorizationService auth)
@@ -38,8 +38,8 @@ public sealed class GetAssignableMembersQueryHandler(IPanelForgeDbContext db, IW
         foreach (var user in users.OrderBy(u => u.FullName))
         {
             var held = await SeriesCapabilities.HeldWorkTypesAsync(db, query.SeriesId, user.Id, ct);
-            var everReviewed = held.Contains(WorkType.Review) || await SeriesCapabilities.HasEverReviewedAsync(db, query.SeriesId, user.Id, ct);
-            var reason = WorkConflictRules.Check(held, everReviewed, query.WorkType);
+            var (everReviewed, chapterScoped) = await WorkConflictValidator.ReviewHistoryAsync(db, query.SeriesId, user.Id, query.ChapterId, ct);
+            var reason = WorkConflictRules.Check(held, everReviewed, query.WorkType, chapterScoped);
             var open = (await MemberWorkItems.HeldAsync(db, series, user.Id, ct)).Count;
             result.Add(new AssignableMemberDto(user.Id, user.FullName, user.AvatarUrl,
                 held.OrderBy(t => t).ToList(), open, reason is null, reason));

@@ -42,7 +42,7 @@ public sealed class GetReworkCandidatesQueryHandler(IPanelForgeDbContext db)
         // Plan 41: người nhận là thành viên nhận được việc và không bị luật xung đột chặn ở loại việc của công đoạn
         var stageRole = stage.AllowedRole ?? WorkspaceRole.Member;
         var roles = (await WorkConflictValidator.EligibleUserIdsAsync(db, task.SeriesId,
-                active.Where(id => id != query.UserId && id != holder), stageRole, ct))
+                active.Where(id => id != query.UserId && id != holder), stageRole, ct, query.ChapterId))
             .ToDictionary(id => id, _ => stageRole);
 
         var pageNumbers = await db.Pages.AsNoTracking().Where(p => p.ChapterId == query.ChapterId).ToDictionaryAsync(p => p.Id, p => p.PageNumber, ct);

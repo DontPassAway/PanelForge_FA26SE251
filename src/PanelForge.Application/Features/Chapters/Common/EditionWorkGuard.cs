@@ -145,7 +145,7 @@ internal static class EditionWorkGuard
     {
         if (!(await SeriesCapabilities.AssignableUserIdsAsync(db, ctx.WorkspaceId, ct)).Contains(assigneeUserId))
             return ("Người làm bản dịch phải là thành viên đang hoạt động của Studio (không phải Publisher).", ResultErrorCodes.Validation);
-        return await WorkConflictValidator.EnsureCanTakeAsync(db, ctx.Chapter.SeriesId, assigneeUserId, WorkType.Translation, assignedById, ct)
+        return await WorkConflictValidator.EnsureCanTakeAsync(db, ctx.Chapter.SeriesId, assigneeUserId, WorkType.Translation, assignedById, ct, ctx.Chapter.Id)
             is { } conflict ? (conflict.Message, ResultErrorCodes.WorkConflict) : null;
     }
 

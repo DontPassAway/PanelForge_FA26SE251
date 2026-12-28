@@ -146,6 +146,22 @@ public static class SeriesCapabilities
                    select revision.Id).AnyAsync(ct);
     }
 
+    /// <summary>
+    /// SWS-D15: chương đã có hành động duyệt thật của người đó (cùng ba nguồn có chương như <see cref="HasEverReviewedAsync"/>).
+    /// Khoá Canon của Bible không thuộc chương nào nên không có mặt ở đây.
+    /// </summary>
+    public static async Task<HashSet<Guid>> ReviewedChapterIdsAsync(IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct)
+    {
+        var chapters = db.Chapters.Where(c => c.SeriesId == seriesId).Select(c => c.Id);
+        var ids = new HashSet<Guid>();
+        ids.UnionWith(await db.StageTaskSubmissions.Where(s => s.DecidedByUserId == userId && s.SubmittedByUserId != userId
+            && chapters.Contains(s.ChapterId)).Select(s => s.ChapterId).Distinct().ToListAsync(ct));
+        ids.UnionWith(await db.ChangeRequests.Where(c => c.CreatedByUserId == userId && chapters.Contains(c.ChapterId))
+            .Select(c => c.ChapterId).Distinct().ToListAsync(ct));
+        ids.UnionWith(await db.PageTranslationReviews.Where(r => r.ReviewedByUserId == userId && chapters.Contains(r.ChapterId))
+            .Select(r => r.ChapterId).Distinct().ToListAsync(ct));
+        return ids;
+    }
     private static WorkType? WorkTypeOf(MemberWorkItemDto item) => item.ItemType switch
     {
         MemberWorkItemType.Edition or MemberWorkItemType.TranslationPage => WorkType.Translation,

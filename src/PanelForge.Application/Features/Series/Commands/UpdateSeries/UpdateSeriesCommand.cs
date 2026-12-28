@@ -1,5 +1,3 @@
-using PanelForge.Application.Features.Series.Commands.SetSeriesCover;
-using PanelForge.Application.Features.Series.Commands.SetSeriesImage;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
@@ -103,43 +101,7 @@ public sealed class UpdateSeriesCommandHandler : IRequestHandler<UpdateSeriesCom
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        return Result<SeriesDto>.Success(new SeriesDto(
-            Id: series.Id,
-            WorkspaceId: series.WorkspaceId,
-            Title: series.Title,
-            Synopsis: series.Synopsis,
-            ReadingDirection: series.ReadingDirection,
-            PipelineDefinitionId: series.PipelineDefinitionId,
-            Genre: series.Genre,
-            Format: series.Format,
-            ReleaseScheduleJson: series.ReleaseScheduleJson,
-            CreatedAt: series.CreatedAt,
-            UpdatedAt: series.UpdatedAt,
-            CreatedBy: series.CreatedBy,
-            ChaptersCount: series.Chapters.Count,
-            StoryArc: series.StoryArc,
-            CoverUrl: SetSeriesCoverCommandHandler.CoverUrl(series.Id, series.CoverImageSha256),
-            AvatarUrl: SetSeriesImageCommandHandler.ImageUrl(series.Id, SeriesImageKind.Avatar, series.AvatarImageSha256),
-            BannerUrl: SetSeriesImageCommandHandler.ImageUrl(series.Id, SeriesImageKind.Banner, series.BannerImageSha256),
-            IsCompleted: series.IsCompleted,
-            OriginalLanguage: series.OriginalLanguage,
-            ReleaseLanguages: series.ReleaseLanguages,
-            AllowSoloCreatorReview: series.AllowSoloCreatorReview,
-            AiImageLevel: series.AiImageLevel,
-            AiReviewMode: series.AiReviewMode,
-            ColorMode: series.ColorMode,
-            ColorFirstPageCount: series.ColorFirstPageCount,
-            ReaderLayout: series.ReaderLayout,
-            AiEnabled: series.AiEnabled,
-            OwnershipMode: series.OwnershipMode,
-            SourceSeriesId: series.SourceSeriesId,
-            OriginAuthorName: series.OriginAuthorUserId is { } authorId
-                ? await _dbContext.Users.Where(u => u.Id == authorId).Select(u => u.FullName).FirstOrDefaultAsync(cancellationToken)
-                : null,
-            CanEditBasics: true,
-            AiTriesPerPageStage: series.AiTriesPerPageStage,
-            ReadingDirectionLocked: series.IsReadingDirectionLocked
-        ));
+        return Result<SeriesDto>.Success(await SeriesDtoMapper.ToDtoAsync(_dbContext, series, canEditBasics: true, cancellationToken));
     }
 
     // COL-16: Writer gửi lại cả form; trường Studio giữ nguyên giá trị thì cho qua, đổi thì từ chối.

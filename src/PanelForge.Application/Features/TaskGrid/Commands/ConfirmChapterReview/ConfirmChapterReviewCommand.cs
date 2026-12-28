@@ -54,7 +54,7 @@ public sealed class ConfirmChapterReviewCommandHandler : IRequestHandler<Confirm
         if (lot is not null && lot.AssigneeUserId != cmd.UserId)
             return Fail("Duyệt chương đã giao cho người khác.", ResultErrorCodes.Forbidden);
         if (lot is null
-            && await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, cmd.UserId, WorkType.Review, cmd.UserId, ct) is { } conflict)
+            && await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, cmd.UserId, WorkType.Review, cmd.UserId, ct, chapter.Id) is { } conflict)
             return conflict.ToFailure<StageTaskDto>();
 
         try { task.ConfirmChapterReview(cmd.UserId, TaskGridRules.PrerequisitesApproved(task, stages, chapterTasks)); }

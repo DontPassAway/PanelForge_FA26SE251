@@ -50,7 +50,7 @@ public sealed class ClaimStageTaskReviewCommandHandler : IRequestHandler<ClaimSt
                 (await TaskGridRules.PendingSubmissionAsync(_db, task, ct))?.SubmittedByUserId == cmd.UserId)
                 return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
             // Plan 41: người đang giữ Vẽ/Chữ/Dịch ở Series chưa nhận duyệt được; nhận xong thì dính Duyệt (SWS-D5)
-            if (await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, cmd.UserId, WorkType.Review, cmd.UserId, ct) is { } conflict)
+            if (await WorkConflictValidator.EnsureCanTakeAsync(_db, chapter.SeriesId, cmd.UserId, WorkType.Review, cmd.UserId, ct, chapter.Id) is { } conflict)
                 return conflict.ToFailure<StageTaskDto>();
         }
         else if (task.ReviewerUserId != cmd.UserId)

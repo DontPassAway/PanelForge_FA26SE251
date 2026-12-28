@@ -114,7 +114,7 @@ internal static class MemberWorkReassigner
                     throw new MemberWorkAbortException($"Người nhận phiếu sửa của công đoạn '{item.StageName}' không còn trong Studio.",
                         ResultErrorCodes.Conflict);
                 if (item.ReceiverRoles.Count > 0 && WorkTypes.FromRole(item.ReceiverRoles[0]) is { } type
-                    && await WorkConflictValidator.EnsureCanTakeAsync(db, series.Key, to, type, actorId, ct) is { } conflict)
+                    && await WorkConflictValidator.EnsureCanTakeAsync(db, series.Key, to, type, actorId, ct, item.ChapterId) is { } conflict)
                     throw new MemberWorkAbortException(conflict.Message, ResultErrorCodes.WorkConflict);
                 var request = await db.ChangeRequests.FirstAsync(c => c.Id == item.ItemId, ct);
                 request.TransferStageTaskTo(to);

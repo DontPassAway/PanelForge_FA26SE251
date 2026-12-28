@@ -8,14 +8,16 @@ using PanelForge.Domain.Rules;
 namespace PanelForge.Application.Features.SeriesWork.Common;
 
 /// <summary>Người được giao bị luật xung đột chặn (plan 41 §3.3). Trả HTTP 409 mã <see cref="ResultErrorCodes.WorkConflict"/>.</summary>
-public sealed record WorkConflict(Guid UserId, WorkType WorkType, string BlockedReason)
+public sealed record WorkConflict(Guid UserId, WorkType WorkType, string BlockedReason, Guid? ChapterId = null)
 {
     public string Message => BlockedReason == WorkConflictRules.HoldsProductionWork
         ? "Người này đang giữ việc Vẽ, Chữ hoặc Dịch ở Series này nên chưa nhận việc Duyệt được."
-        : "Người này đã duyệt ở Series này. Chọn người khác.";
+        : BlockedReason == WorkConflictRules.ReviewerLockedChapter
+            ? "Người này đã duyệt chương này. Chọn người khác hoặc giao việc ở chương khác."
+            : "Người này đã duyệt ở Series này. Chọn người khác.";
 
     public Result<T> ToFailure<T>() =>
-        Result<T>.Failure(Message, ResultErrorCodes.WorkConflict, new { blockedReason = BlockedReason, userId = UserId, workType = WorkType.ToString() });
+        Result<T>.Failure(Message, ResultErrorCodes.WorkConflict, new { blockedReason = BlockedReason, userId = UserId, workType = WorkType.ToString(), chapterId = ChapterId });
 }
 
 /// <summary>
@@ -29,44 +31,57 @@ public static class WorkConflictValidator
     /// khe (không mặc định) cho loại việc chưa có, lưu cùng SaveChanges của handler.
     /// </summary>
     public static async Task<WorkConflict?> EnsureCanTakeAsync(
-        IPanelForgeDbContext db, Guid seriesId, Guid userId, IReadOnlyCollection<WorkType> types, Guid assignedById, CancellationToken ct)
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, IReadOnlyCollection<WorkType> types, Guid assignedById, CancellationToken ct, Guid? chapterId = null)
     {
         var requested = types.Distinct().ToList();
         if (requested.Count == 0) return null;
         var held = await SeriesCapabilities.HeldWorkTypesAsync(db, seriesId, userId, ct);
-        var everReviewed = held.Contains(WorkType.Review) || await SeriesCapabilities.HasEverReviewedAsync(db, seriesId, userId, ct);
+        var (everReviewed, chapterScoped) = await ReviewHistoryAsync(db, seriesId, userId, chapterId, ct);
         foreach (var type in requested)
         {
             var others = requested.Where(t => t != type).ToHashSet();
             var heldWithOthers = held.Union(others).ToHashSet();
-            if (WorkConflictRules.Check(heldWithOthers, everReviewed || others.Contains(WorkType.Review), type) is { } reason)
-                return new WorkConflict(userId, type, reason);
+            if (WorkConflictRules.Check(heldWithOthers, everReviewed || others.Contains(WorkType.Review), type, chapterScoped) is { } reason)
+                return new WorkConflict(userId, type, reason, reason == WorkConflictRules.ReviewerLockedChapter ? chapterId : null);
         }
         await AddSlotsAsync(db, seriesId, userId, requested, isDefault: false, assignedById, ct);
         return null;
     }
 
     public static Task<WorkConflict?> EnsureCanTakeAsync(
-        IPanelForgeDbContext db, Guid seriesId, Guid userId, WorkType type, Guid assignedById, CancellationToken ct) =>
-        EnsureCanTakeAsync(db, seriesId, userId, [type], assignedById, ct);
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, WorkType type, Guid assignedById, CancellationToken ct, Guid? chapterId = null) =>
+        EnsureCanTakeAsync(db, seriesId, userId, [type], assignedById, ct, chapterId);
+
+    /// <summary>
+    /// Đã duyệt thật chưa, tính theo chính sách khoá của Series (SWS-D15). Khe mặc định (không có chapterId) luôn xét cả Series.
+    /// </summary>
+    internal static async Task<(bool EverReviewed, bool ChapterScoped)> ReviewHistoryAsync(
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, Guid? chapterId, CancellationToken ct)
+    {
+        if (chapterId is { } chapter
+            && await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.ReviewerLockPolicy).FirstOrDefaultAsync(ct) == ReviewerLockPolicy.ChapterScoped)
+            return ((await SeriesCapabilities.ReviewedChapterIdsAsync(db, seriesId, userId, ct)).Contains(chapter), true);
+        return (await SeriesCapabilities.HasEverReviewedAsync(db, seriesId, userId, ct), false);
+    }
 
     /// <summary>Lý do chặn nếu giao <paramref name="type"/> cho người này, không ghi gì (dropdown, gợi ý tự giao).</summary>
     public static async Task<string?> BlockedReasonAsync(
-        IPanelForgeDbContext db, Guid seriesId, Guid userId, WorkType type, CancellationToken ct)
+        IPanelForgeDbContext db, Guid seriesId, Guid userId, WorkType type, CancellationToken ct, Guid? chapterId = null)
     {
         var held = await SeriesCapabilities.HeldWorkTypesAsync(db, seriesId, userId, ct);
-        return WorkConflictRules.Check(held, held.Contains(WorkType.Review) || await SeriesCapabilities.HasEverReviewedAsync(db, seriesId, userId, ct), type);
+        var (everReviewed, chapterScoped) = await ReviewHistoryAsync(db, seriesId, userId, chapterId, ct);
+        return WorkConflictRules.Check(held, everReviewed, type, chapterScoped);
     }
 
     /// <summary>Những người trong <paramref name="userIds"/> nhận được việc của vai <paramref name="role"/> ở Series (vai không có loại việc: tất cả).</summary>
     // ponytail: mỗi người vài truy vấn; Studio lớn thì gộp HeldWorkTypes theo lô người.
     public static async Task<HashSet<Guid>> EligibleUserIdsAsync(
-        IPanelForgeDbContext db, Guid seriesId, IEnumerable<Guid> userIds, WorkspaceRole role, CancellationToken ct)
+        IPanelForgeDbContext db, Guid seriesId, IEnumerable<Guid> userIds, WorkspaceRole role, CancellationToken ct, Guid? chapterId = null)
     {
         var eligible = new HashSet<Guid>();
         var type = WorkTypes.FromRole(role);
         foreach (var userId in userIds)
-            if (type is null || await BlockedReasonAsync(db, seriesId, userId, type.Value, ct) is null) eligible.Add(userId);
+            if (type is null || await BlockedReasonAsync(db, seriesId, userId, type.Value, ct, chapterId) is null) eligible.Add(userId);
         return eligible;
     }
 
