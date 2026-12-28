@@ -63,6 +63,24 @@ internal sealed class StudioWorkspaceConfiguration : IEntityTypeConfiguration<St
                .HasColumnType("varchar(64)")
                .IsRequired(false);
 
+        builder.Property(w => w.TimeZone)
+               .HasColumnName("time_zone")
+               .HasColumnType("varchar(64)")
+               .HasDefaultValue(StudioWorkspace.DefaultTimeZone)
+               .IsRequired();
+
+        builder.Property(w => w.DigestHour)
+               .HasColumnName("digest_hour")
+               .HasColumnType("integer")
+               .HasDefaultValue(StudioWorkspace.DefaultDigestHour)
+               .IsRequired();
+
+        builder.Property(w => w.SkipWeekends)
+               .HasColumnName("skip_weekends")
+               .HasColumnType("boolean")
+               .HasDefaultValue(true)
+               .IsRequired();
+
         builder.Property(w => w.CreatedAt)
                .HasColumnName("created_at")
                .HasColumnType("timestamptz")

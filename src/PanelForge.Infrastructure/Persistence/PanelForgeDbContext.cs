@@ -46,6 +46,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
 
     public DbSet<User> Users => Set<User>();
     public DbSet<StudioWorkspace> StudioWorkspaces => Set<StudioWorkspace>();
+    public DbSet<StudioHoliday> StudioHolidays => Set<StudioHoliday>();
     public DbSet<WorkspaceMember> WorkspaceMembers => Set<WorkspaceMember>();
     public DbSet<UserRememberedDevice> UserRememberedDevices => Set<UserRememberedDevice>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
@@ -97,6 +98,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<StageTaskLot> StageTaskLots => Set<StageTaskLot>();
     public DbSet<StageTaskSubmission> StageTaskSubmissions => Set<StageTaskSubmission>();
     public DbSet<AttentionItem> AttentionItems => Set<AttentionItem>();
+    public DbSet<AttentionDigestEntry> AttentionDigestEntries => Set<AttentionDigestEntry>();
 
     // Each item and its notifications commit together. A competing scan can win either the
     // partial unique index on insert or the concurrency check on re-notification/closure.

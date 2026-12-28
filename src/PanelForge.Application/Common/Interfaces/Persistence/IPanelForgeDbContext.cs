@@ -17,6 +17,7 @@ public interface IPanelForgeDbContext
 {
     DbSet<User> Users { get; }
     DbSet<StudioWorkspace> StudioWorkspaces { get; }
+    DbSet<StudioHoliday> StudioHolidays { get; }
     DbSet<WorkspaceMember> WorkspaceMembers { get; }
     DbSet<UserRememberedDevice> UserRememberedDevices { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
@@ -68,6 +69,7 @@ public interface IPanelForgeDbContext
     DbSet<StageTaskLot> StageTaskLots { get; }
     DbSet<StageTaskSubmission> StageTaskSubmissions { get; }
     DbSet<AttentionItem> AttentionItems { get; }
+    DbSet<AttentionDigestEntry> AttentionDigestEntries { get; }
     Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications, CancellationToken ct);
     DbSet<Notification> Notifications { get; }
     DbSet<ReaderNotificationPreference> ReaderNotificationPreferences { get; }
