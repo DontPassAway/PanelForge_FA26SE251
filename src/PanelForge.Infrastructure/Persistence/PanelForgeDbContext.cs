@@ -102,10 +102,12 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
 
     // Each item and its notifications commit together. A competing scan can win either the
     // partial unique index on insert or the concurrency check on re-notification/closure.
-    public async Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications, CancellationToken ct)
+    public async Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications,
+        IReadOnlyList<AttentionDigestEntry> digestEntries, CancellationToken ct)
     {
         var inserting = Entry(item).State == EntityState.Added;
         Notifications.AddRange(notifications);
+        AttentionDigestEntries.AddRange(digestEntries);
         try
         {
             await SaveChangesAsync(ct);
@@ -117,6 +119,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
 
         Entry(item).State = EntityState.Detached;
         foreach (var notification in notifications) Entry(notification).State = EntityState.Detached;
+        foreach (var entry in digestEntries) Entry(entry).State = EntityState.Detached;
         foreach (var audit in AuditLogs.Local.Where(a => a.EntityId == item.Id.ToString() && Entry(a).State == EntityState.Added).ToList())
             Entry(audit).State = EntityState.Detached;
         return false;
@@ -241,7 +244,7 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
             // RefreshToken: đăng nhập / đăng xuất / thu hồi phiên được ghi bằng sự kiện LOGIN, LOGOUT, SESSIONS_REVOKED
             // ở tầng Application; không audit từng lần xoay vòng token.
             if (entry.Entity is not (AuditLog or AiUsageRecord or AssetAccessLog or Domain.Entities.Preview.PreviewLinkAccessLog
-                    or Notification or RefreshToken or ChapterScriptWorkingCopy)
+                    or Notification or AttentionDigestEntry or RefreshToken or ChapterScriptWorkingCopy)
                 && !IsTechnicalOnlyUpdate(entry) && !IsAiUsageCounter(entry))
             {
                 var action = entry.State switch

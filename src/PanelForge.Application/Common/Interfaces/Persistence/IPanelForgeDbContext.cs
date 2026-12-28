@@ -70,7 +70,8 @@ public interface IPanelForgeDbContext
     DbSet<StageTaskSubmission> StageTaskSubmissions { get; }
     DbSet<AttentionItem> AttentionItems { get; }
     DbSet<AttentionDigestEntry> AttentionDigestEntries { get; }
-    Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications, CancellationToken ct);
+    Task<bool> TrySaveAttentionAsync(AttentionItem item, IReadOnlyList<Notification> notifications,
+        IReadOnlyList<AttentionDigestEntry> digestEntries, CancellationToken ct);
     DbSet<Notification> Notifications { get; }
     DbSet<ReaderNotificationPreference> ReaderNotificationPreferences { get; }
     DbSet<PushDevice> PushDevices { get; }

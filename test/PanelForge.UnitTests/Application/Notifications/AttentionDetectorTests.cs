@@ -173,7 +173,8 @@ public class AttentionDetectorTests
         await AttentionTestScan.Run(_db, In(0));
         await AttentionTestScan.Run(_db, In(1));
 
-        _db.Notifications.Where(n => n.UserId == downstreamHolder)
+        // SWS-D19: mục Warning vào bản tin đầu ngày thay vì báo ngay.
+        _db.AttentionDigestEntries.Where(n => n.UserId == downstreamHolder)
             .Should().ContainSingle(n => n.Title == "Ink trang 1-2 đang trễ.");
     }
 
