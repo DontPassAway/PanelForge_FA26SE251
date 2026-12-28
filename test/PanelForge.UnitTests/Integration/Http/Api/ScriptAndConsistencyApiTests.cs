@@ -177,6 +177,33 @@ public sealed class ScriptAndConsistencyApiTests(ApiTestSuiteFixture fx)
     }
 
     [Fact]
+    public async Task TC_F05_07_UserWithoutRequiredRoleRunsConsistencyCheck_Returns403_AndCreatesNoFinding()
+    {
+        Guid chapterId = Guid.Empty;
+        await fx.SeedStudioAndSeriesAsync(extra: (db, studio, s) =>
+        {
+            var chapter = Chapter.Create(s.Id, 1, "Chương 1");
+            // Thoại thiếu người nói: nếu check chạy thật thì chắc chắn sinh finding SPEAKER_MISSING
+            db.ScriptLines.Add(ScriptLine.Create(chapter.Id, 1, dialogueText: "Ai đó?"));
+            chapter.SubmitScript(fx.Writer.Id);
+            chapter.StartProduction(fx.Producer.Id, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+            db.Chapters.Add(chapter);
+            chapterId = chapter.Id;
+        });
+        var url = $"/api/chapters/{chapterId}/consistency-check";
+        Task<int> CountFindingsAsync() => fx.WithDbAsync(db => db.ConsistencyFindings.CountAsync(f => f.ChapterId == chapterId));
+
+        // Người ngoài studio, rồi thành viên sai vai trò (Artist)
+        foreach (var client in new[] { fx.OutsiderClient, fx.ArtistClient })
+            (await client.PostAsync(url, null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await CountFindingsAsync()).Should().Be(0);
+
+        // Đối chứng: đúng chương đó, Editor chạy được và có finding
+        (await fx.EditorClient.PostAsync(url, null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await CountFindingsAsync()).Should().BePositive();
+    }
+
+    [Fact]
     public async Task TC_F12_06_WriterEditsFrozenScript_Returns409WithFrozenMessage()
     {
         var (_, chapterId) = await SeedChapterWithPipelineAsync(addInitialLine: true, freezeScript: true);
