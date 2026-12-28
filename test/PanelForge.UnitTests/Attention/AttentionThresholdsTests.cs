@@ -59,13 +59,12 @@ public class AttentionThresholdsTests
         {
             ReviewLockHours = 30,
             ReviewQueueHours = 60,
-            PreProductionIdleDays = 10,
-            ScriptPoolDays = 9
+            PreProductionIdleDays = 10
         };
 
-        AttentionThresholds.For(SlaPreset.Weekly, defaults).Should().Be(new AttentionThresholds(8, 12, 5, 5));
-        AttentionThresholds.For(SlaPreset.BiWeekly, defaults).Should().Be(new AttentionThresholds(16, 24, 7, 7));
-        AttentionThresholds.For(SlaPreset.Monthly, defaults).Should().Be(new AttentionThresholds(30, 60, 10, 9));
+        AttentionThresholds.For(SlaPreset.Weekly, defaults).Should().Be(new AttentionThresholds(8, 12, 5));
+        AttentionThresholds.For(SlaPreset.BiWeekly, defaults).Should().Be(new AttentionThresholds(16, 24, 7));
+        AttentionThresholds.For(SlaPreset.Monthly, defaults).Should().Be(new AttentionThresholds(30, 60, 10));
     }
 
     [Fact]
