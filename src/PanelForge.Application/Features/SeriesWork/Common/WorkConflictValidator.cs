@@ -12,7 +12,7 @@ public sealed record WorkConflict(Guid UserId, WorkType WorkType, string Blocked
 {
     public string Message => BlockedReason == WorkConflictRules.HoldsProductionWork
         ? "Người này đang giữ việc Vẽ, Chữ hoặc Dịch ở Series này nên chưa nhận việc Duyệt được."
-        : "Người này đã nhận việc Duyệt ở Series này nên không nhận việc Vẽ, Chữ hoặc Dịch được nữa.";
+        : "Người này đã duyệt ở Series này. Chọn người khác.";
 
     public Result<T> ToFailure<T>() =>
         Result<T>.Failure(Message, ResultErrorCodes.WorkConflict, new { blockedReason = BlockedReason, userId = UserId, workType = WorkType.ToString() });
