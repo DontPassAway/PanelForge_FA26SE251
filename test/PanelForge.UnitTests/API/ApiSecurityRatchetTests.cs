@@ -247,6 +247,7 @@ public class ApiSecurityRatchetTests
         "TaskGridController.Submissions",                     // kiểm t.Id == taskId && t.ChapterId == chapterId
         "TaskGridController.UpdateLot",                       // lọc lot.Id == lotId && lot.ChapterId == chapterId
         "TaskGridController.Withdraw",                        // lọc t.Id == taskId && t.ChapterId == chapterId
+        "WorkspacesController.DeleteHoliday",                 // Owner/Producer(id); lọc h.Id == holidayId && h.WorkspaceId == id
         "WorkspacesController.GetMemberOpenWork",             // Owner/Producer(id); việc và series lọc WorkspaceId == id
         "WorkspacesController.ReassignMemberWork",            // Owner/Producer(id); mỗi việc phải thuộc danh sách việc của userId trong studio id
         "WorkspacesController.RemoveMember",                  // tự rời hoặc Owner/Producer(id); lọc m.WorkspaceId == id
