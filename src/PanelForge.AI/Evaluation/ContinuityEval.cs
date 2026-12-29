@@ -199,7 +199,7 @@ public static class ContinuityEval
         var endpoint = Arg("--endpoint", options.Value.GeminiOpenAiEndpoint);
         var key = Environment.GetEnvironmentVariable("AI_API_KEY") ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
         if (string.IsNullOrWhiteSpace(key)) { Console.Error.WriteLine("Thiếu AI_API_KEY/GEMINI_API_KEY."); return 2; }
-        var client = new OpenAIClient(new ApiKeyCredential(key), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
+        var client = new OpenAIClient(new ApiKeyCredential(key), ChatClientFactory.ClientOptions(new Uri(endpoint)));
         var recorder = new OutputRecorder(new LlmGateway(client.GetChatClient(model).AsIChatClient(), new LlmResilience(options)));
         IChatClient chat = recorder;
         var agent = new ContinuityAgent(new AgentRunner(chat, options));
