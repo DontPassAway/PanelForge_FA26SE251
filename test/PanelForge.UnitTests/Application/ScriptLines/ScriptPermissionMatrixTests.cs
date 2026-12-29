@@ -186,6 +186,18 @@ public class ScriptPermissionMatrixTests
     }
 
     [Fact]
+    public async Task WriterAlsoHoldingReview_CanStillEditScript_SwsD6()
+    {
+        SetScriptStatus(ScriptStatus.Draft);
+        _db.SeriesWorkSlots.Add(SeriesWorkSlot.Create(_series.Id, _editorId, WorkType.Script, true, _producerId));
+        await _db.SaveChangesAsync();
+
+        var result = await ScriptLineRules.AuthorizeAsync(_db, _auth.Object, _editorId, _chapter.Id, null, default);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [Fact]
     public async Task Writer_InReviewStatus_CanKeepEditingAndCommitting()
     {
         SetScriptStatus(ScriptStatus.InReview);

@@ -48,14 +48,18 @@ public static class ScriptReviewAccess
         if (chapter is null)
             return Result<ScriptReviewGrant>.Failure($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
 
-        var role = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct);
-        if (role is null)
+        var seriesRole = await auth.GetSeriesMemberRoleAsync(userId, chapter.SeriesId, ct);
+        // SWS-D16 (plan 43 A5): thành viên Studio không giữ việc vẫn đọc bản gửi và góp ý.
+        var studioReader = await auth.HasSeriesReadRoleAsync(userId, chapter.SeriesId, [WorkspaceRole.Editor], ct);
+        if (seriesRole is null && !studioReader)
             return Result<ScriptReviewGrant>.Failure("Bạn không phải thành viên của Series này.", ResultErrorCodes.Forbidden);
+        WorkspaceRole? role = seriesRole ?? WorkspaceRole.Member;
+        var canComment = IsReviewer(role.Value) || (studioReader && role != WorkspaceRole.Writer);
 
         var frozen = chapter.ScriptStatus == ScriptStatus.Frozen;
         var forbidden = action switch
         {
-            ScriptReviewAction.AddComment when !IsReviewer(role.Value) => "Chỉ Editor hoặc Producer của Series góp ý kịch bản.",
+            ScriptReviewAction.AddComment when !canComment => "Chỉ Editor hoặc Producer của Series góp ý kịch bản.",
             ScriptReviewAction.CloseComment when role != WorkspaceRole.Writer => "Chỉ Writer của chương mới có quyền đóng góp ý.",
             ScriptReviewAction.ReadLive when role != WorkspaceRole.Writer && !frozen =>
                 "Bản Writer đang sửa chỉ Writer xem được; hãy đọc bản gửi gần nhất.",

@@ -6,6 +6,7 @@ using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.Assignments.Common;
+using PanelForge.Application.Features.SeriesWork.Common;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -115,7 +116,8 @@ internal static class ScriptLineRules
                 ResultErrorCodes.Forbidden);
 
         // Spec §5.1: Artist/Letterer/Editor luôn 403 đối với thao tác sửa kịch bản ngay cả khi có assignment.
-        if (role != WorkspaceRole.Writer)
+        // SWS-D6: người kiêm việc Duyệt vẫn sửa kịch bản nếu đang giữ việc Kịch bản (vai chính chỉ trả một vai).
+        if (role != WorkspaceRole.Writer && !await HoldsScriptAsync(db, chapter.SeriesId, userId, ct))
             return Result<(Chapter, Guid)>.Failure(
                 $"Vai trò {role} không có quyền chỉnh sửa kịch bản. Chỉ Writer mới có quyền chỉnh sửa (BR-07, §5.1).",
                 ResultErrorCodes.Forbidden);
@@ -145,6 +147,9 @@ internal static class ScriptLineRules
         return Result<(Chapter, Guid)>.Success((chapter, workspaceId));
     }
 
+    private static async Task<bool> HoldsScriptAsync(IPanelForgeDbContext db, Guid seriesId, Guid userId, CancellationToken ct) =>
+        (await SeriesCapabilities.HeldWorkTypesAsync(db, seriesId, userId, ct)).Contains(WorkType.Script);
+
     /// <summary>
     /// Writer tạo Page/Panel khi lưu kịch bản (khung xương Trang → Panel để neo dòng thoại) theo đúng luật sửa ScriptLine:
     /// chương còn sản xuất, kịch bản chưa đóng băng, và nếu chương đã giao Writer thì chỉ người được giao.
@@ -156,7 +161,9 @@ internal static class ScriptLineRules
         var seriesId = await db.Chapters.AsNoTracking().Where(c => c.Id == chapterId).Select(c => (Guid?)c.SeriesId).FirstOrDefaultAsync(ct);
         if (seriesId is null) return null; // handler tự báo không tồn tại
         var workspaceId = await db.Series.AsNoTracking().Where(s => s.Id == seriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
-        if (await auth.GetSeriesMemberRoleAsync(userId, seriesId.Value, ct) != WorkspaceRole.Writer) return null;
+        var role = await auth.GetSeriesMemberRoleAsync(userId, seriesId.Value, ct);
+        if (role is null || role == WorkspaceRole.Producer) return null;
+        if (role != WorkspaceRole.Writer && !await HoldsScriptAsync(db, seriesId.Value, userId, ct)) return null;
 
         var authorized = await AuthorizeAsync(db, auth, userId, chapterId, expectedVersion: null, ct);
         return authorized.IsSuccess ? null : (authorized.ErrorMessage!, authorized.ErrorCode);

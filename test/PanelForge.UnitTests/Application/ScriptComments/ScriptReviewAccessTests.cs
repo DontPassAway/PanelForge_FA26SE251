@@ -7,6 +7,7 @@ using PanelForge.Application.Features.ScriptLines.Queries.GetChapterScriptLines;
 using PanelForge.Application.Features.ScriptVersions;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Entities.Workspaces;
+using PanelForge.Application.Features.Chapters.Common;
 using PanelForge.Domain.Enums;
 using PanelForge.Infrastructure.Persistence;
 using PanelForge.UnitTests.Common;
@@ -113,6 +114,19 @@ public class ScriptReviewAccessTests
         {
             result.ErrorCode.Should().Be(expectedError);
         }
+    }
+
+    [Fact]
+    public async Task StudioMemberWithoutWork_CanComment_ButNotReadLive_SwsD16()
+    {
+        _auth.Setup(a => a.HasSeriesReadRoleAsync(_outsiderId, _series.Id, It.IsAny<WorkspaceRole[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var result = await Add(_outsiderId);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        (await ScriptReviewAccess.CheckAsync(_db, _auth.Object, _chapter.Id, _outsiderId, ScriptReviewAction.ReadLive, default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
     }
 
     [Fact]

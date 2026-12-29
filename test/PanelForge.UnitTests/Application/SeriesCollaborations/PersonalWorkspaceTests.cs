@@ -63,6 +63,15 @@ public class PersonalWorkspaceTests
     }
 
     [Fact]
+    public async Task PersonalOwner_PassesWriterGate_NotProducerOnlyGate()
+    {
+        var ws = await new CreatePersonalWorkspaceCommandHandler(_db).Handle(new CreatePersonalWorkspaceCommand(_writer.Id), default);
+
+        (await Auth.HasWorkspaceRoleAsync(_writer.Id, ws.Value!.Id, [WorkspaceRole.Producer, WorkspaceRole.Writer])).Should().BeTrue();
+        (await Auth.HasWorkspaceRoleAsync(_writer.Id, ws.Value.Id, [WorkspaceRole.Producer])).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task CreatePersonal_ByAdmin_IsRejected()
     {
         var admin = User.Create("admin@test.com", "Admin", role: SystemRole.Admin);

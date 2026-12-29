@@ -51,6 +51,7 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
 
         // Chủ Studio luôn có toàn quyền cao nhất
         if (IsStudioOwner(workspace, userId)) return true;
+        if (IsPersonalOwner(workspace, userId) && allowedRoles.Contains(WorkspaceRole.Writer)) return true;
 
         var member = await _dbContext.WorkspaceMembers
             .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, cancellationToken);
@@ -90,6 +91,8 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
         {
             return WorkspaceRole.Producer;
         }
+
+        if (IsPersonalOwner(workspace, userId)) return WorkspaceRole.Writer;
 
         var member = await _dbContext.WorkspaceMembers
             .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, cancellationToken);
@@ -235,6 +238,10 @@ public class WorkspaceAuthorizationService : IWorkspaceAuthorizationService
     // COL-01: chủ không gian viết riêng là Writer (thành viên vai Writer), không được quyền Producer của chủ Studio.
     private static bool IsStudioOwner(PanelForge.Domain.Entities.Workspaces.StudioWorkspace workspace, Guid userId)
         => workspace.OwnerId == userId && workspace.Kind == WorkspaceKind.Studio;
+
+    // COL-01: chủ không gian viết riêng mang vai Writer ở không gian đó (dòng thành viên chỉ là Member sau plan 41).
+    private static bool IsPersonalOwner(PanelForge.Domain.Entities.Workspaces.StudioWorkspace workspace, Guid userId)
+        => workspace.OwnerId == userId && workspace.Kind == WorkspaceKind.Personal;
 
     // BR-07: Administrator không bao giờ có quyền cấp Workspace.
     private Task<bool> IsAdminAsync(Guid userId, CancellationToken cancellationToken)
