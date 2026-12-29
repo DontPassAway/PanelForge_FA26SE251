@@ -12,6 +12,7 @@ namespace PanelForge.Application.Features.Auth.Commands.RefreshToken;
 /// <summary>
 /// POST /api/auth/refresh — đổi refresh token lấy access JWT mới. Xoay vòng: token cũ bị thu hồi, phát token mới.
 /// Token ĐÃ ĐƯỢC THAY bằng token mới mà bị dùng lại (nghi bị đánh cắp) → thu hồi toàn bộ phiên của user.
+/// Trừ vài giây ngay sau khi thay: tab khác của cùng trình duyệt có thể đã gửi token cũ trước khi nhận cookie mới.
 /// Token cuối cùng của một phiên bị đăng xuất thì chỉ bị từ chối: thiết bị vừa bị đăng xuất từ xa luôn thử làm mới một lần.
 /// </summary>
 public sealed record RefreshTokenCommand(
@@ -22,6 +23,8 @@ public sealed record RefreshTokenCommand(
 public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, Result<AuthResponse>>
 {
     private const string Invalid = "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.";
+
+    private static readonly TimeSpan RotationGrace = TimeSpan.FromSeconds(10);
 
     private readonly IPanelForgeDbContext _dbContext;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
@@ -45,7 +48,8 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
         if (presented is null)
             return Unauthorized();
 
-        if (presented.RevokedAt is not null)
+        // Vừa bị thay thì đi tiếp như hai request song song: bên dưới vẫn đòi phiên còn token hiệu lực.
+        if (presented.RevokedAt is { } revokedAt && DateTime.UtcNow - revokedAt > RotationGrace)
         {
             var wasRotated = await _dbContext.RefreshTokens.AnyAsync(
                 t => t.SessionId == presented.SessionId && t.CreatedAt > presented.CreatedAt, cancellationToken);

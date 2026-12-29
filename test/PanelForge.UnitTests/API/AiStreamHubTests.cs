@@ -3,6 +3,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PanelForge.AI.Contracts;
 using PanelForge.API.Hubs;
@@ -57,7 +58,7 @@ public class AiStreamHubTests
 
         var report = new AgentStepReport(1, "Writer", 0, null, false, "provider", "model", "v1", "prompt",
             "{}", "{}", "draft content", DateTime.UtcNow, DateTime.UtcNow, null, null, 0, "error", "private detail");
-        var publisher = new AiStreamPublisher(hubContext.Object, subscriptions);
+        var publisher = new AiStreamPublisher(hubContext.Object, subscriptions, NullLogger<AiStreamPublisher>.Instance);
         await publisher.PublishStepRecordedAsync(runId, report, "Running");
 
         var payload = JsonSerializer.SerializeToElement(payloads.Should().ContainSingle().Which);
@@ -65,6 +66,11 @@ public class AiStreamHubTests
             .Should().BeEquivalentTo("runId", "stepIndex", "agent", "round", "succeeded", "runStatus");
         payload.GetProperty("runId").GetGuid().Should().Be(runId);
         payload.GetProperty("runStatus").GetString().Should().Be("Running");
+
+        proxy.Setup(p => p.SendCoreAsync("RunStatusChanged", It.IsAny<object?[]>(), It.Is<CancellationToken>(t => t.CanBeCanceled)))
+            .ThrowsAsync(new OperationCanceledException());
+        await publisher.Invoking(p => p.PublishRunStatusChangedAsync(runId, "Completed")).Should().NotThrowAsync("bước AI đã lưu xong");
+        proxy.Verify(p => p.SendCoreAsync("RunStatusChanged", It.IsAny<object?[]>(), It.IsAny<CancellationToken>()), Times.Once);
 
         allowed = false;
         await publisher.PublishStepRecordedAsync(runId, report, "Running");

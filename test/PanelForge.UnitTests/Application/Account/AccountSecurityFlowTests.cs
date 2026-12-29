@@ -12,6 +12,7 @@ using PanelForge.Application.Features.Account.Queries.GetSecurityActivities;
 using PanelForge.Application.Features.Admin.Commands.ResetUserPasswordByAdmin;
 using PanelForge.Application.Features.Auth.Commands.ChangePassword;
 using PanelForge.Application.Features.Auth.Commands.Login;
+using PanelForge.Application.Features.Auth.Commands.Logout;
 using PanelForge.Application.Features.Auth.Commands.RefreshToken;
 using PanelForge.Application.Features.Auth.Commands.RevokeSession;
 using PanelForge.Application.Features.Auth.Commands.RevokeSessions;
@@ -204,10 +205,33 @@ public class AccountSecurityFlowTests
         var stolen = await LoginAsync(_user);
         var other = await LoginAsync(_user);
         (await RefreshAsync(stolen.RefreshToken!)).IsSuccess.Should().BeTrue();
+        var rotated = await _db.RefreshTokens.SingleAsync(t => t.RevokedAt != null);
+        _db.Entry(rotated).Property(t => t.RevokedAt).CurrentValue = DateTime.UtcNow.AddSeconds(-30);
+        await _db.SaveChangesAsync();
 
         (await RefreshAsync(stolen.RefreshToken!)).ErrorCode.Should().Be(ResultErrorCodes.Unauthorized);
 
         (await AccessTokenWorks(_user, other.SessionId)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SecondTab_RefreshingWithJustRotatedToken_StaysSignedIn_AndLogoutEndsBothTokens()
+    {
+        var tabs = await LoginAsync(_user);
+        var other = await LoginAsync(_user);
+
+        (await RefreshAsync(tabs.RefreshToken!)).IsSuccess.Should().BeTrue();
+        var second = await RefreshAsync(tabs.RefreshToken!);
+
+        second.IsSuccess.Should().BeTrue(second.ErrorMessage);
+        (await AccessTokenWorks(_user, tabs.SessionId)).Should().BeTrue();
+        (await AccessTokenWorks(_user, other.SessionId)).Should().BeTrue("không được đăng xuất thiết bị khác");
+
+        await new LogoutCommandHandler(_db).Handle(new LogoutCommand(_user.Id, second.Value!.RefreshToken), default);
+
+        (await AccessTokenWorks(_user, tabs.SessionId)).Should().BeFalse("cả hai token của phiên phải bị thu hồi");
+        (await AccessTokenWorks(_user, other.SessionId)).Should().BeTrue();
+        (await RefreshAsync(tabs.RefreshToken!)).ErrorCode.Should().Be(ResultErrorCodes.Unauthorized, "phiên đã đăng xuất thì hết thời gian châm chước");
     }
 
     [Fact]

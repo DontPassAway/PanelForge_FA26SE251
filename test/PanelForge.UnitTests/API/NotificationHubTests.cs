@@ -77,7 +77,7 @@ public class NotificationHubTests
         connection.Verify(c => c.Abort(), Times.Once);
         otherConnection.Verify(c => c.Abort(), Times.Never);
         proxy.Verify(p => p.SendCoreAsync(NotificationHub.ChangedEvent, It.Is<object?[]>(args => args.Length == 0),
-            It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<CancellationToken>(t => t.CanBeCanceled)), Times.Once);
     }
 
     [Fact]

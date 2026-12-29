@@ -532,7 +532,7 @@ public class AuthCommandHandlerTests
     {
         var user = User.Create("user@example.com", "User", "hash");
         var stolen = RefreshToken.Create(user.Id, HashToken("stolen"), DateTime.UtcNow.AddDays(1));
-        stolen.Revoke();
+        typeof(RefreshToken).GetProperty(nameof(RefreshToken.RevokedAt))!.SetValue(stolen, DateTime.UtcNow.AddSeconds(-30));
         var other = RefreshToken.Create(user.Id, HashToken("other-session"), DateTime.UtcNow.AddDays(1));
         var successor = RefreshToken.Create(user.Id, HashToken("successor"), DateTime.UtcNow.AddDays(1), stolen.SessionId);
         typeof(RefreshToken).GetProperty(nameof(RefreshToken.CreatedAt))!.SetValue(successor, stolen.CreatedAt.AddMinutes(30));
