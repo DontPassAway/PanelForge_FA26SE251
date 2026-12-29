@@ -57,18 +57,18 @@ public sealed class ReviewPageTranslationCommandHandler
         // AC #3: Editor không tự duyệt trang mình nộp (403)
         if (review.SubmittedByUserId == cmd.UserId || (review.AssigneeUserId ?? edition.AssigneeUserId) == cmd.UserId)
             return Result<PageTranslationReviewDto>.Failure(
-                "Quy tắc 4 mắt (BR-06): Editor thẩm định bản dịch phải khác với người dịch/nộp.",
+                "Bạn đã dịch hoặc nộp bản này nên không tự duyệt được. Nhờ một Editor khác duyệt.",
                 ResultErrorCodes.Forbidden);
 
         if (cmd.Action == PageTranslationReviewAction.Approve)
         {
             var page = await _db.Pages.FirstOrDefaultAsync(p => p.Id == cmd.PageId && p.ChapterId == cmd.ChapterId, ct);
             if (page is null)
-                return Result<PageTranslationReviewDto>.Failure($"Trang {cmd.PageId} không tồn tại trong chương này.", ResultErrorCodes.NotFound);
+                return Result<PageTranslationReviewDto>.Failure("Trang này không tồn tại trong chương hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
             var pageAgg = await _pages.GetAsync(cmd.PageId, ct);
             if (pageAgg is null)
-                return Result<PageTranslationReviewDto>.Failure($"Không tìm thấy dữ liệu trang {cmd.PageId}.", ResultErrorCodes.NotFound);
+                return Result<PageTranslationReviewDto>.Failure("Không tìm thấy dữ liệu của trang này.", ResultErrorCodes.NotFound);
 
             var fingerprint = EditionWorkGuard.TranslationLayerFingerprint(pageAgg, normLang);
             if (review.SubmittedLayerFingerprint is { } submitted && submitted != fingerprint)

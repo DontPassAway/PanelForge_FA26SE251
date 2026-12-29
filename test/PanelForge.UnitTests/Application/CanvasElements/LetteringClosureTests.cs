@@ -147,6 +147,6 @@ public class LetteringClosureTests
             new AddElementCommand(_page.Id, "SPEECH_BALLOON", 0, 0, 200, 100, 1, null, null, _user, line.Id), default);
 
         r.IsSuccess.Should().BeFalse();
-        r.ErrorMessage.Should().Contain("Xung đột");
+        r.ErrorMessage.Should().Contain("người khác");
     }
 }

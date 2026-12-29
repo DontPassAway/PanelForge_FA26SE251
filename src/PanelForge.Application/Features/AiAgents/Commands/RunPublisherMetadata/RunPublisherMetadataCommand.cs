@@ -51,7 +51,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
             return Fail($"instruction tối đa {CopilotRules.MaxInstructionLength} ký tự.", ResultErrorCodes.Validation);
 
         var series = await _db.Series.AsNoTracking().FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
-        if (series is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (series is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, series.Id, ct);
         var allowed = AiWorkflowPolicy.CopilotRoles(Task);
@@ -59,7 +59,7 @@ public sealed class RunPublisherMetadataCommandHandler : IRequestHandler<RunPubl
             return Fail($"Chỉ {string.Join("/", allowed)} của Workspace mới được dùng {Task}.", ResultErrorCodes.Forbidden);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId && c.SeriesId == cmd.SeriesId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không thuộc Series.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không thuộc Series đang mở.", ResultErrorCodes.NotFound);
 
         var gate = await CopilotGate.ResolveAsync(_db, _usage, _settings, _keyProtector, series.WorkspaceId, series.Id, cmd.UserId,
             $"AiAgents.Copilot.{Task}", ct);

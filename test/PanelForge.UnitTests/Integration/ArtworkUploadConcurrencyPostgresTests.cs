@@ -41,7 +41,7 @@ public sealed class ArtworkUploadConcurrencyPostgresTests
             var results = await UploadTwiceAsync(options, seed, null, null);
 
             results.Count(r => r.IsSuccess).Should().Be(1);
-            results.Single(r => !r.IsSuccess).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            results.Single(r => !r.IsSuccess).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
             await using var db = new PanelForgeDbContext(options);
             (await db.AssetReferences.CountAsync()).Should().Be(1);
         });

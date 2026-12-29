@@ -193,7 +193,7 @@ public sealed class CopilotTests
 
         var accept = await h.ReviewAsync(result.Value!.Id, AiSuggestionStatus.Accepted, AiHarness.Producer, chapterVersion: null);
 
-        accept.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        accept.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
     }
 
     [Fact]
@@ -282,5 +282,34 @@ public sealed class CopilotTests
         call.Succeeded.Should().BeTrue(call.ErrorMessage);
         call.RepairAttempts.Should().Be(1);
         chat.Calls.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("PRP-DAY-DO", "không tạo năng lượng", true)]  // mã thật thay cho B1: lỗi gặp ở NFR-05 (6 mẫu bị loại)
+    [InlineData("prp-day-do", "không tạo năng lượng", true)]
+    [InlineData("PRP-DAY-DO", "tự phát ra linh lực", false)]  // mã đúng nhưng trích dẫn bịa: vẫn bị loại
+    [InlineData("PRP-KHONG-CO", "không tạo năng lượng", false)]
+    [InlineData("B1", "Dây đo | category=Item | name=Dây đo | description: Dùng để đo, không tạo năng lượng.", true)]  // chép cả nhãn (SMP-036)
+    [InlineData("B1", "description: tự phát ra linh lực", false)]  // bỏ nhãn xong vẫn phải đúng nguyên văn
+    [InlineData("B1", "description:", false)]
+    [InlineData("DUP", "Bản một", false)]                     // mã trùng ở hai mục: mơ hồ
+    public async Task ContinuityAgent_AcceptsRealBibleCode_ButStillVerifiesQuote(string bibleKey, string quote, bool accepted)
+    {
+        static BibleEntryContext Entry(string code, string text) =>
+            new(Guid.NewGuid(), code, "Item", code, text, Guid.NewGuid(), 1, 1);
+        BibleEntryContext[] bible = [Entry("PRP-DAY-DO", "Dùng để đo, không tạo năng lượng."), Entry("DUP", "Bản một"), Entry("DUP", "Bản hai")];
+        var revisions = bible.Select(b => b.RevisionId).ToList();
+        var ctx = new AgentContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "H", "b",
+            "RightToLeft", 0, AiProtocol.ProviderGemini, "m", 2, bible, revisions, []);
+        var draft = new ScriptDraft(1, ctx.RunId, Guid.NewGuid(), 0, [new ScriptDraftLine(Guid.NewGuid(), 1, null, "Chào", null)], revisions, null);
+        var output = $$"""{"findings":[{"severity":"Blocking","category":"WorldRule","description":"x","lineKeys":["L1"],"evidence":[{"bibleKey":"{{bibleKey}}","quote":"{{quote}}"}]}],"summary":"s"}""";
+        var chat = new SequenceChat(output, output);
+
+        var (call, _) = await new ContinuityAgent(new AgentRunner(chat, Options.Create(new ProviderOptions())))
+            .RunAsync(ctx, new KeyMaps(ctx), draft, default);
+
+        call.Succeeded.Should().Be(accepted, call.ErrorMessage);
+        if (accepted) call.Payload!.Findings.Single().Evidence.Single().BibleEntryId.Should().Be(bible[0].EntryId);
+        else call.ErrorCode.Should().Be("INVALID_OUTPUT");
     }
 }

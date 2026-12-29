@@ -89,7 +89,7 @@ public class BibleConceptVersioningTests
 
         var result = await Submit("/assets/concept-2.png");
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.CanonLocked);
         _v1.ConceptImageUrl.Should().Be("/assets/concept-1.png");
         // Sự kiện khoá chốt ảnh canon
         _v1.Events.Single(e => e.Type == BibleRevisionEventType.Locked).ImageUrl.Should().Be("/assets/concept-1.png");

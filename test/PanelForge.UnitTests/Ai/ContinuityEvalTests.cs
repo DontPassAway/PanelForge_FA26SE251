@@ -1,5 +1,7 @@
 using FluentAssertions;
+using Microsoft.Extensions.AI;
 using PanelForge.AI.Evaluation;
+using PanelForge.AI.Gateway;
 using Xunit;
 
 namespace PanelForge.UnitTests.Ai;
@@ -60,5 +62,41 @@ public class ContinuityEvalTests
         m.Should().Be(new EvalMetrics(1, 1, 2, 1, 1));
         m.Recall.Should().Be(0.5);
         m.FalsePositiveRate.Should().BeApproximately(1.0 / 3, 1e-9);
+    }
+
+    [Theory]
+    [InlineData("{\"hasError\":true,\"reason\":\"sai\"}", true, null)]
+    [InlineData("{\"hasError\":false,\"reason\":\"\"}", false, null)]
+    [InlineData("{\"reason\":\"thiếu kết luận\"}", null, "INVALID_OUTPUT")]
+    public async Task Baseline_asks_once_with_same_bible_and_never_guesses_a_verdict(string reply, bool? predicted, string? code)
+    {
+        var bible = ContinuityEval.ParseBible(Bible);
+        var s = new EvalSample("SMP-X", "Demo Chapter 1", "Character Text", "[Speaker: CHR-LAM] Lâm Dư dẫn lửa.", "Character Text - X", null);
+        var (ctx, draft) = ContinuityEval.BuildCase(s, bible, "m");
+        var chat = new OneReplyChat(reply);
+
+        var r = await ContinuityEval.RunBaselineAsync(chat, s, ctx, draft, new ProviderOptions(), default);
+
+        r.Predicted.Should().Be(predicted);
+        r.ErrorCode.Should().Be(code);
+        r.Expected.Should().BeTrue();
+        chat.Prompts.Should().ContainSingle().Which.Should().Contain("Tay phải dẫn lửa.").And.Contain("Lâm Dư dẫn lửa.");
+    }
+
+    private sealed class OneReplyChat(string reply) : IChatClient
+    {
+        public List<string> Prompts { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            Prompts.Add(string.Join("\n", messages.Select(m => m.Text)));
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, reply)));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
     }
 }

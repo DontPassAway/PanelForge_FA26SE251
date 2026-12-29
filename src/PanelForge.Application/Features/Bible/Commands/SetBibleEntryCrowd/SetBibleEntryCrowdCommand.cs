@@ -35,7 +35,7 @@ public sealed class SetBibleEntryCrowdCommandHandler : IRequestHandler<SetBibleE
     {
         if (_auth is not null && !await _auth.HasSeriesRoleAsync(cmd.UserId, cmd.SeriesId, [WorkspaceRole.Writer], ct))
             return Result<BibleEntryDto>.Failure(
-                "Chỉ Writer của Series được bật/tắt cờ Quần chúng (Q19).", ResultErrorCodes.Forbidden);
+                "Chỉ Writer của Series được bật/tắt cờ Quần chúng.", ResultErrorCodes.Forbidden);
 
         var bibleId = await _dbContext.SeriesBibles
             .Where(b => b.SeriesId == cmd.SeriesId)
@@ -45,7 +45,7 @@ public sealed class SetBibleEntryCrowdCommandHandler : IRequestHandler<SetBibleE
         if (!bibleId.HasValue)
         {
             return Result<BibleEntryDto>.Failure(
-                $"Series {cmd.SeriesId} không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
+                "Series này không tồn tại hoặc chưa có Series Bible.", ResultErrorCodes.NotFound);
         }
 
         var entry = await _dbContext.BibleEntries
@@ -55,7 +55,7 @@ public sealed class SetBibleEntryCrowdCommandHandler : IRequestHandler<SetBibleE
         if (entry == null)
         {
             return Result<BibleEntryDto>.Failure(
-                $"Mục BibleEntry {cmd.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Mục Bible này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         }
 
         entry.SetCrowd(cmd.IsCrowd);

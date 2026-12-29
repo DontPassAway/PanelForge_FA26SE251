@@ -35,7 +35,7 @@ public class SeriesPipelineController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { error = result.ErrorMessage })
         };
     }

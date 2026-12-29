@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.Chapters.Common;
+using PanelForge.Domain.Entities.Content;
 
 namespace PanelForge.Application.Features.Chapters.Commands.Editions;
 
@@ -25,7 +26,7 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
     {
         var page = await _pages.GetAsync(cmd.PageId, ct);
         if (page is null || page.IsDeleted)
-            return Result<bool>.Failure($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<bool>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var guard = await EditionWorkGuard.ForWriteAsync(_db, page.ChapterId, cmd.LanguageCode, page.Id, cmd.UserId, ct);
         if (!guard.IsSuccess) return Result<bool>.Failure(guard.ErrorMessage!, guard.ErrorCode);
@@ -47,7 +48,8 @@ public sealed class RemoveTranslationElementCommandHandler : IRequestHandler<Rem
         }
         catch (Exception ex) when (ex is InvalidOperationException or ConcurrentPageUpdateException)
         {
-            return Result<bool>.Failure(ex.Message, ResultErrorCodes.Conflict);
+            return Result<bool>.Failure(ex.Message, ex is ConcurrentPageUpdateException or CanvasEditException { Code: Page.ElementVersionConflictCode }
+                ? ResultErrorCodes.StaleData : ResultErrorCodes.Conflict);
         }
 
         // Sau khi kiểm version và ghi Marten thành công: nếu trang đã duyệt thì mới hạ Approved và lưu EF

@@ -19,7 +19,7 @@ public sealed class GetWorkspaceAiConfigQueryHandler(IPanelForgeDbContext db)
         if (config == null)
         {
             if (!await db.StudioWorkspaces.AnyAsync(w => w.Id == request.WorkspaceId, ct))
-                return Result<WorkspaceAiConfigDto>.Failure($"Workspace {request.WorkspaceId} không tồn tại.", ResultErrorCodes.NotFound);
+                return Result<WorkspaceAiConfigDto>.Failure("Studio này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
             config = WorkspaceAiConfig.Create(request.WorkspaceId);
             db.WorkspaceAiConfigs.Add(config);

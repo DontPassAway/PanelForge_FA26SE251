@@ -39,7 +39,7 @@ public sealed class CreateWorkspaceCommandHandler : IRequestHandler<CreateWorksp
             return Unauthorized("Người dùng không tồn tại hoặc đã bị vô hiệu hóa.");
 
         if (owner.Role == SystemRole.Admin)
-            return Unauthorized("Administrator không được phép tạo Studio (BR-07).");
+            return Unauthorized("Administrator không được phép tạo Studio.");
 
         if (!owner.CanCreateStudio)
             return Unauthorized("Bạn chưa có quyền tạo Studio. Mua gói mở Studio trong Ví hoặc nhờ Administrator cấp quyền.");

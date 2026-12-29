@@ -66,7 +66,7 @@ public sealed class BibleApiTests(ApiTestSuiteFixture fx)
             new ConfirmBibleRevisionRequest(conceptEventId));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("BR-06");
+        (await response.Content.ReadAsStringAsync()).Should().Contain("không tự khoá Canon được");
 
         var rev = await fx.WithDbAsync(db => db.BibleEntryRevisions.AsNoTracking().SingleAsync(r => r.Id == revisionId));
         rev.IsLocked.Should().BeFalse();

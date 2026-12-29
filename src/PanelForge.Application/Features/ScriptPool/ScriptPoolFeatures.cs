@@ -127,7 +127,7 @@ public sealed class GetSeriesScriptPoolQueryHandler(
         var series = await db.Series.AsNoTracking().Where(s => s.Id == q.SeriesId)
             .Select(s => new { s.Id, s.ScriptPoolReminderDays }).FirstOrDefaultAsync(ct);
         if (series is null)
-            return Result<ScriptPoolDto>.Failure($"Series {q.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ScriptPoolDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var role = await auth.GetSeriesMemberRoleAsync(q.UserId, q.SeriesId, ct);
         if (role is not (WorkspaceRole.Producer or WorkspaceRole.Writer or WorkspaceRole.Editor))
@@ -262,7 +262,7 @@ public sealed class SetScriptPoolReminderDaysCommandHandler(
     {
         var series = await db.Series.FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
         if (series is null)
-            return Result<ScriptPoolReminderDaysDto>.Failure($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ScriptPoolReminderDaysDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (await auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct) != WorkspaceRole.Producer)
             return Result<ScriptPoolReminderDaysDto>.Failure(

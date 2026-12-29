@@ -25,7 +25,7 @@ public sealed class GetPageByIdQueryHandler
     {
         var page = await _pageRepository.GetAsync(query.PageId, cancellationToken);
         if (page is null)
-            return Result<PageDetailDto>.Failure($"Page {query.PageId} không tồn tại.");
+            return Result<PageDetailDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.");
 
         var activeElements = page.Elements.Values.Count(e => !e.IsRemoved);
         // Cờ AI tính từ version artwork (bảng asset_references), không nằm trong luồng sự kiện của Page (TASK-425.24)

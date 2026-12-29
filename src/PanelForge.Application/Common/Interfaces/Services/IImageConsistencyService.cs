@@ -2,6 +2,12 @@ using PanelForge.Application.Features.Consistency.Models;
 
 namespace PanelForge.Application.Common.Interfaces.Services;
 
+/// <summary>Không gọi được AI. <see cref="Code"/> là mã trong ResultErrorCodes để controller trả đúng 403/429/503.</summary>
+public sealed class AiCallException(string code, string message) : InvalidOperationException(message)
+{
+    public string Code { get; } = code;
+}
+
 /// <summary>
 /// Dịch vụ AI Vision kiểm tra tính nhất quán hình ảnh giữa Artwork và Character Sheet đã khóa (Bước A5, Task 3.1 & 3.2).
 /// </summary>

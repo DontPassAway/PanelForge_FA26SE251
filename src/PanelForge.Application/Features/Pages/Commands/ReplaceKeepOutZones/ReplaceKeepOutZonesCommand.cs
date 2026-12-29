@@ -28,7 +28,7 @@ public sealed class ReplaceKeepOutZonesCommandHandler : IRequestHandler<ReplaceK
         var page = await _db.Pages.AsNoTracking().Where(p => p.Id == c.PageId)
             .Select(p => new { p.Id, p.ChapterId }).FirstOrDefaultAsync(ct);
         if (page is null)
-            return Result<PageKeepOutZonesDto>.Failure($"Page {c.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageKeepOutZonesDto>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, page.ChapterId, ct) is { } readOnly)
             return Result<PageKeepOutZonesDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         if (await WorkScopeGuard.AwaitingReviewAsync(_db, page.ChapterId, page.Id, ct) is { } pending)
@@ -49,7 +49,7 @@ public sealed class ReplaceKeepOutZonesCommandHandler : IRequestHandler<ReplaceK
         var row = await _db.PageKeepOutZones.FirstOrDefaultAsync(z => z.PageId == c.PageId, ct);
         if (c.ExpectedVersion is { } expected && expected != (row?.Version ?? 0))
             return Result<PageKeepOutZonesDto>.Failure(
-                "Vùng cấm chữ đã được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+                "Vùng cấm chữ đã được người khác cập nhật. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
         if (row is null)
         {

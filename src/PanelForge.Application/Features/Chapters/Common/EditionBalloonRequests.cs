@@ -29,7 +29,7 @@ public static class EditionBalloonRequests
             if (string.IsNullOrWhiteSpace(item.Comment))
                 return Invalid("Mỗi bóng cần sửa phải có nhận xét riêng.");
             if (!allowedPageIds.Contains(item.PageId))
-                return Invalid($"Trang {item.PageId} không thuộc phạm vi yêu cầu sửa này.");
+                return Invalid("Có trang không thuộc phạm vi yêu cầu sửa này.");
         }
 
         if (items.GroupBy(i => (i.PageId, i.ElementId, i.SourceElementId)).Any(g => g.Count() > 1))
@@ -40,7 +40,7 @@ public static class EditionBalloonRequests
         foreach (var item in items)
         {
             if (!pageAggs.TryGetValue(item.PageId, out var page) || page.IsDeleted)
-                return Invalid($"Không đọc được dữ liệu trang {item.PageId}.");
+                return Invalid("Không đọc được dữ liệu của một trang trong yêu cầu.");
 
             var sources = page.Elements.Values
                 .Where(e => !e.IsRemoved && Page.TextElementTypes.Contains(e.ElementType))
@@ -52,15 +52,15 @@ public static class EditionBalloonRequests
                 // Trang chưa có lớp riêng thì lớp ảo dùng id bóng gốc làm id bóng bản dịch.
                 var onLayer = layer.Count > 0 ? layer.Any(e => e.ElementId == elementId) : sources.Contains(elementId);
                 if (!onLayer)
-                    return Invalid($"Bóng {elementId} không thuộc lớp bản dịch '{lang}' của trang.");
+                    return Invalid($"Có bóng thoại không thuộc bản dịch '{lang}' của trang.");
             }
             else
             {
                 var sourceId = item.SourceElementId!.Value;
                 if (!sources.Contains(sourceId))
-                    return Invalid($"Bóng gốc {sourceId} không thuộc trang.");
+                    return Invalid("Có bóng thoại gốc không thuộc trang này.");
                 if (layer.Any(e => e.SourceElementId == sourceId))
-                    return Invalid($"Bóng gốc {sourceId} đã có bản dịch; hãy chọn bóng trên lớp bản dịch.");
+                    return Invalid("Bóng thoại gốc này đã có bản dịch. Chọn bóng trên bản dịch.");
             }
 
             result.Add(EditionBalloonChangeRequest.Create(

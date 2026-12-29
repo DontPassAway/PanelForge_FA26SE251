@@ -119,7 +119,7 @@ public sealed class GetChapterCastQueryHandler
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
-            return Result<ChapterCastDto>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterCastDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId)

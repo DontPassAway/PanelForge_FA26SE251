@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using PanelForge.AI.Contracts;
 
 namespace PanelForge.AI.Agents;
@@ -50,6 +51,19 @@ public sealed class KeyMaps
             .ToDictionary(b => b.Code.ToUpperInvariant(), b => b);
     }
 
+    /// <summary>
+    /// Tìm mục Bible theo khoá ngắn (B3) hoặc mã thật (PRP-DAY-DO): model hay chép mã thật vì cả hai cùng nằm trên một dòng prompt.
+    /// Mã trùng ở nhiều mục là mơ hồ nên không nhận.
+    /// </summary>
+    public BibleEntryContext? FindBible(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var k = key.Trim();
+        if (Bible.TryGetValue(k.ToUpperInvariant(), out var byKey)) return byKey;
+        var byCode = Bible.Values.Where(b => string.Equals(b.Code, k, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return byCode.Count == 1 ? byCode[0] : null;
+    }
+
     public static Dictionary<string, Guid> LineKeys(ScriptDraft draft) =>
         draft.Lines.ToDictionary(l => $"L{l.Order}", l => l.LineId);
 
@@ -71,6 +85,17 @@ public static class PromptText
             sb.AppendLine();
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Bỏ nhãn của <see cref="BibleBlock"/> mà model chép lẫn vào trích dẫn ("Tên | category=.. | description: nội dung"),
+    /// và nhãn của bản rút gọn trong ContextMemoryCache ("[B1] Tên (@mã): nội dung | Ràng buộc: chi tiết").
+    /// Phần còn lại vẫn phải qua kiểm tra nguyên văn trong ContentRules.
+    /// </summary>
+    public static string StripBibleLabels(string? quote)
+    {
+        var text = Regex.Replace(quote ?? "", @"^(?:[^|]*\|)*?\s*description:\s*|^[^|]*?\(@[^)|]*\):\s*|^\s*\|?\s*(?:details|Ràng buộc):\s*", "");
+        return Regex.Replace(text, @"\s*\|\s*(?:details|Ràng buộc):\s*", " ").Trim();
     }
 
     public static string ScriptBlock(ScriptDraft draft, KeyMaps keys)

@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
@@ -48,9 +49,16 @@ public sealed class ChatClientFactory
     {
         var client = new OpenAIClient(
             new ApiKeyCredential(endpoint.ApiKey!),
-            new OpenAIClientOptions { Endpoint = EndpointFor(endpoint.Provider, endpoint.AccountId) });
+            ClientOptions(EndpointFor(endpoint.Provider, endpoint.AccountId)));
         return new LlmGateway(client.GetChatClient(endpoint.Model).AsIChatClient(), ResilienceFor(endpoint.ApiKey!), retry);
     }
+
+    /// <summary>
+    /// Tắt thử lại mặc định của SDK (3 lần): chỉ LlmGateway được thử lại, nếu không số request nhân 4,
+    /// tốn quota và làm chậm việc chuyển sang API dự phòng.
+    /// </summary>
+    internal static OpenAIClientOptions ClientOptions(Uri endpoint) =>
+        new() { Endpoint = endpoint, RetryPolicy = new ClientRetryPolicy(maxRetries: 0) };
 
     public Uri EndpointFor(AiRunJob job) => EndpointFor(job.Provider, job.AccountId);
 

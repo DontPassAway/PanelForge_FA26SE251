@@ -29,7 +29,7 @@ public sealed class SendBackEditionCommandHandler : IRequestHandler<SendBackEdit
 
         var chapter = await _db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var normLang = ContentLanguages.Normalize(cmd.LanguageCode);
         if (normLang is null)
@@ -39,7 +39,7 @@ public sealed class SendBackEditionCommandHandler : IRequestHandler<SendBackEdit
             .Include(e => e.TranslatorUser)
             .FirstOrDefaultAsync(e => e.ChapterId == chapter.Id && e.LanguageCode == normLang, ct);
         if (edition is null)
-            return Failure($"Ấn bản '{normLang}' của chương {chapter.Id} không tồn tại.", ResultErrorCodes.NotFound);
+            return Failure($"Chương này chưa có bản dịch '{normLang}' hoặc bản dịch không tồn tại.", ResultErrorCodes.NotFound);
 
         if (!edition.IsHandedOver || edition.Status != EditionStatus.Approved)
             return Failure(

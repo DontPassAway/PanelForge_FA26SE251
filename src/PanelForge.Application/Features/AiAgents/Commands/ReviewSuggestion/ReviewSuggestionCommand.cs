@@ -70,7 +70,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         {
             // Chapter.VersionVector là concurrency token: có người sửa nội dung giữa chừng (BR-11).
             return AiRunHelpers.Fail<ReviewSuggestionResponse>(
-                "Nội dung Chapter vừa bị thay đổi bởi người khác. Tải lại rồi quyết định lại.", ResultErrorCodes.Conflict);
+                "Nội dung Chapter vừa bị thay đổi bởi người khác. Tải lại rồi quyết định lại.", ResultErrorCodes.StaleData);
         }
     }
 
@@ -192,8 +192,8 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         }
         if (cmd.ChapterVersion != chapter.VersionVector)
             return Applied.Fail(
-                $"Version cũ: bạn gửi chapterVersion {cmd.ChapterVersion} nhưng Chapter hiện ở {chapter.VersionVector}. Tải lại rồi quyết định lại.",
-                ResultErrorCodes.Conflict);
+                "Chương đã đổi từ lúc bạn mở. Tải lại rồi quyết định lại.",
+                ResultErrorCodes.StaleData);
         if (expectedBase != chapter.VersionVector)
             return Applied.Fail(
                 $"Version cũ: đề xuất dựa trên chapterVersion {expectedBase} nhưng Chapter hiện ở {chapter.VersionVector} (nội dung đã đổi sau khi AI chạy).",
@@ -468,7 +468,7 @@ public sealed class ReviewSuggestionCommandHandler : IRequestHandler<ReviewSugge
         var series = await _db.Series.FirstOrDefaultAsync(x => x.Id == s.SeriesId, ct);
         if (series is null) return Applied.Fail("Series của đề xuất không còn tồn tại.", ResultErrorCodes.NotFound);
         if ((series.Synopsis ?? "").Trim() != (sug.OriginalSynopsis ?? "").Trim() || series.Genre != sug.OriginalGenre)
-            return Applied.Fail("Synopsis/thể loại của Series đã được sửa sau khi AI đề xuất. Tải lại rồi chạy lại gợi ý.", ResultErrorCodes.Conflict);
+            return Applied.Fail("Synopsis/thể loại của Series đã được sửa sau khi AI đề xuất. Tải lại rồi chạy lại gợi ý.", ResultErrorCodes.StaleData);
 
         series.UpdateDetails(series.Title, sug.Metadata.Synopsis, series.ReadingDirection, sug.Metadata.Genre);
         series.SetReleaseMetadata(sug.Metadata.Logline, sug.Metadata.Teaser, sug.Metadata.AgeRating);

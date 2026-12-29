@@ -322,7 +322,7 @@ public class ArtworkUploadTests
         var result = await f.Upload(Png(), clientHash: new string('a', 64));
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("BR-04");
+        result.ErrorMessage.Should().Contain("Tải lại file");
         f.Assets.Should().BeEmpty();
         f.References.Should().BeEmpty();
         f.Workspace.UsedStorageBytes.Should().Be(0);
@@ -443,7 +443,7 @@ public class ArtworkUploadTests
         var result = await f.Upload(Png());
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         result.ErrorMessage.Should().Contain("Tải lại rồi thử lại");
     }
 
@@ -1020,7 +1020,7 @@ public class ArtworkUploadTests
         var seed = await PageSeed.CreateAsync(setup);
         await using var db = FailingInsertInterceptor.CreateDb(name, new(sqlState, constraint, once: true));
 
-        (await UploadToSeedAsync(db, seed)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await UploadToSeedAsync(db, seed)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         setup.AssetReferences.Should().BeEmpty();
     }
 

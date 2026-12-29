@@ -87,6 +87,65 @@ public class GatewayTests
         return new ChatClientFactory(opts, http);
     }
 
+    private static async Task<Exception?> CallAsync(string endpoint, int maxRetries)
+    {
+        var factory = new ChatClientFactory(Options.Create(new ProviderOptions
+        {
+            GeminiOpenAiEndpoint = endpoint, MaxRetries = maxRetries, RetryBaseDelaySeconds = 0, BreakerMinimumThroughput = 100
+        }), new FakeHttpFactory(HttpStatusCode.OK));
+        using var chat = factory.Create(new AiRunJob(Guid.NewGuid(), AiProtocol.ProviderGemini, "m", "k", 0));
+        return await Record.ExceptionAsync(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "x")]));
+    }
+
+    private static int FreePort()
+    {
+        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    [Fact]
+    public async Task OnlyGatewayRetries_SdkDoesNotMultiplyRequests()
+    {
+        using var server = new HttpListener();
+        var url = $"http://127.0.0.1:{FreePort()}/";
+        server.Prefixes.Add(url);
+        server.Start();
+        var hits = 0;
+        var serving = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var c = await server.GetContextAsync();
+                    Interlocked.Increment(ref hits);
+                    c.Response.StatusCode = 503;
+                    c.Response.Close();
+                }
+            }
+            catch (Exception) when (!server.IsListening) { }
+        });
+
+        var error = await CallAsync(url, maxRetries: 1);
+        server.Stop();
+        await serving;
+
+        LlmGateway.Classify(error!).Code.Should().Be("PROVIDER_ERROR");
+        hits.Should().Be(2, "một lần gọi + một lần thử lại của gateway");
+    }
+
+    [Fact]
+    public async Task ConnectionFailure_IsTransient_AndAllowsFallback()
+    {
+        var error = await CallAsync($"http://127.0.0.1:{FreePort()}/", maxRetries: 1);
+
+        LlmGateway.Classify(error!).Code.Should().Be("PROVIDER_UNAVAILABLE");
+        FallbackChatClient.ShouldFallback(error!).Should().BeTrue();
+    }
+
     [Fact]
     public void Factory_GeminiWithoutKeyIsRefused()
     {

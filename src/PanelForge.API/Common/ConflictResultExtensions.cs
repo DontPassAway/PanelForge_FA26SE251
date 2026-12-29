@@ -13,7 +13,7 @@ public static class ConflictResultExtensions
     {
         ResultErrorCodes.WorkConflict =>
             controller.Conflict(new { error = result.ErrorMessage, code = result.ErrorCode, errorDetails = result.ErrorDetails }),
-        ResultErrorCodes.Conflict or ResultErrorCodes.ChapterReadOnly or ResultErrorCodes.PageAwaitingReview or ResultErrorCodes.PageApproved or ResultErrorCodes.ChapterPageLimit =>
+        ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.ChapterReadOnly or ResultErrorCodes.PageAwaitingReview or ResultErrorCodes.PageApproved or ResultErrorCodes.ChapterPageLimit =>
             controller.Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
         // Ngoài phạm vi việc được giao (WorkScopeGuard)
         ResultErrorCodes.Forbidden =>

@@ -75,7 +75,7 @@ public sealed class GetSeriesReviewStatsQueryHandler : IRequestHandler<GetSeries
     public async Task<Result<SeriesReviewStatsDto>> Handle(GetSeriesReviewStatsQuery q, CancellationToken ct)
     {
         if (!await _db.Series.AsNoTracking().AnyAsync(s => s.Id == q.SeriesId, ct))
-            return Result<SeriesReviewStatsDto>.Failure($"Series {q.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<SeriesReviewStatsDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var now = DateTime.UtcNow;
         var chapters = await _db.Chapters.AsNoTracking().Where(c => c.SeriesId == q.SeriesId)

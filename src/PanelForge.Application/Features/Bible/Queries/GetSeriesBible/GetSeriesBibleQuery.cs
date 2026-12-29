@@ -31,7 +31,7 @@ public sealed class GetSeriesBibleQueryHandler : IRequestHandler<GetSeriesBibleQ
             var workspaceId = await _dbContext.Series.AsNoTracking()
                 .Where(s => s.Id == request.SeriesId).Select(s => (Guid?)s.WorkspaceId).FirstOrDefaultAsync(cancellationToken);
             return workspaceId == null
-                ? Result<SeriesBibleDto>.Failure($"Series {request.SeriesId} không tồn tại.", ResultErrorCodes.NotFound)
+                ? Result<SeriesBibleDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound)
                 : Result<SeriesBibleDto>.Success(new SeriesBibleDto(Guid.Empty, request.SeriesId, workspaceId.Value, "Series Bible", null, 0, []));
         }
 

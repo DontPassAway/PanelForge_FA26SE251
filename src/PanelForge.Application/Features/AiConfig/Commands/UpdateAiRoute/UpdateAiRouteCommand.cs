@@ -42,7 +42,7 @@ public sealed class UpdateAiRouteCommandHandler(IPanelForgeDbContext db) : IRequ
 
         var route = await db.AiRoutes.FirstOrDefaultAsync(x => x.Capability == capability, ct);
         if (route is not null && r.Version is { } version && route.RowVersion != version)
-            return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
         var before = route is null ? "chưa đặt" : Describe(route.PrimaryCredentialId, route.FallbackCredentialId,
             await db.AiProviderCredentials.AsNoTracking().IgnoreQueryFilters()
@@ -66,7 +66,7 @@ public sealed class UpdateAiRouteCommandHandler(IPanelForgeDbContext db) : IRequ
         catch (DbUpdateException)
         {
             // Concurrency (xmin) hoặc hai Admin cùng tạo tuyến lần đầu (trùng khoá capability).
-            return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Result<AiRouteDto>.Failure("Tuyến vừa được Administrator khác đổi. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
 
         var dto = (await GetAiRoutesQueryHandler.LoadAsync(db, withStats: true, ct)).First(x => x.Capability == capability);

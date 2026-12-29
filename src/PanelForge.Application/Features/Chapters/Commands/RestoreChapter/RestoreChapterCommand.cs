@@ -19,7 +19,7 @@ public sealed class RestoreChapterCommandHandler : IRequestHandler<RestoreChapte
     {
         var chapter = await _dbContext.Chapters.FirstOrDefaultAsync(c => c.Id == command.ChapterId, cancellationToken);
         if (chapter == null)
-            return Result<bool>.Failure($"Chapter {command.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<bool>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (chapter.Status != ChapterStatus.Archived)
             return Result<bool>.Failure("Chương không ở trạng thái lưu trữ.", ResultErrorCodes.Conflict);
 

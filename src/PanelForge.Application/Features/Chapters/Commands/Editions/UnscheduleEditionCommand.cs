@@ -37,7 +37,7 @@ public sealed class UnscheduleEditionCommandHandler
             .Select(c => new { c.Id, c.ChapterNumber, c.Series.WorkspaceId, c.Series.OriginalLanguage })
             .FirstOrDefaultAsync(ct);
         if (chapter is null)
-            return Fail($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (normLang == ContentLanguages.Normalize(chapter.OriginalLanguage))
             return Fail(
@@ -48,7 +48,7 @@ public sealed class UnscheduleEditionCommandHandler
             .Include(e => e.TranslatorUser)
             .FirstOrDefaultAsync(e => e.ChapterId == cmd.ChapterId && e.LanguageCode == normLang && !e.IsDeleted, ct);
         if (edition is null)
-            return Fail($"Ấn bản '{normLang}' của chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail($"Chương này chưa có bản dịch '{normLang}' hoặc bản dịch không tồn tại.", ResultErrorCodes.NotFound);
 
         var now = DateTime.UtcNow;
         if (!edition.IsScheduledAt(now))

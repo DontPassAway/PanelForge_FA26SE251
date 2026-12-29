@@ -166,7 +166,7 @@ public class AiProviderCredentialTests
         Credentials(oa);
         Route(AiCapability.Image, oa);
         (await handler.Handle(new(AiCapability.Image, new SetAiRouteEnabledRequest(false, Version: 42), Guid.NewGuid()), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         _routes.Single().IsEnabled.Should().BeTrue();
     }
 
@@ -251,7 +251,7 @@ public class AiProviderCredentialTests
         var result = await new UpdateAiRouteCommandHandler(_db.Object)
             .Handle(new(AiCapability.Text, new UpdateAiRouteRequest(gemini.Id, null, Version: 42), Guid.NewGuid()), default);
 
-        result.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        result.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         _db.Verify(d => d.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 

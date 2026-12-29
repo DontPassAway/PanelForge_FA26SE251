@@ -231,7 +231,7 @@ public sealed class PagesController : ControllerBase
         if (!result.IsSuccess)
             return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
 
-        return Ok(new { message = $"Trang {pageId} đã được xóa thành công." });
+        return Ok(new { message = "Đã xoá trang." });
     }
 
     private const long MaxSplitImageBytes = PanelForge.Domain.Entities.Workspaces.UploadLimitPolicy.ArtworkCeilingBytes;
@@ -336,12 +336,14 @@ public sealed class PagesController : ControllerBase
 
     /// <summary>
     /// POST /api/pages/{pageId}/visual-continuity — Editor/Producer so ảnh từng panel của trang với character sheet đã khoá.
-    /// Chỉ cảnh báo (finding Warning), không chặn duyệt chương. 503 AI_UNAVAILABLE khi không panel nào kiểm được vì lỗi AI.
+    /// Chỉ cảnh báo (finding Warning), không chặn duyệt chương. Không panel nào kiểm được vì lỗi AI: 403 AI_DISABLED, 429 hết quota/token, 503 AI không phản hồi.
     /// </summary>
     [HttpPost("api/pages/{pageId:guid}/visual-continuity")]
     [RequireWorkspaceRole(WorkspaceRole.Producer, WorkspaceRole.Editor)]
     [ProducesResponseType(typeof(PageVisualContinuityDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> CheckPageVisualContinuity(Guid pageId, CancellationToken cancellationToken)
     {
@@ -350,6 +352,10 @@ public sealed class PagesController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.AiDisabled =>
+                StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTokensExhausted =>
+                StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
                 StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new { error = result.ErrorMessage, code = result.ErrorCode }),

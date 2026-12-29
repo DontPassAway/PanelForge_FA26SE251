@@ -141,7 +141,8 @@ public sealed class LlmResilience
             .Build();
     }
 
-    internal static bool IsTransient(ClientResultException e) => e.Status is 408 or 429 or >= 500;
+    /// <summary>Status 0: SDK không nhận được phản hồi (mất kết nối).</summary>
+    internal static bool IsTransient(ClientResultException e) => e.Status is 0 or 408 or 429 or >= 500;
 }
 
 /// <summary>Mạch đang mở: không gọi provider; mang theo lỗi gần nhất để báo người dùng lý do thật.</summary>
@@ -240,6 +241,7 @@ public sealed class LlmGateway : DelegatingChatClient
     {
         ClientResultException { Status: 429 } => "HTTP 429, giới hạn tần suất hoặc hết quota",
         ClientResultException { Status: >= 500 } c => $"HTTP {c.Status}, nhà cung cấp AI quá tải hoặc lỗi máy chủ",
+        ClientResultException { Status: 0 } => "không kết nối được",
         ClientResultException c => $"HTTP {c.Status}",
         TimeoutRejectedException => "hết thời gian chờ phản hồi",
         HttpRequestException => "không kết nối được",
@@ -253,7 +255,7 @@ public sealed class LlmGateway : DelegatingChatClient
             $"Tạm dừng gọi nhà cung cấp AI {p.Seconds} giây vì lỗi liên tiếp (lỗi gần nhất: {p.Cause ?? "không rõ"}). Thử lại sau {p.Seconds} giây."),
         BrokenCircuitException => ("PROVIDER_UNAVAILABLE", "Tạm dừng gọi nhà cung cấp AI vì lỗi liên tiếp. Thử lại sau ít phút."),
         TimeoutRejectedException => ("PROVIDER_UNAVAILABLE", "Nhà cung cấp AI không phản hồi trong thời gian chờ. Thử lại sau."),
-        HttpRequestException => ("PROVIDER_UNAVAILABLE", "Không kết nối được nhà cung cấp AI. Kiểm tra mạng rồi thử lại."),
+        HttpRequestException or ClientResultException { Status: 0 } => ("PROVIDER_UNAVAILABLE", "Không kết nối được nhà cung cấp AI. Kiểm tra mạng rồi thử lại."),
         ClientResultException { Status: 401 or 403 } e => ("PROVIDER_AUTH_FAILED", $"Nhà cung cấp AI từ chối API key (HTTP {e.Status})."),
         ClientResultException { Status: 404 } => ("MODEL_UNAVAILABLE", "Model không tồn tại hoặc không khả dụng cho API key này (HTTP 404)."),
         ClientResultException { Status: 429 } => ("PROVIDER_UNAVAILABLE",

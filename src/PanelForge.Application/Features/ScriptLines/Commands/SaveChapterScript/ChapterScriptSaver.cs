@@ -63,7 +63,7 @@ internal static class ChapterScriptSaver
             .FirstOrDefaultAsync(ct);
         if (body.ExpectedRevisionId != latest?.Id)
             throw new ScriptSaveAbortException(
-                "Kịch bản đã được lưu ở phiên bản khác kể từ lần bạn tải. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+                "Kịch bản đã được lưu ở phiên bản khác kể từ lần bạn tải. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
 
         var payloadPages = (body.Pages ?? []).OrderBy(p => p.Number).ToList();
         await ValidatePayloadAsync(db, chapterId, payloadPages, ct);
@@ -193,7 +193,7 @@ internal static class ChapterScriptSaver
         }
         catch (DbUpdateConcurrencyException)
         {
-            throw new ScriptSaveAbortException("Kịch bản vừa được người khác sửa. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            throw new ScriptSaveAbortException("Kịch bản vừa được người khác sửa. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
 
         // Lưới V3: ở PreProduction, thêm/bớt trang thì đồng bộ ô ngay.

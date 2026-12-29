@@ -551,7 +551,7 @@ public class PageTranslationReviewTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-        result.ErrorMessage.Should().Contain("BR-06");
+        result.ErrorMessage.Should().Contain("không tự duyệt được");
     }
 
     [Fact]
@@ -1093,7 +1093,7 @@ public class PageTranslationReviewTests
             _page1.Id, "en", elementId, "SPEECH_BALLOON", 50, 50, 200, 100, 0, 1, "Sửa mới", null, null, ExpectedVersion: 999, _lettererId), default);
 
         res.IsSuccess.Should().BeFalse();
-        res.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        res.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
 
         // Review vẫn giữ Approved (không bị demote khi gặp version conflict)
         review = _db.PageTranslationReviews.First(r => r.PageId == _page1.Id && r.EditionId == _edition.Id);

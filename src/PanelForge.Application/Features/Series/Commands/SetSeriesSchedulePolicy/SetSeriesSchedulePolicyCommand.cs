@@ -28,7 +28,7 @@ public sealed class SetSeriesSchedulePolicyCommandHandler(
             .FirstOrDefaultAsync(s => s.Id == cmd.SeriesId, ct);
 
         if (series is null)
-            return Result<SeriesDto>.Failure($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<SeriesDto>.Failure("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (!await auth.IsOwnerOrProducerAsync(cmd.UserId, series.WorkspaceId, ct))
             return Result<SeriesDto>.Failure("Chỉ Producer được chỉnh chính sách lịch và khoá duyệt của Series.", ResultErrorCodes.Forbidden);

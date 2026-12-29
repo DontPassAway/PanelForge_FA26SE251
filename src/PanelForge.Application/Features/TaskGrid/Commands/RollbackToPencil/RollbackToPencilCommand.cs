@@ -43,7 +43,7 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
         if (string.IsNullOrWhiteSpace(cmd.Reason)) return Fail("Cần nêu lý do quay lại sửa Pencil.");
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
@@ -51,7 +51,7 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var pencil = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
-        if (pencil is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
+        if (pencil is null) return Fail("Ô công việc này không thuộc chương đang mở. Tải lại trang rồi thử lại.", ResultErrorCodes.NotFound);
 
         var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         var stage = stages.FirstOrDefault(s => s.Id == pencil.PipelineStageId);
@@ -71,7 +71,7 @@ public sealed class RollbackToPencilCommandHandler : IRequestHandler<RollbackToP
         var stageById = stages.ToDictionary(s => s.Id);
         if (downstream.Any(t => t.Status == StageTaskStatus.UnderReview
                                 || (t.Status == StageTaskStatus.Approved && stageById[t.PipelineStageId].IsApprovalGate)))
-            return Fail("Trang đã vào duyệt ở công đoạn sau (Gate 2); trả bài hoặc mở lại đúng công đoạn đó thay vì mở lại Pencil.", ResultErrorCodes.Conflict);
+            return Fail("Trang đang được duyệt ở công đoạn sau. Trả bài hoặc mở lại công đoạn đó, không mở lại Pencil.", ResultErrorCodes.Conflict);
 
         var reason = cmd.Reason.Trim();
         try { pencil.Reopen(reason); }

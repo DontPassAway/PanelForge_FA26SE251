@@ -40,9 +40,9 @@ public sealed class ChapterEditionsController : ControllerBase
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             TranslationErrors.SourceUnavailable => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTokensExhausted => StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
             TranslationErrors.Unavailable or TranslationErrors.InvalidOutput or ResultErrorCodes.AiUnavailable
                 or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
@@ -84,7 +84,7 @@ public sealed class ChapterEditionsController : ControllerBase
         var result = await _mediator.Send(new OpenEditionsCommand(chapterId, req.Editions ?? [], GetCurrentUserId()), ct);
         if (result.IsSuccess || result.ErrorDetails is null) return ToActionResult(result);
         var body = new { error = result.ErrorMessage, code = result.ErrorCode, errors = result.ErrorDetails };
-        return result.ErrorCode == ResultErrorCodes.Conflict ? Conflict(body) : BadRequest(body);
+        return result.ErrorCode is ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked ? Conflict(body) : BadRequest(body);
     }
     /// <summary>PUT /api/chapters/{chapterId}/editions/{lang}/assignee — Producer đổi người làm (ấn bản đã mở, đang Draft).</summary>
     [HttpPut("api/chapters/{chapterId:guid}/editions/{lang}/assignee")]

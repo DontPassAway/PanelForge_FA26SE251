@@ -33,7 +33,7 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
             .FirstOrDefaultAsync(p => p.Id == command.PanelId, cancellationToken);
 
         if (panel == null)
-            return Result<PanelDto>.Failure($"Panel {command.PanelId} không tồn tại.");
+            return Result<PanelDto>.Failure("Khung tranh này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonForPageAsync(_dbContext, panel.PageId, cancellationToken) is { } readOnly)
             return Result<PanelDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         var chapterId = await _dbContext.Pages.AsNoTracking().Where(p => p.Id == panel.PageId).Select(p => p.ChapterId).FirstOrDefaultAsync(cancellationToken);
@@ -44,8 +44,8 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
             return Result<PanelDto>.Failure(locked.Message, locked.Code);
         if (command.ExpectedVersion is { } expected && expected != panel.Version)
             return Result<PanelDto>.Failure(
-                $"Panel đã được người khác sửa (version hiện tại {panel.Version}, bạn đang sửa bản {expected}). Tải lại rồi thử lại.",
-                ResultErrorCodes.Conflict);
+                "Khung tranh vừa được người khác sửa. Tải lại rồi thử lại.",
+                ResultErrorCodes.StaleData);
 
         var previousBox = panel.BoundingBox;
         try
@@ -69,7 +69,7 @@ public sealed class UpdatePanelCoordinatesCommandHandler : IRequestHandler<Updat
         catch (DbUpdateConcurrencyException)
         {
             // Hai người lưu gần như cùng lúc: Version là concurrency token nên bản lưu sau bị từ chối (BR-11)
-            return Result<PanelDto>.Failure("Panel vừa được người khác sửa. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Result<PanelDto>.Failure("Panel vừa được người khác sửa. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
 
         return Result<PanelDto>.Success(new PanelDto(

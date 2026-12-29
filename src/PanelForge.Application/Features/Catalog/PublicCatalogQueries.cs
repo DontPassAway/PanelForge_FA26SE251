@@ -76,7 +76,7 @@ public sealed record PublicSeriesDetailDto(
 
 // ─── List ─────────────────────────────────────────────────────────────────────
 
-/// <param name="Search">Tìm theo tên hoặc tóm tắt Series (không phân biệt hoa thường).</param>
+/// <param name="Search">Tìm theo tên, tóm tắt Series hoặc tên Studio (không phân biệt hoa thường).</param>
 /// <param name="Genre">Lọc chính xác theo thể loại.</param>
 /// <param name="Language">GAP-05: chỉ trả Series có ít nhất một chương đã lên Catalog ở ngôn ngữ này (null = mọi ngôn ngữ).</param>
 /// <param name="Status">Lọc trạng thái: <c>all</c> (mặc định), <c>ongoing</c> (đang ra) hoặc <c>completed</c> (hoàn thành).</param>
@@ -128,7 +128,9 @@ public sealed class GetPublicCatalogQueryHandler : IRequestHandler<GetPublicCata
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
             var search = q.Search.Trim().ToLower();
-            query = query.Where(s => s.Title.ToLower().Contains(search) || (s.Synopsis != null && s.Synopsis.ToLower().Contains(search)));
+            query = query.Where(s => s.Title.ToLower().Contains(search)
+                || (s.Synopsis != null && s.Synopsis.ToLower().Contains(search))
+                || s.Workspace.Name.ToLower().Contains(search));
         }
 
         if (!string.IsNullOrWhiteSpace(q.Genre))

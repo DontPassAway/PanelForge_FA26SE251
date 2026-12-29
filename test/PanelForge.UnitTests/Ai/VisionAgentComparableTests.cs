@@ -9,14 +9,15 @@ namespace PanelForge.UnitTests.Ai;
 /// <summary>TASK-408: model báo "không so được" thì Vision trả thành công nhưng không có điểm, không đoán điểm lệch.</summary>
 public sealed class VisionAgentComparableTests
 {
-    private sealed class FixedChat(string json) : IChatClient
+    private sealed class FixedChat(params string[] replies) : IChatClient
     {
+        public int Calls;
         public ChatOptions? LastOptions;
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             LastOptions = options;
-            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, json)));
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, replies[Math.Min(Calls++, replies.Length - 1)])));
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
@@ -82,6 +83,38 @@ public sealed class VisionAgentComparableTests
 
         chat.LastOptions!.ResponseFormat.Should().Be(ChatResponseFormat.Json);
     }
+
+    [Fact]
+    public async Task BrokenJson_IsRepairedOnce_WithTokenCap()
+    {
+        var chat = new FixedChat("""{"score":0.8,"deviations":[""", """{"score":0.8,"deviations":[],"summaryReason":"Khớp"}""");
+
+        var r = await Run("", chat);
+
+        r.Succeeded.Should().BeTrue(r.ErrorMessage);
+        r.Score.Should().Be(0.8m);
+        chat.Calls.Should().Be(2);
+        chat.LastOptions!.MaxOutputTokens.Should().Be(4096);
+        chat.LastOptions.Reasoning!.Effort.Should().Be(ReasoningEffort.Low);
+    }
+
+    [Fact]
+    public async Task OpenAi_GetsNoReasoningOption()
+    {
+        var chat = new FixedChat("""{"score":0.8,"deviations":[],"summaryReason":"Khớp"}""");
+
+        await Run("", chat, AiProtocol.ProviderOpenAi);
+
+        chat.LastOptions!.Reasoning.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("[B1] Rin (@RIN): Tóc hồng dài | Ràng buộc: Luôn đeo kính", "Tóc hồng dài Luôn đeo kính")]
+    [InlineData("Ràng buộc: Luôn đeo kính", "Luôn đeo kính")]
+    [InlineData("Rin | category=Character | description: Tóc hồng dài | details: Luôn đeo kính", "Tóc hồng dài Luôn đeo kính")]
+    [InlineData("Tóc hồng dài", "Tóc hồng dài")]
+    public void BibleLabels_AreStripped_FromBothBlockFormats(string quote, string expected) =>
+        PromptText.StripBibleLabels(quote).Should().Be(expected);
 
     [Fact]
     public async Task NotComparable_SucceedsWithoutScore_AndKeepsReason()

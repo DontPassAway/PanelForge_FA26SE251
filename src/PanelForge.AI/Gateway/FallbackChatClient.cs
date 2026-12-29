@@ -72,7 +72,7 @@ public sealed class FallbackChatClient : IChatClient
     public static bool ShouldFallback(Exception ex) => ex switch
     {
         ProviderPausedException or BrokenCircuitException or TimeoutRejectedException or HttpRequestException => true,
-        ClientResultException { Status: 401 or 403 or 408 or 429 or >= 500 } => true,
+        ClientResultException { Status: 0 or 401 or 403 or 408 or 429 or >= 500 } => true,
         _ => false
     };
 

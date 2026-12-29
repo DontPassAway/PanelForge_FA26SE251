@@ -106,7 +106,7 @@ public class WalletController : ControllerBase
         {
             ResultErrorCodes.NotFound or ResultErrorCodes.EditionNotPublished =>
                 NotFound(new { message = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.Conflict or ResultErrorCodes.PriceChanged => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.PriceChanged => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { message = result.ErrorMessage }),
         };
     }
@@ -128,7 +128,7 @@ public class WalletController : ControllerBase
         {
             ResultErrorCodes.NotFound or ResultErrorCodes.EditionNotPublished =>
                 NotFound(new { message = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.Conflict or ResultErrorCodes.PriceChanged => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.PriceChanged => Conflict(new { message = result.ErrorMessage, code = result.ErrorCode }),
             _ => BadRequest(new { message = result.ErrorMessage }),
         };
     }
@@ -201,7 +201,7 @@ public class WalletController : ControllerBase
         {
             ResultErrorCodes.PaymentProviderUnavailable =>
                 StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = result.ErrorMessage }),
-            ResultErrorCodes.Conflict => Conflict(new { message = result.ErrorMessage }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { message = result.ErrorMessage }),
             _ => BadRequest(new { message = result.ErrorMessage }),
         };
     }

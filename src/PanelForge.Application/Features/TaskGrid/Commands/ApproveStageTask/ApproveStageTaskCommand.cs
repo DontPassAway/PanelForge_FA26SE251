@@ -37,7 +37,7 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         if (cmd.SubmissionId == Guid.Empty) return Fail("Cần gửi submissionId.", ResultErrorCodes.Validation);
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         if (await TaskGridRules.LockEditableChapterAsync(_db, chapter.Id, ct) is { } nowLocked)
@@ -45,8 +45,8 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
 
         var chapterTasks = await _db.StageTasks.Where(t => t.ChapterId == chapter.Id).ToListAsync(ct);
         var task = chapterTasks.FirstOrDefault(t => t.Id == cmd.TaskId);
-        if (task is null) return Fail($"Ô {cmd.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
-        if (TaskGridRules.StaleSubmissionReason(task, cmd.SubmissionId) is { } stale) return Fail(stale, ResultErrorCodes.Conflict);
+        if (task is null) return Fail("Ô công việc này không thuộc chương đang mở. Tải lại trang rồi thử lại.", ResultErrorCodes.NotFound);
+        if (TaskGridRules.StaleSubmissionReason(task, cmd.SubmissionId) is { } stale) return Fail(stale, ResultErrorCodes.StaleData);
 
         var lot = task.LotId is { } lotId ? await _db.StageTaskLots.AsNoTracking().FirstOrDefaultAsync(l => l.Id == lotId, ct) : null;
         // BR-06: người duyệt khác cả người đang giữ lô lẫn người đã nộp bản đang chờ (ô có thể đã đổi người sau khi nộp)
@@ -54,13 +54,13 @@ public sealed class ApproveStageTaskCommandHandler : IRequestHandler<ApproveStag
         if (submission is null) return Fail(TaskGridRules.StaleSubmissionMessage, ResultErrorCodes.Conflict);
         if (lot?.AssigneeUserId == cmd.UserId ||
             submission.SubmittedByUserId == cmd.UserId)
-            return Fail("Không được tự duyệt ô mình làm (BR-06).", ResultErrorCodes.Forbidden);
+            return Fail("Bạn làm ô này nên không tự duyệt được. Nhờ người khác duyệt.", ResultErrorCodes.Forbidden);
         if (task.Status == StageTaskStatus.UnderReview && task.ReviewerUserId is { } reviewer && reviewer != cmd.UserId)
             return Fail("Ô này đang do người khác duyệt.", ResultErrorCodes.Conflict);
 
         var stages = await TaskGridRules.LoadStagesAsync(_db, chapter.SeriesId, ct);
         if (TaskGridRules.AwaitingSiblingBranch(task, stages, chapterTasks) is { } waiting)
-            return Fail($"Gate 2 duyệt trang ghép: chờ công đoạn '{waiting}' của trang này nộp xong.", ResultErrorCodes.Conflict);
+            return Fail($"Chưa duyệt được: trang này còn chờ công đoạn '{waiting}' nộp.", ResultErrorCodes.Conflict);
         if (task.PageId is { } pageId && await BalloonFitRules.PendingReasonAsync(_db, pageId, ct) is { } balloon)
             return Fail(balloon, ResultErrorCodes.Conflict);
         var reviewScope = TaskGridRules.ReviewScope(task, stages, chapterTasks);

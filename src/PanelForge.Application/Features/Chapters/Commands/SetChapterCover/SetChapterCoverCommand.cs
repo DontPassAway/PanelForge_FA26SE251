@@ -37,7 +37,7 @@ public sealed class SetChapterCoverCommandHandler : IRequestHandler<SetChapterCo
     {
         var chapter = await _db.Chapters.FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<string?>.Failure($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<string?>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         string? sha = null;
         if (cmd.Content is not null)
@@ -70,7 +70,7 @@ public sealed class SetChapterCoverCommandHandler : IRequestHandler<SetChapterCo
         }
         catch (DbUpdateException)
         {
-            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+            return Result<string?>.Failure(StorageQuota.ConcurrentMessage, ResultErrorCodes.StaleData);
         }
         return Result<string?>.Success(CoverUrl(chapter.Id, sha));
     }

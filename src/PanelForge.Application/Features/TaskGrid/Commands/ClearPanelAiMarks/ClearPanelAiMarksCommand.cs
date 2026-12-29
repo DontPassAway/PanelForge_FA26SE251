@@ -32,7 +32,7 @@ public sealed class ClearPanelAiMarksCommandHandler : IRequestHandler<ClearPanel
         if (ids.Count == 0) return Fail("Cần ít nhất một version để gỡ dấu.");
 
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
-        if (chapter is null) return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (chapter is null) return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked) return Fail(locked, ResultErrorCodes.Conflict);
 
         await _db.LockChapterAsync(chapter.Id, ct);
@@ -58,16 +58,16 @@ public sealed class ClearPanelAiMarksCommandHandler : IRequestHandler<ClearPanel
             var holdsTask = assignees.Any(a => a.PipelineStageId == s.PipelineStageId && (a.PageId is null || a.PageId == s.PageId)
                                                && a.AssigneeUserId == cmd.UserId);
             if (holdsTask || versions.Any(r => r.UploadedByUserId == cmd.UserId))
-                blocked.Add(($"Version {s.Id}: không được tự gỡ dấu AI bản mình làm (BR-06).", ResultErrorCodes.Forbidden));
+                blocked.Add(("Có bản do bạn làm: bạn không tự gỡ dấu AI được, nhờ người khác gỡ.", ResultErrorCodes.Forbidden));
             else if (s.IsAiSourced)
-                blocked.Add(($"Version {s.Id}: lấy nguyên từ ảnh AI, không gỡ dấu được.", ResultErrorCodes.Conflict));
+                blocked.Add(("Có bản lấy nguyên từ ảnh AI nên không gỡ dấu được.", ResultErrorCodes.Conflict));
             else if (versions.Count == 0)
-                blocked.Add(($"Version {s.Id}: panel không còn dấu tải AI để gỡ.", ResultErrorCodes.Conflict));
+                blocked.Add(("Có khung tranh không còn dấu AI để gỡ.", ResultErrorCodes.Conflict));
             else
                 foreach (var v in versions) toClear[v.Id] = v;
         }
         if (blocked.Count > 0)
-            return Fail(string.Join("\n", blocked.Select(b => b.Message)),
+            return Fail(string.Join("\n", blocked.Select(b => b.Message).Distinct()),
                 blocked.Any(b => b.Code == ResultErrorCodes.Forbidden) ? ResultErrorCodes.Forbidden : ResultErrorCodes.Conflict);
 
         foreach (var r in toClear.Values)

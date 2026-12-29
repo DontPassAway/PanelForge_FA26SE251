@@ -28,11 +28,11 @@ public sealed class PreviewLotDueChangeQueryHandler(IPanelForgeDbContext db)
 
         var chapter = await db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
-            return Result<LotDueChangePreviewDto>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<LotDueChangePreviewDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var lot = await db.StageTaskLots.AsNoTracking().FirstOrDefaultAsync(l => l.Id == q.LotId && l.ChapterId == chapter.Id, ct);
         if (lot is null)
-            return Result<LotDueChangePreviewDto>.Failure($"Lô {q.LotId} không thuộc chương này.", ResultErrorCodes.NotFound);
+            return Result<LotDueChangePreviewDto>.Failure("Lô việc này không thuộc chương đang xem.", ResultErrorCodes.NotFound);
 
         var newDue = q.NewDueDate.Kind == DateTimeKind.Unspecified
             ? DateTime.SpecifyKind(q.NewDueDate, DateTimeKind.Utc)

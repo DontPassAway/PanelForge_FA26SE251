@@ -26,7 +26,7 @@ public sealed class GetReworkCandidatesQueryHandler(IPanelForgeDbContext db)
     {
         var chapterTasks = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == query.ChapterId).ToListAsync(ct);
         if (chapterTasks.FirstOrDefault(t => t.Id == query.TaskId) is not { } task)
-            return Result<ReworkCandidatesDto>.Failure($"Ô {query.TaskId} không thuộc chương này.", ResultErrorCodes.NotFound);
+            return Result<ReworkCandidatesDto>.Failure("Ô công việc không thuộc chương này.", ResultErrorCodes.NotFound);
 
         var workspaceId = await db.Series.Where(s => s.Id == task.SeriesId).Select(s => s.WorkspaceId).FirstOrDefaultAsync(ct);
         var stages = await TaskGridRules.LoadStagesAsync(db, task.SeriesId, ct);

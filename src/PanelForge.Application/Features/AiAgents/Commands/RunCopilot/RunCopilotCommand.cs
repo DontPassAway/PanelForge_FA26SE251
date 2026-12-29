@@ -69,7 +69,7 @@ public sealed class RunCopilotCommandHandler : IRequestHandler<RunCopilotCommand
         var maxChars = shorten ? cmd.MaxChars : null;
 
         var workspaceId = await AiRunHelpers.WorkspaceOfSeriesAsync(_db, cmd.SeriesId, ct);
-        if (workspaceId is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (workspaceId is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // BR-07: vai trò theo task do Backend tra từ membership
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct);

@@ -1,6 +1,7 @@
 using PanelForge.UnitTests.Common;
 using FluentAssertions;
 using Moq;
+using PanelForge.Application.Common;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Features.CanvasElements.Commands.AddElement;
 using PanelForge.Application.Features.CanvasElements.Commands.MoveElement;
@@ -82,8 +83,8 @@ public class ElementVersionConflictTests
         var result = await new MoveElementCommandHandler(_repo.Object, InMemoryDb.Create()).Handle(Move(page, a, 99, expected: 1), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain(Page.ElementVersionConflictCode);
+        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.StaleData);
+        result.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         page.Elements[a].X.Should().Be(30);
         _repo.Verify(r => r.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -109,7 +110,7 @@ public class ElementVersionConflictTests
         var result = await new MoveElementCommandHandler(_repo.Object, InMemoryDb.Create()).Handle(Move(page, a, 99, expected: 1), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("Xung đột");
+        result.ErrorMessage.Should().Contain("người khác");
     }
 
     [Fact]
@@ -129,7 +130,7 @@ public class ElementVersionConflictTests
         first.Value.Replayed.Should().BeFalse();
         replay.Value!.Replayed.Should().BeTrue();
         page.Elements.Should().HaveCount(1);
-        misuse.ErrorMessage.Should().Contain("Xung đột");
+        misuse.ErrorMessage.Should().Contain("loại khác");
         _repo.Verify(r => r.SaveAsync(page, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -143,8 +144,8 @@ public class ElementVersionConflictTests
             .Handle(new RemoveElementCommand(page.Id, a, "USER_DELETE", _user, ExpectedElementVersion: 1), default);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Conflict);
-        result.ErrorMessage.Should().Contain(Page.ElementVersionConflictCode);
+        result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.StaleData);
+        result.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         page.Elements[a].IsRemoved.Should().BeFalse();
     }
 }

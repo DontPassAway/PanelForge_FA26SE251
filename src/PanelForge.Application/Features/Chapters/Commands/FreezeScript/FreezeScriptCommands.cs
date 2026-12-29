@@ -41,7 +41,7 @@ public sealed class FreezeChapterScriptCommandHandler : IRequestHandler<FreezeCh
             .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
 
         if (chapter is null)
-            return Result<ChapterDetailDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterDetailDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         // COL-01: không gian viết riêng không có Gate 1 (cùng luật StartChapterProduction, chặn cả khi lệnh được gọi riêng)
         if (await _dbContext.Series.AnyAsync(s => s.Id == chapter.SeriesId && s.Workspace.Kind == WorkspaceKind.Personal, ct))
             return Result<ChapterDetailDto>.Failure(StudioWorkspace.PersonalTextOnlyMessage, ResultErrorCodes.Forbidden);
@@ -186,7 +186,7 @@ public sealed class ScriptLifecycleCommandHandler :
             .Include(c => c.Pages)
             .FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return Result<(Chapter, Guid)>.Failure($"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<(Chapter, Guid)>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var workspaceId = await _db.Series.AsNoTracking()
             .Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);

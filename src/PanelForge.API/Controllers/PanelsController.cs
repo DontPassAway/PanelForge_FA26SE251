@@ -230,7 +230,7 @@ public sealed class PanelsController : ControllerBase
         if (!result.IsSuccess)
             return this.ConflictOrNull(result) ?? NotFound(new { error = result.ErrorMessage });
 
-        return Ok(new { message = $"Panel {panelId} đã được xóa thành công." });
+        return Ok(new { message = "Đã xoá khung tranh." });
     }
 
     /// <summary>
@@ -244,6 +244,8 @@ public sealed class PanelsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> CheckImageConsistency(
         [FromRoute] Guid panelId,
         [FromQuery] string? revisionRef,
@@ -256,9 +258,14 @@ public sealed class PanelsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-            ResultErrorCodes.Conflict or ResultErrorCodes.PageApproved => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
-            ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-            _ => BadRequest(new { error = result.ErrorMessage })
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.PageApproved => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled =>
+                StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTokensExhausted =>
+                StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable =>
+                StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.ErrorMessage, code = result.ErrorCode }),
+            _ => BadRequest(new { error = result.ErrorMessage, code = result.ErrorCode })
         };
     }
 }

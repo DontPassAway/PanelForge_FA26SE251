@@ -150,9 +150,9 @@ public class PlotThreadHandlerTests
         var thread = await CreateThread();
         (await Handlers.Handle(new AddThreadBeatCommand(_series.Id, thread.Id, _writerId, PlotBeatKind.Hint,
             new(_ch2.Id), thread.RowVersion + 1), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await Handlers.Handle(new MovePlannedPayoffCommand(_series.Id, thread.Id, _writerId, 5m, thread.RowVersion + 1), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
     }
 
     [Fact]

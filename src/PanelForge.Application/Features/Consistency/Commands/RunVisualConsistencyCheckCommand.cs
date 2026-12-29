@@ -36,7 +36,7 @@ public sealed class RunVisualConsistencyCheckCommandHandler
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<VisualConsistencyReportDto>.Failure($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<VisualConsistencyReportDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (!chapter.IsContentEditable)
             return Result<VisualConsistencyReportDto>.Failure(
                 $"Chapter đang ở trạng thái {chapter.Status} (chỉ đọc), không chạy kiểm tra mới.", ResultErrorCodes.Conflict);
@@ -67,7 +67,8 @@ public sealed class RunVisualConsistencyCheckCommandHandler
             {
                 await RetireLegacyAsync(chapter.Id, ct);
                 return Result<VisualConsistencyReportDto>.Failure(
-                    $"Dừng sau {evaluated} panel đã kiểm do lỗi AI: {ex.Message}", ResultErrorCodes.AiUnavailable);
+                    $"Dừng sau {evaluated} panel đã kiểm do lỗi AI: {ex.Message}",
+                    (ex as AiCallException)?.Code ?? ResultErrorCodes.AiUnavailable);
             }
         }
 

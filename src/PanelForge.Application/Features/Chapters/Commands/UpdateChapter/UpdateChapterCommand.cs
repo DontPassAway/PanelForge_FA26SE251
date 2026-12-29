@@ -37,7 +37,7 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
             .FirstOrDefaultAsync(c => c.Id == command.ChapterId, cancellationToken);
 
         if (chapter == null)
-            return Result<UpdateChapterResultDto>.Failure($"Chapter {command.ChapterId} không tồn tại.");
+            return Result<UpdateChapterResultDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.");
 
         if (ChapterEditGuard.ReadOnlyReason(chapter) is { } readOnly)
             return Result<UpdateChapterResultDto>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
@@ -45,8 +45,8 @@ public sealed class UpdateChapterCommandHandler : IRequestHandler<UpdateChapterC
         // BR-11: client gửi version đã đọc thì phải khớp, không thì người khác vừa sửa → 409 thay vì đè
         if (command.ExpectedChapterVersion is { } expected && expected != chapter.VersionVector)
             return Result<UpdateChapterResultDto>.Failure(
-                $"Chương vừa được người khác cập nhật (expected={expected}, actual={chapter.VersionVector}). Tải lại rồi thử lại.",
-                ResultErrorCodes.Conflict);
+                "Chương vừa được người khác cập nhật. Tải lại rồi thử lại.",
+                ResultErrorCodes.StaleData);
 
         List<ThreadRefDto> threadsAtOldNumber = [];
         // SCR-43 (D9a): số chương (cho phép lẻ như 12.5) chỉ đổi được khi còn PreProduction

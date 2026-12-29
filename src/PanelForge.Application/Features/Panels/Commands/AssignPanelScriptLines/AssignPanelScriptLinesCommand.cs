@@ -27,7 +27,7 @@ public sealed class AssignPanelScriptLinesCommandHandler
     {
         var panel = await _db.Panels.Include(p => p.Page).FirstOrDefaultAsync(p => p.Id == command.PanelId, ct);
         if (panel is null)
-            return Result<IReadOnlyList<Guid>>.Failure($"Panel {command.PanelId} không tồn tại.");
+            return Result<IReadOnlyList<Guid>>.Failure("Khung tranh này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_db, panel.Page.ChapterId, ct) is { } readOnly)
             return Result<IReadOnlyList<Guid>>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         // Chỉ người giữ việc đang làm của phần này mới ghi (không đè phần đã chuyển giao cho người khác)

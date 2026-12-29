@@ -26,7 +26,7 @@ public static class PageOrdering
         foreach (var row in changed)
         {
             var aggregate = await repo.GetAsync(row.Id, ct);
-            if (aggregate is null) return $"Page {row.Id} không tồn tại.";
+            if (aggregate is null) return "Trang này không tồn tại hoặc đã bị xoá.";
             aggregate.Reorder(newNumbers[row.Id]);
             if (userId is not null) aggregate.UpdatedBy = userId;
             await repo.SaveAsync(aggregate, ct);

@@ -70,12 +70,12 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
         // BR-04: hash client chỉ để tham khảo, server tính lại và từ chối nếu lệch
         var hash = AssetRules.ComputeSha256(cmd.Content);
         if (hash != clientHash)
-            return Fail("SHA-256 client gửi không khớp nội dung server nhận được, file bị từ chối (BR-04).");
+            return Fail("File bị lỗi trong lúc tải lên. Tải lại file.");
 
         // ── Ngữ cảnh: Chapter, Page, Stage (BR-03, BR-12) ──
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Fail($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked)
             return Fail(locked, ResultErrorCodes.Conflict);
 
@@ -113,7 +113,7 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
                 s => s.Id == cmd.StageId && pipelineIds.Contains(s.PipelineDefinitionId), ct);
             if (!belongsToSeries)
             {
-                return Fail($"Công đoạn {cmd.StageId} không thuộc quy trình sản xuất của Series.", ResultErrorCodes.Validation);
+                return Fail("Công đoạn này không thuộc quy trình sản xuất của Series.", ResultErrorCodes.Validation);
             }
         }
 
@@ -241,7 +241,7 @@ public sealed class UploadArtworkCommandHandler : IRequestHandler<UploadArtworkC
 
             // BR-11: hai upload cùng (Page, Panel, Stage) cùng lúc tính trùng VersionNumber (unique index, kể cả artwork
             // cấp trang), hoặc hai upload cùng giữ quota Workspace (xmin) — người sau nhận 409 để tải lên lại, thay vì 500
-            return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.Conflict);
+            return Fail("Có người vừa tải ảnh lên cùng chỗ này. Tải lại rồi thử lại.", ResultErrorCodes.StaleData);
         }
 
         return Result<AssetReferenceDto>.Success(AssetReferenceDto.From(reference, asset, reused));

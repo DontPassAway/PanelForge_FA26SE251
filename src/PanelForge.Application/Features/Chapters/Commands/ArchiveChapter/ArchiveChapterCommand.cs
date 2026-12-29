@@ -19,7 +19,7 @@ public sealed class ArchiveChapterCommandHandler : IRequestHandler<ArchiveChapte
     {
         var chapter = await _dbContext.Chapters.FirstOrDefaultAsync(c => c.Id == command.ChapterId, cancellationToken);
         if (chapter == null)
-            return Result<bool>.Failure($"Chapter {command.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<bool>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var hasPublishedEdition = await _dbContext.ChapterEditions
             .AnyAsync(e => e.ChapterId == chapter.Id && e.Status == EditionStatus.Published, cancellationToken);

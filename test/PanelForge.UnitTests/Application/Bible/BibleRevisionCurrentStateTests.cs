@@ -82,8 +82,8 @@ public class BibleRevisionCurrentStateTests
             ExpectedVersionNumber: 1), CancellationToken.None);
 
         resultB.IsSuccess.Should().BeFalse();
-        resultB.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Conflict);
-        resultB.ErrorMessage.Should().Contain("version 2");
+        resultB.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.StaleData);
+        resultB.ErrorMessage.Should().Contain("v2");
         _entry.Revisions.Should().HaveCount(2);
         _entry.Description.Should().Be("Desc ch1");
     }
@@ -108,7 +108,7 @@ public class BibleRevisionCurrentStateTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(PanelForge.Application.Common.ResultErrorCodes.Validation);
-        result.ErrorMessage.Should().Contain("không thể thay đổi");
+        result.ErrorMessage.Should().Contain("không đổi tên được");
         _entry.Revisions.Should().HaveCount(1);
         _dbContextMock.Verify(db => db.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }

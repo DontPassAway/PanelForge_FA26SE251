@@ -14,7 +14,7 @@ internal static class ChangeRequestRules
     {
         var cr = await db.ChangeRequests.FirstOrDefaultAsync(c => c.Id == changeRequestId && c.ChapterId == chapterId, ct);
         if (cr is null)
-            return Result<ChangeRequest>.Failure($"ChangeRequest {changeRequestId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChangeRequest>.Failure("Yêu cầu sửa này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var chapter = await db.Chapters.AsNoTracking().FirstAsync(c => c.Id == chapterId, ct);
         if (AssignmentRules.ChapterNotEditableReason(chapter) is { } locked)

@@ -37,7 +37,7 @@ public sealed class CreateChapterCommandHandler : IRequestHandler<CreateChapterC
             .AnyAsync(s => s.Id == command.SeriesId, cancellationToken);
 
         if (!seriesExists)
-            return Result<ChapterDto>.Failure($"Series {command.SeriesId} không tồn tại.");
+            return Result<ChapterDto>.Failure("Series này không tồn tại hoặc đã bị xoá.");
 
         // 2. Kiểm tra trùng số chương trong Series
         var isDuplicateNumber = await _dbContext.Chapters
