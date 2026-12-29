@@ -81,7 +81,6 @@ public sealed partial class PanelForgeDbContext : DbContext, IPanelForgeDbContex
     public DbSet<PipelineTemplateStage> PipelineTemplateStages => Set<PipelineTemplateStage>();
 
     public DbSet<Series> Series => Set<Series>();
-    public DbSet<SeriesMember> SeriesMembers => Set<SeriesMember>();
     public DbSet<SeriesWorkSlot> SeriesWorkSlots => Set<SeriesWorkSlot>();
     public DbSet<SeriesBible> SeriesBibles => Set<SeriesBible>();
     public DbSet<BibleEntry> BibleEntries => Set<BibleEntry>();
