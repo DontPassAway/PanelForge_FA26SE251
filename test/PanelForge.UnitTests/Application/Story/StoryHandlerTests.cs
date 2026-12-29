@@ -92,7 +92,7 @@ public class StoryHandlerTests
         var created = (await handler.Handle(cmd, default)).Value!;
         created.Text.Should().Be("Recap");
         created.ScriptVersionId.Should().Be(version);
-        (await handler.Handle(cmd with { RowVersion = created.RowVersion + 1 }, default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await handler.Handle(cmd with { RowVersion = created.RowVersion + 1 }, default)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         var updated = (await handler.Handle(cmd with { RowVersion = created.RowVersion, Text = "Edited" }, default)).Value!;
         updated.IsStale.Should().BeFalse();
         _db.Entry(_ch1).Property(c => c.FrozenScriptVersionId).CurrentValue = Guid.NewGuid();
@@ -160,7 +160,7 @@ public class StoryHandlerTests
         _db.Notifications.Single().UserId.Should().Be(_writerId);
         var revision = _db.StoryRevisions.Single(r => r.ChangedBy == _editorId);
         var revert = new RevertStoryRevisionHandler(_db, Auth);
-        (await revert.Handle(new(_series.Id, _writerId, revision.Id, edit.Value!.RowVersion + 1), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await revert.Handle(new(_series.Id, _writerId, revision.Id, edit.Value!.RowVersion + 1), default)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         var restored = await revert.Handle(new(_series.Id, _writerId, revision.Id, edit.Value.RowVersion), default);
         restored.Value!.RevertOfRevisionId.Should().Be(revision.Id);
         _db.StoryArcs.Single().Title.Should().Be("Original");
@@ -224,19 +224,19 @@ public class StoryHandlerTests
 
         (await new UpdateStoryArcCommandHandler(_db, Auth).Handle(
             new UpdateStoryArcCommand(_series.Id, arc.Id, _writerId, "X", null, stale), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await new ReorderStoryArcsCommandHandler(_db, Auth).Handle(
             new ReorderStoryArcsCommand(_series.Id, _writerId, [new(arc.Id, stale)]), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await new CloseStoryArcCommandHandler(_db, Auth).Handle(
             new CloseStoryArcCommand(_series.Id, arc.Id, _writerId, stale), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await new AssignChapterToArcsCommandHandler(_db, Auth).Handle(
             new AssignChapterToArcsCommand(_series.Id, _ch1.Id, _writerId, [arc.Id], _ch1.RowVersion + 1), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await new UpdateChapterStoryTimeCommandHandler(_db, Auth).Handle(
             new UpdateChapterStoryTimeCommand(_series.Id, _ch1.Id, _writerId, 1, null, _ch1.RowVersion + 1), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
     }
 
     [Fact]
@@ -247,7 +247,7 @@ public class StoryHandlerTests
         var handler = new ReorderStoryArcsCommandHandler(_db, Auth);
 
         (await handler.Handle(new ReorderStoryArcsCommand(_series.Id, _writerId, [new(b.Id, b.RowVersion)]), default))
-            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+            .ErrorCode.Should().Be(ResultErrorCodes.StaleData);
 
         var ok = await handler.Handle(
             new ReorderStoryArcsCommand(_series.Id, _writerId, [new(b.Id, b.RowVersion), new(a.Id, a.RowVersion)]), default);

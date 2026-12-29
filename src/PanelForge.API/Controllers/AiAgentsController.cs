@@ -286,10 +286,10 @@ public sealed class AiAgentsController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(body),
-            ResultErrorCodes.Conflict or ResultErrorCodes.PageAwaitingReview or ResultErrorCodes.PageApproved or ResultErrorCodes.ChapterPageLimit => Conflict(body),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.PageAwaitingReview or ResultErrorCodes.PageApproved or ResultErrorCodes.ChapterPageLimit => Conflict(body),
             ResultErrorCodes.Forbidden or ResultErrorCodes.AiDisabled => StatusCode(StatusCodes.Status403Forbidden, body),
             ResultErrorCodes.Unauthorized => Unauthorized(body),
-            ResultErrorCodes.AiQuotaExceeded => StatusCode(StatusCodes.Status429TooManyRequests, body),
+            ResultErrorCodes.AiQuotaExceeded or ResultErrorCodes.AiTokensExhausted => StatusCode(StatusCodes.Status429TooManyRequests, body),
             ResultErrorCodes.AiUnavailable or ResultErrorCodes.AiNotConfigured or ResultErrorCodes.AiProvidersUnavailable => AiUnavailable(result),
             ResultErrorCodes.AiInvalidOutput => UnprocessableEntity(body),
             _ => BadRequest(body)

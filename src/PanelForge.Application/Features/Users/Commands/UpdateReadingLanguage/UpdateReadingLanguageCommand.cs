@@ -30,7 +30,7 @@ public sealed class UpdateReadingLanguageCommandHandler
     {
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == cmd.UserId, ct);
         if (user is null)
-            return Result<string?>.Failure($"Người dùng {cmd.UserId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<string?>.Failure("Người dùng này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (!string.IsNullOrWhiteSpace(cmd.LanguageCode))
         {

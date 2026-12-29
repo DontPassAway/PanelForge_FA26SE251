@@ -35,12 +35,12 @@ public sealed class AiUsageService : IAiUsageService
 
         if (!config.HasQuotaRemaining())
             return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded,
-                "Workspace đã dùng hết hạn mức token AI của tháng. Vui lòng tiếp tục bằng thao tác thủ công.");
+                "Studio đã hết token AI của tháng này. Producer thêm token để dùng tiếp, hoặc bạn làm thủ công.", outOfTokens: true);
 
         if (config.IsPrepaidTokenBudget
             && await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken) is { } pool
             && !pool.HasTokensFor(0))
-            return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage);
+            return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage, outOfTokens: true);
 
         return AiAvailability.Available();
     }
@@ -60,11 +60,12 @@ public sealed class AiUsageService : IAiUsageService
                 ? await StudioResourceLedger.PoolOfWorkspaceAsync(_dbContext, workspaceId, cancellationToken)
                 : null;
             if (pool is not null && !pool.HasTokensFor(reserveTokens))
-                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage);
+                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, PoolExhaustedMessage, outOfTokens: true);
             var now = DateTime.UtcNow;
             var decision = config.TryStartRequest(reserveTokens, now);
             if (decision != AiRequestDecision.Accepted)
-                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, RefusalMessage(config, decision, now));
+                return AiAvailability.Blocked(AiUsageStatus.QuotaExceeded, RefusalMessage(config, decision, now),
+                    outOfTokens: decision == AiRequestDecision.TokenQuotaExceeded);
             pool?.TryReserveTokens(reserveTokens);
             try
             {
@@ -80,15 +81,15 @@ public sealed class AiUsageService : IAiUsageService
 
     private const string NoConfigMessage = "Studio chưa có cấu hình AI.";
     private const string PoolExhaustedMessage =
-        "Kho token AI của chủ Studio không còn đủ cho lượt này. Chủ Studio mua thêm token, hoặc tiếp tục bằng thao tác thủ công.";
+        "Studio đã hết token AI. Producer mua thêm token để dùng tiếp, hoặc bạn làm thủ công.";
 
     private static string RefusalMessage(WorkspaceAiConfig config, AiRequestDecision decision, DateTime now) => decision switch
     {
         AiRequestDecision.MonthlyRequestQuotaExceeded =>
-            $"Studio đã dùng hết {config.MonthlyRequestQuota:N0} lượt gọi AI của tháng. Vui lòng tiếp tục bằng thao tác thủ công.",
+            $"Studio đã dùng hết {config.MonthlyRequestQuota:N0} lượt gọi AI của tháng này. Chờ sang tháng sau, hoặc bạn làm thủ công.",
         AiRequestDecision.RateLimited =>
-            $"Studio đã gọi AI {config.RequestsInRateWindow} lần trong 1 phút (giới hạn {config.RequestsPerMinuteLimit}). Thử lại sau {config.SecondsUntilRateWindowResets(now)} giây.",
-        _ => "Workspace không còn đủ hạn mức token AI cho lượt này. Vui lòng tiếp tục bằng thao tác thủ công."
+            $"Studio đang gọi AI quá nhanh. Thử lại sau {config.SecondsUntilRateWindowResets(now)} giây.",
+        _ => "Studio không còn đủ token AI cho lượt này. Producer thêm token để dùng tiếp, hoặc bạn làm thủ công."
     };
 
     public async Task ReleaseReservedTokensAsync(Guid workspaceId, long tokens, CancellationToken cancellationToken = default, DateTime? reservedAtUtc = null)

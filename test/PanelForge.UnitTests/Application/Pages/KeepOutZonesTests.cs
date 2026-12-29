@@ -55,7 +55,7 @@ public class KeepOutZonesTests
     {
         (await Put([], expected: 0)).IsSuccess.Should().BeTrue();
         var stale = await Put([], expected: 0);
-        stale.ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        stale.ErrorCode.Should().Be(ResultErrorCodes.StaleData);
     }
 
     [Theory]

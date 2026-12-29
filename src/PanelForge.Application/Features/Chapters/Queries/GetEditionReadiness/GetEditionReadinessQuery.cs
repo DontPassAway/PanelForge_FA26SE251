@@ -31,7 +31,7 @@ public sealed class GetEditionReadinessQueryHandler
         var chapter = await _db.Chapters.AsNoTracking().Include(c => c.Series)
             .FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
-            return Result<EditionReadinessDto>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<EditionReadinessDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var pages = await _db.Pages.AsNoTracking()
             .Where(p => p.ChapterId == chapter.Id && !p.IsDeleted)

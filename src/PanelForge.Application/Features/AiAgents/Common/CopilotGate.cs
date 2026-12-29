@@ -52,7 +52,7 @@ internal static class CopilotGate
             await usage.RecordAsync(new AiUsageEntry(workspaceId, feature, availability.BlockedReason!.Value,
                 ErrorMessage: availability.Message, UserId: userId), ct);
             return Result<CopilotProvider>.Failure(availability.Message ?? "AI không khả dụng.",
-                availability.BlockedReason == AiUsageStatus.QuotaExceeded ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled);
+                availability.ErrorCode);
         }
         var route = await AiRoutes.ResolveAsync(db, protector, AiCapability.Text, ct);
         if (!route.IsSuccess)
@@ -74,7 +74,7 @@ internal static class CopilotGate
         {
             await usage.RecordAsync(new AiUsageEntry(workspaceId, feature, started.BlockedReason!.Value,
                 ErrorMessage: started.Message, UserId: userId), ct);
-            return Result<CopilotProvider>.Failure(started.Message!, ResultErrorCodes.AiQuotaExceeded);
+            return Result<CopilotProvider>.Failure(started.Message!, started.ErrorCode);
         }
 
         return Result<CopilotProvider>.Success(new CopilotProvider(route.Value!, config, reserved));

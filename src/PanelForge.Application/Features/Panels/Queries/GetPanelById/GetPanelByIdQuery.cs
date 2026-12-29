@@ -24,7 +24,7 @@ public sealed class GetPanelByIdQueryHandler : IRequestHandler<GetPanelByIdQuery
             .FirstOrDefaultAsync(p => p.Id == query.PanelId, cancellationToken);
 
         if (panel == null)
-            return Result<PanelDetailDto>.Failure($"Panel {query.PanelId} không tồn tại.");
+            return Result<PanelDetailDto>.Failure("Khung tranh này không tồn tại hoặc đã bị xoá.");
 
         var lineIds = await _dbContext.ScriptLines
             .AsNoTracking()

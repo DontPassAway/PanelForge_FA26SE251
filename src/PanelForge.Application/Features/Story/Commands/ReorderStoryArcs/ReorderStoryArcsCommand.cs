@@ -24,7 +24,7 @@ public sealed class ReorderStoryArcsCommandHandler(IPanelForgeDbContext db, IWor
         var sent = cmd.Arcs.Select(a => a.ArcId).ToHashSet();
         if (sent.Count != cmd.Arcs.Count || !sent.SetEquals(arcs.Keys))
             return Result<IReadOnlyList<StoryArcDto>>.Failure(
-                "Danh sách arc đã đổi (có arc mới hoặc vừa bị xoá). Tải lại rồi sắp lại.", ResultErrorCodes.Conflict);
+                "Danh sách arc đã đổi (có arc mới hoặc vừa bị xoá). Tải lại rồi sắp lại.", ResultErrorCodes.StaleData);
         if (cmd.Arcs.Any(a => arcs[a.ArcId].RowVersion != a.RowVersion))
             return StoryAccess.Stale<IReadOnlyList<StoryArcDto>>("Arc");
 

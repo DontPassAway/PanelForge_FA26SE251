@@ -15,7 +15,7 @@ internal static class ChapterReviewRules
     {
         var chapter = await db.Chapters.FirstOrDefaultAsync(c => c.Id == chapterId, ct);
         if (chapter is null)
-            return Result<(Chapter, Guid)>.Failure($"Chapter {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<(Chapter, Guid)>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         if (chapter.Status != requiredStatus)
             return Result<(Chapter, Guid)>.Failure(

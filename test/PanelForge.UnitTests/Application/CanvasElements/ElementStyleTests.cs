@@ -128,7 +128,7 @@ public class ElementStyleTests
     {
         var r = await Update(_balloon, Shout, expected: 99);
         r.IsSuccess.Should().BeFalse();
-        r.ErrorMessage.Should().Contain("Xung đột");
+        r.ErrorMessage.Should().Contain("người khác");
     }
 
     [Fact]

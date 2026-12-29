@@ -55,7 +55,7 @@ internal static class EditionOpening
             }
             catch (ConcurrentPageUpdateException ex)
             {
-                return (ex.Message, ResultErrorCodes.Conflict);
+                return (ex.Message, ResultErrorCodes.StaleData);
             }
         }
 

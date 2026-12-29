@@ -26,7 +26,7 @@ public sealed class GetPageSnapshotQueryHandler
             : await _pageRepository.GetAsync(query.PageId, cancellationToken);
         if (page is null)
             return Result<PageSnapshotDto>.Failure(
-                $"Page {query.PageId} không tồn tại.");
+                "Trang này không tồn tại hoặc đã bị xoá.");
 
         // BR-05 (chữ lỗi thời) + BR-20 (cảnh báo tràn chữ, thứ tự đọc, đè Key Artwork Region): một lượt cho cả Page
         var analysis = await LetteringPageAnalysis.AnalyzeAsync(_db, page, cancellationToken, query.Lang);

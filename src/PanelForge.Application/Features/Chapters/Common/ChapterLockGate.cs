@@ -73,7 +73,7 @@ public static class ChapterLockGate
             // BR-12: Gate 3 cần 100% trang Approved. Trang chưa từng được giao cho Artist/Letterer thì chưa có lượt duyệt Gate 2 nào.
             var unassignedPages = await PagesWithoutProductionWorkAsync(db, chapter.Id, ct);
             Block("PAGES_WITHOUT_WORK", unassignedPages.Count,
-                $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa qua duyệt Gate 2, chưa thể duyệt Chapter.");
+                $"Trang {string.Join(", ", unassignedPages)} chưa được giao cho Artist/Letterer nên chưa được duyệt trang, chưa thể duyệt Chapter.");
         }
 
         // Cảnh báo (không chặn Approve): script chưa đóng băng, đề xuất AI còn chờ quyết định (sẽ không Accept được sau khi duyệt)

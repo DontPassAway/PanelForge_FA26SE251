@@ -38,7 +38,7 @@ public interface IPageRepository
 public sealed class ConcurrentPageUpdateException : Exception
 {
     public ConcurrentPageUpdateException(Guid pageId, Exception? inner = null)
-        : base($"Xung đột phiên bản: Page {pageId} vừa được người khác cập nhật. Vui lòng tải lại và thử lại.", inner) { }
+        : base("Trang này vừa được người khác cập nhật. Tải lại rồi thử lại.", inner) { }
 }
 
 public static class PageRepositoryExtensions

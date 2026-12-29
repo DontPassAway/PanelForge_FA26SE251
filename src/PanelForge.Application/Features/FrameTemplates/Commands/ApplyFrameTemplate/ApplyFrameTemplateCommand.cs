@@ -45,7 +45,7 @@ public sealed class ApplyFrameTemplateCommandHandler
             where p.Id == cmd.PageId
             select new { p.WidthPx, p.HeightPx, p.LayoutFormat, p.ChapterId, c.Status, s.WorkspaceId, s.ReadingDirection })
             .FirstOrDefaultAsync(ct);
-        if (page is null) return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (page is null) return Fail("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // Template có sẵn hoặc template của CHÍNH Workspace chứa Page (không dùng được template của Workspace khác)
         var template = FrameTemplate.BuiltIns.FirstOrDefault(t => t.Id == cmd.TemplateId)
@@ -56,7 +56,7 @@ public sealed class ApplyFrameTemplateCommandHandler
         if (await ScriptLayoutLock.PreProductionDeniedAsync(_db, page.ChapterId, cmd.UserId, ct) is { } preProduction)
             return Fail(preProduction.Message, preProduction.Code);
         if (page.Status != ChapterStatus.InProduction)
-            return Fail("Chương không còn ở trạng thái sản xuất, không dựng lại bố cục được (BR-12).", ResultErrorCodes.Conflict);
+            return Fail("Chương không còn ở trạng thái sản xuất, không dựng lại bố cục được.", ResultErrorCodes.Conflict);
         if (await WorkScopeGuard.DenyAsync(_db, cmd.UserId, cmd.PageId, null, ct, layout: true) is { } outOfScope)
             return Fail(outOfScope.Message, outOfScope.Code);
         if (template.LayoutFormat == LayoutFormat.SpreadDouble && page.LayoutFormat != LayoutFormat.SpreadDouble)
@@ -64,7 +64,7 @@ public sealed class ApplyFrameTemplateCommandHandler
 
         var pageAggregate = await _pages.GetAsync(cmd.PageId, ct);
         if (pageAggregate is null)
-            return Fail($"Page {cmd.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Fail("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var panels = new List<Panel>();
         foreach (var (slot, order) in OrderForReading(template.Slots, page.ReadingDirection))

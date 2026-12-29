@@ -22,7 +22,7 @@ public sealed class MarkNotificationUnreadCommandHandler : IRequestHandler<MarkN
         var notification = await _db.Notifications
             .FirstOrDefaultAsync(n => n.Id == cmd.NotificationId && n.UserId == cmd.UserId, ct);
         if (notification is null)
-            return Result<int>.Failure($"Thông báo {cmd.NotificationId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<int>.Failure("Thông báo này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         if (notification.ReadAt is null) return Result<int>.Success(0);
 
         notification.MarkUnread();
@@ -45,7 +45,7 @@ public sealed class MarkNotificationsReadCommandHandler : IRequestHandler<MarkNo
         {
             var exists = await _db.Notifications.AnyAsync(n => n.Id == id && n.UserId == cmd.UserId, ct);
             if (!exists)
-                return Result<int>.Failure($"Thông báo {id} không tồn tại.", ResultErrorCodes.NotFound);
+                return Result<int>.Failure("Thông báo này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
             query = query.Where(n => n.Id == id);
         }

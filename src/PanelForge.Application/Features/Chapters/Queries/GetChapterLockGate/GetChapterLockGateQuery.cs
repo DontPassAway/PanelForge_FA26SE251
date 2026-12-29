@@ -20,7 +20,7 @@ public sealed class GetChapterLockGateQueryHandler : IRequestHandler<GetChapterL
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
-            return Result<ChapterLockGateDto>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ChapterLockGateDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var items = await ChapterLockGate.EvaluateAsync(_db, chapter, ct);
         if (chapter.Status != ChapterStatus.InProduction)

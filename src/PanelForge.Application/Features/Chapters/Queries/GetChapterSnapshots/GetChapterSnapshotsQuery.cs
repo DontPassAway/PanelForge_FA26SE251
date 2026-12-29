@@ -22,7 +22,7 @@ public sealed class GetChapterSnapshotsQueryHandler
     public async Task<Result<IReadOnlyList<ChapterSnapshotDto>>> Handle(GetChapterSnapshotsQuery q, CancellationToken ct)
     {
         if (!await _db.Chapters.AnyAsync(c => c.Id == q.ChapterId, ct))
-            return Result<IReadOnlyList<ChapterSnapshotDto>>.Failure($"Chapter {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<IReadOnlyList<ChapterSnapshotDto>>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var rows = await _db.ChapterSnapshots.AsNoTracking()
             .Where(s => s.ChapterId == q.ChapterId)

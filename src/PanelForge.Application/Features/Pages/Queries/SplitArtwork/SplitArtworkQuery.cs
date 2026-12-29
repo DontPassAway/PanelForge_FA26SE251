@@ -45,7 +45,7 @@ public sealed class SplitArtworkQueryHandler : IRequestHandler<SplitArtworkQuery
                 select (ReadingDirection?)s.ReadingDirection)
             .FirstOrDefaultAsync(ct);
         if (direction is null)
-            return Result<PanelSplitResult>.Failure($"Page {query.PageId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PanelSplitResult>.Failure("Trang này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // Cùng giới hạn với artwork: đây là ảnh trang Artist sắp tải lên
         var size = query.SizeBytes ?? (query.ImageStream.CanSeek ? query.ImageStream.Length : 0);

@@ -53,7 +53,7 @@ internal sealed class ChapterCastRevisionChange
         if (chapter == null)
         {
             return Result<Applied>.Failure(
-                $"Chương {chapterId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         }
 
         if (chapter.ScriptStatus == ScriptStatus.Frozen || chapter.IsScriptFrozen)
@@ -69,7 +69,7 @@ internal sealed class ChapterCastRevisionChange
         if (entry == null)
         {
             return Result<Applied>.Failure(
-                $"Mục BibleEntry {bibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Mục Bible này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
         }
 
         var binding = await _dbContext.ChapterBibleBindings
@@ -88,7 +88,7 @@ internal sealed class ChapterCastRevisionChange
             if (targetRevision == null)
             {
                 return Result<Applied>.Failure(
-                    $"Revision {revisionId.Value} không thuộc mục Bible '{entry.Name}'.", ResultErrorCodes.Conflict);
+                    $"Phiên bản đã chọn không thuộc mục Bible '{entry.Name}'.", ResultErrorCodes.Conflict);
             }
 
             // Gắn bản do Writer tự chọn (kể cả chưa khoá)

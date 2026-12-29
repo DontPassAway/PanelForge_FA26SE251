@@ -74,7 +74,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
 
         var workspaceId = await AiRunHelpers.WorkspaceOfSeriesAsync(_db, cmd.SeriesId, ct);
         if (workspaceId is null)
-            return AiRunHelpers.Fail<RunWorkflowResponse>($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+            return AiRunHelpers.Fail<RunWorkflowResponse>("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // Quyền theo vai trò: Backend tự tra từ membership, không tin role/agent do client gửi
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct);
@@ -93,7 +93,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         var chapter = await _db.Chapters.AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == cmd.ChapterId && c.SeriesId == cmd.SeriesId, ct);
         if (chapter is null)
-            return AiRunHelpers.Fail<RunWorkflowResponse>($"Chapter {cmd.ChapterId} không thuộc Series.", ResultErrorCodes.NotFound);
+            return AiRunHelpers.Fail<RunWorkflowResponse>("Chương này không thuộc Series đang mở.", ResultErrorCodes.NotFound);
 
         var brief = cmd.Brief;
         if (cmd.RevisionOfSuggestionId is { } revisionOf)
@@ -124,8 +124,8 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
                 .FirstOrDefaultAsync(ct);
             if (chapter.VersionVector != cmd.ChapterVersion || latestScriptRevisionId != cmd.BaseScriptRevisionId)
                 return AiRunHelpers.Fail<RunWorkflowResponse>(
-                    $"Version nguồn đã cũ (chapterVersion hiện tại = {chapter.VersionVector}, scriptRevision hiện tại = {latestScriptRevisionId?.ToString() ?? "null"}). Tải lại rồi chạy lại.",
-                    ResultErrorCodes.Conflict);
+                    "Kịch bản hoặc chương đã đổi từ lúc bạn mở. Tải lại rồi chạy lại.",
+                    ResultErrorCodes.StaleData);
         }
 
         // Quyền + trạng thái AI của Workspace.
@@ -140,8 +140,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
                 workspaceId.Value, "AiAgents.RunWorkflow", availability.BlockedReason!.Value,
                 ErrorMessage: availability.Message, UserId: cmd.UserId), ct);
             return AiRunHelpers.Fail<RunWorkflowResponse>(availability.Message ?? "AI không khả dụng.",
-                availability.BlockedReason == AiUsageStatus.QuotaExceeded
-                    ? ResultErrorCodes.AiQuotaExceeded : ResultErrorCodes.AiDisabled);
+                availability.ErrorCode);
         }
         var route = await AiRoutes.ResolveAsync(_db, _keyProtector, AiCapability.Text, ct);
         if (!route.IsSuccess)
@@ -167,7 +166,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         {
             await _usage.RecordAsync(new AiUsageEntry(workspaceId.Value, "AiAgents.RunWorkflow", started.BlockedReason!.Value,
                 ErrorMessage: started.Message, UserId: cmd.UserId), ct);
-            return AiRunHelpers.Fail<RunWorkflowResponse>(started.Message!, ResultErrorCodes.AiQuotaExceeded);
+            return AiRunHelpers.Fail<RunWorkflowResponse>(started.Message!, started.ErrorCode);
         }
 
         var run = AiWorkflowRun.Create(

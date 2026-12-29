@@ -141,7 +141,7 @@ public sealed class BibleController : ControllerBase
             if (result.ErrorCode == ResultErrorCodes.NotFound || result.ErrorMessage?.Contains("không tồn tại") == true)
                 return NotFound(new { error = result.ErrorMessage });
 
-            if (result.ErrorCode == ResultErrorCodes.Conflict)
+            if (result.ErrorCode is ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked)
                 return Conflict(new { error = result.ErrorMessage, code = result.ErrorCode });
 
             return BadRequest(new { error = result.ErrorMessage });
@@ -191,7 +191,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -239,7 +239,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict or ResultErrorCodes.ScriptFrozen => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or ResultErrorCodes.ScriptFrozen => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -280,7 +280,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -382,7 +382,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -415,7 +415,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -472,7 +472,7 @@ public sealed class BibleController : ControllerBase
     {
         ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
         ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-        ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+        ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
         _ => BadRequest(new { error = result.ErrorMessage })
     };
 
@@ -500,7 +500,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -579,7 +579,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -614,7 +614,7 @@ public sealed class BibleController : ControllerBase
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
                 ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -648,7 +648,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -784,7 +784,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -867,7 +867,7 @@ public sealed class BibleController : ControllerBase
             return result.ErrorCode switch
             {
                 ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-                ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+                ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
                 _ => BadRequest(new { error = result.ErrorMessage })
             };
         }
@@ -986,7 +986,7 @@ public sealed class BibleController : ControllerBase
         return result.ErrorCode switch
         {
             ResultErrorCodes.NotFound => NotFound(new { error = result.ErrorMessage }),
-            ResultErrorCodes.Conflict => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
+            ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked => Conflict(new { error = result.ErrorMessage, code = result.ErrorCode }),
             ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { error = result.ErrorMessage }),
             _ => BadRequest(new { error = result.ErrorMessage })
         };

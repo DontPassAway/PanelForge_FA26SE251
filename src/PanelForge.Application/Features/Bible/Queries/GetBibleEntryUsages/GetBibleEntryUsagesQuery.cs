@@ -37,7 +37,7 @@ public sealed class GetBibleEntryUsagesQueryHandler : IRequestHandler<GetBibleEn
 
         if (entry == null)
             return Result<IReadOnlyList<BibleEntryUsageDto>>.Failure(
-                $"Mục BibleEntry {request.BibleEntryId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Mục Bible này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var linkedLineIds = await _dbContext.ScriptLineBibleLinks
             .Where(l => l.BibleEntryId == entry.Id && !l.IsDeleted)

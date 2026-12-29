@@ -81,6 +81,15 @@ public class PublicCatalogQueryTests
     }
 
     [Fact]
+    public async Task List_ShouldFindByStudioName()
+    {
+        var studioName = _db.StudioWorkspaces.Single().Name;
+
+        var result = await new GetPublicCatalogQueryHandler(_db).Handle(new GetPublicCatalogQuery(Search: studioName.ToUpperInvariant()), default);
+        result.Value!.Items.Should().ContainSingle().Which.Id.Should().Be(_published.Id);
+    }
+
+    [Fact]
     public async Task List_ShouldFilterBySearchAndGenre()
     {
         var handler = new GetPublicCatalogQueryHandler(_db);

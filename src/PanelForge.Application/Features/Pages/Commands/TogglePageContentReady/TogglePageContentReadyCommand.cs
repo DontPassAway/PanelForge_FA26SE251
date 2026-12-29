@@ -28,7 +28,7 @@ public sealed class MarkPageContentReadyCommandHandler : IRequestHandler<MarkPag
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<PageDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, chapter.SeriesId, ct);
@@ -37,7 +37,7 @@ public sealed class MarkPageContentReadyCommandHandler : IRequestHandler<MarkPag
 
         var page = await _db.Pages.FirstOrDefaultAsync(p => p.Id == cmd.PageId && p.ChapterId == cmd.ChapterId, ct);
         if (page is null)
-            return Result<PageDto>.Failure($"Trang {cmd.PageId} không tồn tại trong chương này.", ResultErrorCodes.NotFound);
+            return Result<PageDto>.Failure("Trang này không tồn tại trong chương hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         page.MarkContentReady(cmd.UserId);
         await _db.SaveChangesAsync(ct);
@@ -78,7 +78,7 @@ public sealed class UnmarkPageContentReadyCommandHandler : IRequestHandler<Unmar
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<PageDto>.Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<PageDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var workspaceId = await _db.Series.AsNoTracking().Where(s => s.Id == chapter.SeriesId).Select(s => s.WorkspaceId).FirstAsync(ct);
         var role = await _auth.GetSeriesMemberRoleAsync(cmd.UserId, chapter.SeriesId, ct);
@@ -87,7 +87,7 @@ public sealed class UnmarkPageContentReadyCommandHandler : IRequestHandler<Unmar
 
         var page = await _db.Pages.FirstOrDefaultAsync(p => p.Id == cmd.PageId && p.ChapterId == cmd.ChapterId, ct);
         if (page is null)
-            return Result<PageDto>.Failure($"Trang {cmd.PageId} không tồn tại trong chương này.", ResultErrorCodes.NotFound);
+            return Result<PageDto>.Failure("Trang này không tồn tại trong chương hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         page.UnmarkContentReady();
         await _db.SaveChangesAsync(ct);

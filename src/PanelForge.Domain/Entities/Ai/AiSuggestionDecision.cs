@@ -27,7 +27,7 @@ public class AiSuggestionDecision : BaseEntity
         if (decision is AiSuggestionStatus.Pending) throw new ArgumentException("Quyết định không hợp lệ.", nameof(decision));
         // Đề xuất cấp Series (metadata phát hành) không có content revision của chương; provenance = payload (giá trị cũ + mới) + audit log Series
         if (decision == AiSuggestionStatus.Accepted && resultRevisionId is null && !appliesOutsideContent)
-            throw new ArgumentException("Accept phải kèm content revision (BR-10).", nameof(resultRevisionId));
+            throw new ArgumentException("Accept phải kèm content revision.", nameof(resultRevisionId));
 
         return new AiSuggestionDecision
         {

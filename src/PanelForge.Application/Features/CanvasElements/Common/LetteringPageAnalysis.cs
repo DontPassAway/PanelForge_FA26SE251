@@ -82,8 +82,8 @@ public static class LetteringPageAnalysis
             .Select(l => new LineFacts(l.DialogueText ?? l.StageDirection, null, l.LineOrder, l.ChapterId))
             .FirstOrDefaultAsync(ct);
 
-        if (line is null) return (null, $"ScriptLine {lineId} không tồn tại.", PanelForge.Application.Common.ResultErrorCodes.NotFound);
-        if (line.ChapterId != page.ChapterId) return (null, $"ScriptLine {lineId} không thuộc Chapter của Page {page.Id}.", null);
+        if (line is null) return (null, "Dòng kịch bản này không tồn tại hoặc đã bị xoá.", PanelForge.Application.Common.ResultErrorCodes.NotFound);
+        if (line.ChapterId != page.ChapterId) return (null, "Dòng kịch bản này không thuộc chương của trang.", null);
         return (line, null, null);
     }
 }

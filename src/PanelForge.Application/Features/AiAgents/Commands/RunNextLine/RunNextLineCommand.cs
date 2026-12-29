@@ -47,7 +47,7 @@ public sealed class RunNextLineCommandHandler(
             return Fail($"Dòng {kind} không có người nói.", ResultErrorCodes.Validation);
 
         var workspaceId = await AiRunHelpers.WorkspaceOfSeriesAsync(db, cmd.SeriesId, ct);
-        if (workspaceId is null) return Fail($"Series {cmd.SeriesId} không tồn tại.", ResultErrorCodes.NotFound);
+        if (workspaceId is null) return Fail("Series này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // BR-07: vai trò do Backend tra từ membership
         var role = await auth.GetSeriesMemberRoleAsync(cmd.UserId, cmd.SeriesId, ct);

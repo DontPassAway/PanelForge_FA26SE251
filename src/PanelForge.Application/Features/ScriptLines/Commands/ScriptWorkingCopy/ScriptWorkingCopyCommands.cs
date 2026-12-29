@@ -60,7 +60,7 @@ public sealed class ScriptWorkingCopyHandlers :
         var latestId = await LatestVersionIdAsync(cmd.ChapterId, ct);
         // Nháp dựng trên bản cũ mà vẫn ghi thì lần Lưu sau sẽ đè mất phiên bản người khác vừa lưu/khôi phục
         if (cmd.Body.BaseVersionId != latestId)
-            return Fail("Kịch bản vừa được lưu ở phiên bản khác. Tải lại rồi tiếp tục.", ResultErrorCodes.Conflict);
+            return Fail("Kịch bản vừa được lưu ở phiên bản khác. Tải lại rồi tiếp tục.", ResultErrorCodes.StaleData);
 
         var pages = cmd.Body.Pages ?? [];
         var json = JsonSerializer.Serialize(pages, Json);

@@ -27,10 +27,15 @@ public interface IAiUsageService
     Task<AiUsageRecord> RecordAsync(AiUsageEntry entry, CancellationToken cancellationToken = default);
 }
 
-public sealed record AiAvailability(bool IsAvailable, AiUsageStatus? BlockedReason, string? Message)
+public sealed record AiAvailability(bool IsAvailable, AiUsageStatus? BlockedReason, string? Message, bool OutOfTokens = false)
 {
     public static AiAvailability Available() => new(true, null, null);
-    public static AiAvailability Blocked(AiUsageStatus reason, string message) => new(false, reason, message);
+    public static AiAvailability Blocked(AiUsageStatus reason, string message, bool outOfTokens = false) =>
+        new(false, reason, message, outOfTokens);
+
+    /// <summary>Mã lỗi trả cho client khi bị chặn.</summary>
+    public string ErrorCode => BlockedReason != AiUsageStatus.QuotaExceeded ? ResultErrorCodes.AiDisabled
+        : OutOfTokens ? ResultErrorCodes.AiTokensExhausted : ResultErrorCodes.AiQuotaExceeded;
 }
 
 public sealed record AiUsageEntry(

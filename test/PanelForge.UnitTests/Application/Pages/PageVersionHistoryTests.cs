@@ -169,7 +169,7 @@ public class PageVersionHistoryTests
     [Fact]
     public async Task Restore_RejectsStaleVersion_ReadOnlyChapter_AndInvalidTarget()
     {
-        (await Restore(version: 3, expected: 4)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await Restore(version: 3, expected: 4)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         (await Restore(version: 5, expected: 5)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await Restore(version: 0, expected: 5)).ErrorCode.Should().Be(ResultErrorCodes.Validation);
 

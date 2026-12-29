@@ -198,7 +198,7 @@ public class BibleEntry : BaseEntity
     public void RenameBeforeFirstLock(string newName)
     {
         if (HasLockedRevision)
-            throw new InvalidOperationException("Không thể đổi tên mục Bible sau khi đã có phiên bản khoá Canon.");
+            throw new InvalidOperationException("Mục Bible này đã có thiết kế khoá Canon nên không đổi tên được.");
         ArgumentException.ThrowIfNullOrWhiteSpace(newName);
 
         Name = newName.Trim();

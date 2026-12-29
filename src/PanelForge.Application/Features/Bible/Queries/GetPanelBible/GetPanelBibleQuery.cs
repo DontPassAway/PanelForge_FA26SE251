@@ -42,7 +42,7 @@ public sealed class GetPanelBibleQueryHandler : IRequestHandler<GetPanelBibleQue
             .FirstOrDefaultAsync(cancellationToken);
 
         if (panelInfo is null)
-            return Result<IReadOnlyList<BibleEntryDto>>.Failure($"Panel {request.PanelId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<IReadOnlyList<BibleEntryDto>>.Failure("Khung tranh này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // Thu thập các dòng trong Panel
         var lines = await _dbContext.ScriptLines

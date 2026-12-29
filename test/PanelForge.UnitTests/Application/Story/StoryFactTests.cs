@@ -78,7 +78,7 @@ public class StoryFactTests
         Assert.Equal(ResultErrorCodes.Forbidden, (await Handler.Handle(new EndFactCommand(series.Id, reader, fact.Id, new(3, fact.RowVersion)), default)).ErrorCode);
         Assert.Equal(ResultErrorCodes.Forbidden, (await Handler.Handle(new DeleteFactCommand(series.Id, reader, fact.Id, fact.RowVersion), default)).ErrorCode);
         Assert.Equal("Injured", (await Handler.Handle(new UpdateFactCommand(series.Id, writer, fact.Id, edit), default)).Value!.Value);
-        Assert.Equal(ResultErrorCodes.Conflict, (await Handler.Handle(new DeleteFactCommand(series.Id, writer, fact.Id, fact.RowVersion + 1), default)).ErrorCode);
+        Assert.Equal(ResultErrorCodes.StaleData, (await Handler.Handle(new DeleteFactCommand(series.Id, writer, fact.Id, fact.RowVersion + 1), default)).ErrorCode);
         Assert.Single((await Handler.Handle(new GetFactsQuery(series.Id, reader, hero.Id, 99), default)).Value!);
         Assert.True((await Handler.Handle(new EndFactCommand(series.Id, writer, fact.Id, new(3, fact.RowVersion)), default)).IsSuccess);
         Assert.Empty((await Handler.Handle(new GetFactsQuery(series.Id, reader, hero.Id, 1.4m), default)).Value!);

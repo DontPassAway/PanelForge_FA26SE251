@@ -86,8 +86,8 @@ public class RunWorkflowCommandTests
     {
         var h = await AiHarness.CreateAsync();
 
-        (await h.RunHandler().Handle(h.RunCommand(chapterVersion: 7), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
-        (await h.RunHandler().Handle(h.RunCommand(baseScriptRevision: Guid.NewGuid()), default)).ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await h.RunHandler().Handle(h.RunCommand(chapterVersion: 7), default)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
+        (await h.RunHandler().Handle(h.RunCommand(baseScriptRevision: Guid.NewGuid()), default)).ErrorCode.Should().Be(ResultErrorCodes.StaleData);
         h.Db.AiWorkflowRuns.Count().Should().Be(0);
     }
 

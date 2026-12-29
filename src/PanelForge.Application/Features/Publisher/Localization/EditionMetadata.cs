@@ -177,7 +177,7 @@ public sealed class SetSeriesEditionMetadataCommandHandler
         if (chapterInputs.Select(c => c.ChapterId).Distinct().Count() != chapterInputs.Count)
             return Invalid("Mỗi chương chỉ được gửi một lần.");
         if (chapterInputs.FirstOrDefault(c => c.Title?.Trim().Length > ChapterEdition.MaxLocalizedTitleLength) is { } tooLong)
-            return Invalid($"Tên chương {tooLong.ChapterId} tối đa {ChapterEdition.MaxLocalizedTitleLength} ký tự.");
+            return Invalid($"Tên chương tối đa {ChapterEdition.MaxLocalizedTitleLength} ký tự.");
 
         var chapterIds = chapterInputs.Select(c => c.ChapterId).ToList();
         var editions = chapterIds.Count == 0
@@ -325,7 +325,7 @@ public sealed class SetSeriesEditionCoverCommandHandler
         catch (DbUpdateException)
         {
             return Result<SeriesEditionMetadataDto>.Failure(
-                PanelForge.Application.Features.Assets.Common.StorageQuota.ConcurrentMessage, ResultErrorCodes.Conflict);
+                PanelForge.Application.Features.Assets.Common.StorageQuota.ConcurrentMessage, ResultErrorCodes.StaleData);
         }
         return await EditionLocalization.ReadAsync(_db, series.Id, language, ct);
     }

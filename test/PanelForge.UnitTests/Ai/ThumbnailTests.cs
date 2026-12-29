@@ -28,7 +28,7 @@ public sealed class ThumbnailTests
             var result = await handler.Handle(new RunThumbnailCommand(AiDemoSeeder.SeriesId, panelId, user, null), default);
 
             result.ErrorCode.Should().Be(ResultErrorCodes.Forbidden);
-            result.ErrorMessage.Should().Be("Sinh thumbnail cho Artist đã gỡ (Q45); ảnh AI do Editor sinh ở AI Studio.");
+            result.ErrorMessage.Should().Be("Tính năng sinh thumbnail cho Artist đã gỡ.");
         }
 
         (await h.Db.AiWorkflowRuns.CountAsync()).Should().Be(0);

@@ -89,7 +89,7 @@ public sealed class AddWorkspaceMemberCommandHandler
             // BR-07: Administrator không có dòng workspace_members ở bất kỳ Studio nào
             if (targetUser.Role == SystemRole.Admin)
                 return Result<WorkspaceMemberDto>.Failure(
-                    "Administrator không được phép tham gia Workspace với tư cách thành viên (BR-07).");
+                    "Administrator không được phép tham gia Workspace với tư cách thành viên.");
 
             // Đã được mời trước đó nhưng chưa kích hoạt: cấp OTP mới để lời mời lần này dùng được
             if (targetUser.IsPendingInvitation)

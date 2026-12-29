@@ -72,7 +72,7 @@ public sealed class ReviewAiPageCommandHandler : IRequestHandler<ReviewAiPageCom
         if (page.State == AiPageState.Empty)
             return Fail($"Trang {page.PageNumber} chưa có ảnh AI nào để trả sửa.", ResultErrorCodes.Conflict);
         if (page.ImageContributorIds.Contains(cmd.UserId))
-            return Fail("Bạn đã sinh hoặc chốt ảnh của trang này nên không tự duyệt được (BR-06).", ResultErrorCodes.Forbidden);
+            return Fail("Bạn đã sinh hoặc chốt ảnh của trang này nên không tự duyệt được.", ResultErrorCodes.Forbidden);
 
         var review = AiPageReview.Create(series.WorkspaceId, series.Id, chapter.Id, page.PageId, cmd.Decision, note, cmd.UserId);
         _db.AiPageReviews.Add(review);

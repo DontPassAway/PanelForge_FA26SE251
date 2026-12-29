@@ -285,7 +285,7 @@ public class ConsistencyCheckTests
 
         var noReason = await triage.Handle(new(f.Chapter.Id, finding.Id, f.UserId, ConsistencyFindingStatus.Ignored, " "), default);
         noReason.ErrorCode.Should().Be(ResultErrorCodes.Validation);
-        noReason.ErrorMessage.Should().Contain("BR-21");
+        noReason.ErrorMessage.Should().Contain("ghi lý do");
 
         (await triage.Handle(new(f.Chapter.Id, finding.Id, f.UserId, ConsistencyFindingStatus.Rejected, null), default))
             .IsSuccess.Should().BeTrue();

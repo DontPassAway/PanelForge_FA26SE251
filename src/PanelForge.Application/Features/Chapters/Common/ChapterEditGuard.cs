@@ -28,5 +28,5 @@ internal static class ChapterEditGuard
     private static string? Reason(ChapterStatus? status) =>
         status is null or ChapterStatus.PreProduction or ChapterStatus.InProduction
             ? null
-            : $"Chương đang ở trạng thái {status}, nội dung chỉ đọc (BR-12). Mở lại chương kèm lý do để sửa.";
+            : $"Chương đang ở trạng thái {status}, nội dung chỉ đọc. Mở lại chương kèm lý do để sửa.";
 }

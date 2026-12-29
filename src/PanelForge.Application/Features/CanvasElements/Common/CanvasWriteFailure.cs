@@ -8,8 +8,8 @@ internal static class CanvasWriteFailure
 {
     public static Result<T> From<T>(Exception error) => Result<T>.Failure(error.Message, error switch
     {
-        ConcurrentPageUpdateException => ResultErrorCodes.Conflict,
-        CanvasEditException { Code: Page.ElementVersionConflictCode } => ResultErrorCodes.Conflict,
+        ConcurrentPageUpdateException => ResultErrorCodes.StaleData,
+        CanvasEditException { Code: Page.ElementVersionConflictCode } => ResultErrorCodes.StaleData,
         CanvasEditException { Code: Page.MissingElementCode } => ResultErrorCodes.NotFound,
         CanvasEditException edit => edit.Code,
         _ => null

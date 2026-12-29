@@ -181,6 +181,26 @@ public class ContentRulesTests
     }
 
     [Fact]
+    public void OutputParser_DropsSurplusClosingBrackets_ButNeverInventsMissingParts()
+    {
+        // Dạng hỏng thật của SMP-059/063 (NFR-05): đóng đối tượng gốc sớm rồi mới tới "summary"
+        const string surplus = """{"findings":[{"severity":"Blocking","description":"có }] và \" trong chuỗi","lineKeys":["L1"]}]}],"summary":"s"}""";
+        var ok = OutputParser.Parse<PanelForge.AI.Agents.ContinuityOutput>(surplus, out var e1);
+        e1.Should().BeNull();
+        ok!.Summary.Should().Be("s");
+        ok.Findings!.Single()!.Description.Should().Be("có }] và \" trong chuỗi");
+
+        foreach (var broken in new[] { """{"findings":[{"severity":"Blocking"}""", """{"summary":"a"} {"summary":"b"}""", """{"findings":[,],"summary":"s"}""" })
+        {
+            OutputParser.Parse<PanelForge.AI.Agents.ContinuityOutput>(broken, out var e2).Should().BeNull(broken);
+            e2.Should().Contain("JSON không hợp lệ");
+        }
+
+        // Trường cấm vẫn bị phát hiện khi JSON chỉ hỏng vì dấu ngoặc thừa
+        OutputParser.HasProperty("""{"pages":[{"panels":[{"elements":[]}]}]}],"notes":"n"}""", "elements").Should().BeTrue();
+    }
+
+    [Fact]
     public void Review_InvalidSeverity_IsRejected()
     {
         var valid = new ReviewReport(1, RunId, "Approve", "Tốt", [], [new ReviewItem("Chapter", "Info", "Ổn", [L1])], null);

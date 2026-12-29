@@ -18,7 +18,7 @@ public sealed class ConcurrencyConflictFilter : IExceptionFilter
         context.Result = new ConflictObjectResult(new
         {
             error = "Dữ liệu vừa được người khác thay đổi. Hãy tải lại rồi thử lại.",
-            code = ResultErrorCodes.Conflict
+            code = ResultErrorCodes.StaleData
         });
         context.ExceptionHandled = true;
     }

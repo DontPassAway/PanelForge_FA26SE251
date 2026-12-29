@@ -39,7 +39,7 @@ public sealed class UpdateCanvasSettingsCommandHandler
         // 1. Nạp Page từ Marten Event Store
         var page = await _pageRepository.GetAsync(command.PageId, cancellationToken);
         if (page is null)
-            return Result<bool>.Failure($"Page {command.PageId} không tồn tại.");
+            return Result<bool>.Failure("Trang này không tồn tại hoặc đã bị xoá.");
         if (await ChapterEditGuard.ReadOnlyReasonAsync(_dbContext, page.ChapterId, cancellationToken) is { } readOnly)
             return Result<bool>.Failure(readOnly, ResultErrorCodes.ChapterReadOnly);
         if (await WorkScopeGuard.AwaitingReviewAsync(_dbContext, page.ChapterId, page.Id, cancellationToken) is { } pending)

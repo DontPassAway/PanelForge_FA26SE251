@@ -541,6 +541,43 @@ public class ImageConsistencyServiceTests
         fixture.VerifyNoAiCall();
     }
 
+    [Theory]
+    [InlineData(AiUsageStatus.QuotaExceeded, false, "AI_QUOTA_EXCEEDED")]
+    [InlineData(AiUsageStatus.QuotaExceeded, true, "AI_TOKENS_EXHAUSTED")]
+    [InlineData(AiUsageStatus.Disabled, false, "AI_DISABLED")]
+    public async Task BlockedAi_KeepsErrorCode_ForPanelAndPageChecks(AiUsageStatus reason, bool outOfTokens, string code)
+    {
+        var fixture = new TestFixture(Reply(0.9m));
+        fixture.UsageServiceMock.Setup(u => u.TryStartRequestAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AiAvailability.Blocked(reason, "Bị chặn", outOfTokens));
+
+        var panel = await new PanelForge.Application.Features.Consistency.Commands.CheckPanelImageConsistency.CheckPanelImageConsistencyCommandHandler(
+            fixture.Db, fixture.CreateService()).Handle(new(fixture.Panel.Id, Guid.NewGuid(), null, null), default);
+        var page = await new PanelForge.Application.Features.Consistency.Commands.CheckPageVisualContinuity.CheckPageVisualContinuityCommandHandler(
+            fixture.Db, fixture.CreateService()).Handle(new(fixture.Panel.PageId, Guid.NewGuid()), default);
+
+        panel.ErrorCode.Should().Be(code);
+        page.ErrorCode.Should().Be(code);
+        fixture.VerifyNoAiCall();
+    }
+
+    [Theory]
+    [InlineData("AI_TOKENS_EXHAUSTED", 429)]
+    [InlineData("AI_QUOTA_EXCEEDED", 429)]
+    [InlineData("AI_UNAVAILABLE", 503)]
+    [InlineData("AI_DISABLED", 403)]
+    public async Task PanelCheck_MapsAiErrors_ToHttpStatus(string code, int status)
+    {
+        var mediator = new Mock<MediatR.IMediator>();
+        mediator.Setup(m => m.Send(It.IsAny<PanelForge.Application.Features.Consistency.Commands.CheckPanelImageConsistency.CheckPanelImageConsistencyCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PanelForge.Application.Common.Result<ImageConsistencyResultDto>.Failure("lỗi", code));
+        var controller = new PanelsController(mediator.Object) { ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() } };
+
+        var result = await controller.CheckImageConsistency(Guid.NewGuid(), null, null, CancellationToken.None);
+
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(status);
+    }
+
     [Fact]
     public async Task VisionAgent_ParsesModelJson_AndRejectsMissingScore()
     {

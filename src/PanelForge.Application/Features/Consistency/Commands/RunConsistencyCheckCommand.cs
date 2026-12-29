@@ -40,7 +40,7 @@ public sealed class RunConsistencyCheckCommandHandler
     {
         var chapter = await _db.Chapters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Result<ConsistencyCheckResultDto>.Failure($"Chapter {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ConsistencyCheckResultDto>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         // Một lượt kiểm mỗi chương tại một thời điểm (nút Kiểm tra, ApproveChapter, Gate 1, Accept AI, triage cùng khoá này):
         // hai lượt song song từng cùng chèn một fingerprint → vi phạm unique index → 500. Mọi nơi gọi đều chạy trong transaction.

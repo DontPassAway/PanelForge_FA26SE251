@@ -38,7 +38,7 @@ public sealed class GetEditionPagesQueryHandler
     {
         var chapter = await _db.Chapters.AsNoTracking().Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == q.ChapterId, ct);
         if (chapter is null)
-            return Result<List<PageTranslationStatusDto>>.Failure($"Chương {q.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<List<PageTranslationStatusDto>>.Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var normLang = ContentLanguages.Normalize(q.LanguageCode);
         if (string.IsNullOrWhiteSpace(q.LanguageCode) || normLang is null || !chapter.Series.ReleaseLanguages.Contains(normLang)

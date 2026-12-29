@@ -30,7 +30,7 @@ public sealed class IssueArtworkAccessLinkCommandHandler
         // Lọc theo ChapterId của route để chặn IDOR giữa các Workspace
         if (!await _db.AssetReferences.AsNoTracking()
                 .AnyAsync(r => r.Id == cmd.AssetReferenceId && r.ChapterId == cmd.ChapterId, ct))
-            return Result<ArtworkAccessLinkDto>.Failure($"Artwork {cmd.AssetReferenceId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Result<ArtworkAccessLinkDto>.Failure("Ảnh này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var token = _signer.Create(cmd.AssetReferenceId, cmd.UserId, LinkLifetime);
         return Result<ArtworkAccessLinkDto>.Success(new ArtworkAccessLinkDto(

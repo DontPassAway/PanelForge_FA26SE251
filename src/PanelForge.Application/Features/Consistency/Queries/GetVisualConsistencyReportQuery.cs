@@ -34,7 +34,7 @@ public sealed class GetVisualConsistencyReportQueryHandler
             .FirstOrDefaultAsync(c => c.Id == query.ChapterId, ct);
         if (chapter is null)
             return Result<VisualConsistencyReportDto>.Failure(
-                $"Chapter {query.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+                "Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var threshold = query.Threshold ?? ConsistencyChecker.DefaultVisualSimilarityThreshold;
         return Result<VisualConsistencyReportDto>.Success(await BuildAsync(_db, chapter, threshold, null, null, ct));

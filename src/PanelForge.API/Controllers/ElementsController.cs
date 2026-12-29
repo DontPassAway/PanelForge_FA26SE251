@@ -292,7 +292,7 @@ public sealed class ElementsController : ControllerBase
     private IActionResult Failure(string? message, string? code) => code switch
     {
         ResultErrorCodes.PageAwaitingReview => Conflict(new { error = message, code }),
-        ResultErrorCodes.ChapterReadOnly or ResultErrorCodes.PageApproved or ResultErrorCodes.Conflict or
+        ResultErrorCodes.ChapterReadOnly or ResultErrorCodes.PageApproved or ResultErrorCodes.Conflict or ResultErrorCodes.StaleData or ResultErrorCodes.CanonLocked or
             Page.DuplicateBindingCode => Conflict(new { message, code }),
         ResultErrorCodes.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message, code }),
         ResultErrorCodes.NotFound => NotFound(new { message }),

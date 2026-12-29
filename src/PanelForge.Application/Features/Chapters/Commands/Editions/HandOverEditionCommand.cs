@@ -28,7 +28,7 @@ public sealed class HandOverEditionCommandHandler : IRequestHandler<HandOverEdit
     {
         var chapter = await _db.Chapters.Include(c => c.Series).FirstOrDefaultAsync(c => c.Id == cmd.ChapterId, ct);
         if (chapter is null)
-            return Failure($"Chương {cmd.ChapterId} không tồn tại.", ResultErrorCodes.NotFound);
+            return Failure("Chương này không tồn tại hoặc đã bị xoá.", ResultErrorCodes.NotFound);
 
         var normLang = ContentLanguages.Normalize(cmd.LanguageCode);
         if (normLang is null)
@@ -38,7 +38,7 @@ public sealed class HandOverEditionCommandHandler : IRequestHandler<HandOverEdit
             .Include(e => e.TranslatorUser)
             .FirstOrDefaultAsync(e => e.ChapterId == chapter.Id && e.LanguageCode == normLang, ct);
         if (edition is null)
-            return Failure($"Ấn bản '{normLang}' của chương {chapter.Id} không tồn tại.", ResultErrorCodes.NotFound);
+            return Failure($"Chương này chưa có bản dịch '{normLang}' hoặc bản dịch không tồn tại.", ResultErrorCodes.NotFound);
 
         var originalLanguage = chapter.Series.OriginalLanguage;
         var isOriginal = normLang == ContentLanguages.Normalize(originalLanguage);
@@ -83,7 +83,7 @@ public sealed class HandOverEditionCommandHandler : IRequestHandler<HandOverEdit
     private async Task<string?> TranslationBlockerAsync(Chapter chapter, ChapterEdition edition, CancellationToken ct)
     {
         if (chapter.Status is not (ChapterStatus.ChapterApproved or ChapterStatus.HandedOffAndPublished))
-            return "Chương gốc phải được duyệt (ChapterApproved) trước khi bàn giao ấn bản dịch (BR-34).";
+            return "Chương gốc phải được duyệt trước khi bàn giao bản dịch.";
         if (edition.Status != EditionStatus.Approved)
             return $"Ấn bản '{edition.LanguageCode}' đang ở trạng thái {edition.Status}, chỉ bàn giao được khi Producer đã nghiệm thu (Approved).";
         if (edition.IsSourceOutdated)
