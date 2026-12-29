@@ -14,7 +14,7 @@ public enum WorkspaceRole
     Publisher,
     /// <summary>
     /// Thành viên Studio chưa có vai trò chuyên môn (spec D10). Vai trò Writer/Artist/Letterer/Editor chỉ gán theo
-    /// từng Series (<c>series_members.role</c>); ở cấp Studio chỉ có Producer hoặc Member.
+    /// từng Series qua khe việc (<c>series_work_slots</c>, plan 41); ở cấp Studio chỉ có Producer hoặc Member.
     /// </summary>
     Member
 }

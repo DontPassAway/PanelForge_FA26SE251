@@ -4653,69 +4653,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.ToTable("series_localizations", (string)null);
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SeriesMember", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<DateTime>("AssignedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("assigned_at");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("CreatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("created_by");
-
-                    b.Property<DateTime?>("DeletedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("deleted_at");
-
-                    b.Property<string>("DeletedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("deleted_by");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_deleted");
-
-                    b.Property<string>("Role")
-                        .IsRequired()
-                        .HasColumnType("varchar(30)")
-                        .HasColumnName("role");
-
-                    b.Property<Guid>("SeriesId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("series_id");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamptz")
-                        .HasColumnName("updated_at");
-
-                    b.Property<string>("UpdatedBy")
-                        .HasColumnType("text")
-                        .HasColumnName("updated_by");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("user_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UserId");
-
-                    b.HasIndex("SeriesId", "UserId")
-                        .IsUnique()
-                        .HasDatabaseName("ix_series_members_series_user")
-                        .HasFilter("is_deleted = false");
-
-                    b.ToTable("series_members", (string)null);
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.SeriesRating", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10033,25 +9970,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("Series");
                 });
 
-            modelBuilder.Entity("PanelForge.Domain.Entities.Content.SeriesMember", b =>
-                {
-                    b.HasOne("PanelForge.Domain.Entities.Content.Series", "Series")
-                        .WithMany("Members")
-                        .HasForeignKey("SeriesId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("PanelForge.Domain.Entities.Identity.User", "User")
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("Series");
-
-                    b.Navigation("User");
-                });
-
             modelBuilder.Entity("PanelForge.Domain.Entities.Content.SeriesRating", b =>
                 {
                     b.HasOne("PanelForge.Domain.Entities.Content.Series", null)
@@ -10778,8 +10696,6 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Navigation("Bible");
 
                     b.Navigation("Chapters");
-
-                    b.Navigation("Members");
 
                     b.Navigation("PipelineDefinition");
                 });

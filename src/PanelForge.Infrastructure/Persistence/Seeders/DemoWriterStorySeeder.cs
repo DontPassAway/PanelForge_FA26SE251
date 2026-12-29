@@ -17,7 +17,7 @@ namespace PanelForge.Infrastructure.Persistence.Seeders;
 /// <summary>
 /// Seed một bộ truyện gốc trong không gian viết riêng của mỗi Writer seed (writer@, writer2@), để demo luồng Writer:
 /// arc, tuyến truyện có dấu mốc S/H/E/P/R, một chương hồi tưởng, kịch bản có phiên bản đã Lưu và Series Bible có revision.
-/// Không gian riêng không có Gate 1 nên mọi chương ở Draft (không gửi duyệt, không khoá). Ghi một dòng series_members vai Writer cho chủ không gian; plan 41 M1 chép dòng này sang khe Script.
+/// Không gian riêng không có Gate 1 nên mọi chương ở Draft (không gửi duyệt, không khoá). Chủ không gian giữ khe Script của Series (plan 41).
 /// Idempotent theo Id bộ truyện; dùng lại không gian riêng sẵn có của Writer nếu đã có.
 /// </summary>
 public static class DemoWriterStorySeeder

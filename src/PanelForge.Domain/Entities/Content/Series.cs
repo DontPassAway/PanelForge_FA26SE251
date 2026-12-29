@@ -76,7 +76,6 @@ public class Series : BaseEntity
     public PipelineDefinition? PipelineDefinition { get; private set; }
 
     public ICollection<Chapter> Chapters { get; private set; } = [];
-    public ICollection<SeriesMember> Members { get; private set; } = [];
 
     private Series() { }
 
