@@ -92,11 +92,16 @@ public sealed class UpsertTranslationElementCommandHandler
             ticket = token.Length is > 0 and <= 32_768 ? _suggestionTokens?.Read(token) : null;
             if (ticket is null)
                 return Fail("Gợi ý đã hết hạn hoặc không hợp lệ. Hãy tạo gợi ý mới.", ResultErrorCodes.Conflict);
+            var target = page.ActiveTranslationLayer(lang).FirstOrDefault(e => e.SourceElementId == ticket.SourceId);
+            // Vé cấp khi trang chưa có lớp dịch: câu chấp nhận đầu tiên rẽ nhánh cả trang, nên bóng dịch của các câu còn lại
+            // xuất hiện sau vé. Bóng vừa rẽ nhánh, chưa ai ghi thì vé vẫn dùng được ("Dùng tất cả").
+            if (ticket.TargetId is null && target is { Version: 1, Disposition: null, Gloss: null } && string.IsNullOrWhiteSpace(target.Content))
+                ticket = ticket with { TargetId = target.ElementId, TargetVersion = target.Version };
+
             if (ticket.UserId != cmd.UserId || ticket.EditionId != edition.Id || ticket.PageId != page.Id
-                || cmd.ElementId != (ticket.TargetId ?? ticket.SourceId))
+                || cmd.ElementId is null || (cmd.ElementId != ticket.SourceId && cmd.ElementId != ticket.TargetId))
                 return Fail("Gợi ý không thuộc bóng dịch này.", ResultErrorCodes.Conflict);
 
-            var target = page.ActiveTranslationLayer(lang).FirstOrDefault(e => e.SourceElementId == ticket.SourceId);
             if (!page.Elements.TryGetValue(ticket.SourceId, out var source) || source.IsRemoved
                 || source.Version != ticket.SourceVersion || target?.ElementId != ticket.TargetId
                 || target?.Version != ticket.TargetVersion

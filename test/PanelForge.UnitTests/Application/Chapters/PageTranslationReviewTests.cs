@@ -247,6 +247,64 @@ public class PageTranslationReviewTests
         _pages.Verify(p => p.SaveAsync(It.IsAny<Page>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    /// <summary>"Dùng tất cả" trên trang chưa có lớp dịch: câu đầu rẽ nhánh cả trang, vé của các câu sau vẫn phải dùng được.</summary>
+    [Fact]
+    public async Task AcceptAll_OnPageWithoutLayer_SavesEveryLine_ButNotOverManualEdit()
+    {
+        var page = Page.CreateNew(_chapter.Id, 3, default, 1200, 1800, 300);
+        foreach (var (text, i) in new[] { "Một", "Hai", "Ba", "Bốn" }.Select((t, i) => (t, i)))
+            page.AddElement("SPEECH_BALLOON", 50, 50 + i * 200, 200, 100, i + 1, _producerId, content: text);
+        page.SetVersion(4);
+        _db.Pages.Add(page);
+        AddTranslationReadyTasks(page.Id);
+        _pages.Setup(p => p.GetAsync(page.Id, It.IsAny<CancellationToken>())).ReturnsAsync(page);
+        TranslationRouteFixture.Seed(_db);
+        await _db.SaveChangesAsync();
+
+        var sources = page.Elements.Values.OrderBy(e => e.ZIndex).ToArray();
+        var ai = TranslationRouteFixture.Ai(TranslationRouteFixture.Translate(t => "EN " + t));
+        var tokens = new TranslationSuggestionTokens(new EphemeralDataProtectionProvider());
+        var batch = await new AutoTranslateCommandHandler(_db, _pages.Object, tokens, ai.Usage.Object, ai.Settings, ai.Protector,
+            ai.Client.Object).Handle(new(_chapter.Id, "en", page.Id, Guid.NewGuid(), sources.Select(s => s.ElementId).ToArray(), _lettererId), default);
+        batch.IsSuccess.Should().BeTrue(batch.ErrorMessage);
+        var token = batch.Value!.Elements.ToDictionary(e => e.ElementId, e => e.AcceptanceToken);
+
+        var writer = new UpsertTranslationElementCommandHandler(_db, _pages.Object, tokens);
+        UpsertTranslationElementCommand Write(ElementState s, Guid elementId, int? version, string? acceptanceToken) =>
+            new(page.Id, "en", elementId, s.ElementType, s.X, s.Y, s.Width, s.Height, 0, s.ZIndex, "EN " + s.Content, null,
+                null, version, _lettererId, AcceptanceToken: acceptanceToken);
+        ElementState Target(ElementState s) => page.ActiveTranslationLayer("en").Single(e => e.SourceElementId == s.ElementId);
+
+        // Vé phải đi kèm id ô, nếu không sẽ thành thêm bóng mới
+        (await writer.Handle(Write(sources[0], sources[0].ElementId, null, token[sources[0].ElementId]) with { ElementId = null }, default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+
+        // Màn hình còn giữ id bóng gốc (câu 1, 2) hoặc đã tải lại và gửi id bóng dịch mới (câu 3)
+        foreach (var write in new[]
+        {
+            () => Write(sources[0], sources[0].ElementId, null, token[sources[0].ElementId]),
+            () => Write(sources[1], sources[1].ElementId, null, token[sources[1].ElementId]),
+            () => Write(sources[2], Target(sources[2]).ElementId, 1, token[sources[2].ElementId]),
+        })
+        {
+            var saved = await writer.Handle(write(), default);
+            saved.IsSuccess.Should().BeTrue(saved.ErrorMessage);
+        }
+        page.ActiveTranslationLayer("en").Should().HaveCount(4);
+        sources.Take(3).Select(s => Target(s).Content).Should().Equal("EN Một", "EN Hai", "EN Ba");
+
+        // Vé đã dùng, vé của câu khác và ô đã được gõ tay đều bị từ chối
+        (await writer.Handle(Write(sources[1], sources[1].ElementId, null, token[sources[1].ElementId]), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        (await writer.Handle(Write(sources[3], sources[3].ElementId, null, token[sources[1].ElementId]), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        var manual = await writer.Handle(Write(sources[3], Target(sources[3]).ElementId, 1, null) with { Text = "Gõ tay" }, default);
+        manual.IsSuccess.Should().BeTrue(manual.ErrorMessage);
+        (await writer.Handle(Write(sources[3], sources[3].ElementId, null, token[sources[3].ElementId]), default))
+            .ErrorCode.Should().Be(ResultErrorCodes.Conflict);
+        Target(sources[3]).Content.Should().Be("Gõ tay");
+    }
+
     [Fact]
     public async Task TranslationLifecycle_FallbackThroughReviewPricingAndReader()
     {
