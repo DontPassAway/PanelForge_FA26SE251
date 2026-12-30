@@ -18,4 +18,7 @@ public interface IAiClient
 
     /// <summary>So artwork panel với character sheet (vision, sync, không retry ở Backend). AI tắt/timeout → Succeeded = false.</summary>
     Task<VisionCompareResponse> CompareImagesAsync(VisionCompareRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>Rút mô tả ngoại hình từ ảnh thiết kế (vision, sync, không retry ở Backend). AI tắt/timeout → Succeeded = false.</summary>
+    Task<VisualDnaResponse> ExtractVisualDnaAsync(VisualDnaRequest request, CancellationToken cancellationToken = default);
 }

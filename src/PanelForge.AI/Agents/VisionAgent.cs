@@ -8,7 +8,8 @@ namespace PanelForge.AI.Agents;
 
 public sealed record VisionOutputDeviation(string? Aspect, string? Description, string? RegionHint, bool? Major = null);
 
-public sealed record VisionOutput(decimal? Score, List<VisionOutputDeviation>? Deviations, string? SummaryReason, bool? Comparable = null);
+public sealed record VisionOutput(decimal? Score, List<VisionOutputDeviation>? Deviations, string? SummaryReason, bool? Comparable = null,
+    List<string>? Flags = null, List<int>? PanelCounts = null);
 
 /// <summary>
 /// So artwork panel với character sheet (gọi model vision, sai JSON thì cho sửa một lần, qua cùng LlmGateway: timeout/retry/circuit breaker/giãn cách).
@@ -57,6 +58,7 @@ public sealed class VisionAgent(IChatClient chat)
             new DataContent(sheetBytes, req.CharacterSheet.MimeType),
             new TextContent("Ảnh 2:"),
             new DataContent(artworkBytes, req.Artwork.MimeType),
+            .. Notes(req).Select(n => new TextContent(n)),
             new TextContent("Hãy trả về JSON theo đúng định dạng đã nêu.")
         ];
         var options = new ChatOptions
@@ -108,7 +110,8 @@ public sealed class VisionAgent(IChatClient chat)
             return Fail("INVALID_OUTPUT", output is null ? $"Kết quả vision không đọc được: {error}" : "Kết quả vision thiếu score 0..1.", inTok, outTok);
 
         var kept = (output.Deviations ?? [])
-            .Where(d => !string.IsNullOrWhiteSpace(d.Description) && !NoDeviation.IsMatch(d.Description))
+            .Where(d => !string.IsNullOrWhiteSpace(d.Description) && !NoDeviation.IsMatch(d.Description)
+                && !(req.Monochrome && string.Equals(d.Aspect, "color", StringComparison.OrdinalIgnoreCase)))
             .Take(10).ToList();
         var deviations = kept
             .Select(d => new VisionDeviation(
@@ -118,6 +121,20 @@ public sealed class VisionAgent(IChatClient chat)
         if (kept.Any(d => d.Major == true) && score > MajorDeviationCap)
             score = MajorDeviationCap;
         return new VisionCompareResponse(true, Math.Round(score, 2), deviations, output.SummaryReason?.Trim(), req.Model,
-            inTok, outTok, started, DateTime.UtcNow, null, null);
+            inTok, outTok, started, DateTime.UtcNow, null, null,
+            Flags: VisionFlags.All.Where(HasFlag).ToList());
+
+        // Đo thật: trên cả trang, model nhẹ hay coi "có mặt ở hai khung" là vẽ trùng. Để nó đếm từng khung rồi code kết luận.
+        bool HasFlag(string flag) => req.WholePage && flag == VisionFlags.ExtraCharacter
+            ? output.PanelCounts?.Any(n => n > 1) == true
+            : output.Flags?.Contains(flag, StringComparer.OrdinalIgnoreCase) == true;
+    }
+
+    private static IEnumerable<string> Notes(VisionCompareRequest req)
+    {
+        if (req.WholePage)
+            yield return "Ảnh 2 là CẢ TRANG gồm nhiều khung: tìm mọi khung có đối tượng rồi chấm theo khung lệch nhất; ghi rõ khung nào trong regionHint. Với nhân vật, thêm trường \"panelCounts\": mảng số lần nhân vật này được vẽ trong TỪNG khung viền, theo thứ tự từ trên xuống (vd [1,0,2]). Không tự đặt extraCharacter và không trừ điểm vì số lần xuất hiện: hệ thống tự xét từ panelCounts.";
+        if (req.Monochrome)
+            yield return "Ảnh 2 là bản ĐƠN SẮC (chì hoặc mực): bỏ qua mọi khác biệt về màu, kể cả màu tóc, mắt, trang phục; chỉ so kiểu dáng và chi tiết.";
     }
 }

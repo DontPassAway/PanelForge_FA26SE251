@@ -93,13 +93,63 @@ public sealed record VisionCompareRequest(
     ImageReference Artwork,
     int SchemaVersion = AiProtocol.SchemaVersion,
     string? AccountId = null,
-    AiEndpoint? Fallback = null)
+    AiEndpoint? Fallback = null,
+    // TASK-453: artwork đơn sắc (chì, mực) thì không chấm màu; artwork là cả trang nhiều khung
+    bool Monochrome = false,
+    bool WholePage = false)
 {
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, CharacterName = {CharacterName}, Fallback = {Fallback}");
         return true;
     }
+}
+
+/// <summary>Backend → AI service (TASK-452): rút mô tả ngoại hình từ MỘT ảnh thiết kế. Category: xem <see cref="VisualDnaFields"/>. ApiKey không log.</summary>
+public sealed record VisualDnaRequest(
+    string Provider,
+    string Model,
+    string? ApiKey,
+    string Category,
+    string Name,
+    ImageReference Image,
+    int SchemaVersion = AiProtocol.SchemaVersion,
+    string? AccountId = null,
+    AiEndpoint? Fallback = null)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"Provider = {Provider}, Model = {Model}, ApiKey = ***, Category = {Category}, Name = {Name}, Fallback = {Fallback}");
+        return true;
+    }
+}
+
+/// <summary>Succeeded = true, VisualDna = null: AI đọc được ảnh nhưng ảnh không phải thiết kế của đối tượng.</summary>
+public sealed record VisualDnaResponse(
+    bool Succeeded,
+    string? VisualDna,
+    string Model,
+    long? PromptTokens,
+    long? CompletionTokens,
+    DateTime StartedAtUtc,
+    DateTime CompletedAtUtc,
+    string? ErrorCode,
+    string? ErrorMessage,
+    string? Provider = null,
+    bool IsFallbackUsed = false,
+    bool PrimaryAuthFailed = false);
+
+/// <summary>Các mục phải rút theo loại đối tượng, đúng thứ tự ghép vào prompt (thứ tự cố định để mọi nhân vật mô tả giống nhau).</summary>
+public static class VisualDnaFields
+{
+    private static readonly Dictionary<string, string[]> ByCategory = new(StringComparer.Ordinal)
+    {
+        ["Character"] = ["face", "hair", "build", "outfit", "signature"],
+        ["Location"] = ["structure", "fixtures", "colors"],
+        ["Prop"] = ["shape", "material", "colors", "details"]
+    };
+
+    public static IReadOnlyList<string>? For(string? category) => category is null ? null : ByCategory.GetValueOrDefault(category);
 }
 
 public sealed record VisionDeviation(string Aspect, string Description, string? RegionHint);
@@ -124,4 +174,14 @@ public sealed record VisionCompareResponse(
     bool Comparable = true,
     string? Provider = null,
     bool IsFallbackUsed = false,
-    bool PrimaryAuthFailed = false);
+    bool PrimaryAuthFailed = false,
+    // TASK-453: cờ chặn của nhân vật, xem VisionFlags
+    IReadOnlyList<string>? Flags = null);
+
+/// <summary>Cờ chặn khi chấm nhân vật (TASK-453): có một cờ là nháp AI không đạt, bất kể điểm.</summary>
+public static class VisionFlags
+{
+    public const string WrongCharacter = "wrongCharacter", ExtraCharacter = "extraCharacter",
+        OutfitMismatch = "outfitMismatch", HairOrFaceMismatch = "hairOrFaceMismatch";
+    public static readonly IReadOnlyList<string> All = [WrongCharacter, ExtraCharacter, OutfitMismatch, HairOrFaceMismatch];
+}

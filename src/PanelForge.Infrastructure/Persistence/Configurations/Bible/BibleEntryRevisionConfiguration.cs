@@ -107,6 +107,14 @@ internal sealed class BibleEntryRevisionConfiguration : IEntityTypeConfiguration
                .HasColumnName("current_concept_event_id")
                .HasColumnType("uuid");
 
+        builder.Property(r => r.VisualDna)
+               .HasColumnName("visual_dna")
+               .HasColumnType("text");
+
+        builder.Property(r => r.VisualDnaConceptEventId)
+               .HasColumnName("visual_dna_concept_event_id")
+               .HasColumnType("uuid");
+
         builder.Property(r => r.WriterEndorsedByUserId)
                .HasColumnName("writer_endorsed_by_user_id")
                .HasColumnType("uuid");

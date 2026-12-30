@@ -244,7 +244,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(primary.Provider, primary.TextModel, primary.ApiKey, subject,
             new ImageReference("character-sheet", input.CharacterSheetMimeType, Convert.ToBase64String(input.CharacterSheetBytes)),
             new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: primary.AccountId,
-            Fallback: route.Value.Fallback?.TextEndpoint()), cancellationToken);
+            Fallback: route.Value.Fallback?.TextEndpoint(), Monochrome: input.Monochrome, WholePage: input.WholePage), cancellationToken);
         var answered = route.Value.Answered(response.IsFallbackUsed);
 
         if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
@@ -287,7 +287,8 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             Deviations: deviations,
             FindingId: findingId,
             RevisionRef: input.RevisionRef,
-            AssetReferenceId: input.AssetReferenceId
+            AssetReferenceId: input.AssetReferenceId,
+            Flags: input.Category == BibleEntryCategory.Character ? response.Flags : null
         );
     }
 

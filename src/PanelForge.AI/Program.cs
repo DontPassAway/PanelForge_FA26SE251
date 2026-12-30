@@ -153,6 +153,21 @@ app.MapPost("/vision/compare", async (VisionCompareRequest req, HttpContext http
         AiJson.Options);
 });
 
+app.MapPost("/vision/visual-dna", async (VisualDnaRequest req, HttpContext http, ChatClientFactory factory, CancellationToken ct) =>
+{
+    if (!KeyOk(http)) return Results.Json(new AiRunAck(false, "UNAUTHORIZED", "Khoá dịch vụ không hợp lệ."), statusCode: 401);
+    if (req.SchemaVersion != AiProtocol.SchemaVersion || !AiProtocol.CredentialsOk(req.Provider, req.ApiKey, req.AccountId)
+        || string.IsNullOrWhiteSpace(req.Model) || string.IsNullOrWhiteSpace(req.Name) || VisualDnaFields.For(req.Category) is null
+        || req.Image is null || string.IsNullOrEmpty(req.Image.Base64))
+        return Results.Json(new AiRunAck(false, "INVALID_JOB", "Request Visual DNA không hợp lệ."), statusCode: 400);
+
+    using var chat = factory.Create(new AiRunJob(Guid.NewGuid(), req.Provider, req.Model, req.ApiKey, 0, AccountId: req.AccountId,
+        Fallback: req.Fallback));
+    var result = await new PanelForge.AI.Agents.VisualDnaAgent(chat).RunAsync(req, ct);
+    return Results.Json(result with { Model = chat.ActiveModel, Provider = chat.ActiveProvider, IsFallbackUsed = chat.UsedFallback, PrimaryAuthFailed = chat.PrimaryAuthFailed },
+        AiJson.Options);
+});
+
 // Health riêng của AI (tách khỏi health của Backend chính)
 app.MapGet("/health/ai", (RunQueue queue) => Results.Ok(new { status = "ok", queueDepth = queue.Depth }));
 

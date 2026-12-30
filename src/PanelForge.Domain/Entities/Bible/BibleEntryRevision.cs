@@ -45,6 +45,17 @@ public class BibleEntryRevision : BaseEntity
     public Guid? CurrentConceptEventId { get; private set; }
     public BibleRevisionEvent? CurrentConceptEvent { get; private set; }
 
+    public const int MaxVisualDnaChars = 500;
+
+    /// <summary>
+    /// TASK-452: mô tả ngoại hình (tiếng Anh) do Vision rút từ ảnh Concept hiện hành, để ghép vào prompt sinh ảnh. Là metadata suy ra
+    /// từ ảnh, không thuộc nội dung đã băm; null = chưa rút hoặc rút lỗi (prompt dùng Description).
+    /// </summary>
+    public string? VisualDna { get; private set; }
+
+    /// <summary>Sự kiện ConceptSubmitted đã được đem đi rút (kể cả rút lỗi). Khác <see cref="CurrentConceptEventId"/> = còn chờ rút.</summary>
+    public Guid? VisualDnaConceptEventId { get; private set; }
+
     /// <summary>Soft endorsement (non-blocking) của Writer cho phiên bản Concept hiện hành.</summary>
     public Guid? WriterEndorsedByUserId { get; private set; }
     public DateTime? WriterEndorsedAt { get; private set; }
@@ -217,7 +228,20 @@ public class BibleEntryRevision : BaseEntity
             assetSha256: assetSha256);
 
         CurrentConceptEventId = ev.Id;
+        VisualDna = null; // của ảnh cũ
         Events.Add(ev);
+    }
+
+    /// <summary>Nhận việc rút Visual DNA cho ảnh hiện hành. Đánh dấu trước khi gọi AI nên mỗi ảnh chỉ được gọi một lần, kể cả khi lỗi.</summary>
+    public void ClaimVisualDna() => VisualDnaConceptEventId = CurrentConceptEventId;
+
+    /// <summary>Ghi kết quả rút. Ảnh đã được nộp lại trong lúc chờ AI thì bỏ kết quả cũ (trả false). Bản đã khoá Canon vẫn ghi được: chỉ là metadata.</summary>
+    public bool SetVisualDna(Guid conceptEventId, string visualDna)
+    {
+        if (CurrentConceptEventId != conceptEventId || string.IsNullOrWhiteSpace(visualDna)) return false;
+        visualDna = visualDna.Trim();
+        VisualDna = visualDna.Length <= MaxVisualDnaChars ? visualDna : visualDna[..MaxVisualDnaChars];
+        return true;
     }
 
     /// <summary>

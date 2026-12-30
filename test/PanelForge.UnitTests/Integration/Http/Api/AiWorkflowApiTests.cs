@@ -260,6 +260,9 @@ public sealed class AiApiSuiteFixture : IAsyncLifetime
         public Task<ImageGenResponse> GenerateImageAsync(ImageGenRequest request, CancellationToken cancellationToken = default)
             => Task.FromResult(new ImageGenResponse(false, null, null, false, null, null, DateTime.UtcNow, DateTime.UtcNow, "NOT_USED", "Not used in text tests"));
 
+        public Task<VisualDnaResponse> ExtractVisualDnaAsync(VisualDnaRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(new VisualDnaResponse(false, null, "", null, null, DateTime.UtcNow, DateTime.UtcNow, "NOT_USED", "Not used in text tests."));
+
         public Task<VisionCompareResponse> CompareImagesAsync(VisionCompareRequest request, CancellationToken cancellationToken = default)
             => Task.FromResult(new VisionCompareResponse(false, null, [], null, "", null, null, DateTime.UtcNow, DateTime.UtcNow, "NOT_USED", "Not used in text tests", false));
     }

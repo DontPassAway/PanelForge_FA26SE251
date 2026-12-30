@@ -13,7 +13,7 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiImages.Commands.CreateAiPageDraft;
 
 public sealed record CreateAiPageDraftCommand(Guid ChapterId, Guid PageId, Guid StageId, Guid UserId,
-    string? Instruction = null, Guid? ParentDraftId = null) : IRequest<Result<AiImageDraftDto>>, ITransactionalCommand;
+    string? Instruction = null, Guid? ParentDraftId = null, bool AutoFix = false) : IRequest<Result<AiImageDraftDto>>, ITransactionalCommand;
 
 public sealed class CreateAiPageDraftCommandHandler(IPanelForgeDbContext db, IWorkspaceAuthorizationService auth,
     IAiKeyProtector keys, AiAgentSettings settings, IAssetStorage storage)
@@ -43,6 +43,7 @@ public sealed class CreateAiPageDraftCommandHandler(IPanelForgeDbContext db, IWo
             evaluation.Input?.ReferenceId, cmd.ParentDraftId, model.Provider, model.Model, snapshot.Write(),
             PageGeometry.Hash(snapshot.Geometry), evaluation.Input?.SourceReferenceIds, evaluation.Content.ContentFingerprint());
         draft.CreatedBy = cmd.UserId.ToString();
+        if (cmd.AutoFix) draft.MarkAutoFix();
         db.AiImageDrafts.Add(draft);
         await db.SaveChangesAsync(ct);
         return Result<AiImageDraftDto>.Success(AiImageDraftDto.From(draft, await AiImageDraftRules.QueuePositionAsync(db, draft, ct))

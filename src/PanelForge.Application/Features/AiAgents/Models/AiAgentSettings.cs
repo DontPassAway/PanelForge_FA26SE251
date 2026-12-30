@@ -50,6 +50,9 @@ public sealed class AiAgentSettings
     /// </summary>
     public List<PanelForge.Domain.Enums.AiImageTool> DisabledImageTools { get; set; } = [];
 
+    /// <summary>TASK-453: nháp bị Vision đánh lệch thì tự vẽ lại một lượt (tốn thêm một ảnh AI). false = chỉ gắn cảnh báo.</summary>
+    public bool AutoFixImageDrafts { get; set; } = true;
+
     public bool IsImageToolEnabled(PanelForge.Domain.Enums.AiImageTool tool) => !DisabledImageTools.Contains(tool);
 
     /// <summary>Chế độ demo: hiện workflow FullScene (Script → Storyboard → Editor trong một lần chạy) trong danh sách nhiệm vụ.

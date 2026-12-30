@@ -63,6 +63,32 @@ public sealed class VisionAgentComparableTests
         r.Deviations.Should().ContainSingle();
     }
 
+    [Fact]
+    public async Task Flags_KnownOnly_AndMonochromeDropsColorDeviations()
+    {
+        // TASK-453: cờ lạ bị bỏ; bản chì/mực không chấm màu
+        const string json = """
+            {"score":0.9,"summaryReason":"ok","flags":["ExtraCharacter","hack"],"deviations":[
+              {"aspect":"color","description":"Tóc không có màu hồng","major":true}]}
+            """;
+        var png = new ImageReference("x", "image/png", Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47]));
+        var request = new VisionCompareRequest(AiProtocol.ProviderGemini, "m", null, "Rin", png, png);
+
+        var color = await new VisionAgent(new FixedChat(json)).RunAsync(request, default);
+        color.Flags.Should().Equal(VisionFlags.ExtraCharacter);
+        color.Score.Should().Be(0.6m);
+        var mono = await new VisionAgent(new FixedChat(json)).RunAsync(request with { Monochrome = true, WholePage = true }, default);
+        mono.Score.Should().Be(0.9m);
+        mono.Deviations.Should().BeEmpty();
+        mono.Flags.Should().BeEmpty("cả trang thì trùng nhân vật tính từ panelCounts, không tin cờ của model");
+        foreach (var (counts, duplicated) in new[] { ("[1,1,0]", false), ("[1,2]", true) })
+        {
+            var page = await new VisionAgent(new FixedChat($$"""{"score":1.0,"deviations":[],"panelCounts":{{counts}}}"""))
+                .RunAsync(request with { WholePage = true }, default);
+            page.Flags!.Contains(VisionFlags.ExtraCharacter).Should().Be(duplicated);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(null)]

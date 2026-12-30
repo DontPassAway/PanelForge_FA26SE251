@@ -299,6 +299,12 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(2000)")
                         .HasColumnName("instruction");
 
+                    b.Property<bool>("IsAutoFix")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_auto_fix");
+
                     b.Property<int>("Kind")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -393,6 +399,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("seed");
 
+                    b.Property<string>("SelfCheckStatus")
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("self_check_status");
+
                     b.Property<Guid>("SeriesId")
                         .HasColumnType("uuid")
                         .HasColumnName("series_id");
@@ -440,6 +450,10 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.HasIndex("BaseReferenceId");
 
                     b.HasIndex("PatchPanelId");
+
+                    b.HasIndex("SelfCheckStatus")
+                        .HasDatabaseName("ix_ai_image_drafts_self_check_open")
+                        .HasFilter("self_check_status IN ('Pending', 'Checking')");
 
                     b.HasIndex("BibleEntryId", "Status")
                         .HasDatabaseName("ix_ai_image_drafts_bible_entry_status");
@@ -1835,6 +1849,14 @@ namespace PanelForge.Infrastructure.Persistence.Migrations
                     b.Property<int>("VersionNumber")
                         .HasColumnType("integer")
                         .HasColumnName("version_number");
+
+                    b.Property<string>("VisualDna")
+                        .HasColumnType("text")
+                        .HasColumnName("visual_dna");
+
+                    b.Property<Guid?>("VisualDnaConceptEventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("visual_dna_concept_event_id");
 
                     b.Property<DateTime?>("WriterEndorsedAt")
                         .HasColumnType("timestamptz")

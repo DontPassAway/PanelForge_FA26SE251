@@ -103,7 +103,11 @@ internal static class AiImageDraftRules
     }
 
     public sealed record CharacterContext(Guid EntryId, string Name, string? Description, Guid? RevisionId,
-        BibleEntryCategory Category = BibleEntryCategory.Character);
+        BibleEntryCategory Category = BibleEntryCategory.Character, string? VisualDna = null)
+    {
+        /// <summary>Visual DNA rút từ ảnh Concept (TASK-452), chưa có thì mô tả của Writer.</summary>
+        public string? Appearance => string.IsNullOrWhiteSpace(VisualDna) ? Description : VisualDna;
+    }
 
     /// <summary><c>Script</c>: dòng kịch bản của panel, chỉ có khi panel không có ImagePrompt của Artist Agent (Plan 19 §6.8).</summary>
     public sealed record SceneContext(string? Scene, IReadOnlyList<Guid> EntryIds, Guid? ImagePromptRevisionId, string? Script = null);
@@ -152,8 +156,8 @@ internal static class AiImageDraftRules
             sb.AppendLine("Panel script (use it for action, poses and expressions only; never write these words in the image):")
               .AppendLine(Clip(script, MaxSceneChars));
         if (!backgroundOnly)
-            foreach (var c in characters.Where(c => !string.IsNullOrWhiteSpace(c.Description)).Take(MaxCharacters))
-                sb.AppendLine($"{c.Category switch { BibleEntryCategory.Location => "Location", BibleEntryCategory.Prop => "Prop", _ => "Character" }} {c.Name}: {Clip(c.Description!, MaxDescriptionChars)}");
+            foreach (var c in characters.Where(c => !string.IsNullOrWhiteSpace(c.Appearance)).Take(MaxCharacters))
+                sb.AppendLine($"{c.Category switch { BibleEntryCategory.Location => "Location", BibleEntryCategory.Prop => "Prop", _ => "Character" }} {c.Name}: {Clip(c.Appearance!, c.Appearance == c.Description ? MaxDescriptionChars : BibleEntryRevision.MaxVisualDnaChars)}");
         if (hasPreviousPanel)
             sb.AppendLine("The reference image labeled 'previous panel' is the approved panel right before this one in the same scene: keep characters, outfits, setting and lighting consistent with it, and show only what changes in this panel.");
         if (!string.IsNullOrWhiteSpace(instruction)) sb.AppendLine($"Additional request: {instruction.Trim()}");
@@ -310,7 +314,8 @@ internal static class AiImageDraftRules
 
     /// <summary>
     /// Dấu vân tay dữ liệu panel mà prompt dựa vào (TASK-425.31, KE_HOACH mục 6): mô tả cảnh + nhân vật (tên, mô tả, bản Bible).
-    /// Không tính yêu cầu riêng của người dùng. Ảnh chỉ nền không gửi nhân vật nên không tính nhân vật.
+    /// Không tính yêu cầu riêng của người dùng, cũng không tính Visual DNA: nó suy ra từ ảnh của cùng bản Bible, rút xong muộn không được
+    /// biến nháp đang chờ thành "nội dung cũ". Ảnh chỉ nền không gửi nhân vật nên không tính nhân vật.
     /// </summary>
     public static string ContentFingerprint(SceneContext scene, IReadOnlyList<CharacterContext> characters)
     {
@@ -408,7 +413,7 @@ internal static class AiImageDraftRules
         var byId = entries.ToDictionary(e => e.Id);
         return entryIds.Distinct().Where(byId.ContainsKey)
             .Select(id => new CharacterContext(id, byId[id].Name, SnapshotDescription(sheets[id].Revision) ?? byId[id].Description,
-                sheets[id].Revision?.Id, byId[id].Category)).ToList();
+                sheets[id].Revision?.Id, byId[id].Category, sheets[id].Revision?.VisualDna)).ToList();
     }
 
     /// <summary>Mô tả của đúng bản Bible hiệu lực (biến thể "Lúc nhỏ" khác mô tả hiện tại của mục), như GetPanelBibleQuery.</summary>

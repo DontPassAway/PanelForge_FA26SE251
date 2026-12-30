@@ -25,6 +25,10 @@ public class AiImageDraft : BaseEntity
     public string? CheckResultJson { get; private set; }
     public AiImageCheckResult? CheckResult => CheckResultJson is null ? null
         : JsonSerializer.Deserialize<AiImageCheckResult>(CheckResultJson, JsonSerializerOptions.Web);
+    /// <summary>null = nháp không thuộc diện tự kiểm (vá khung, Model Sheet, ảnh tham khảo, chỉ nền, nháp cũ).</summary>
+    public AiImageSelfCheckStatus? SelfCheckStatus { get; private set; }
+    /// <summary>Nháp do hệ thống tự vẽ lại từ bản cha bị lệch; bản này không được tự vẽ lại lần nữa.</summary>
+    public bool IsAutoFix { get; private set; }
     public Guid? BaseReferenceId { get; private set; }
     public Guid? PatchPanelId { get; private set; }
     public string InputSourceReferenceIdsJson { get; private set; } = "[]";
@@ -255,6 +259,34 @@ public class AiImageDraft : BaseEntity
         Provider = provider;
         Model = model;
         CompletedAt = DateTime.UtcNow;
+        if (Kind is AiImageDraftKind.Page or AiImageDraftKind.Panel && Purpose == AiImageDraftPurpose.Draft && !BackgroundOnly
+            && ReferenceEntryIdsJson != "[]" && checkResult is not { BlockingErrors.Count: > 0 })
+            SelfCheckStatus = AiImageSelfCheckStatus.Pending;
+    }
+
+    public void MarkAutoFix() => IsAutoFix = true;
+
+    public void BeginSelfCheck()
+    {
+        if (Status != AiImageDraftStatus.Ready || SelfCheckStatus != AiImageSelfCheckStatus.Pending)
+            throw new InvalidOperationException("Nháp không chờ tự kiểm.");
+        SelfCheckStatus = AiImageSelfCheckStatus.Checking;
+    }
+
+    /// <summary>Chỉ thêm cảnh báo, không chặn "Dùng": người duyệt vẫn quyết định.</summary>
+    public void CompleteSelfCheck(AiImageSelfCheckStatus status, IReadOnlyList<AiImageCheckIssue> warnings)
+    {
+        if (SelfCheckStatus != AiImageSelfCheckStatus.Checking) throw new InvalidOperationException("Nháp không đang tự kiểm.");
+        SelfCheckStatus = status;
+        if (warnings.Count == 0) return;
+        var current = CheckResult ?? new([], []);
+        CheckResultJson = JsonSerializer.Serialize(current with { Warnings = [.. current.Warnings, .. warnings] }, JsonSerializerOptions.Web);
+    }
+
+    // Người dùng quyết định trước khi tới lượt kiểm: không kiểm nữa
+    private void SkipPendingSelfCheck()
+    {
+        if (SelfCheckStatus == AiImageSelfCheckStatus.Pending) SelfCheckStatus = AiImageSelfCheckStatus.Skipped;
     }
 
     public void MarkFailed(string errorCode, string? message)
@@ -281,6 +313,7 @@ public class AiImageDraft : BaseEntity
     {
         if (Status != AiImageDraftStatus.Ready) throw new InvalidOperationException($"Nháp đang ở {Status}, không dùng được.");
         if (CheckResult is { BlockingErrors.Count: > 0 }) throw new InvalidOperationException("Nháp có lỗi chặn.");
+        SkipPendingSelfCheck();
         Status = AiImageDraftStatus.Used;
         UsedAssetReferenceId = assetReferenceId;
         DecidedByUserId = userId;
@@ -301,6 +334,7 @@ public class AiImageDraft : BaseEntity
         if (Status is not (AiImageDraftStatus.Ready or AiImageDraftStatus.Queued or AiImageDraftStatus.Failed))
             throw new InvalidOperationException($"Nháp đang ở {Status}, không bỏ được.");
         if (Status == AiImageDraftStatus.Queued) ExcludeFromTryLimit();
+        SkipPendingSelfCheck();
         Status = AiImageDraftStatus.Discarded;
         DecidedByUserId = userId;
         DecidedAt = DateTime.UtcNow;

@@ -60,7 +60,10 @@ public sealed record AiImageDraftDto(
     bool CountsTowardTryLimit = false,
     Guid? BaseReferenceId = null,
     Guid? PatchPanelId = null,
-    Guid? ChangeRequestId = null)
+    Guid? ChangeRequestId = null,
+    // TASK-453: tự kiểm bằng Vision; lệch thì checkResult.warnings có mã VISION_MISMATCH. IsAutoFix = hệ thống tự vẽ lại từ parentDraftId
+    AiImageSelfCheckStatus? SelfCheckStatus = null,
+    bool IsAutoFix = false)
 {
     public static AiImageDraftDto From(AiImageDraft d, int? queuePosition = null,
         AiImageDraftFreshness? freshness = null) => new(
@@ -75,7 +78,8 @@ public sealed record AiImageDraftDto(
         BaseReferenceId: d.BaseReferenceId, PatchPanelId: d.PatchPanelId,
         ChangeRequestId: d.Kind == AiImageDraftKind.Patch
             ? PanelForge.Application.Features.AiImages.Common.PageDraftSnapshot.ReadChangeRequestId(d.GeometrySnapshotJson)
-            : null);
+            : null,
+        SelfCheckStatus: d.SelfCheckStatus, IsAutoFix: d.IsAutoFix);
 
     private static (string Editable, string Locked) Split(string prompt)
     {

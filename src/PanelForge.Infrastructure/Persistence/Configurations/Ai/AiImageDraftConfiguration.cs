@@ -28,6 +28,10 @@ internal sealed class AiImageDraftConfiguration : IEntityTypeConfiguration<AiIma
         builder.Property(d => d.CanvasTransformJson).HasColumnName("canvas_transform").HasColumnType("jsonb");
         builder.Property(d => d.CheckResultJson).HasColumnName("check_result").HasColumnType("jsonb");
         builder.Ignore(d => d.CheckResult);
+        builder.Property(d => d.SelfCheckStatus).HasColumnName("self_check_status").HasColumnType("varchar(20)").HasConversion<string>();
+        builder.Property(d => d.IsAutoFix).HasColumnName("is_auto_fix").HasDefaultValue(false);
+        builder.HasIndex(d => d.SelfCheckStatus).HasDatabaseName("ix_ai_image_drafts_self_check_open")
+            .HasFilter("self_check_status IN ('Pending', 'Checking')");
         builder.Property(d => d.InputSourceReferenceIdsJson).HasColumnName("input_source_reference_ids")
             .HasColumnType("jsonb").HasDefaultValue("[]");
         builder.Property(d => d.BaseReferenceId).HasColumnName("base_reference_id");

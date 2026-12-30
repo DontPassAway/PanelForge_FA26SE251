@@ -32,7 +32,9 @@ public sealed record ImageConsistencyResultDto(
     /// <summary>true = KHÔNG gọi AI (panel chưa có ảnh, không gắn nhân vật, hoặc nhân vật chưa có character sheet); xem SummaryReason.</summary>
     bool Skipped = false,
     /// <summary>Kết quả từng nhân vật có mặt trong Panel; null khi không gọi AI.</summary>
-    IReadOnlyList<ImageConsistencyResultDto>? Characters = null
+    IReadOnlyList<ImageConsistencyResultDto>? Characters = null,
+    /// <summary>Cờ chặn của nhân vật (TASK-453): wrongCharacter, extraCharacter, outfitMismatch, hairOrFaceMismatch.</summary>
+    IReadOnlyList<string>? Flags = null
 );
 
 /// <summary>
@@ -58,5 +60,8 @@ public sealed record ImageConsistencyInput(
     // Loại mục Bible được so (nhân vật / địa điểm / đạo cụ): báo cho Vision tiêu chí chấm và đặt lời cho finding
     PanelForge.Domain.Enums.BibleEntryCategory Category = PanelForge.Domain.Enums.BibleEntryCategory.Character,
     // false = chỉ chấm, không tạo/đóng finding (ảnh nháp AI chưa phải ảnh của panel, Plan 19 §6.8)
-    bool RecordFinding = true
+    bool RecordFinding = true,
+    // TASK-453: ảnh đơn sắc thì không chấm màu; ảnh cả trang gồm nhiều khung
+    bool Monochrome = false,
+    bool WholePage = false
 );

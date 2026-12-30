@@ -1,7 +1,9 @@
 using MediatR;
+using PanelForge.Application.Features.AiImages.Commands.CheckNextAiImageDraft;
 using PanelForge.Application.Features.AiImages.Commands.CleanupAiImageDraftFiles;
 using PanelForge.Application.Features.AiImages.Commands.ExpireStaleAiImageDrafts;
 using PanelForge.Application.Features.AiImages.Commands.ProcessNextAiImageDraft;
+using PanelForge.Application.Features.Bible.Commands.ExtractNextVisualDna;
 
 namespace PanelForge.API.Common;
 
@@ -9,6 +11,7 @@ namespace PanelForge.API.Common;
 /// TASK-425.11: chạy nền các job nháp ảnh AI đang chờ, lần lượt từng job (hàng đợi công bằng nằm trong handler). Cấu hình
 /// (tuỳ chọn): <c>AiImageDrafts:Enabled</c> (true), <c>AiImageDrafts:PollSeconds</c> (3). Lỗi ở đây không ảnh hưởng request nghiệp vụ.
 /// TASK-425.23: cứ <c>AiImageDrafts:CleanupMinutes</c> (60) phút dọn file ảnh của nháp đã bỏ / lỗi quá hạn giữ (AiAgents:ImageDraftRetentionDays).
+/// TASK-452: mỗi nhịp rút Visual DNA cho tối đa một ảnh Concept mới của Series Bible.
 /// TASK-425.30: cùng chu kỳ đó, nháp chờ duyệt quá 30 ngày tự chuyển "đã bỏ".
 /// </summary>
 public sealed class AiImageDraftWorker : BackgroundService
@@ -46,12 +49,26 @@ public sealed class AiImageDraftWorker : BackgroundService
                     if (removed > 0) _logger.LogInformation("Dọn ảnh nháp AI: đã xoá {Count} file.", removed);
                 }
 
+                try
+                {
+                    using var dnaScope = _scopeFactory.CreateScope();
+                    await dnaScope.ServiceProvider.GetRequiredService<IMediator>().Send(new ExtractNextVisualDnaCommand(), stoppingToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogError(ex, "Rút Visual DNA lỗi; vẫn tiếp tục hàng đợi nháp ảnh.");
+                }
+
                 bool processed;
                 do
                 {
                     using var scope = _scopeFactory.CreateScope();
                     processed = await scope.ServiceProvider.GetRequiredService<IMediator>()
                         .Send(new ProcessNextAiImageDraftCommand(), stoppingToken);
+                    // TASK-453: kiểm ngay nháp vừa sinh. Nháp tự vẽ lại vào hàng đợi nên vòng này chạy tiếp để sinh nó.
+                    using var checkScope = _scopeFactory.CreateScope();
+                    processed |= await checkScope.ServiceProvider.GetRequiredService<IMediator>()
+                        .Send(new CheckNextAiImageDraftCommand(), stoppingToken);
                 }
                 while (processed && !stoppingToken.IsCancellationRequested);
             }

@@ -41,7 +41,9 @@ public sealed record BibleEntryRevisionDto(
     int ReworkRound = 0,
     // Người vẽ giao riêng cho thời kỳ này (null = theo người giao của cả mục)
     Guid? AssignedArtistUserId = null,
-    DateOnly? AssignmentDueDate = null
+    DateOnly? AssignmentDueDate = null,
+    // Mô tả ngoại hình (tiếng Anh) AI rút từ ảnh Concept hiện hành, dùng cho prompt sinh ảnh; null = chưa có
+    string? VisualDna = null
 )
 {
     // Tuổi/ghi chú nằm trong DetailsJson của snapshot; parse cả snapshot sẽ biến các trường Id/Name/... thành ghi chú.
@@ -73,7 +75,8 @@ public sealed record BibleEntryRevisionDto(
             endorsement,
             r.ReworkRound,
             r.AssignedArtistUserId,
-            r.AssignmentDueDate);
+            r.AssignmentDueDate,
+            r.VisualDna);
     }
 }
 

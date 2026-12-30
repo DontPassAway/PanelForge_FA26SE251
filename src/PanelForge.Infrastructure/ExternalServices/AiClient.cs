@@ -165,4 +165,38 @@ public sealed class AiClient : IAiClient
                 : "AI service đang tắt hoặc không phản hồi.");
         }
     }
+
+    public async Task<VisualDnaResponse> ExtractVisualDnaAsync(VisualDnaRequest request, CancellationToken cancellationToken = default)
+    {
+        var started = DateTime.UtcNow;
+        VisualDnaResponse Unavailable(string message) =>
+            new(false, null, request.Model, null, null, started, DateTime.UtcNow, ResultErrorCodes.AiUnavailable, message);
+
+        if (string.IsNullOrWhiteSpace(_settings.ServiceKey)) return Unavailable("Chưa cấu hình AiService:ServiceKey (user-secrets).");
+        try
+        {
+            var http = _httpFactory.CreateClient(ImageHttpClient);
+            using var message = new HttpRequestMessage(HttpMethod.Post, "vision/visual-dna")
+            {
+                Content = JsonContent.Create(request, options: AiJson.Options)
+            };
+            message.Headers.Add(AiProtocol.ServiceKeyHeader, _settings.ServiceKey);
+            using var response = await http.SendAsync(message, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("AI service từ chối rút Visual DNA: HTTP {Status}", (int)response.StatusCode);
+                return Unavailable($"AI service từ chối yêu cầu đọc ảnh thiết kế (HTTP {(int)response.StatusCode}).");
+            }
+            return await response.Content.ReadFromJsonAsync<VisualDnaResponse>(AiJson.Options, cancellationToken)
+                   ?? Unavailable("AI service trả phản hồi rỗng.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TimeoutException or System.Text.Json.JsonException)
+        {
+            if (cancellationToken.IsCancellationRequested) throw;
+            _logger.LogWarning("Rút Visual DNA lỗi/timeout ({Type})", ex.GetType().Name);
+            return Unavailable(ex is TaskCanceledException or TimeoutException
+                ? "Đọc ảnh thiết kế quá thời gian cho phép, thử lại sau."
+                : "AI service đang tắt hoặc không phản hồi.");
+        }
+    }
 }

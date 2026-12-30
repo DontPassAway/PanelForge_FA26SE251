@@ -33,7 +33,7 @@ namespace PanelForge.Application.Features.AiImages.Commands.CreateAiImageDraft;
 public sealed record CreateAiImageDraftCommand(
     Guid SeriesId, Guid PanelId, Guid UserId, AiImageDraftPurpose Purpose, bool BackgroundOnly, string? Instruction,
     Guid? ParentDraftId = null, string? EditedPrompt = null, bool UsePreviousPanel = false, bool DryRun = false,
-    bool DiscardOldest = false, bool UseParentAsReference = false)
+    bool DiscardOldest = false, bool UseParentAsReference = false, bool AutoFix = false)
     : IRequest<Result<AiImageDraftDto>>;
 
 public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiImageDraftCommand, Result<AiImageDraftDto>>
@@ -193,6 +193,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
 
         var draft = NewDraft(provider, model);
         draft.CreatedBy = cmd.UserId.ToString();
+        if (cmd.AutoFix) draft.MarkAutoFix();
         _db.AiImageDrafts.Add(draft);
         await _db.SaveChangesAsync(ct);
 
