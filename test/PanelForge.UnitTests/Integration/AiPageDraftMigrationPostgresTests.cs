@@ -17,7 +17,6 @@ namespace PanelForge.UnitTests.Integration;
 public class AiPageDraftMigrationPostgresTests
 {
     private const string Previous = "20261211060340_RemoveTranslationRouteAndQuota";
-    private const string Current = "20261218062348_AiPageDraftsAndTryLimit";
 
     [Fact]
     public async Task UpDownUp_PreservesLegacyAndWholePageDraftsAndEnforcesTargets()
@@ -33,6 +32,8 @@ public class AiPageDraftMigrationPostgresTests
             var options = new DbContextOptionsBuilder<PanelForgeDbContext>().UseNpgsql(connection.ConnectionString).Options;
             await using var db = new PanelForgeDbContext(options);
             var migrator = db.GetService<IMigrator>();
+            // Đọc bằng model hiện tại nên phải lên tới migration mới nhất, không dừng ở AiPageDraftsAndTryLimit
+            var current = db.Database.GetMigrations().Last();
             await migrator.MigrateAsync(Previous);
             var panelDraftId = Guid.NewGuid();
             var bibleDraftId = Guid.NewGuid();
@@ -65,7 +66,7 @@ public class AiPageDraftMigrationPostgresTests
                 VALUES ({oldReferenceId}, {oldAsset.Id}, {oldAsset.WorkspaceId}, gen_random_uuid(), gen_random_uuid(),
                     gen_random_uuid(), 1, 'previous.png', gen_random_uuid(), now(), false)
                 """);
-            await migrator.MigrateAsync(Current);
+            await migrator.MigrateAsync(current);
             (await db.AssetReferences.AsNoTracking().SingleAsync(a => a.Id == oldReferenceId)).AiDraftHashChecked.Should().BeFalse();
             var legacy = await db.AiImageDrafts.AsNoTracking().ToDictionaryAsync(d => d.Id);
             var oldDownload = await db.AiImageDraftDownloads.AsNoTracking().SingleAsync(d => d.Id == oldDownloadId);
@@ -131,7 +132,7 @@ public class AiPageDraftMigrationPostgresTests
 
             await migrator.MigrateAsync(Previous);
             await Reject($"UPDATE ai_image_drafts SET panel_id = NULL WHERE id = {panelDraftId}", target);
-            await migrator.MigrateAsync(Current);
+            await migrator.MigrateAsync(current);
             var restored = await db.AiImageDrafts.AsNoTracking().ToDictionaryAsync(d => d.Id);
             var downloads = await db.AiImageDraftDownloads.AsNoTracking().ToDictionaryAsync(d => d.Id);
             downloads[oldDownloadId].PanelId.Should().Be(oldDownload.PanelId);

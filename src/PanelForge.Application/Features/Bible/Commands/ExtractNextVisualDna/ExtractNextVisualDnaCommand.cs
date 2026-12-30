@@ -45,7 +45,9 @@ public sealed class ExtractNextVisualDnaCommandHandler(
 
         // Nhận việc trước khi gọi AI: worker khác hoặc lần nộp ảnh chen ngang sẽ đụng xmin, nên một ảnh không bị gọi hai lần.
         // ponytail: hết quota / AI service tắt đúng lúc này cũng coi như đã rút; cần thì thêm nút "rút lại".
-        var claimed = await db.BibleEntryRevisions.FirstOrDefaultAsync(r => r.Id == job.Id && r.CurrentConceptEventId == job.EventId, ct);
+        // Phải xét lại "chưa ai nhận": worker khác có thể nhận xong ngay giữa câu tìm việc ở trên và câu đọc này, khi đó xmin không báo xung đột.
+        var claimed = await db.BibleEntryRevisions.FirstOrDefaultAsync(r => r.Id == job.Id && r.CurrentConceptEventId == job.EventId
+            && r.VisualDnaConceptEventId != job.EventId, ct);
         if (claimed is null) return true;
         claimed.ClaimVisualDna();
         try { await db.SaveChangesAsync(ct); }

@@ -114,6 +114,8 @@ public class GatewayTests
         server.Prefixes.Add(url);
         server.Start();
         var hits = 0;
+        // Stop() huỷ GetContextAsync trước khi IsListening kịp về false, nên phải tự đánh dấu
+        var stopping = false;
         var serving = Task.Run(async () =>
         {
             try
@@ -126,10 +128,11 @@ public class GatewayTests
                     c.Response.Close();
                 }
             }
-            catch (Exception) when (!server.IsListening) { }
+            catch (Exception) when (Volatile.Read(ref stopping)) { }
         });
 
         var error = await CallAsync(url, maxRetries: 1);
+        Volatile.Write(ref stopping, true);
         server.Stop();
         await serving;
 

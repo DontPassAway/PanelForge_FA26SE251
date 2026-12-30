@@ -67,7 +67,7 @@ public sealed class VisualDnaPostgresTests
                     NullLogger<ExtractNextVisualDnaCommandHandler>.Instance).Handle(new(), default);
             }
 
-            await Task.WhenAll(Work(), Work());
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(async () => { await Task.Delay(i * 5); await Work(); })));
             Assert.False(await Work());
 
             Assert.Equal(1, calls);
