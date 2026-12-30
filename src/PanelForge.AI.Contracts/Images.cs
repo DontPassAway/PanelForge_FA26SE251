@@ -5,12 +5,15 @@ namespace PanelForge.AI.Contracts;
 /// <summary>
 /// Ảnh tham chiếu gửi kèm prompt (Gemini và OpenAI đều nhận). <see cref="Label"/> là
 /// <see cref="InputLabel"/> (ảnh cần biến đổi), <see cref="PreviousPanelLabel"/> (panel liền trước), <see cref="ParentDraftLabel"/>
-/// (nháp trước của chính panel, khi "Sinh lại từ ảnh này") <see cref="GuideFrameLabel"/> (bố cục trang) hoặc tên nhân vật (character sheet).
+/// (nháp trước của chính panel, khi "Sinh lại từ ảnh này"), <see cref="GuideFrameLabel"/> (bố cục trang) hoặc tên mục Bible.
+/// <see cref="Category"/> phân biệt loại sheet Bible (<see cref="CategoryCharacter"/>, <see cref="CategoryLocation"/>, <see cref="CategoryProp"/>);
+/// mặc định null để tương thích ngược với request cũ (coi như nhân vật khi là sheet Bible).
 /// </summary>
-public sealed record ImageReference(string Label, string MimeType, string Base64)
+public sealed record ImageReference(string Label, string MimeType, string Base64, string? Category = null)
 {
     public const string GuideFrameLabel = "guide frame";
     public const string InputLabel = "input", PreviousPanelLabel = "previous panel", ParentDraftLabel = "previous version";
+    public const string CategoryCharacter = "Character", CategoryLocation = "Location", CategoryProp = "Prop";
 }
 
 /// <summary>

@@ -407,16 +407,22 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
             return;
         }
         if (draft.Kind != AiImageDraftKind.Panel) return;
+        // Thứ tự gửi ảnh tham chiếu (TASK-451): input → bản cha → Character → Location → Prop → panel trước (bỏ panel trước đầu tiên khi chạm trần).
+        var caps = AiImageModels.Capabilities(job.Choice);
+        var maxRefs = Math.Min(caps.MaxReferences, ImageGenRequest.MaxReferences);
         if (draft.InputAssetReferenceId is { } inputId)
             references.Add(await ReadArtworkAsync(inputId, ct)
                 ?? throw new DraftFailure("IMAGE_INPUT_UNREADABLE", "Ảnh đầu vào của bước trước không còn trong kho."));
-        if (draft.PreviousPanelAssetReferenceId is { } previousId && await ReadArtworkAsync(previousId, ct) is { } previous)
-            references.Add(previous with { Label = ImageReference.PreviousPanelLabel });
         if (draft.ParentDraftId is { } parentId && AiImageDraftRules.UsesParentImage(draft.PromptTemplate)
+            && references.Count < maxRefs
             && await ReadDraftImageAsync(parentId, ct) is { } parent)
             references.Add(parent);
         if (!draft.BackgroundOnly)
-            references.AddRange(await LoadDraftSheetsAsync(draft, AiImageModels.Capabilities(job.Choice).PanelSheetLimit(references.Count), ct));
+            references.AddRange(await LoadDraftSheetsAsync(draft, caps.PanelSheetLimit(references.Count), ct));
+        if (draft.PreviousPanelAssetReferenceId is { } previousId
+            && references.Count < maxRefs
+            && await ReadArtworkAsync(previousId, ct) is { } previous)
+            references.Add(previous with { Label = ImageReference.PreviousPanelLabel });
     }
 
     private async Task GenerateAsync(Job job, CancellationToken ct)
@@ -436,10 +442,13 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
             var model = attempts[i];
             var start = DateTime.UtcNow;
             ImageGenResponse response;
+            var prompt = job.References.Any(r => r.Label == ImageReference.PreviousPanelLabel)
+                ? d.Prompt
+                : AiImageDraftRules.WithoutPreviousPanelInstruction(d.Prompt);
             try
             {
                 response = await _aiClient.GenerateImageAsync(new ImageGenRequest(model.Provider, model.Model, model.Credential.ApiKey,
-                    d.Prompt, job.References, AccountId: model.Credential.AccountId, AspectRatio: job.Aspect,
+                    prompt, job.References, AccountId: model.Credential.AccountId, AspectRatio: job.Aspect,
                     StrictAspect: job.Geometry is not null, Tool: job.Geometry is null ? null : d.Tool.ToString()), ct);
             }
             catch (Exception ex) when (ex is HttpRequestException or TimeoutException || ex is OperationCanceledException && !ct.IsCancellationRequested)

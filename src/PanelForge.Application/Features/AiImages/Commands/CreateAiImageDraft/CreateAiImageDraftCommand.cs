@@ -109,7 +109,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         if ((cmd.UsePreviousPanel || parent?.PreviousPanelAssetReferenceId is not null) && !backgroundOnly)
         {
             previous = await AiImageDraftRules.PreviousPanelArtworkAsync(_db, chapter.Id, panel, page, ct);
-            if (previous is null)
+            if (previous is null && cmd.UsePreviousPanel)
                 return Fail("Panel liền trước (cùng cảnh) chưa có bản đã duyệt để làm tham chiếu.", ResultErrorCodes.Validation);
         }
 
@@ -126,6 +126,8 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
                   + (string.IsNullOrWhiteSpace(cmd.Instruction) ? "" : $"{Environment.NewLine}Additional request: {cmd.Instruction.Trim()}")
                 : null;
         var edited = editedPrompt is not null;
+        if (edited && cmd.EditedPrompt is null && previous is null)
+            editedPrompt = AiImageDraftRules.WithoutPreviousPanelInstruction(editedPrompt!);
         const AiImageDraftRules.ImageMedium medium = AiImageDraftRules.ImageMedium.Finished;
         var editable = edited ? editedPrompt!
             : AiImageDraftRules.BuildEditable(tool, backgroundOnly, _settings.ThumbnailStylePrefix, scene.Scene, characters, instruction,

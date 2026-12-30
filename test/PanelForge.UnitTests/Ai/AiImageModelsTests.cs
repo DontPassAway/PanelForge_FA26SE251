@@ -93,7 +93,7 @@ public sealed class AiImageModelsTests
     }
 
     [Theory]
-    [InlineData(0, 3)]
+    [InlineData(0, 4)]
     [InlineData(2, 2)]
     [InlineData(3, 1)]
     [InlineData(5, 0)]
@@ -102,7 +102,29 @@ public sealed class AiImageModelsTests
         var chain = AiImageModels.Capabilities(Choice(Nano, Flash));
         Assert.Equal(remaining, chain.PanelSheetLimit(existing));
         Assert.Equal(1, chain.BibleSheetLimit);
-        Assert.Equal(3, AiImageModels.Capabilities(Choice(Nano)).PanelSheetLimit(3));
+        Assert.Equal(5, AiImageModels.Capabilities(Choice(Nano)).PanelSheetLimit(0));
+        Assert.Equal(5, AiImageModels.Capabilities(Choice(Nano)).PanelSheetLimit(3));
+        Assert.Equal(4, AiImageModels.Capabilities(Choice(Nano)).PanelSheetLimit(4));
+    }
+
+    [Fact]
+    public void DefaultGeminiImageModel_IsNonDeprecated_AndLegacyModelRemainsInCapabilities()
+    {
+        var settings = new PanelForge.Application.Features.AiAgents.Models.AiAgentSettings();
+        Assert.NotEqual(Flash, settings.GeminiImageModel);
+        Assert.Equal(Nano, settings.GeminiImageModel);
+
+        var current = ImageModelCapabilities.For(ImageProviders.Gemini, settings.GeminiImageModel);
+        Assert.Equal(Nano, current.ModelPrefix);
+        Assert.Equal(8, current.MaxReferences);
+
+        var legacy = ImageModelCapabilities.For(ImageProviders.Gemini, Flash);
+        Assert.Equal(Flash, legacy.ModelPrefix);
+        Assert.Equal(4, legacy.MaxReferences);
+
+        Assert.Equal(8, ImageGenRequest.MaxReferences);
+        Assert.Equal(5, AiImageDraftRules.MaxReferences);
+        Assert.Equal(3, AiDraftVision.MaxReferences);
     }
 
     private AiUsageRecord Usage(long tokens, int minute, string model = Flash, Guid? workspace = null,
