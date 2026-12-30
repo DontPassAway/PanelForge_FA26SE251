@@ -4,7 +4,9 @@ using PanelForge.Application.Features.AiAgents.Common;
 using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Domain.Common;
 using PanelForge.Domain.Entities.Ai;
+using PanelForge.Domain.Entities.Assets;
 using PanelForge.Domain.Entities.Content;
+using PanelForge.Domain.Entities.Workflow;
 using PanelForge.Domain.Enums;
 using PanelForge.Domain.Events;
 
@@ -16,7 +18,9 @@ namespace PanelForge.Application.Features.AiAgents.Queries.GetProvenanceReport;
 /// append-only có sẵn, không tạo bảng. Mỗi mục là node <c>Revision</c> với <c>kind</c> = Artwork | Lettering | Review
 /// để màn truy vết dùng chung bộ chọn và dòng thời gian với revision kịch bản.
 /// Artwork không còn dấu AI (cũng không khai giữ nền AI) dùng <c>origin</c> &amp; <c>aiSource</c> = <c>Unassessed</c> (AiDraftHashChecked = false) hoặc
-/// <c>NoAiDetected</c> (AiDraftHashChecked = true); Lettering và Review vẫn là <c>Human</c>.
+/// <c>NoAiDetected</c> (AiDraftHashChecked = true); Artwork chỉ có lượt tải nháp (<c>AiDownloadDraftIds</c>, chưa từ chối, chưa bị gỡ, không có
+/// bằng chứng AI khác) mang <c>origin</c> = <c>AiCandidate</c> và <c>isAiCandidate</c> = true (ứng viên, không khẳng định là AI);
+/// Lettering và Review vẫn là <c>Human</c>. Mọi nút Revision đều mang <c>evidenceLevel</c> = <c>System | SelfDeclared | EditorApproved</c> (TASK-455).
 /// Nháp ảnh AI (TASK-431) là node <c>Suggestion</c> với <c>Kind</c> = AiImage (nhận biết đã ra ảnh bằng <c>Sha256 != null</c>),
 /// nối vào version artwork bằng cùng từ vựng với kịch bản (originatedFrom, dependsOn, basedOn) cộng <c>aiDownload</c>.
 /// </summary>
@@ -27,7 +31,8 @@ internal sealed class ProductionHistory
     /// <param name="Details">Object chi tiết, hoặc <c>Func&lt;Func&lt;Guid, string&gt;, object&gt;</c> khi cần tên người (dựng lúc AppendTo).</param>
     private sealed record Item(
         Guid Id, DateTime At, string Kind, string Role, int VersionNumber, string Summary, Guid ByUserId, object Details,
-        Guid? PreviousId, string TimelineType, string Origin = "Human");
+        Guid? PreviousId, string TimelineType, string Origin = ProvenanceOrigin.Human,
+        string EvidenceLevel = ProvenanceEvidenceLevel.System);
 
     private sealed record LetteringDetails(Guid PageId, int PageNumber, Guid ElementId, string Action, int Count);
 
@@ -49,7 +54,8 @@ internal sealed class ProductionHistory
 
     public int AiImageDrafts => _drafts.Count;
     public int UsedAiImageDrafts => _drafts.Count(d => d.D.Status == AiImageDraftStatus.Used);
-    public int AiArtworkVersions => _items.Count(i => i.Kind == "Artwork" && i.Origin == "AI");
+    public int AiArtworkVersions => _items.Count(i => i.Kind == "Artwork" && i.Origin == ProvenanceOrigin.Ai);
+    public int AiCandidateArtworkVersions => _items.Count(i => i.Kind == "Artwork" && i.Origin == ProvenanceOrigin.AiCandidate);
 
     private static string AiImageToolLabel(AiImageTool tool) => tool switch
     {
@@ -117,25 +123,35 @@ internal sealed class ProductionHistory
         var selectedArtworkIds = selectedStageArtworks.SelectMany(x => x.Artworks).Select(x => x.Id).ToHashSet();
         var inputFreshnessByArtwork = await AiImageProvenanceRules.ComputeInputFreshnessAsync(db, artworks, ct);
 
+        // Nạp lần nộp trước để xác định mức bằng chứng EditorApproved cho từng version artwork (không tăng số truy vấn)
+        var submissions = await db.StageTaskSubmissions.AsNoTracking().Where(s => s.ChapterId == chapterId)
+            .OrderBy(s => s.SubmittedAt).ToListAsync(ct);
+        var latestDecidedSubmissionByArtwork = BuildLatestDecidedSubmissionByArtwork(submissions);
+
         // ── Artist: mỗi bản artwork tải lên là một phiên bản (theo trang/khung/stage) ──
         var lastArtwork = new Dictionary<(Guid Page, Guid? Panel, Guid Stage), Guid>();
         foreach (var a in artworks)
         {
             var key = (a.PageId, a.PanelId, a.PipelineStageId);
+            // TASK-455: chỉ có lượt tải nháp (chưa từ chối, chưa bị Editor gỡ) và không có bằng chứng AI khác → "ứng viên", không khẳng định là AI
+            var isAiCandidate = !a.IsAiSourced && a.AiBackgroundKept != true
+                && a.AiDownloadDraftIds.Count > 0 && !a.AiDownloadDeclined && a.AiMarkClearedAt is null;
             var aiSource = a.SourceAiImageDraftId is not null ? "AiDraft"
                 : a.SourceAiSuggestionId is not null ? "AiThumbnail"
-                : a.HasAiLineage ? "AiDownload"
                 : a.AiBackgroundKept == true ? "AiBackground"
-                : a.AiDraftHashChecked ? "NoAiDetected"
-                : "Unassessed";
-            var origin = a.HasAiLineage || a.AiBackgroundKept == true ? "AI"
-                : a.AiDraftHashChecked ? "NoAiDetected"
-                : "Unassessed";
+                : isAiCandidate ? "AiDownload"
+                : a.AiDraftHashChecked ? ProvenanceOrigin.NoAiDetected
+                : ProvenanceOrigin.Unassessed;
+            var origin = a.IsAiSourced || a.AiBackgroundKept == true ? ProvenanceOrigin.Ai
+                : isAiCandidate ? ProvenanceOrigin.AiCandidate
+                : a.AiDraftHashChecked ? ProvenanceOrigin.NoAiDetected
+                : ProvenanceOrigin.Unassessed;
+            var evidenceLevel = ResolveArtworkEvidenceLevel(a, latestDecidedSubmissionByArtwork.GetValueOrDefault(a.Id));
             var aiNote = aiSource switch
             {
                 "AiDraft" => " (dùng nguyên nháp ảnh AI)",
                 "AiThumbnail" => " (dùng nguyên ảnh gợi ý AI)",
-                "AiDownload" => " (tải lên sau khi tải ảnh AI gốc)",
+                "AiDownload" => " (ứng viên — tải lên sau khi tải ảnh AI gốc)",
                 "AiBackground" => " (giữ nền AI)",
                 _ => ""
             };
@@ -155,7 +171,7 @@ internal sealed class ProductionHistory
                     a.PageId, pageNumber = pageNumbers.GetValueOrDefault(a.PageId), a.PanelId, panelNumber = artworkPanelNumber,
                     a.PipelineStageId, stage = Stage(a.PipelineStageId),
                     stageOrder = stageInfos.TryGetValue(a.PipelineStageId, out var si) ? si.StageOrder : (int?)null, a.FileName, a.LayerType,
-                    aiSource, a.AiDraftHashChecked, isSelected, inputFreshness,
+                    aiSource, evidenceLevel, isAiCandidate, a.AiDraftHashChecked, isSelected, inputFreshness,
                     a.SourceAiImageDraftId, a.SourceAiSuggestionId, a.AiDownloadDraftIds, a.AiDownloadDeclined,
                     inputAssetReferenceId = sourceDraft?.InputAssetReferenceId,
                     inputSourceReferenceIds = sourceInputIds,
@@ -167,7 +183,7 @@ internal sealed class ProductionHistory
                     a.AiBackgroundKept, a.AiBackgroundAnsweredByUserId,
                     aiBackgroundAnsweredBy = a.AiBackgroundAnsweredByUserId is { } b ? name(b) : null
                 }),
-                lastArtwork.TryGetValue(key, out var prev) ? prev : null, "ArtworkUploaded", origin));
+                lastArtwork.TryGetValue(key, out var prev) ? prev : null, "ArtworkUploaded", origin, evidenceLevel));
             lastArtwork[key] = a.Id;
 
             // Nguồn AI của version (khôi phục bản cũ chép nguồn theo, nên bản khôi phục cũng nối về nháp gốc)
@@ -242,8 +258,6 @@ internal sealed class ProductionHistory
 
         // ── Editor: mỗi lần nộp và quyết định duyệt / trả về ──
         var byCell = cells.ToDictionary(c => c.Id);
-        var submissions = await db.StageTaskSubmissions.AsNoTracking().Where(s => s.ChapterId == chapterId)
-            .OrderBy(s => s.SubmittedAt).ToListAsync(ct);
         var lastSubmission = new Dictionary<Guid, Guid>();
         foreach (var s in submissions)
         {
@@ -258,6 +272,9 @@ internal sealed class ProductionHistory
                 _ => "chờ duyệt"
             };
             var comment = string.IsNullOrWhiteSpace(s.DecisionComment) ? "" : $" — \"{s.DecisionComment}\"";
+            var reviewEvidence = IsEditorApprovedSubmission(s)
+                ? ProvenanceEvidenceLevel.EditorApproved
+                : ProvenanceEvidenceLevel.System;
             history._items.Add(new Item(s.Id, s.DecidedAt ?? s.SubmittedAt, "Review", "Editor", s.AttemptNumber,
                 $"Nộp lần {s.AttemptNumber} — {work}: {decision}{comment}", s.DecidedByUserId ?? s.SubmittedByUserId,
                 new
@@ -267,11 +284,54 @@ internal sealed class ProductionHistory
                     s.DecidedAt, s.DecidedByUserId, s.DecisionComment, s.ArtworkReferenceIds
                 },
                 lastSubmission.TryGetValue(s.StageTaskId, out var prev) ? prev : null,
-                s.DecidedAt is null ? "WorkSubmitted" : "ReviewDecided"));
+                s.DecidedAt is null ? "WorkSubmitted" : "ReviewDecided",
+                ProvenanceOrigin.Human, reviewEvidence));
             lastSubmission[s.StageTaskId] = s.Id;
         }
 
         return history;
+    }
+
+    private static Dictionary<Guid, StageTaskSubmission> BuildLatestDecidedSubmissionByArtwork(
+        IReadOnlyList<StageTaskSubmission> submissions)
+    {
+        var result = new Dictionary<Guid, StageTaskSubmission>();
+        foreach (var s in submissions)
+        {
+            if (s.Status is not (SubmissionStatus.Approved or SubmissionStatus.Rejected)) continue;
+            var sortAt = s.DecidedAt ?? s.SubmittedAt;
+            foreach (var artId in s.ArtworkReferenceIds)
+            {
+                if (!result.TryGetValue(artId, out var existing))
+                {
+                    result[artId] = s;
+                    continue;
+                }
+                var existingAt = existing.DecidedAt ?? existing.SubmittedAt;
+                if (sortAt > existingAt || (sortAt == existingAt && s.AttemptNumber >= existing.AttemptNumber))
+                    result[artId] = s;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Lần nộp được Editor/Producer thật sự duyệt (khác người nộp theo BR-06) hoặc đã xác nhận dấu AI;
+    /// loại trừ tự duyệt ở bước không cổng (<c>DecidedByUserId == SubmittedByUserId</c>).
+    /// </summary>
+    private static bool IsEditorApprovedSubmission(StageTaskSubmission s) =>
+        s.Status == SubmissionStatus.Approved
+        && ((s.DecidedByUserId is { } decider && decider != s.SubmittedByUserId)
+            || (s.AiReviewedAt is not null && s.AiReviewedByUserId is { } reviewer && reviewer != s.SubmittedByUserId));
+
+    private static string ResolveArtworkEvidenceLevel(AssetReference a, StageTaskSubmission? latestDecided)
+    {
+        if ((latestDecided is not null && IsEditorApprovedSubmission(latestDecided))
+            || (a.AiMarkClearedAt is not null && a.AiMarkClearedByUserId is not null))
+            return ProvenanceEvidenceLevel.EditorApproved;
+        if (!a.IsAiSourced && (a.AiBackgroundKept is not null || a.AiDownloadDeclined))
+            return ProvenanceEvidenceLevel.SelfDeclared;
+        return ProvenanceEvidenceLevel.System;
     }
 
     private static string Short(Guid id) => id.ToString()[..8];
@@ -304,6 +364,7 @@ internal sealed class ProductionHistory
             nodes.Add(new ProvenanceNode("Revision", i.Id, i.At, $"v{i.VersionNumber} [{i.Kind}] {i.Summary}", new
             {
                 kind = i.Kind, role = i.Role, versionNumber = i.VersionNumber, origin = i.Origin,
+                evidenceLevel = i.EvidenceLevel,
                 createdBy = name(i.ByUserId), createdByUserId = i.ByUserId, production = details
             }));
             if (i.PreviousId is { } prev) edges.Add(new ProvenanceEdge(prev, i.Id, "previousVersion"));

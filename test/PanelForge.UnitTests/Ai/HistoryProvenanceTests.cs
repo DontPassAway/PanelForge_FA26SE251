@@ -344,4 +344,219 @@ public class HistoryProvenanceTests
             Node(id).GetProperty("production").GetProperty("stageOrder").GetInt32().Should().Be(3);
         report.Stats.AiArtworkVersions.Should().Be(1, "chỉ bản giữ nền AI được tính là version AI");
     }
+
+    [Fact]
+    public async Task Report_AssignsEvidenceLevels_System_SelfDeclared_AndEditorApproved()
+    {
+        // TASK-455: kiểm tra đủ 3 mức bằng chứng (System / SelfDeclared / EditorApproved) cho các dòng báo cáo,
+        // phân biệt duyệt thật của Editor với tự duyệt (autoApproved) và trả về (Rejected).
+        var h = await AiHarness.CreateAsync();
+        var chapterId = AiDemoSeeder.ChapterId;
+        var page = Page.CreateNew(chapterId, 96, LayoutFormat.StandardPage, 1200, 1800, 300);
+        var panel = Panel.Create(page.Id, 1, 1);
+        h.Db.Pages.Add(page);
+        h.Db.Panels.Add(panel);
+        var def = PanelForge.Domain.Entities.Workflow.PipelineDefinition.Create(Guid.NewGuid(), "P");
+        var pencil = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(def.Id, "Pencil", "pencil", 1, allowedRole: WorkspaceRole.Artist, isInitial: true);
+        var ink = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(def.Id, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: false);
+        var color = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(def.Id, "Color", "color", 3, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        h.Db.PipelineStages.AddRange(pencil, ink, color);
+
+        var draft = PanelForge.Domain.Entities.Ai.AiImageDraft.Create(Guid.NewGuid(), AiDemoSeeder.SeriesId, chapterId, page.Id, panel.Id,
+            pencil.Id, AiImageTool.TextToImage, AiImageDraftPurpose.Draft, false, AiHarness.Artist, null,
+            "prompt", "text-to-image@1", "[]", "[]", null, null, "gemini", "imagen-x");
+        draft.Start(Guid.NewGuid());
+        draft.MarkReady(Guid.NewGuid(), new string('a', 64), "gemini", "imagen-x");
+        h.Db.AiImageDrafts.Add(draft);
+
+        PanelForge.Domain.Entities.Assets.AssetReference Art(
+            Guid stageId, int version, string file,
+            Guid? sourceDraftId = null, IReadOnlyCollection<Guid>? downloads = null, bool declined = false)
+        {
+            var r = PanelForge.Domain.Entities.Assets.AssetReference.Create(
+                Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, stageId, version,
+                null, file, AiHarness.Artist, panel.Id,
+                sourceAiImageDraftId: sourceDraftId, aiDownloadDraftIds: downloads, aiDownloadDeclined: declined);
+            r.MarkAiDraftHashChecked();
+            return r;
+        }
+
+        // System: dùng trực tiếp nháp AI chưa duyệt, bản tự duyệt không cổng, và bản bị trả về
+        var directAiUnreviewed = Art(pencil.Id, 1, "ai-direct.png", sourceDraftId: draft.Id);
+        var autoApprovedArt = Art(ink.Id, 1, "auto-approved.png");
+        var rejectedArt = Art(color.Id, 1, "rejected.png");
+
+        // SelfDeclared: khai giữ nền AI, khai không giữ nền AI, và khai không dùng nháp AI đã tải
+        var selfBgKept = Art(color.Id, 2, "bg-kept.png");
+        selfBgKept.AnswerAiBackground(true, AiHarness.Artist);
+        var selfBgNotKept = Art(color.Id, 3, "bg-not-kept.png");
+        selfBgNotKept.AnswerAiBackground(false, AiHarness.Artist);
+        var selfDeclinedDownload = Art(color.Id, 4, "declined-dl.png", downloads: [draft.Id], declined: true);
+
+        // EditorApproved: được Editor duyệt submission, được Editor gỡ dấu tải AI, hoặc Editor xác nhận dấu PassWithMark
+        var editorApprovedArt = Art(color.Id, 5, "editor-approved.png");
+        var editorClearedArt = Art(color.Id, 6, "editor-cleared.png", downloads: [draft.Id]);
+        editorClearedArt.ClearAiMark(AiHarness.Editor);
+        var editorAckArt = Art(ink.Id, 2, "editor-ack.png", sourceDraftId: draft.Id);
+
+        h.Db.AssetReferences.AddRange(
+            directAiUnreviewed, autoApprovedArt, rejectedArt,
+            selfBgKept, selfBgNotKept, selfDeclinedDownload,
+            editorApprovedArt, editorClearedArt, editorAckArt);
+
+        var inkCell = PanelForge.Domain.Entities.Workflow.StageTask.Create(AiDemoSeeder.SeriesId, chapterId, ink.Id, page.Id);
+        var colorCell = PanelForge.Domain.Entities.Workflow.StageTask.Create(AiDemoSeeder.SeriesId, chapterId, color.Id, page.Id);
+        h.Db.StageTasks.AddRange(inkCell, colorCell);
+
+        var autoSub = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(
+            inkCell.Id, chapterId, AiHarness.Artist, 1, [autoApprovedArt.Id], autoApproved: true);
+        var ackSub = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(
+            inkCell.Id, chapterId, AiHarness.Artist, 2, [editorAckArt.Id], autoApproved: true, aiMarked: true);
+        ackSub.AcknowledgeAi(AiHarness.Editor);
+        var rejectedSub = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(
+            colorCell.Id, chapterId, AiHarness.Artist, 1, [rejectedArt.Id], autoApproved: false);
+        rejectedSub.Reject(AiHarness.Editor, "Chỉnh lại bóng");
+        var approvedSub = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(
+            colorCell.Id, chapterId, AiHarness.Artist, 2, [editorApprovedArt.Id], autoApproved: false);
+        approvedSub.Approve(AiHarness.Editor);
+        h.Db.StageTaskSubmissions.AddRange(autoSub, ackSub, rejectedSub, approvedSub);
+
+        // Script revision: bản chưa chốt là System, bản nằm trong Snapshot là EditorApproved
+        var scriptV1 = await AddRevisionAsync(h, ContentRevisionKind.Script, 1, "[]");
+        var scriptV2 = await AddRevisionAsync(h, ContentRevisionKind.Script, 2, "[]", scriptV1.Id);
+        var snapJson = AiJson.Serialize(new PanelForge.Application.Features.Chapters.Common.SnapshotManifest(
+            chapterId, 1, [], null, [], [], [scriptV2.Id], []));
+        h.Db.ChapterSnapshots.Add(ChapterSnapshot.Create(chapterId, 1, 1, AiHarness.Editor, snapJson, "snap-hash"));
+        await h.Db.SaveChangesAsync();
+
+        // Lettering event -> System
+        page.AddElement("SPEECH_BALLOON", 10, 10, 200, 100, 1, AiHarness.Letterer, "Xin chào");
+        h.Pages.Setup(p => p.GetEventsAsync(page.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page.UncommittedEvents.ToList());
+
+        var report = (await Report(h, AiHarness.Editor)).Value!;
+
+        JsonElement Details(Guid id) => JsonSerializer.SerializeToElement(report.Nodes.Single(n => n.Id == id).Details);
+        string Evidence(Guid id) => Details(id).GetProperty("evidenceLevel").GetString()!;
+        string ProdEvidence(Guid id) => Details(id).GetProperty("production").GetProperty("evidenceLevel").GetString()!;
+
+        // System
+        Evidence(directAiUnreviewed.Id).Should().Be(ProvenanceEvidenceLevel.System);
+        ProdEvidence(directAiUnreviewed.Id).Should().Be(ProvenanceEvidenceLevel.System);
+        Evidence(autoApprovedArt.Id).Should().Be(ProvenanceEvidenceLevel.System, "tự duyệt không có Editor xem");
+        Evidence(rejectedArt.Id).Should().Be(ProvenanceEvidenceLevel.System, "bị trả về không phải Editor duyệt");
+        Evidence(autoSub.Id).Should().Be(ProvenanceEvidenceLevel.System);
+        Evidence(rejectedSub.Id).Should().Be(ProvenanceEvidenceLevel.System);
+        Evidence(scriptV1.Id).Should().Be(ProvenanceEvidenceLevel.System);
+        var letteringNode = report.Nodes.Single(n => n.NodeType == "Revision" &&
+            JsonSerializer.SerializeToElement(n.Details).TryGetProperty("kind", out var k) && k.GetString() == "Lettering");
+        JsonSerializer.SerializeToElement(letteringNode.Details).GetProperty("evidenceLevel").GetString()
+            .Should().Be(ProvenanceEvidenceLevel.System);
+
+        // SelfDeclared
+        Evidence(selfBgKept.Id).Should().Be(ProvenanceEvidenceLevel.SelfDeclared);
+        ProdEvidence(selfBgKept.Id).Should().Be(ProvenanceEvidenceLevel.SelfDeclared);
+        Evidence(selfBgNotKept.Id).Should().Be(ProvenanceEvidenceLevel.SelfDeclared);
+        Evidence(selfDeclinedDownload.Id).Should().Be(ProvenanceEvidenceLevel.SelfDeclared);
+
+        // EditorApproved
+        Evidence(editorApprovedArt.Id).Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+        ProdEvidence(editorApprovedArt.Id).Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+        Evidence(editorClearedArt.Id).Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+        Evidence(editorAckArt.Id).Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+        Evidence(approvedSub.Id).Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+        Evidence(ackSub.Id).Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+        Evidence(scriptV2.Id).Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+    }
+
+    [Fact]
+    public async Task Report_DownloadOnlyArtwork_IsDisplayedAsCandidate_NotAssertedAsAi()
+    {
+        // TASK-455: artwork chỉ có AiDownloadDraftIds (không có bằng chứng AI khác) hiện là "ứng viên" (AiCandidate),
+        // không khẳng định là AI và không cộng vào AiArtworkVersions.
+        var h = await AiHarness.CreateAsync();
+        var chapterId = AiDemoSeeder.ChapterId;
+        var page = Page.CreateNew(chapterId, 95, LayoutFormat.StandardPage, 1200, 1800, 300);
+        var panel = Panel.Create(page.Id, 1, 1);
+        h.Db.Pages.Add(page);
+        h.Db.Panels.Add(panel);
+        var def = PanelForge.Domain.Entities.Workflow.PipelineDefinition.Create(Guid.NewGuid(), "P");
+        var ink = PanelForge.Domain.Entities.Workflow.PipelineStage.Create(def.Id, "Ink", "ink", 2, allowedRole: WorkspaceRole.Artist, isApprovalGate: true);
+        h.Db.PipelineStages.Add(ink);
+
+        var draft = PanelForge.Domain.Entities.Ai.AiImageDraft.Create(Guid.NewGuid(), AiDemoSeeder.SeriesId, chapterId, page.Id, panel.Id,
+            ink.Id, AiImageTool.LineArt, AiImageDraftPurpose.Draft, false, AiHarness.Artist, null,
+            "ink prompt", "line-art@1", "[]", "[]", null, null, "gemini", "imagen-x");
+        draft.Start(Guid.NewGuid());
+        draft.MarkReady(Guid.NewGuid(), new string('b', 64), "gemini", "imagen-x");
+        h.Db.AiImageDrafts.Add(draft);
+
+        // 1. Chỉ có lượt tải nháp AI -> ứng viên, không khẳng định là AI
+        var candidateOnly = PanelForge.Domain.Entities.Assets.AssetReference.Create(
+            Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, ink.Id, 1,
+            null, "after-download.png", AiHarness.Artist, panel.Id, aiDownloadDraftIds: [draft.Id]);
+        candidateOnly.MarkAiDraftHashChecked();
+
+        // 2. Có lượt tải nháp AI VÀ được Editor duyệt submission -> vẫn là ứng viên, mức bằng chứng nâng lên EditorApproved
+        var approvedCandidate = PanelForge.Domain.Entities.Assets.AssetReference.Create(
+            Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, ink.Id, 2,
+            null, "after-download-approved.png", AiHarness.Artist, panel.Id, aiDownloadDraftIds: [draft.Id]);
+        approvedCandidate.MarkAiDraftHashChecked();
+
+        // 3. Có lượt tải nháp AI nhưng tự khai giữ nền AI -> có bằng chứng AI khác, là AI (AiBackground), không còn là ứng viên
+        var downloadPlusBg = PanelForge.Domain.Entities.Assets.AssetReference.Create(
+            Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, ink.Id, 3,
+            null, "download-plus-bg.png", AiHarness.Artist, panel.Id, aiDownloadDraftIds: [draft.Id]);
+        downloadPlusBg.AnswerAiBackground(true, AiHarness.Artist);
+
+        // 4. Có lượt tải nháp AI nhưng tự khai không dùng -> không phải ứng viên, không phải AI, SelfDeclared
+        var declined = PanelForge.Domain.Entities.Assets.AssetReference.Create(
+            Guid.NewGuid(), Guid.NewGuid(), chapterId, page.Id, ink.Id, 4,
+            null, "declined.png", AiHarness.Artist, panel.Id, aiDownloadDraftIds: [draft.Id], aiDownloadDeclined: true);
+        declined.MarkAiDraftHashChecked();
+
+        h.Db.AssetReferences.AddRange(candidateOnly, approvedCandidate, downloadPlusBg, declined);
+
+        var cell = PanelForge.Domain.Entities.Workflow.StageTask.Create(AiDemoSeeder.SeriesId, chapterId, ink.Id, page.Id);
+        h.Db.StageTasks.Add(cell);
+        var sub = PanelForge.Domain.Entities.Workflow.StageTaskSubmission.Create(
+            cell.Id, chapterId, AiHarness.Artist, 1, [approvedCandidate.Id], autoApproved: false);
+        sub.Approve(AiHarness.Editor);
+        h.Db.StageTaskSubmissions.Add(sub);
+        await h.Db.SaveChangesAsync();
+
+        var report = (await Report(h, AiHarness.Producer)).Value!;
+
+        ProvenanceNode RawNode(Guid id) => report.Nodes.Single(n => n.Id == id);
+        JsonElement Details(Guid id) => JsonSerializer.SerializeToElement(RawNode(id).Details);
+
+        // Ứng viên chưa duyệt
+        Details(candidateOnly.Id).GetProperty("origin").GetString().Should().Be(ProvenanceOrigin.AiCandidate);
+        Details(candidateOnly.Id).GetProperty("origin").GetString().Should().NotBe(ProvenanceOrigin.Ai);
+        Details(candidateOnly.Id).GetProperty("evidenceLevel").GetString().Should().Be(ProvenanceEvidenceLevel.System);
+        Details(candidateOnly.Id).GetProperty("production").GetProperty("aiSource").GetString().Should().Be("AiDownload");
+        Details(candidateOnly.Id).GetProperty("production").GetProperty("isAiCandidate").GetBoolean().Should().BeTrue();
+        RawNode(candidateOnly.Id).Summary.Should().Contain("ứng viên");
+        report.Edges.Should().Contain(new ProvenanceEdge(draft.Id, candidateOnly.Id, "aiDownload"));
+
+        // Ứng viên đã được Editor duyệt
+        Details(approvedCandidate.Id).GetProperty("origin").GetString().Should().Be(ProvenanceOrigin.AiCandidate);
+        Details(approvedCandidate.Id).GetProperty("evidenceLevel").GetString().Should().Be(ProvenanceEvidenceLevel.EditorApproved);
+        Details(approvedCandidate.Id).GetProperty("production").GetProperty("isAiCandidate").GetBoolean().Should().BeTrue();
+
+        // Có thêm bằng chứng giữ nền AI -> AI thật, không phải ứng viên
+        Details(downloadPlusBg.Id).GetProperty("origin").GetString().Should().Be(ProvenanceOrigin.Ai);
+        Details(downloadPlusBg.Id).GetProperty("evidenceLevel").GetString().Should().Be(ProvenanceEvidenceLevel.SelfDeclared);
+        Details(downloadPlusBg.Id).GetProperty("production").GetProperty("aiSource").GetString().Should().Be("AiBackground");
+        Details(downloadPlusBg.Id).GetProperty("production").GetProperty("isAiCandidate").GetBoolean().Should().BeFalse();
+
+        // Khai không dùng nháp đã tải -> NoAiDetected, SelfDeclared, không phải ứng viên
+        Details(declined.Id).GetProperty("origin").GetString().Should().Be(ProvenanceOrigin.NoAiDetected);
+        Details(declined.Id).GetProperty("evidenceLevel").GetString().Should().Be(ProvenanceEvidenceLevel.SelfDeclared);
+        Details(declined.Id).GetProperty("production").GetProperty("isAiCandidate").GetBoolean().Should().BeFalse();
+
+        // Thống kê tách riêng AI khẳng định và ứng viên
+        report.Stats.AiArtworkVersions.Should().Be(1, "chỉ bản khai giữ nền AI được khẳng định là AI");
+        report.Stats.AiCandidateArtworkVersions.Should().Be(2, "hai bản chỉ có lượt tải nháp được đếm là ứng viên");
+    }
 }
