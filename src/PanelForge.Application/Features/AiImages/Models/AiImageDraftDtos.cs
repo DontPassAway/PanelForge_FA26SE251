@@ -90,7 +90,7 @@ public sealed record AiImageDraftDto(
 
 /// <summary>Body tạo nháp. Purpose Draft = nháp để nộp ở bước đang làm; Reference = ảnh tham khảo (chỉ xem).</summary>
 /// <param name="EditedPrompt">Phần prompt đã sửa (lấy từ editablePrompt của /preview); null = server tự ghép. Ràng buộc khoá luôn được ghép thêm.</param>
-/// <param name="UsePreviousPanel">Gửi kèm bản đã duyệt của panel liền trước cùng cảnh làm tham chiếu.</param>
+/// <param name="UsePreviousPanel">Gửi kèm bản đã duyệt của panel liền trước làm tham chiếu; chỉ khi cùng trang và gắn cùng địa điểm trong Bible.</param>
 public sealed record CreateAiImageDraftRequest(
     AiImageDraftPurpose Purpose = AiImageDraftPurpose.Draft, bool BackgroundOnly = false, string? Instruction = null,
     string? EditedPrompt = null, bool UsePreviousPanel = false, bool DiscardOldest = false,

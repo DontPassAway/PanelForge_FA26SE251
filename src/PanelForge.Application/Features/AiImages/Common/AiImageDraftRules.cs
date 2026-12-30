@@ -129,8 +129,7 @@ internal static class AiImageDraftRules
     {
         if (!prompt.Contains(PreviousPanelLine, StringComparison.Ordinal)) return prompt;
         return string.Join('\n', prompt.Split('\n')
-            .Where(line => !string.Equals(line.Trim(), PreviousPanelLine, StringComparison.Ordinal))
-            .Select(line => line.TrimEnd('\r')));
+            .Where(line => !string.Equals(line.Trim(), PreviousPanelLine, StringComparison.Ordinal)));
     }
 
     public const int MaxEditedPromptChars = 3000;

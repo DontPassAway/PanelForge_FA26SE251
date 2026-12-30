@@ -110,7 +110,7 @@ public sealed class CreateAiImageDraftCommandHandler : IRequestHandler<CreateAiI
         {
             previous = await AiImageDraftRules.PreviousPanelArtworkAsync(_db, chapter.Id, panel, page, ct);
             if (previous is null && cmd.UsePreviousPanel)
-                return Fail("Panel liền trước (cùng cảnh) chưa có bản đã duyệt để làm tham chiếu.", ResultErrorCodes.Validation);
+                return Fail("Không dùng được khung liền trước: khung đó phải ở cùng trang, gắn cùng địa điểm trong Bible và đã có bản được duyệt.", ResultErrorCodes.Validation);
         }
 
         var scene = await AiImageDraftRules.LoadSceneAsync(_db, panel, ct);
