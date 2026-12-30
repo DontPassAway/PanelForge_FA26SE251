@@ -15,6 +15,8 @@ namespace PanelForge.Application.Features.AiImages.Common;
 internal static class AiDraftVision
 {
     public const decimal Threshold = ConsistencyChecker.DefaultVisualSimilarityThreshold;
+    /// <summary>Trần riêng cho Vision: mỗi mục là một lượt gọi AI nên giữ tối đa 3, tách khỏi trần sheet sinh ảnh (TASK-451).</summary>
+    public const int MaxReferences = 3;
 
     /// <summary>Mỗi mục là một lượt gọi Vision. Kết quả được thêm dần vào <paramref name="results"/>, nên lỗi giữa chừng không mất phần đã chấm.</summary>
     public static async Task CompareAsync(IPanelForgeDbContext db, IAssetStorage storage, IImageConsistencyService vision,
@@ -29,8 +31,8 @@ internal static class AiDraftVision
             .Select(r => new { r.BibleEntryId, r.VersionNumber, r.ConceptImageUrl }).ToListAsync(ct);
         var wholePage = draft.PanelId is null;
 
-        // Cùng trần số sheet đã gửi lúc sinh; vượt trần thì ưu tiên nhân vật
-        foreach (var entry in entries.OrderBy(e => e.Category).ThenBy(e => entryIds.IndexOf(e.Id)).Take(AiImageDraftRules.MaxReferences))
+        // Giữ trần riêng cho Vision (tối đa 3 mục); vượt trần thì ưu tiên nhân vật
+        foreach (var entry in entries.OrderBy(e => e.Category).ThenBy(e => entryIds.IndexOf(e.Id)).Take(MaxReferences))
         {
             var used = revisions.Where(r => r.BibleEntryId == entry.Id).ToList();
             // ponytail: một mục có hai biến thể trên cùng trang (đổi trang phục) thì so cả trang với một biến thể sẽ báo lệch oan, nên bỏ qua.

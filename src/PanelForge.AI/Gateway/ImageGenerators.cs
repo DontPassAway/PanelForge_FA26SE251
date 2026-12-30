@@ -141,6 +141,10 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
                 ImageReference.InputLabel => "Ảnh đầu vào cần biến đổi theo yêu cầu bên dưới. Giữ bố cục và nét của ảnh này.",
                 ImageReference.PreviousPanelLabel => "Ảnh panel liền trước: giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
                 ImageReference.ParentDraftLabel => "Bản nháp trước của chính panel này: giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
+                _ when string.Equals(r.Category, ImageReference.CategoryLocation, StringComparison.OrdinalIgnoreCase)
+                    => $"Ảnh tham chiếu địa điểm: {r.Label}. Giữ đúng kiến trúc, bố cục, ánh sáng và vật cố định.",
+                _ when string.Equals(r.Category, ImageReference.CategoryProp, StringComparison.OrdinalIgnoreCase)
+                    => $"Ảnh tham chiếu đạo cụ: {r.Label}. Giữ đúng hình dáng, chất liệu, màu sắc và chi tiết nhận diện.",
                 _ => $"Ảnh tham chiếu nhân vật: {r.Label}. Giữ đúng khuôn mặt, tóc, trang phục."
             } });
             parts.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = r.MimeType, ["data"] = r.Base64 } });
@@ -283,6 +287,10 @@ public sealed class OpenAiImageGenerator(HttpClient http, ImageGenOptions option
             ImageReference.InputLabel => "ảnh đầu vào cần biến đổi theo yêu cầu bên dưới; giữ bố cục và nét của ảnh này.",
             ImageReference.PreviousPanelLabel => "panel liền trước; giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
             ImageReference.ParentDraftLabel => "bản nháp trước của chính panel này; giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
+            _ when string.Equals(r.Category, ImageReference.CategoryLocation, StringComparison.OrdinalIgnoreCase)
+                => $"ảnh tham chiếu địa điểm {r.Label}; giữ đúng kiến trúc, bố cục, ánh sáng và vật cố định.",
+            _ when string.Equals(r.Category, ImageReference.CategoryProp, StringComparison.OrdinalIgnoreCase)
+                => $"ảnh tham chiếu đạo cụ {r.Label}; giữ đúng hình dáng, chất liệu, màu sắc và chi tiết nhận diện.",
             _ => $"ảnh tham chiếu nhân vật {r.Label}; giữ đúng khuôn mặt, tóc, trang phục."
         });
         return string.Join('\n', lines) + "\n\n" + req.Prompt;

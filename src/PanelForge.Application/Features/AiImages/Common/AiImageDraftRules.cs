@@ -36,7 +36,7 @@ internal static class AiImageDraftRules
     /// quá <see cref="StaleReadyDays"/> ngày thì worker tự bỏ. Ảnh tham khảo không tính.
     /// </summary>
     public const int MaxPendingPerPanel = 3, StaleReadyDays = 30;
-    public const int MaxReferences = 3, MaxReferenceBytes = 4 * 1024 * 1024;
+    public const int MaxReferences = 5, MaxReferenceBytes = 4 * 1024 * 1024;
     private const int MaxSceneChars = 1500, MaxDescriptionChars = 400, MaxCharacters = 6;
     public const long EstimatedImageBytes = 2 * 1024 * 1024;
     public const string Feature = "AiImages.Draft";
@@ -119,8 +119,19 @@ internal static class AiImageDraftRules
     public const string ParentImageSuffix = "+parent";
     public const string ParentImageLine =
         "The reference image labeled 'previous version' is an earlier draft of this same panel: keep its composition, framing and characters, and change only what is requested.";
+    public const string PreviousPanelLine =
+        "The reference image labeled 'previous panel' is the approved panel right before this one in the same scene: keep characters, outfits, setting and lighting consistent with it, and show only what changes in this panel.";
 
     public static bool UsesParentImage(string promptTemplate) => promptTemplate.Contains(ParentImageSuffix, StringComparison.Ordinal);
+
+    /// <summary>Gỡ dòng hướng dẫn panel liền trước cùng cảnh khi ảnh panel trước không thực sự được gửi đi (TASK-451).</summary>
+    public static string WithoutPreviousPanelInstruction(string prompt)
+    {
+        if (!prompt.Contains(PreviousPanelLine, StringComparison.Ordinal)) return prompt;
+        return string.Join('\n', prompt.Split('\n')
+            .Where(line => !string.Equals(line.Trim(), PreviousPanelLine, StringComparison.Ordinal))
+            .Select(line => line.TrimEnd('\r')));
+    }
 
     public const int MaxEditedPromptChars = 3000;
     public const string LockedHeader = "Locked constraints (always apply, they override any request above):";
@@ -159,7 +170,7 @@ internal static class AiImageDraftRules
             foreach (var c in characters.Where(c => !string.IsNullOrWhiteSpace(c.Appearance)).Take(MaxCharacters))
                 sb.AppendLine($"{c.Category switch { BibleEntryCategory.Location => "Location", BibleEntryCategory.Prop => "Prop", _ => "Character" }} {c.Name}: {Clip(c.Appearance!, c.Appearance == c.Description ? MaxDescriptionChars : BibleEntryRevision.MaxVisualDnaChars)}");
         if (hasPreviousPanel)
-            sb.AppendLine("The reference image labeled 'previous panel' is the approved panel right before this one in the same scene: keep characters, outfits, setting and lighting consistent with it, and show only what changes in this panel.");
+            sb.AppendLine(PreviousPanelLine);
         if (!string.IsNullOrWhiteSpace(instruction)) sb.AppendLine($"Additional request: {instruction.Trim()}");
         return sb.ToString().Trim();
     }
@@ -456,12 +467,17 @@ internal static class AiImageDraftRules
         var query = db.BibleEntries.AsNoTracking().Where(e => entryIds.Contains(e.Id));
         if (requireCanon)
             query = query.Where(e => db.SeriesBibles.Any(b => b.SeriesId == seriesId && b.Id == e.SeriesBibleId));
-        var entries = await query.Select(e => new { e.Id, e.Name, e.ReferenceImageUrl }).ToDictionaryAsync(e => e.Id, ct);
+        var entries = await query.Select(e => new { e.Id, e.Name, e.Category, e.ReferenceImageUrl }).ToDictionaryAsync(e => e.Id, ct);
         var revisions = await db.BibleEntryRevisions.AsNoTracking().Where(r => revisionIds.Contains(r.Id))
             .Select(r => new { r.Id, r.BibleEntryId, r.StageName, r.ReviewStatus, r.ConceptImageUrl })
             .ToDictionaryAsync(r => r.Id, ct);
 
-        foreach (var source in pairs)
+        // Thứ tự gửi sheet Bible: Nhân vật → Địa điểm → Đạo cụ (giữ nguyên thứ tự tương đối trong từng loại).
+        var orderedPairs = pairs
+            .OrderBy(p => entries.TryGetValue(p.EntryId, out var e) ? SheetCategoryOrder(e.Category) : int.MaxValue)
+            .ToList();
+
+        foreach (var source in orderedPairs)
         {
             if (result.References.Count >= max)
             {
@@ -507,10 +523,25 @@ internal static class AiImageDraftRules
             var label = entry.Name;
             if (revision is not null && pairs.Count(p => p.EntryId == entry.Id) > 1) label += $" ({revision.StageName})";
             if (source.PanelNumbers.Count > 0) label += $" – khung {string.Join(", ", source.PanelNumbers)}";
-            result.References.Add(new ImageReference(label, mime, Convert.ToBase64String(bytes!)));
+            result.References.Add(new ImageReference(label, mime, Convert.ToBase64String(bytes!), ImageCategoryOf(entry.Category)));
         }
         return result;
     }
+
+    private static int SheetCategoryOrder(BibleEntryCategory category) => category switch
+    {
+        BibleEntryCategory.Character => 0,
+        BibleEntryCategory.Location => 1,
+        BibleEntryCategory.Prop => 2,
+        _ => 3
+    };
+
+    private static string ImageCategoryOf(BibleEntryCategory category) => category switch
+    {
+        BibleEntryCategory.Location => ImageReference.CategoryLocation,
+        BibleEntryCategory.Prop => ImageReference.CategoryProp,
+        _ => ImageReference.CategoryCharacter
+    };
 
     private const string MissingPrior = "Không xác định được bản đã duyệt của bước trước";
 
@@ -626,23 +657,20 @@ internal static class AiImageDraftRules
     }
 
     /// <summary>
-    /// Mục 12 bậc 8: version đã duyệt mới nhất của panel liền trước (cùng trang theo thứ tự đọc, hoặc khung cuối của trang trước)
-    /// trong chương, ưu tiên bước muộn nhất đã duyệt. null = không có panel trước hoặc chưa duyệt bước nào.
+    /// Mục 12 bậc 8 (TASK-451): version đã duyệt mới nhất của panel liền trước trên CÙNG TRANG khi hai panel gắn CÙNG mục Bible loại
+    /// Location, ưu tiên bước muộn nhất đã duyệt. Không lùi sang trang trước; panel không gắn Location thì trả null.
     /// </summary>
     public static async Task<AssetReference?> PreviousPanelArtworkAsync(
         IPanelForgeDbContext db, Guid chapterId, Panel panel, Page page, CancellationToken ct)
     {
-        var prev = await db.Panels.AsNoTracking().Where(p => p.PageId == page.Id && p.ReadingOrder < panel.ReadingOrder)
-            .OrderByDescending(p => p.ReadingOrder).FirstOrDefaultAsync(ct);
-        if (prev is null)
-        {
-            var prevPageId = await db.Pages.AsNoTracking().Where(p => p.ChapterId == chapterId && p.PageNumber < page.PageNumber)
-                .OrderByDescending(p => p.PageNumber).Select(p => (Guid?)p.Id).FirstOrDefaultAsync(ct);
-            if (prevPageId is not null)
-                prev = await db.Panels.AsNoTracking().Where(p => p.PageId == prevPageId)
-                    .OrderByDescending(p => p.ReadingOrder).FirstOrDefaultAsync(ct);
-        }
+        var prev = await db.Panels.AsNoTracking()
+            .Where(p => p.PageId == page.Id && p.ReadingOrder < panel.ReadingOrder && !p.IsDeleted)
+            .OrderByDescending(p => p.ReadingOrder)
+            .FirstOrDefaultAsync(ct);
         if (prev is null) return null;
+
+        if (!await SharesBibleLocationAsync(db, chapterId, panel.Id, prev.Id, ct))
+            return null;
 
         var approvedStages = await db.StageTasks.AsNoTracking().Where(t => t.ChapterId == chapterId && t.PageId == prev.PageId
             && t.Status == StageTaskStatus.Approved).Select(t => t.PipelineStageId).ToListAsync(ct);
@@ -654,6 +682,50 @@ internal static class AiImageDraftRules
             .ToListAsync(ct);
         return versions.OrderByDescending(r => order.GetValueOrDefault(r.PipelineStageId)).ThenBy(r => r.PanelId == null ? 1 : 0)
             .ThenByDescending(r => r.VersionNumber).FirstOrDefault();
+    }
+
+    private static async Task<bool> SharesBibleLocationAsync(
+        IPanelForgeDbContext db, Guid chapterId, Guid panelId, Guid prevPanelId, CancellationToken ct)
+    {
+        var currentEntries = new HashSet<Guid>();
+        var prevEntries = new HashSet<Guid>();
+
+        var lines = await db.ScriptLines.AsNoTracking()
+            .Where(l => (l.PanelId == panelId || l.PanelId == prevPanelId) && !l.IsDeleted)
+            .Select(l => new { l.Id, l.PanelId })
+            .ToListAsync(ct);
+        if (lines.Count > 0)
+        {
+            var lineToPanel = lines.ToDictionary(l => l.Id, l => l.PanelId);
+            var lineIds = lineToPanel.Keys.ToList();
+            var links = await db.ScriptLineBibleLinks.AsNoTracking()
+                .Where(k => lineIds.Contains(k.ScriptLineId) && !k.IsDeleted)
+                .Select(k => new { k.ScriptLineId, k.BibleEntryId })
+                .ToListAsync(ct);
+            foreach (var link in links)
+                (lineToPanel[link.ScriptLineId] == panelId ? currentEntries : prevEntries).Add(link.BibleEntryId);
+        }
+
+        var revision = db.ContentRevisions is null ? null
+            : await db.ContentRevisions.AsNoTracking()
+                .Where(r => r.ChapterId == chapterId && r.Kind == ContentRevisionKind.ImagePrompt)
+                .OrderByDescending(r => r.VersionNumber)
+                .FirstOrDefaultAsync(ct);
+        var promptSet = revision is null ? null : AiContentValidator.TryParse<ArtistPromptSet>(revision.PayloadJson, out _);
+        if (promptSet is not null)
+        {
+            foreach (var id in promptSet.Panels.FirstOrDefault(p => p.PanelId == panelId)?.ReferenceIds ?? [])
+                currentEntries.Add(id);
+            foreach (var id in promptSet.Panels.FirstOrDefault(p => p.PanelId == prevPanelId)?.ReferenceIds ?? [])
+                prevEntries.Add(id);
+        }
+
+        if (currentEntries.Count == 0 || prevEntries.Count == 0) return false;
+        currentEntries.IntersectWith(prevEntries);
+        if (currentEntries.Count == 0) return false;
+        var sharedIds = currentEntries.ToList();
+        return await db.BibleEntries.AsNoTracking()
+            .AnyAsync(e => sharedIds.Contains(e.Id) && e.Category == BibleEntryCategory.Location && !e.IsDeleted, ct);
     }
 
     /// <summary>Vị trí trong hàng đợi toàn hệ thống (1 = chạy kế tiếp); 0 khi không còn Queued.</summary>

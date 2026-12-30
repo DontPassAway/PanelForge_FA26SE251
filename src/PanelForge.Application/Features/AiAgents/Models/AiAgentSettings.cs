@@ -23,9 +23,12 @@ public sealed class AiAgentSettings
     /// <summary>OPS-03: token giữ chỗ khi bắt đầu một workflow nhiều agent; bước đầu có token sẽ chốt về số thật.</summary>
     public long WorkflowReservedTokens { get; set; } = 20000;
 
-    /// <summary>Sinh ảnh thumbnail: Gemini (dùng key Workspace, nhận ảnh tham chiếu).</summary>
+    /// <summary>
+    /// Sinh ảnh mặc định: Gemini (dùng key Workspace, hỗ trợ nhiều ảnh tham chiếu).
+    /// Lưu ý cho admin: model dự phòng gemini-3.1-flash-lite-image yếu khi có nhiều ảnh tham chiếu hoặc sửa nhiều lượt.
+    /// </summary>
     public string ImageProvider { get; set; } = "Gemini";
-    public string GeminiImageModel { get; set; } = "gemini-2.5-flash-image";
+    public string GeminiImageModel { get; set; } = "gemini-nano-banana-2.1";
     public int ImageTimeoutSeconds { get; set; } = 100;
     /// <summary>
     /// Phong cách chèn trước prompt ảnh khi prompt chưa nói tới manga/comic (prompt đã duyệt từ trước, model ảnh mặc định ra ảnh chụp).
