@@ -222,4 +222,17 @@ public class ImageAspectTests
         result.ActualHeight.Should().Be(19);
         result.WasDowngraded.Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData(""","thoughtsTokenCount":300""", 1420)]
+    [InlineData("", 1120)]
+    public async Task Gemini_CountsThinkingTokensAsOutput(string thoughts, long expected)
+    {
+        var body = $$$"""{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"{{{Convert.ToBase64String(Png)}}}"}}]}}],"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":1120{{{thoughts}}}}}""";
+
+        var r = await GeminiAsync(new Handler(_ => Json(body)), null);
+
+        r.PromptTokens.Should().Be(200);
+        r.CompletionTokens.Should().Be(expected);
+    }
 }

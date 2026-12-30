@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
 using PanelForge.Application.Features.AiAgents.Models;
-using PanelForge.Domain.Entities.Workspaces;
+using PanelForge.Domain.Common;
 using PanelForge.Domain.Enums;
 
 namespace PanelForge.Application.Features.AiAgents.Commands.MarkStaleRuns;
@@ -51,7 +51,8 @@ public sealed class MarkStaleRunsCommandHandler : IRequestHandler<MarkStaleRunsC
             {
                 var tokens = run.TakeReservation();
                 var config = configs.FirstOrDefault(c => c.WorkspaceId == run.WorkspaceId);
-                if (config is not null && WorkspaceAiConfig.AreTokensCounted(config.IsPrepaidTokenBudget, config.LastResetAt, config.CreatedAt, DateTime.UtcNow))
+                // Giữ chỗ của tháng trước đã mất khi bộ đếm tháng về 0, trả tiếp là trừ nhầm vào tháng này
+                if (config is not null && (config.IsPrepaidTokenBudget || AiMonth.IsSameMonth(run.CreatedAt, DateTime.UtcNow)))
                     config.SettleReservedTokens(tokens, 0);
                 if (config is { IsPrepaidTokenBudget: true } && owners.TryGetValue(run.WorkspaceId, out var ownerId))
                     pools.FirstOrDefault(p => p.OwnerId == ownerId)?.SettleTokens(tokens, 0);

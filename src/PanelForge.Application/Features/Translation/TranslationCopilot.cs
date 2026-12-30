@@ -94,7 +94,7 @@ public static class TranslationCopilot
         catch (OperationCanceledException)
         {
             if (run.ReservedTokens > 0)
-                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None, run.CreatedAt);
             run.MarkFailed("RUN_TIMEOUT", "Yêu cầu dịch bị huỷ hoặc quá thời gian.");
             await db.SaveChangesAsync(CancellationToken.None);
             throw;

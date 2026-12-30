@@ -239,4 +239,29 @@ public class RecordAgentStepTests
             && e.Feature == "AiAgents.Writer"), default), Times.Once);
         (await h.StepsAsync(runId)).Last().UsageRecordId.Should().NotBeNull();
     }
+
+    [Fact]
+    public async Task UsageSaveFails_StepIsNotStored_SoResendChargesOnce()
+    {
+        var (h, runId, _, draft) = await ArrangeAsync("Gemini");
+        (await Send(h, runId, Sup(runId, 1, "Writer"))).IsSuccess.Should().BeTrue();
+        var usage = new PanelForge.Infrastructure.Services.AiUsageService(h.Db, Mock.Of<ICurrentUserService>());
+        var calls = 0;
+        h.Usage.Setup(u => u.RecordAsync(It.IsAny<AiUsageEntry>(), It.IsAny<CancellationToken>()))
+            .Returns((AiUsageEntry e, CancellationToken ct) => ++calls == 1 ? throw new IOException("mất kết nối DB") : usage.RecordAsync(e, ct));
+        var report = Report(2, "Writer", 0, null, draft, inTokens: 120, outTokens: 80);
+
+        await FluentActions.Awaiting(() => Send(h, runId, report)).Should().ThrowAsync<IOException>();
+        h.Db.ChangeTracker.Clear();
+        (await h.StepsAsync(runId)).Should().HaveCount(1, "step và usage lưu cùng nhau, hỏng thì không lưu gì");
+
+        var resent = await Send(h, runId, report);
+        var again = await Send(h, runId, report);
+
+        resent.Value!.Duplicate.Should().BeFalse();
+        again.Value!.Duplicate.Should().BeTrue();
+        var record = await h.Db.AiUsageRecords.SingleAsync(r => r.Feature == "AiAgents.Writer");
+        record.TotalTokens.Should().Be(200);
+        (await h.StepsAsync(runId)).Last().UsageRecordId.Should().Be(record.Id);
+    }
 }

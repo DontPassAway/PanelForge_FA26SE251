@@ -22,7 +22,7 @@ public sealed class VisualDnaAgent(IChatClient chat)
     {
         var started = DateTime.UtcNow;
         VisualDnaResponse Done(bool ok, string? dna, string? code = null, string? message = null, UsageDetails? usage = null) =>
-            new(ok, dna, req.Model, usage?.InputTokenCount, usage?.OutputTokenCount, started, DateTime.UtcNow, code, message);
+            new(ok, dna, req.Model, usage?.InputTokenCount, usage?.BilledOutput(), started, DateTime.UtcNow, code, message);
 
         if (VisualDnaFields.For(req.Category) is not { } fields) return Done(false, null, "INVALID_JOB", "Loại mục Bible không hỗ trợ.");
         byte[] image;

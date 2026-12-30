@@ -107,7 +107,7 @@ public sealed class VisualDnaTests
 
     private static Task<bool> RunAsync(AiHarness h) =>
         new ExtractNextVisualDnaCommandHandler(h.Db, Mock.Of<IAssetStorage>(), h.KeyProtector.Object, h.Usage.Object, h.AiClient.Object,
-            NullLogger<ExtractNextVisualDnaCommandHandler>.Instance).Handle(new ExtractNextVisualDnaCommand(), default);
+            h.Settings, NullLogger<ExtractNextVisualDnaCommandHandler>.Instance).Handle(new ExtractNextVisualDnaCommand(), default);
 
     private static void VerifyCalls(AiHarness h, int times) =>
         h.AiClient.Verify(c => c.ExtractVisualDnaAsync(It.IsAny<VisualDnaRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(times));
@@ -211,5 +211,53 @@ public sealed class VisualDnaTests
         var scene = new AiImageDraftRules.SceneContext("phòng khách", [], null);
         AiImageDraftRules.ContentFingerprint(scene, [withDna]).Should().Be(AiImageDraftRules.ContentFingerprint(scene, [mai]),
             "Visual DNA rút xong muộn không được làm nháp đang chờ thành nội dung cũ");
+    }
+
+    // ---- TASK-524: token ----
+
+    [Theory]
+    [InlineData(100, 40, 500, 400)] // Gemini OpenAI-compat: token suy nghĩ chỉ nằm trong total
+    [InlineData(100, 40, 140, 40)]  // OpenAI: completion đã gồm token suy nghĩ
+    [InlineData(100, 40, null, 40)]
+    public async Task Agent_CountsThinkingTokens_WithoutDoubleCounting(int input, int output, int? total, long expected)
+    {
+        var chat = new Mock<IChatClient>();
+        chat.Setup(c => c.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, """{"face":"round"}"""))
+            {
+                Usage = new UsageDetails { InputTokenCount = input, OutputTokenCount = output, TotalTokenCount = total }
+            });
+        var png = new ImageReference("concept", "image/png", Convert.ToBase64String(MockImageGenerator.Png1x1));
+
+        var r = await new VisualDnaAgent(chat.Object).RunAsync(
+            new VisualDnaRequest(AiProtocol.ProviderGemini, "m", null, "Character", "Mai", png), default);
+
+        r.PromptTokens.Should().Be(100);
+        r.CompletionTokens.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Worker_ReservesTokens_AndSettlesThem()
+    {
+        var (h, _) = await SetupAsync();
+
+        await RunAsync(h);
+
+        h.Usage.Verify(u => u.TryStartRequestAsync(It.IsAny<Guid>(), h.Settings.VisionReservedTokens, It.IsAny<CancellationToken>()), Times.Once);
+        h.Usage.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.ReservedTokens == h.Settings.VisionReservedTokens
+            && e.ReservedAtUtc != null), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Worker_StoppedDuringCall_ReleasesReservation()
+    {
+        var (h, _) = await SetupAsync();
+        h.AiClient.Setup(c => c.ExtractVisualDnaAsync(It.IsAny<VisualDnaRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        await FluentActions.Awaiting(() => RunAsync(h)).Should().ThrowAsync<OperationCanceledException>();
+
+        h.Usage.Verify(u => u.ReleaseReservedTokensAsync(It.IsAny<Guid>(), h.Settings.VisionReservedTokens,
+            CancellationToken.None, It.Is<DateTime?>(d => d != null)), Times.Once);
     }
 }

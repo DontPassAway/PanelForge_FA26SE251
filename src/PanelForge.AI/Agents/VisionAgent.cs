@@ -88,7 +88,7 @@ public sealed class VisionAgent(IChatClient chat)
             if (response.Usage is { } usage)
             {
                 inTok = (inTok ?? 0) + (usage.InputTokenCount ?? 0);
-                outTok = (outTok ?? 0) + (usage.OutputTokenCount ?? 0);
+                outTok = (outTok ?? 0) + usage.BilledOutput();
             }
             output = OutputParser.Parse<VisionOutput>(response.Text, out error);
             if (output?.Comparable == false || output?.Score is >= 0 and <= 1 || attempt >= AgentRunner.MaxRepairAttempts) break;

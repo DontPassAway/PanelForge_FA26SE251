@@ -243,7 +243,7 @@ public class QuotaGovernanceTests
         await using var _db = db;
         ai.RecordUsage(400_000);
         ai.RecordImages(30);
-        db.Entry(ai).Property(nameof(WorkspaceAiConfig.LastResetAt)).CurrentValue = DateTime.UtcNow.AddMonths(-1);
+        db.Entry(ai).Property(nameof(WorkspaceAiConfig.LastResetAt)).CurrentValue = PanelForge.Domain.Common.AiMonth.Start(DateTime.UtcNow).AddSeconds(-1);
         await db.SaveChangesAsync();
 
         var row = (await Resources(db).Handle(new GetAdminResourcesQuery(), CancellationToken.None)).Value!.Studios.Single();

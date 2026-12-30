@@ -47,7 +47,8 @@ public class AiUsageRecord : BaseEntity
         int? durationMs = null,
         Guid? credentialId = null,
         AiCapability? capability = null,
-        bool isFallback = false)
+        bool isFallback = false,
+        Guid? id = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(feature);
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
@@ -57,6 +58,7 @@ public class AiUsageRecord : BaseEntity
         var now = DateTime.UtcNow;
         return new AiUsageRecord
         {
+            Id = id ?? Guid.NewGuid(),
             WorkspaceId = workspaceId,
             UserId = userId,
             Feature = Truncate(feature.Trim(), 100),

@@ -64,7 +64,7 @@ public sealed class VisualDnaPostgresTests
                 await using var workerDb = NewDb();
                 return await new ExtractNextVisualDnaCommandHandler(workerDb, Mock.Of<IAssetStorage>(), PageSeed.Keys(),
                     new AiUsageService(workerDb, Mock.Of<ICurrentUserService>()), ai.Object,
-                    NullLogger<ExtractNextVisualDnaCommandHandler>.Instance).Handle(new(), default);
+                    new PanelForge.Application.Features.AiAgents.Models.AiAgentSettings(), NullLogger<ExtractNextVisualDnaCommandHandler>.Instance).Handle(new(), default);
             }
 
             await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(async () => { await Task.Delay(i * 5); await Work(); })));

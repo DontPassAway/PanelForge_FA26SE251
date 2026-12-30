@@ -136,7 +136,9 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
                 }
             }
 
-            await _db.SaveChangesAsync(ct);
+            // Step, bản ghi usage và phần trừ token vào CÙNG một lần lưu (TASK-524): hỏng thì không có gì được lưu, gửi lại là làm lại từ đầu;
+            // callback trùng chạy song song bị (RunId, StepIndex) unique chặn cả cụm nên không trừ token hai lần.
+            await RecordUsageAsync(run, step, r.IsFallbackUsed, ct);
         }
         catch (InvalidOperationException ex)
         {
@@ -154,7 +156,6 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
         var answered = await AiRoutes.AnsweredAsync(_db, AiCapability.Text, r.IsFallbackUsed, ct);
         if (AiAlerts.PrimaryRejected(r.ErrorCode, answered.IsRouteFallback, r.PrimaryAuthFailed))
             await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, ct);
-        await RecordUsageAsync(run, step, r.IsFallbackUsed, ct);
         if (_streamPublisher is not null)
         {
             await _streamPublisher.PublishStepRecordedAsync(run.Id, r, run.Status.ToString(), ct);
@@ -213,12 +214,14 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
             var (credentialId, isRouteFallback) = await AiRoutes.AnsweredAsync(_db, AiCapability.Text, fallback, ct);
             var status = step.Status == AiStepStatus.Succeeded ? AiUsageStatus.Succeeded
                 : step.ErrorCode == ResultErrorCodes.AiUnavailable ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed;
-            var record = await _usage.RecordAsync(new AiUsageEntry(
+            var recordId = Guid.NewGuid();
+            step.LinkUsageRecord(recordId);
+            await _usage.RecordAsync(new AiUsageEntry(
                 run.WorkspaceId, $"AiAgents.{step.Agent}", status, step.Model,
                 step.PromptTokens ?? 0, step.CompletionTokens ?? 0, null, step.ErrorMessage, step.DurationMs,
                 run.RequestedByUserId, Provider: step.Provider, ReservedTokens: run.TakeReservation(),
-                CredentialId: credentialId, Capability: AiCapability.Text, IsFallback: isRouteFallback), ct);
-            step.LinkUsageRecord(record.Id);
+                CredentialId: credentialId, Capability: AiCapability.Text, IsFallback: isRouteFallback,
+                ReservedAtUtc: run.CreatedAt, RecordId: recordId), ct);
 
             if (run.IsActive)
             {
@@ -232,7 +235,7 @@ public sealed class RecordAgentStepCommandHandler : IRequestHandler<RecordAgentS
         }
 
         if (!run.IsActive && run.ReservedTokens > 0)
-            await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), ct);
+            await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), ct, run.CreatedAt);
         await _db.SaveChangesAsync(ct);
     }
 

@@ -115,7 +115,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         if (apiKey is "")
         {
             if (run.ReservedTokens > 0)
-                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None, run.CreatedAt);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy nhập key ở mục Cấu hình AI.");
             AiRunHelpers.NotifyRequesterOfFinish(_db, run);
             await _db.SaveChangesAsync(ct);
@@ -131,7 +131,7 @@ public sealed class RunBibleStubDraftCommandHandler : IRequestHandler<RunBibleSt
         catch (OperationCanceledException)
         {
             if (run.ReservedTokens > 0)
-                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+                await _usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None, run.CreatedAt);
             run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
             await _db.SaveChangesAsync(CancellationToken.None);
             throw;

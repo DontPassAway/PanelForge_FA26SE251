@@ -112,6 +112,8 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
         var json = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct));
         long? inTok = json?["usageMetadata"]?["promptTokenCount"]?.GetValue<long>();
         long? outTok = json?["usageMetadata"]?["candidatesTokenCount"]?.GetValue<long>();
+        // Token suy nghĩ là khoản riêng, không nằm trong candidatesTokenCount; model ảnh Gemini 3 luôn bật suy nghĩ (TASK-524)
+        if (json?["usageMetadata"]?["thoughtsTokenCount"]?.GetValue<long>() is { } thoughts) outTok = (outTok ?? 0) + thoughts;
         if (json?["promptFeedback"]?["blockReason"]?.GetValue<string>() is { } block)
             return ImageGen.Fail(started, "SAFETY_BLOCKED", $"Gemini chặn prompt ({block}). Sửa prompt rồi sinh lại.", safety: true);
 

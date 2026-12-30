@@ -144,7 +144,8 @@ public sealed class AiUsageService : IAiUsageService
             durationMs: entry.DurationMs,
             credentialId: entry.CredentialId,
             capability: entry.Capability,
-            isFallback: entry.IsFallback);
+            isFallback: entry.IsFallback,
+            id: entry.RecordId);
 
         _dbContext.AiUsageRecords.Add(record);
 

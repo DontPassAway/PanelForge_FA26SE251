@@ -202,7 +202,7 @@ public sealed class RunWorkflowCommandHandler : IRequestHandler<RunWorkflowComma
         await _usage.RecordAsync(new AiUsageEntry(
             workspaceId, "AiAgents.RunWorkflow", AiUsageStatus.ProviderUnavailable,
             Model: run.Model, ErrorMessage: message, UserId: userId, Provider: run.Provider,
-            ReservedTokens: run.TakeReservation()), ct);
+            ReservedTokens: run.TakeReservation(), ReservedAtUtc: run.CreatedAt), ct);
         return AiRunHelpers.Fail<RunWorkflowResponse>(message, ResultErrorCodes.AiUnavailable);
     }
 }

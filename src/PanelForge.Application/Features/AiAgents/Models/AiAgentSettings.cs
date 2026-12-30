@@ -22,6 +22,8 @@ public sealed class AiAgentSettings
     public long CopilotReservedTokens { get; set; } = 4000;
     /// <summary>OPS-03: token giữ chỗ khi bắt đầu một workflow nhiều agent; bước đầu có token sẽ chốt về số thật.</summary>
     public long WorkflowReservedTokens { get; set; } = 20000;
+    /// <summary>TASK-524: token giữ chỗ cho một lần Vision đọc ảnh (so ảnh, rút Visual DNA); thực tế khoảng 1.700-3.600.</summary>
+    public long VisionReservedTokens { get; set; } = 5000;
 
     /// <summary>
     /// Sinh ảnh mặc định: Gemini (dùng key Workspace, hỗ trợ nhiều ảnh tham chiếu).

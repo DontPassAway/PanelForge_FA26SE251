@@ -114,7 +114,7 @@ public sealed class AgentRunner
                 if (response.Usage is { } usage)
                 {
                     inTokens = (inTokens ?? 0) + (usage.InputTokenCount ?? 0);
-                    outTokens = (outTokens ?? 0) + (usage.OutputTokenCount ?? 0);
+                    outTokens = (outTokens ?? 0) + usage.BilledOutput();
                 }
 
                 string? json;

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using PanelForge.AI.Contracts;
 using PanelForge.Application.Common.Interfaces.Persistence;
 using PanelForge.Application.Common.Interfaces.Services;
+using PanelForge.Application.Features.AiAgents.Models;
 using PanelForge.Application.Features.AiConfig.Common;
 using PanelForge.Application.Features.Assets.Common;
 using PanelForge.Application.Features.Bible.Common;
@@ -23,6 +24,7 @@ public sealed class ExtractNextVisualDnaCommandHandler(
     IAiKeyProtector keyProtector,
     IAiUsageService usage,
     IAiClient ai,
+    AiAgentSettings settings,
     ILogger<ExtractNextVisualDnaCommandHandler> logger) : IRequestHandler<ExtractNextVisualDnaCommand, bool>
 {
     public const string Feature = "Bible.VisualDna";
@@ -84,22 +86,34 @@ public sealed class ExtractNextVisualDnaCommandHandler(
         if (!(await usage.CheckAvailabilityAsync(workspaceId, ct)).IsAvailable) return null;
         var route = await AiRoutes.ResolveAsync(db, keyProtector, AiCapability.Text, ct);
         if (!route.IsSuccess) return null;
-        if (!(await usage.TryStartRequestAsync(workspaceId, 0, ct)).IsAvailable) return null;
+        var reserved = settings.VisionReservedTokens;
+        var reservedAt = DateTime.UtcNow;
+        if (!(await usage.TryStartRequestAsync(workspaceId, reserved, ct)).IsAvailable) return null;
 
         var primary = route.Value!.Primary;
-        var response = await ai.ExtractVisualDnaAsync(new VisualDnaRequest(primary.Provider, primary.TextModel, primary.ApiKey,
-            category.ToString(), name, new ImageReference("concept", mime, Convert.ToBase64String(bytes)), AccountId: primary.AccountId,
-            Fallback: route.Value.Fallback?.TextEndpoint()), ct);
+        VisualDnaResponse response;
+        try
+        {
+            response = await ai.ExtractVisualDnaAsync(new VisualDnaRequest(primary.Provider, primary.TextModel, primary.ApiKey,
+                category.ToString(), name, new ImageReference("concept", mime, Convert.ToBase64String(bytes)), AccountId: primary.AccountId,
+                Fallback: route.Value.Fallback?.TextEndpoint()), ct);
+        }
+        catch
+        {
+            // Worker dừng giữa chừng: không có kết quả để chốt nên trả hết phần giữ chỗ
+            await usage.ReleaseReservedTokensAsync(workspaceId, reserved, CancellationToken.None, reservedAt);
+            throw;
+        }
         var answered = route.Value.Answered(response.IsFallbackUsed);
-        if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
-            await AiAlerts.PrimaryRejectedAsync(db, AiCapability.Text, ct);
         await usage.RecordAsync(new AiUsageEntry(workspaceId, Feature,
             response.Succeeded ? AiUsageStatus.Succeeded
                 : response.ErrorCode is "AI_UNAVAILABLE" or "PROVIDER_UNAVAILABLE" ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
             Model: response.Model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
             ErrorMessage: response.ErrorMessage, DurationMs: (int)(response.CompletedAtUtc - response.StartedAtUtc).TotalMilliseconds,
             Provider: answered.Provider, CredentialId: answered.CredentialId, Capability: AiCapability.Text,
-            IsFallback: answered.IsRouteFallback), ct);
+            IsFallback: answered.IsRouteFallback, ReservedTokens: reserved, ReservedAtUtc: reservedAt), CancellationToken.None);
+        if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
+            await AiAlerts.PrimaryRejectedAsync(db, AiCapability.Text, ct);
         return response.Succeeded ? response.VisualDna : null;
     }
 }

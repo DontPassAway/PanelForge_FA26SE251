@@ -126,7 +126,7 @@ public sealed class RunNextLineCommandHandler(
         if (apiKey is "")
         {
             if (run.ReservedTokens > 0)
-                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None, run.CreatedAt);
             run.MarkFailed(ResultErrorCodes.AiUnavailable, "Studio chưa có API key dùng được. Admin hãy chọn API ở mục Cấu hình AI.");
             AiRunHelpers.NotifyRequesterOfFinish(db, run);
             await db.SaveChangesAsync(ct);
@@ -143,7 +143,7 @@ public sealed class RunNextLineCommandHandler(
         catch (OperationCanceledException)
         {
             if (run.ReservedTokens > 0)
-                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None);
+                await usage.ReleaseReservedTokensAsync(run.WorkspaceId, run.TakeReservation(), CancellationToken.None, run.CreatedAt);
             run.MarkFailed("RUN_TIMEOUT", "Yêu cầu Copilot bị huỷ hoặc quá thời gian.");
             await db.SaveChangesAsync(CancellationToken.None);
             throw;

@@ -230,7 +230,9 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         var primary = route.Value!.Primary;
 
         // OPS-24: một lần so ảnh là một lượt gọi AI của Studio (giới hạn tháng/phút)
-        var started = await _usageService.TryStartRequestAsync(input.WorkspaceId, 0, cancellationToken);
+        var reserved = _aiSettings.VisionReservedTokens;
+        var reservedAt = DateTime.UtcNow;
+        var started = await _usageService.TryStartRequestAsync(input.WorkspaceId, reserved, cancellationToken);
         if (!started.IsAvailable)
             throw new AiCallException(started.ErrorCode, started.Message ?? "AI không khả dụng cho Workspace này.");
 
@@ -241,21 +243,31 @@ public sealed class ImageConsistencyService : IImageConsistencyService
             BibleEntryCategory.Prop => $"Đạo cụ: {input.CharacterName}",
             _ => input.CharacterName
         };
-        var response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(primary.Provider, primary.TextModel, primary.ApiKey, subject,
-            new ImageReference("character-sheet", input.CharacterSheetMimeType, Convert.ToBase64String(input.CharacterSheetBytes)),
-            new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: primary.AccountId,
-            Fallback: route.Value.Fallback?.TextEndpoint(), Monochrome: input.Monochrome, WholePage: input.WholePage), cancellationToken);
+        VisionCompareResponse response;
+        try
+        {
+            response = await _aiClient.CompareImagesAsync(new VisionCompareRequest(primary.Provider, primary.TextModel, primary.ApiKey, subject,
+                new ImageReference("character-sheet", input.CharacterSheetMimeType, Convert.ToBase64String(input.CharacterSheetBytes)),
+                new ImageReference("artwork", input.ArtworkMimeType, Convert.ToBase64String(input.ArtworkBytes)), AccountId: primary.AccountId,
+                Fallback: route.Value.Fallback?.TextEndpoint(), Monochrome: input.Monochrome, WholePage: input.WholePage), cancellationToken);
+        }
+        catch
+        {
+            // Bị huỷ giữa chừng: không có kết quả để chốt nên trả hết phần giữ chỗ
+            await _usageService.ReleaseReservedTokensAsync(input.WorkspaceId, reserved, CancellationToken.None, reservedAt);
+            throw;
+        }
         var answered = route.Value.Answered(response.IsFallbackUsed);
-
-        if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
-            await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, cancellationToken);
         var durationMs = (int)(response.CompletedAtUtc - response.StartedAtUtc).TotalMilliseconds;
         await _usageService.RecordAsync(new AiUsageEntry(input.WorkspaceId, feature,
             response.Succeeded ? AiUsageStatus.Succeeded
                 : response.ErrorCode is "AI_UNAVAILABLE" or "PROVIDER_UNAVAILABLE" ? AiUsageStatus.ProviderUnavailable : AiUsageStatus.Failed,
             Model: response.Model, PromptTokens: response.PromptTokens ?? 0, CompletionTokens: response.CompletionTokens ?? 0,
             ErrorMessage: response.ErrorMessage, DurationMs: durationMs, UserId: input.UserId, Provider: answered.Provider,
-            CredentialId: answered.CredentialId, Capability: AiCapability.Text, IsFallback: answered.IsRouteFallback), cancellationToken);
+            CredentialId: answered.CredentialId, Capability: AiCapability.Text, IsFallback: answered.IsRouteFallback,
+            ReservedTokens: reserved, ReservedAtUtc: reservedAt), CancellationToken.None);
+        if (AiAlerts.PrimaryRejected(response.ErrorCode, answered.IsRouteFallback, response.PrimaryAuthFailed))
+            await AiAlerts.PrimaryRejectedAsync(_db, AiCapability.Text, cancellationToken);
 
         // TASK-408: AI đọc được ảnh nhưng không có gì để so → "chưa kiểm được", không tạo hay mở lại finding lệch
         if (response.Succeeded && !response.Comparable)

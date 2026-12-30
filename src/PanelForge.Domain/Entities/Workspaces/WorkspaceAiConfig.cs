@@ -221,10 +221,6 @@ public class WorkspaceAiConfig : BaseEntity
         UpdatedAt = DateTime.UtcNow;
     }
 
-    /// <summary>Bộ đếm token có thuộc kỳ đang hiển thị không: token mua một lần luôn tính, token theo tháng chỉ khi cùng tháng.</summary>
-    public static bool AreTokensCounted(bool isPrepaid, DateTime? lastResetAt, DateTime createdAt, DateTime utcNow)
-        => isPrepaid || IsCountedThisMonth(lastResetAt, createdAt, utcNow);
-
     public void ResetMonthlyUsage()
     {
         // D12: token mua một lần dùng tới khi hết, không trả lại đầu tháng

@@ -55,4 +55,6 @@ public sealed record AiUsageEntry(
     AiCapability? Capability = null,
     bool IsFallback = false,
     bool ChargeActualTokens = false,
-    DateTime? ReservedAtUtc = null);
+    DateTime? ReservedAtUtc = null,
+    // Cho trước Id để bên gọi gắn bản ghi usage vào dữ liệu của mình trong cùng lần lưu (TASK-524)
+    Guid? RecordId = null);

@@ -643,4 +643,32 @@ public class ImageConsistencyServiceTests
         var okResult = actionResult.Should().BeOfType<OkObjectResult>().Subject;
         okResult.Value.Should().BeEquivalentTo(expectedResult);
     }
+
+    [Fact]
+    public async Task Vision_ReservesTokens_AndSettlesThem_TASK524()
+    {
+        var fixture = new TestFixture(Reply(0.9m));
+
+        await fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id);
+
+        var reserved = fixture.Settings.VisionReservedTokens;
+        reserved.Should().BePositive();
+        fixture.UsageServiceMock.Verify(u => u.TryStartRequestAsync(fixture.WorkspaceId, reserved, It.IsAny<CancellationToken>()), Times.Once);
+        fixture.UsageServiceMock.Verify(u => u.RecordAsync(It.Is<AiUsageEntry>(e => e.ReservedTokens == reserved && e.ReservedAtUtc != null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Vision_CancelledDuringCall_ReleasesReservation_TASK524()
+    {
+        var fixture = new TestFixture(Reply(0.9m));
+        fixture.AiClientMock.Setup(c => c.CompareImagesAsync(It.IsAny<VisionCompareRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        await FluentActions.Awaiting(() => fixture.CreateService().CheckPanelConsistencyAsync(fixture.Panel.Id))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        fixture.UsageServiceMock.Verify(u => u.ReleaseReservedTokensAsync(fixture.WorkspaceId, fixture.Settings.VisionReservedTokens,
+            CancellationToken.None, It.Is<DateTime?>(d => d != null)), Times.Once);
+    }
 }
