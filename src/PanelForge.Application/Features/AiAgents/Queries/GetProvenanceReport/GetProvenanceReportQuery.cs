@@ -23,12 +23,37 @@ public sealed record GetProvenanceReportQuery(Guid SeriesId, Guid ChapterId, Gui
 /// <param name="NodeType">
 /// Run, Step, Suggestion, Decision, Revision, Snapshot. Nháp ảnh AI là Suggestion có Details.Kind = "AiImage" (prompt, model,
 /// seed, sha256, đầu vào, bản nền, khung vá, người sinh, người quyết nằm luôn trong Details, không có node Decision riêng).
-/// Revision artwork có <c>origin</c> = <c>AI | NoAiDetected | Unassessed</c> và <c>production.aiSource</c> =
-/// <c>AiDraft | AiThumbnail | AiDownload | AiBackground | NoAiDetected | Unassessed</c> (AiBackground = artwork không có dòng AI nhưng khai báo giữ nền AI, <c>origin</c> = AI) (<c>production.inputFreshness</c> = <c>Current | Outdated | Unknown | null</c>).
-/// Revision kịch bản giữ <c>origin</c> = <c>Human | AI</c>; Lettering và Review giữ <c>origin</c> = <c>Human</c>.
+/// Revision artwork có <c>origin</c> = <c>AI | AiCandidate | NoAiDetected | Unassessed</c> (AiCandidate = ứng viên khi chỉ có lượt tải
+/// <c>AiDownloadDraftIds</c> và không có bằng chứng AI khác, không khẳng định là AI), <c>evidenceLevel</c> = <c>System | SelfDeclared | EditorApproved</c>,
+/// và <c>production.aiSource</c> = <c>AiDraft | AiThumbnail | AiDownload | AiBackground | NoAiDetected | Unassessed</c>
+/// (AiBackground = artwork không có dòng AI trực tiếp nhưng khai báo giữ nền AI, <c>origin</c> = AI; <c>production.isAiCandidate</c> = true khi chỉ có lượt tải;
+/// <c>production.inputFreshness</c> = <c>Current | Outdated | Unknown | null</c>).
+/// Revision kịch bản giữ <c>origin</c> = <c>Human | AI</c>; Lettering và Review giữ <c>origin</c> = <c>Human</c>. Mọi nút Revision đều có <c>evidenceLevel</c>.
 /// </param>
-/// <param name="Details">Trường provenance theo loại node (model, promptRef, tham số, người quyết, mức sửa, hash...).</param>
+/// <param name="Details">Trường provenance theo loại node (model, promptRef, tham số, người quyết, mức sửa, mức bằng chứng, hash...).</param>
 public sealed record ProvenanceNode(string NodeType, Guid Id, DateTime Timestamp, string Summary, object? Details);
+
+/// <summary>Phân loại nguồn gốc của nút Revision trong báo cáo truy vết.</summary>
+public static class ProvenanceOrigin
+{
+    public const string Ai = "AI";
+    /// <summary>Chỉ có lượt tải nháp AI (<c>AiDownloadDraftIds</c>), chưa có bằng chứng AI khác: ứng viên, không khẳng định là AI (TASK-455).</summary>
+    public const string AiCandidate = "AiCandidate";
+    public const string Human = "Human";
+    public const string NoAiDetected = "NoAiDetected";
+    public const string Unassessed = "Unassessed";
+}
+
+/// <summary>Mức bằng chứng của mỗi dòng trong báo cáo truy vết (TASK-455): hệ thống ghi nhận, người dùng tự khai, hoặc Editor đã duyệt.</summary>
+public static class ProvenanceEvidenceLevel
+{
+    /// <summary>Hệ thống tự ghi nhận (hash, liên kết nháp/đề xuất, lượt tải, nhật ký sự kiện).</summary>
+    public const string System = "System";
+    /// <summary>Người thực hiện tự khai báo (giữ/không giữ nền AI, khai không dùng nháp AI đã tải).</summary>
+    public const string SelfDeclared = "SelfDeclared";
+    /// <summary>Editor/Producer đã đối chiếu và duyệt (duyệt lần nộp, xác nhận dấu AI, gỡ dấu tải AI, hoặc chốt bản duyệt chương).</summary>
+    public const string EditorApproved = "EditorApproved";
+}
 
 /// <param name="Relationship">
 /// produced (Run→Step, Step→Suggestion), inputFor (Step→Step), dependsOn (Suggestion cha→con; nháp ảnh cũ→nháp sinh lại),
@@ -55,7 +80,8 @@ public sealed record ProvenanceStats(
     long TotalCompletionTokens,
     int AiImageDrafts = 0,
     int UsedAiImageDrafts = 0,
-    int AiArtworkVersions = 0);
+    int AiArtworkVersions = 0,
+    int AiCandidateArtworkVersions = 0);
 
 /// <param name="EventType">RunStarted, RunCompleted, RunFailed, StepCompleted, SuggestionCreated, DecisionMade, RevisionCreated, SnapshotCreated.</param>
 public sealed record ProvenanceTimelineEntry(DateTime Timestamp, string EventType, string Summary, Guid EntityId, Guid? RelatedRunId);
@@ -192,13 +218,25 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
                 $"{Name(dec.DecidedByUserId)} quyết định {dec.Decision}{reason}", dec.Id, runOfSuggestion.GetValueOrDefault(dec.SuggestionId)));
         }
 
+        var snapshotManifests = snapshots
+            .Select(s => (Snapshot: s, Manifest: AiJson.Deserialize<SnapshotManifest>(s.ManifestJson)))
+            .ToList();
+        var approvedScriptRevisionIds = snapshotManifests
+            .SelectMany(x => x.Manifest?.ScriptRevisionIds ?? [])
+            .ToHashSet();
+
         foreach (var rev in revisions)
         {
             var mapping = AiRunHelpers.ToElement(rev.MappingJson);
+            var evidenceLevel = approvedScriptRevisionIds.Contains(rev.Id)
+                ? ProvenanceEvidenceLevel.EditorApproved
+                : ProvenanceEvidenceLevel.System;
             nodes.Add(new ProvenanceNode("Revision", rev.Id, rev.CreatedAt, $"v{rev.VersionNumber} [{rev.Kind}] {rev.Summary}", new
             {
                 rev.Kind, rev.VersionNumber, rev.ContentHash, rev.CreatedBy,
-                origin = rev.SourceSuggestionId is null ? "Human" : "AI", rev.SourceSuggestionId, mapping
+                origin = rev.SourceSuggestionId is null ? ProvenanceOrigin.Human : ProvenanceOrigin.Ai,
+                evidenceLevel,
+                rev.SourceSuggestionId, mapping
             }));
             if (rev.PreviousRevisionId is { } previous) edges.Add(new ProvenanceEdge(previous, rev.Id, "previousVersion"));
             if (rev.SourceSuggestionId is { } source) edges.Add(new ProvenanceEdge(source, rev.Id, "originatedFrom"));
@@ -211,13 +249,12 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
         }
 
         var revisionIds = revisions.Select(r => r.Id).ToHashSet();
-        foreach (var snap in snapshots)
+        foreach (var (snap, manifest) in snapshotManifests)
         {
             nodes.Add(new ProvenanceNode("Snapshot", snap.Id, snap.CreatedAt, $"Bản duyệt #{snap.SnapshotNumber}", new
             {
                 snap.SnapshotNumber, snap.ChapterVersion, approvedBy = Name(snap.CreatedByUserId), snap.ManifestHash
             }));
-            var manifest = AiJson.Deserialize<SnapshotManifest>(snap.ManifestJson);
             foreach (var scriptRevision in manifest?.ScriptRevisionIds ?? [])
                 if (revisionIds.Contains(scriptRevision)) edges.Add(new ProvenanceEdge(scriptRevision, snap.Id, "includedIn"));
             timeline.Add(new ProvenanceTimelineEntry(snap.CreatedAt, "SnapshotCreated",
@@ -244,7 +281,8 @@ public sealed class GetProvenanceReportQueryHandler : IRequestHandler<GetProvena
             TotalCompletionTokens: steps.Sum(s => s.CompletionTokens ?? 0),
             AiImageDrafts: production.AiImageDrafts,
             UsedAiImageDrafts: production.UsedAiImageDrafts,
-            AiArtworkVersions: production.AiArtworkVersions);
+            AiArtworkVersions: production.AiArtworkVersions,
+            AiCandidateArtworkVersions: production.AiCandidateArtworkVersions);
 
         return Result<ProvenanceReportResponse>.Success(new ProvenanceReportResponse(
             q.ChapterId, DateTime.UtcNow, stats, nodes, edges, timeline));
