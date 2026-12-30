@@ -176,6 +176,8 @@ public static class ConsistencyChecker
     public const string ImageInconsistency = "IMAGE_INCONSISTENCY";
     public const string AiContinuityPrefix = "AI_CONTINUITY";
     public const decimal DefaultVisualSimilarityThreshold = 0.75m;
+    /// <summary>Tên tính năng trong sổ token của mỗi lượt AI so ảnh.</summary>
+    public const string ImageCheckFeature = "Consistency.ImageConsistencyCheck";
 
     public static bool IsAiOrVisualFinding(string ruleCode) =>
         ruleCode == VisualCharacterDeviation || ruleCode == ImageInconsistency ||

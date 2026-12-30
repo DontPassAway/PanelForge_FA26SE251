@@ -93,6 +93,18 @@ public class AiUsageServiceTests
     }
 
     [Fact]
+    public async Task Report_WithoutAnyPrice_ReturnsNullCost_NotZero()
+    {
+        await AddConfigAsync(quota: 1000);
+        await _service.RecordAsync(new AiUsageEntry(_workspaceId, "ScriptAssist", AiUsageStatus.Succeeded, "gemini", 100, 50));
+
+        var row = (await new GetAiUsageReportQueryHandler(_db).Handle(new GetAiUsageReportQuery(), default)).Value!.Single();
+
+        row.TotalTokens.Should().Be(150);
+        row.TotalCostUsd.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Report_ShouldAggregateRecordsPerWorkspaceAndFeature()
     {
         await AddConfigAsync(quota: 1000);

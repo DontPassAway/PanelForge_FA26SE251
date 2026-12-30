@@ -9,6 +9,7 @@ using PanelForge.Application.Features.AiImages.Common;
 using PanelForge.Application.Features.AiImages.Models;
 using PanelForge.Application.Features.AiImages.Queries.PageDrafts;
 using PanelForge.Application.Features.Bible.Common;
+using PanelForge.Domain.Entities.Ai;
 using PanelForge.Domain.Entities.Bible;
 using PanelForge.Domain.Entities.Content;
 using PanelForge.Domain.Enums;
@@ -95,6 +96,41 @@ public sealed class AiPageBibleTests
         var draft = await _db.AiImageDrafts.SingleAsync();
         var snapshot = PageDraftSnapshot.Read(draft.GeometrySnapshotJson).Value!;
         Assert.Equal(main.Id, Assert.Single(snapshot.Sheets).RevisionId);
+    }
+
+    [Fact]
+    public async Task Estimate_AddsSelfCheckTokens_FromHistory_AndTellsWhenAutoRedrawFits()
+    {
+        var s = await PageSeed.CreateAsync(_db);
+        await _db.SaveChangesAsync();
+        var empty = (await Estimate(s)).Value!;
+        Assert.Equal(0L, empty.SelfCheckTokens);
+        Assert.False(empty.MayAutoRedraw);
+
+        var (entry, _, child) = AddCharacter(s);
+        await _db.SaveChangesAsync();
+        var first = (await Estimate(s)).Value!;
+        Assert.Equal(3500L, first.SelfCheckTokens);
+        Assert.True(first.MayAutoRedraw);
+        Assert.Equal(empty.ReservedTokens, first.ReservedTokens);
+
+        foreach (var (workspace, tokens) in new[] { (s.Series.WorkspaceId, 3000L), (s.Series.WorkspaceId, 5000L), (Guid.NewGuid(), 90_000L) })
+            _db.Add(AiUsageRecord.Create(workspace, "Consistency.ImageConsistencyCheck", "gemini", AiUsageStatus.Succeeded, promptTokens: tokens));
+        // Chỉ còn một lượt: không đủ chỗ cho lần tự vẽ lại
+        _db.Entry(s.Series).Property(x => x.AiTriesPerPageStage).CurrentValue = 1;
+        await _db.SaveChangesAsync();
+        var last = (await Estimate(s)).Value!;
+        Assert.Equal(4000L, last.SelfCheckTokens);
+        Assert.False(last.MayAutoRedraw);
+
+        // Hai biến thể của một nhân vật trên cùng trang: bước tự kiểm bỏ qua nên không tính token
+        child.SubmitConcept(s.Artist, Image, null);
+        child.Lock(s.Producer);
+        var second = Panel.Create(s.Page.Id, 2, 2, """{"unit":"px","x":50,"y":800,"width":900,"height":600}""");
+        _db.AddRange(second, PanelBibleVariant.Create(second.Id, entry.Id, child.Id, s.Artist));
+        Link(s, second, entry);
+        await _db.SaveChangesAsync();
+        Assert.Equal(0L, (await Estimate(s)).Value!.SelfCheckTokens);
     }
 
     [Fact]

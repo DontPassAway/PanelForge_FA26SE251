@@ -308,7 +308,11 @@ public sealed class AiImageDraftTests
         usage.Value!.Generated.Should().Be(1);
         usage.Value.Used.Should().Be(1);
         usage.Value.UseRate.Should().Be(1);
-        usage.Value.EstimatedCostUsd.Should().Be(c.H.Settings.ImageCostUsd);
+        usage.Value.EstimatedCostUsd.Should().BeNull("chưa đặt giá thì không đoán");
+        usage.Value.ByTool.Should().OnlyContain(r => r.EstimatedCostUsd == null);
+        c.H.Settings.ImageCostUsd = 0.05m;
+        (await handler.Handle(new GetAiImageUsageQuery(Guid.Empty, AiDemoSeeder.SeriesId, AiHarness.Producer), default))
+            .Value!.EstimatedCostUsd.Should().Be(0.05m);
         usage.Value.ByTool.Should().ContainSingle(r => r.Key == "TextToImage" && r.Used == 1);
         (usage.Value.AiTransformUsed, usage.Value.DeviatesFromPreviousStage, usage.Value.DeviationRate).Should().Be((0, 0, (double?)null));
 

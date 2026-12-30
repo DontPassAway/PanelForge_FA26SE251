@@ -24,7 +24,8 @@ public sealed class UpdateQuotaPolicyCommandHandler(IPanelForgeDbContext db, Wor
 {
     public async Task<Result<QuotaPolicyDto>> Handle(UpdateQuotaPolicyCommand command, CancellationToken ct)
     {
-        if (command.StorageQuotaBytes <= 0 || command.MonthlyTokenQuota <= 0 || command.MonthlyImageQuota <= 0
+        // Số ảnh không có hạn mức (TASK-527): giao diện không còn ô nhập nên 0 là hợp lệ
+        if (command.StorageQuotaBytes <= 0 || command.MonthlyTokenQuota <= 0 || command.MonthlyImageQuota < 0
             || command.MonthlyRequestQuota <= 0 || command.RequestsPerMinute <= 0)
             return Result<QuotaPolicyDto>.Failure(
                 "Mọi mức trong chính sách phải lớn hơn 0. Muốn bỏ giới hạn thì sửa riêng từng Studio.",

@@ -11,19 +11,20 @@ using PanelForge.Domain.Enums;
 namespace PanelForge.Application.Features.AiImages.Queries.GetAiImageUsage;
 
 /// <summary>Một dòng của bảng chi phí (theo Series / người / công cụ).</summary>
-public sealed record AiImageUsageRowDto(string Key, int Generated, int Used, int Discarded, int Failed, decimal EstimatedCostUsd);
+public sealed record AiImageUsageRowDto(string Key, int Generated, int Used, int Discarded, int Failed, decimal? EstimatedCostUsd);
 
 /// <summary>
 /// Bảng chi phí + chỉ số AI sinh ảnh (KE_HOACH_AI_SINH_ANH mục 13 và 17, TASK-425.17/425.12) trong khoảng [From, To).
 /// UseRate = Dùng / đã sinh; ReturnedAiSubmissions = lần nộp có version AI bị Editor trả về; UsersReusingAcrossChapters = số người
 /// đã Dùng nháp AI ở từ hai chương trở lên. DeviatesFromPreviousStage = mục yêu cầu sửa Editor chọn lý do "lệch bước trước" (TASK-425.36);
-/// DeviationRate = số đó / nháp Lên nét + Tô phẳng đã Dùng (AiTransformUsed) trong kỳ, null khi chưa Dùng nháp nào. Chi phí là ước tính (AiService:ImageCostUsd × số ảnh sinh được, gồm thumbnail).
+/// DeviationRate = số đó / nháp Lên nét + Tô phẳng đã Dùng (AiTransformUsed) trong kỳ, null khi chưa Dùng nháp nào. Chi phí là ước tính (AiService:ImageCostUsd × số ảnh sinh được, gồm thumbnail), null khi chưa đặt giá.
+/// MonthlyImageQuota, DailyImageQuota và ImageQuotaWarning chỉ còn để tương thích: số ảnh không giới hạn, chi phí chặn bằng token (TASK-527).
 /// </summary>
 public sealed record AiImageUsageDto(
     DateTime From, DateTime To,
     int Requested, int Generated, int Used, int Discarded, int Failed, int Pending, int Regenerations, int ThumbnailsGenerated,
     double UseRate, double? AvgSeconds, double? P95Seconds, int ReturnedAiSubmissions, int UsersReusingAcrossChapters,
-    decimal EstimatedCostUsd,
+    decimal? EstimatedCostUsd,
     long MonthlyImageQuota, long UsedImagesCurrentMonth, long DailyImageQuota, long UsedImagesToday, bool ImageQuotaWarning,
     IReadOnlyList<AiImageUsageRowDto> BySeries, IReadOnlyList<AiImageUsageRowDto> ByUser, IReadOnlyList<AiImageUsageRowDto> ByTool,
     int AiTransformUsed = 0, int DeviatesFromPreviousStage = 0, double? DeviationRate = null);

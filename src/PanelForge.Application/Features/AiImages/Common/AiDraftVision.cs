@@ -17,6 +17,24 @@ internal static class AiDraftVision
     public const decimal Threshold = ConsistencyChecker.DefaultVisualSimilarityThreshold;
     /// <summary>Trần riêng cho Vision: mỗi mục là một lượt gọi AI nên giữ tối đa 3, tách khỏi trần sheet sinh ảnh (TASK-451).</summary>
     public const int MaxReferences = 3;
+    /// <summary>Mức một lượt so ảnh khi Studio chưa có lịch sử (đo thật khoảng 3.500 token).</summary>
+    public const long DefaultTokensPerCheck = 3500;
+    private const int HistorySize = 10;
+
+    /// <summary>Ước tính token tự kiểm một trang: số mục sẽ được so nhân mức trung bình các lượt gần nhất của Studio.</summary>
+    public static async Task<long> EstimateTokensAsync(IPanelForgeDbContext db, Guid workspaceId, IReadOnlyList<PageSheet> sheets, CancellationToken ct)
+    {
+        // ponytail: mục có hai biến thể bị bỏ qua như CompareAsync; trang hơn 3 mục thì số này có thể cao hơn thực tế một lượt
+        var checks = Math.Min(MaxReferences, sheets.GroupBy(s => s.Source.EntryId)
+            .Count(g => g.Select(s => s.Source.RevisionId).OfType<Guid>().Distinct().Count() <= 1));
+        if (checks == 0) return 0;
+        var history = await db.AiUsageRecords.AsNoTracking()
+            .Where(r => r.WorkspaceId == workspaceId && r.Feature == ConsistencyChecker.ImageCheckFeature
+                        && r.Status == AiUsageStatus.Succeeded && r.TotalTokens > 0)
+            .OrderByDescending(r => r.OccurredAtUtc).ThenByDescending(r => r.Id)
+            .Take(HistorySize).Select(r => r.TotalTokens).ToListAsync(ct);
+        return checks * (history.Count == 0 ? DefaultTokensPerCheck : (long)Math.Ceiling(history.Average(t => (decimal)t)));
+    }
 
     /// <summary>Mỗi mục là một lượt gọi Vision. Kết quả được thêm dần vào <paramref name="results"/>, nên lỗi giữa chừng không mất phần đã chấm.</summary>
     public static async Task CompareAsync(IPanelForgeDbContext db, IAssetStorage storage, IImageConsistencyService vision,

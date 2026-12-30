@@ -48,7 +48,8 @@ public sealed class GetAiUsageReportQueryHandler
                 g.Key.Status,
                 Calls = g.Count(),
                 Tokens = g.Sum(r => r.TotalTokens),
-                Cost = g.Sum(r => r.CostUsd ?? 0m)
+                Cost = g.Sum(r => r.CostUsd ?? 0m),
+                Priced = g.Count(r => r.CostUsd != null)
             })
             .ToListAsync(ct);
 
@@ -84,7 +85,7 @@ public sealed class GetAiUsageReportQueryHandler
                 FailedCount: rows.Where(r => r.Status is AiUsageStatus.Failed or AiUsageStatus.ProviderUnavailable).Sum(r => r.Calls),
                 BlockedCount: rows.Where(r => r.Status is AiUsageStatus.QuotaExceeded or AiUsageStatus.Disabled).Sum(r => r.Calls),
                 TotalTokens: rows.Sum(r => r.Tokens),
-                TotalCostUsd: rows.Sum(r => r.Cost),
+                TotalCostUsd: rows.Any(r => r.Priced > 0) ? rows.Sum(r => r.Cost) : null,
                 ByFeature: rows.GroupBy(r => r.Feature)
                     .Select(g => new AiUsageByFeatureDto(g.Key, g.Sum(r => r.Calls), g.Sum(r => r.Tokens)))
                     .OrderByDescending(f => f.TotalTokens)

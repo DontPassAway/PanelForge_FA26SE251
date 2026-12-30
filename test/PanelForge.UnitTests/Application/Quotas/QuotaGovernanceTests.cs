@@ -116,7 +116,7 @@ public class QuotaGovernanceTests
     [Theory]
     [InlineData(0, 1, 1)]
     [InlineData(1, 0, 1)]
-    [InlineData(1, 1, 0)]
+    [InlineData(1, 1, -1)]
     public async Task UpdateQuotaPolicy_RejectsZeroOrUnlimited_OPS20(long storage, long tokens, long images)
     {
         await using var db = InMemoryDb.Create();
@@ -125,6 +125,17 @@ public class QuotaGovernanceTests
 
         result.ErrorCode.Should().Be(ResultErrorCodes.Validation);
         (await db.QuotaPolicies.AnyAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task UpdateQuotaPolicy_AcceptsZeroImages_BecauseImagesHaveNoQuota()
+    {
+        await using var db = InMemoryDb.Create();
+        var result = await new UpdateQuotaPolicyCommandHandler(db, new WorkspaceDefaultsSettings())
+            .Handle(new UpdateQuotaPolicyCommand(Guid.NewGuid(), 1, 1, 0), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.MonthlyImageQuota.Should().Be(0);
     }
 
     private static GetAdminResourcesQueryHandler Resources(PanelForgeDbContext db) => new(db, new WorkspaceDefaultsSettings());
@@ -250,6 +261,21 @@ public class QuotaGovernanceTests
 
         row.AiTokens!.Used.Should().Be(0);
         row.AiImages!.Used.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AdminResources_ImageCountOverQuota_DoesNotMarkStudioExhausted()
+    {
+        var (db, _, _, _, ai) = await SeedAsync();
+        await using var _db = db;
+        ai.SetMonthlyImageQuota(1);
+        ai.RecordImages(5);
+        await db.SaveChangesAsync();
+
+        var row = (await Resources(db).Handle(new GetAdminResourcesQuery(), CancellationToken.None)).Value!.Studios.Single();
+
+        row.AiImages!.Used.Should().Be(5);
+        row.Health.Should().Be(ResourceHealth.Ok);
     }
 
     [Fact]

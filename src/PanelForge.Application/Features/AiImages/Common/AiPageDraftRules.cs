@@ -301,8 +301,12 @@ internal static class AiPageDraftRules
                 remaining = (await StudioResourceLedger.PoolOfWorkspaceAsync(db, workspaceId, ct))?.RemainingTokens;
             if (remaining <= 0 || remaining < reserved) errors.Add(new(ResultErrorCodes.AiTokensExhausted, "Studio không còn đủ token AI cho lượt vẽ này. Producer thêm token để dùng tiếp, hoặc bạn vẽ tay."));
         }
+        // Nháp vá khung không tự kiểm (AiImageDraft.MarkReady)
+        var selfCheck = kind == AiImageDraftKind.Page && model.IsSuccess
+            ? await AiDraftVision.EstimateTokensAsync(db, workspaceId, promptContent.Sheets, ct) : 0L;
         return Result<PageEvaluation>.Success(new(target, tool, geometry.Value, prior, content, model.Value,
-            new(estimated, reserved, remaining, tries, triesLimit, errors),
+            new(estimated, reserved, remaining, tries, triesLimit, errors, selfCheck,
+                selfCheck > 0 && settings.AutoFixImageDrafts && tries + 2 <= triesLimit),
             string.IsNullOrWhiteSpace(instruction) ? null : instruction.Trim(),
             promptContent, baseReferenceId, patchPanelId, changeRequest));
     }

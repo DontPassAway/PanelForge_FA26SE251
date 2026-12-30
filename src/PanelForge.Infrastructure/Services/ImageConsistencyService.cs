@@ -216,7 +216,7 @@ public sealed class ImageConsistencyService : IImageConsistencyService
         ImageConsistencyInput input,
         CancellationToken cancellationToken = default)
     {
-        const string feature = "Consistency.ImageConsistencyCheck";
+        const string feature = ConsistencyChecker.ImageCheckFeature;
         var threshold = input.Threshold ?? ConsistencyChecker.DefaultVisualSimilarityThreshold;
 
         // Cùng cổng với mọi tính năng AI: Workspace bật AI + còn quota (UC-02, E-29). Gọi qua PanelForge.AI như mọi agent khác:

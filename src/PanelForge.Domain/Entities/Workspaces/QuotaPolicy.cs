@@ -36,7 +36,7 @@ public class QuotaPolicy : BaseEntity
             throw new ArgumentOutOfRangeException(nameof(warningThresholdPercent), "Ngưỡng cảnh báo phải từ 1 đến 99%.");
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(storageQuotaBytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(monthlyTokenQuota);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(monthlyImageQuota);
+        ArgumentOutOfRangeException.ThrowIfNegative(monthlyImageQuota);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(monthlyRequestQuota);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(requestsPerMinute);
         if (changedByUserId == Guid.Empty) throw new ArgumentException("Chính sách phải có người sửa.", nameof(changedByUserId));

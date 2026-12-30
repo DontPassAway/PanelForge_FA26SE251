@@ -137,8 +137,12 @@ public sealed record CreateAiPatchDraftRequest(Guid ChangeRequestId, Guid PanelI
 public sealed record AiPageBlock(string Code, string Message, IReadOnlyList<Guid>? PanelIds = null,
     Guid? EntryId = null, Guid? RevisionId = null, string? EntryName = null, string? VariantName = null,
     IReadOnlyList<string>? Terms = null);
+/// <summary>
+/// EstimatedTokens chỉ tính bước vẽ. SelfCheckTokens: phần AI so ảnh với Bible sau khi vẽ (0 nếu không kiểm).
+/// MayAutoRedraw: ảnh lệch thiết kế thì AI tự vẽ lại 1 lần, tốn thêm lượt và token (TASK-525).
+/// </summary>
 public sealed record AiPageEstimateDto(long EstimatedTokens, long ReservedTokens, long? RemainingTokens,
-    int TriesUsed, int TriesLimit, IReadOnlyList<AiPageBlock> Reasons)
+    int TriesUsed, int TriesLimit, IReadOnlyList<AiPageBlock> Reasons, long SelfCheckTokens = 0, bool MayAutoRedraw = false)
 {
     public bool CanGenerate => Reasons.Count == 0;
     public IEnumerable<AiPageBlock> MissingVariants => Reasons.Where(r => r.Code == PanelForge.Application.Common.ResultErrorCodes.AiSheetMissing);

@@ -22,7 +22,7 @@ public sealed record AiUsageReportItemDto(
     int FailedCount,
     int BlockedCount,
     long TotalTokens,
-    decimal TotalCostUsd,
+    decimal? TotalCostUsd, // null = chưa có lượt nào có giá, khác với 0 USD (TASK-526)
     IReadOnlyList<AiUsageByFeatureDto> ByFeature);
 
 public sealed record AiUsageByFeatureDto(string Feature, int CallCount, long TotalTokens);

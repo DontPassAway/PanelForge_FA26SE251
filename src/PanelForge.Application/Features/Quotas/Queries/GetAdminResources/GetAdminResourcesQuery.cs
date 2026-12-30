@@ -85,7 +85,8 @@ public sealed class GetAdminResourcesQueryHandler(IPanelForgeDbContext db, Works
             return new AdminWorkspaceResourceDto(
                 r.Id, r.Name, r.OwnerName, r.OwnerEmail, r.Members, r.Series, r.CreatedAt,
                 storage, tokens, images, nextReset, r.Pending,
-                Health(warningPercent, storage.PercentUsed, tokens?.PercentUsed, images?.PercentUsed, requests?.PercentUsed),
+                // Số ảnh chỉ để thống kê, không chặn gì nên không tính vào tình trạng Studio (TASK-527)
+                Health(warningPercent, storage.PercentUsed, tokens?.PercentUsed, requests?.PercentUsed),
                 requests, r.Ai?.RequestsPerMinuteLimit, SharedTokenPool: r.Pool is not null);
         }).ToList();
     }

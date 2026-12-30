@@ -40,8 +40,11 @@ public sealed class AiAgentSettings
         "Manga comic panel, black-and-white ink line art, screentone shading, expressive anime-style faces, dynamic comic composition, hand-drawn illustration, not a photograph.";
     /// <summary>Số job sinh ảnh chạy đồng thời tối đa cho MỘT Series.</summary>
     public int ImageJobsPerSeries { get; set; } = 2;
-    /// <summary>Chi phí ước tính MỘT ảnh AI (USD) cho bảng chi phí sinh ảnh (KE_HOACH_AI_SINH_ANH mục 13); chỉ để báo cáo.</summary>
-    public decimal ImageCostUsd { get; set; } = 0.039m;
+    /// <summary>
+    /// Giá MỘT ảnh AI (USD) để ước tính trong báo cáo. Null = chưa có giá: báo cáo ghi "chưa có giá", không đoán (TASK-526).
+    /// Chỉ đặt khi mọi model ảnh đang dùng cùng một giá.
+    /// </summary>
+    public decimal? ImageCostUsd { get; set; }
     /// <summary>
     /// Số ngày giữ file ảnh của nháp AI đã bỏ / lỗi trước khi worker nền xoá file (TASK-425.23). Bản ghi nháp (truy vết) luôn giữ.
     /// 0 hoặc âm = không dọn.
