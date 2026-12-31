@@ -168,9 +168,9 @@ public sealed class AiImageReferenceRoutingTests
         return art;
     }
 
-    private static async Task UseImageModelAsync(HarnessCtx c, string provider, string model)
+    private static async Task UseImageModelAsync(HarnessCtx c, string provider, string model, string? fallback = null)
     {
-        var cred = AiProviderCredential.Create("Ảnh", provider, null, "enc", "text-model", model, null);
+        var cred = AiProviderCredential.Create("Ảnh", provider, null, "enc", "text-model", model, fallback);
         c.H.Db.AiProviderCredentials.Add(cred);
         c.H.Db.AiRoutes.RemoveRange(c.H.Db.AiRoutes.Where(r => r.Capability == AiCapability.Image));
         c.H.Db.AiRoutes.Add(AiRoute.Create(AiCapability.Image, cred.Id, null, null, DateTime.UtcNow));
@@ -604,6 +604,28 @@ public sealed class AiImageReferenceRoutingTests
         req.References.Should().HaveCount(4);
         req.References.Select(r => r.Label).Should().Equal("An", "Tiệm đồng hồ", "Chiếc ô", ImageReference.PreviousPanelLabel);
         req.Prompt.Should().Contain("same scene");
+    }
+
+    [Theory]
+    [InlineData(5, 1)] // model dự phòng chỉ nhận 4 ảnh: bỏ qua, không cắt ảnh thiết kế
+    [InlineData(4, 2)]
+    public async Task WeakFallback_IsTriedOnlyWhenItHoldsEveryReference(int sheets, int calls)
+    {
+        var c = await SetupSceneAsync();
+        const string model = "gemini-nano-banana-2.1";
+        await UseImageModelAsync(c, ImageProviders.Gemini, model, "gemini-3.1-flash-lite-image");
+        var entries = new List<(BibleEntry Entry, BibleEntryRevision Rev)>();
+        for (var i = 0; i < sheets; i++) entries.Add(await AddCanonEntryAsync(c, BibleEntryCategory.Character, $"C{i}"));
+        await QueuePanelDraftAsync(c, model, [.. entries], previousPanelRefId: null);
+
+        var sent = new List<ImageGenRequest>();
+        c.H.AiClient.Setup(x => x.GenerateImageAsync(It.IsAny<ImageGenRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((ImageGenRequest r, CancellationToken _) => sent.Add(r))
+            .ReturnsAsync(new ImageGenResponse(false, null, null, false, null, null, DateTime.UtcNow, DateTime.UtcNow, "PROVIDER_ERROR", "x"));
+
+        (await ProcessOneAsync(c)).Should().BeTrue();
+
+        sent.Should().HaveCount(calls).And.OnlyContain(r => r.References.Count == sheets);
     }
 
     // ── 3. Nhãn tham chiếu theo loại (Character / Location / Prop) ở CẢ Gemini và OpenAI ──

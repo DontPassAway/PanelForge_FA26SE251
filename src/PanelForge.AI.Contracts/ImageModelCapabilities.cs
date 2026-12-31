@@ -36,6 +36,10 @@ public sealed record ImageModelCapabilities(
         new(ImageProviders.Gemini, "gemini-3.1-flash-lite-image", 4, Flash25, 3000),
         // Nano Banana nhận 14 và GPT Image nhận 16 ảnh, gateway giới hạn 8.
         new(ImageProviders.Gemini, "gemini-nano-banana-2.1", 8, NanoBanana21, 3000),
+        // Cùng nhận 14 ảnh. Khổ giữ theo mặc định của nhà cung cấp cho tới khi kiểm bằng ảnh thật.
+        new(ImageProviders.Gemini, "gemini-nano-banana-3", 8, Flash25, 3000),
+        new(ImageProviders.Gemini, "gemini-3.1-flash-image", 8, Flash25, 3000),
+        new(ImageProviders.Gemini, "gemini-3-pro-image", 8, Flash25, 3000),
         // https://developers.openai.com/api/docs/guides/image-generation#cost-and-latency
         // GPT Image 1/1.5: high 1024x1536. GPT Image 2: 7040 là ước tính suy từ giá high
         // 1024x1024 (~0,211 USD ở 30 USD/triệu token), không phải số token được công bố.

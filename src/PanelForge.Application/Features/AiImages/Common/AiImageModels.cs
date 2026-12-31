@@ -50,7 +50,10 @@ public static class AiImageModels
 
     private const int HistorySize = 10;
 
-    /// <summary>Chỉ giữ khổ dùng được ở mọi lần thử, với diện tích nhỏ nhất của từng tỉ lệ.</summary>
+    /// <summary>
+    /// Chỉ giữ khổ dùng được ở mọi lần thử, với diện tích nhỏ nhất của từng tỉ lệ. Số ảnh tham chiếu theo model chính:
+    /// model dự phòng yếu hơn không được làm mất ảnh thiết kế, nó bị bỏ qua khi không đủ chỗ (<see cref="Usable"/>).
+    /// </summary>
     public static AiImageChainCapabilities Capabilities(AiImageModelChoice choice)
     {
         var models = choice.Attempts.Select(a => a.Capabilities).ToArray();
@@ -73,8 +76,12 @@ public static class AiImageModels
             }
             if (shared) canvases.Add(new(smallest.Width, smallest.Height));
         }
-        return new(models.Min(m => m.MaxReferences), canvases.AsReadOnly(), models.Max(m => m.DefaultTokens));
+        return new(models[0].MaxReferences, canvases.AsReadOnly(), models.Max(m => m.DefaultTokens));
     }
+
+    /// <summary>Các lần thử nhận đủ số ảnh tham chiếu sẽ gửi. Model chính luôn được giữ.</summary>
+    public static IReadOnlyList<AiImageAttempt> Usable(AiImageModelChoice choice, int referenceCount) =>
+        choice.Attempts.Where((a, i) => i == 0 || a.Capabilities.MaxReferences >= referenceCount).ToList();
 
     /// <summary>Một khoản giữ chỗ cho cả chuỗi. Mỗi model chỉ dùng lịch sử trong workspace và công đoạn này.</summary>
     public static async Task<(long EstimatedTokens, long ReservedTokens)> EstimateAsync(

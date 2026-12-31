@@ -428,7 +428,7 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
     private async Task GenerateAsync(Job job, CancellationToken ct)
     {
         var d = job.Draft;
-        var attempts = job.Choice.Attempts;
+        var attempts = AiImageModels.Usable(job.Choice, job.References.Count);
         for (var i = 0; i < attempts.Count; i++)
         {
             ct.ThrowIfCancellationRequested();

@@ -31,6 +31,9 @@ public sealed class AiImageModelsTests
     [InlineData("gemini", Flash, Flash, 4, 3000)]
     [InlineData("Gemini", "gemini-3.1-flash-lite-image", "gemini-3.1-flash-lite-image", 4, 3000)]
     [InlineData("Gemini", Nano + "-preview", Nano, 8, 3000)]
+    [InlineData("Gemini", "gemini-nano-banana-3", "gemini-nano-banana-3", 8, 3000)]
+    [InlineData("Gemini", "gemini-3.1-flash-image", "gemini-3.1-flash-image", 8, 3000)]
+    [InlineData("Gemini", "gemini-3-pro-image", "gemini-3-pro-image", 8, 3000)]
     [InlineData("openai", "GPT-IMAGE-1.5-2025", "gpt-image-1.5", 8, 6240)]
     [InlineData("OpenAI", "gpt-image-1", "gpt-image-1", 8, 6240)]
     [InlineData("OpenAI", Gpt, Gpt, 8, 7040)]
@@ -75,7 +78,7 @@ public sealed class AiImageModelsTests
         foreach (var choice in new[] { Choice(Gpt, Nano, Flash), Choice(Flash, Nano, Gpt) })
         {
             var chain = AiImageModels.Capabilities(choice);
-            Assert.Equal(4, chain.MaxReferences);
+            Assert.Equal(choice.Attempts[0].Capabilities.MaxReferences, chain.MaxReferences);
             Assert.Equal(7040, chain.DefaultTokens);
             Assert.Equal(expected.OrderBy(c => c.Width), chain.Canvases.OrderBy(c => c.Width));
         }
@@ -99,12 +102,22 @@ public sealed class AiImageModelsTests
     [InlineData(5, 0)]
     public void WorkerBudgetsKeepLocalLimitsAndDeductPriorInputs(int existing, int remaining)
     {
-        var chain = AiImageModels.Capabilities(Choice(Nano, Flash));
+        var chain = AiImageModels.Capabilities(Choice(Flash, Nano));
         Assert.Equal(remaining, chain.PanelSheetLimit(existing));
         Assert.Equal(1, chain.BibleSheetLimit);
         Assert.Equal(5, AiImageModels.Capabilities(Choice(Nano)).PanelSheetLimit(0));
         Assert.Equal(5, AiImageModels.Capabilities(Choice(Nano)).PanelSheetLimit(3));
         Assert.Equal(4, AiImageModels.Capabilities(Choice(Nano)).PanelSheetLimit(4));
+    }
+
+    [Fact]
+    public void WeakFallbackKeepsPrimaryLimitAndIsSkippedOnlyWhenSheetsDoNotFit()
+    {
+        var choice = Choice(Nano, Flash, Gpt);
+        Assert.Equal(6, AiImageModels.Capabilities(choice).PageSheetLimit(AiImageTool.LineArt));
+        Assert.Equal([Nano, Flash, Gpt], AiImageModels.Usable(choice, 4).Select(a => a.Model));
+        Assert.Equal([Nano, Gpt], AiImageModels.Usable(choice, 5).Select(a => a.Model));
+        Assert.Equal([Flash], AiImageModels.Usable(Choice(Flash), 9).Select(a => a.Model));
     }
 
     [Fact]
