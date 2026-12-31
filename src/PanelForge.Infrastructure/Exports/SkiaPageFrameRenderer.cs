@@ -71,7 +71,7 @@ public sealed class SkiaPageFrameRenderer : IPageFrameRenderer
             canvas.Clear(SKColors.White);
             canvas.DrawImage(picture, src, SKRect.Create(page.Width, page.Height), Sampling);
             canvas.Restore();
-            stats.Add(Measure(page, slot.PanelId, inner));
+            stats.Add(Measure(page, slot.PanelId, inner) with { FrameMismatch = MissesFrame(received, src, slot) });
         }
         return (Png(page), stats);
     }
@@ -240,6 +240,47 @@ public sealed class SkiaPageFrameRenderer : IPageFrameRenderer
             if (Math.Abs(i - median) > 16) detail += histogram[i];
         return new(panelId, (double)detail / gray.Length, (double)colored / gray.Length,
             HasDivider(gray, inner.Width, inner.Height));
+    }
+
+    // 20 trang thật (TASK-531): cạnh đúng đạt 0,97-1, cạnh sai 0,15-0,73.
+    private const double MinEdgeCoverage = 0.85, EdgeTolerance = 0.01;
+    private const int MaxLineLuma = 160;
+
+    /// <summary>
+    /// Đo trên ảnh gốc của AI, trước khi ép khung. Mỗi cạnh ô phải có một đường thẳng tối gần như liền mạch.
+    /// ponytail: tranh tối phủ kín cạnh cũng được tính là có viền, và hai ô sát nhau hơn dung sai có thể mượn viền của nhau.
+    /// </summary>
+    private static bool MissesFrame(SKBitmap image, SKRect page, PageSlot slot)
+    {
+        int X(double value) => Math.Clamp((int)Math.Round(page.Left + value * page.Width), 0, image.Width - 1);
+        int Y(double value) => Math.Clamp((int)Math.Round(page.Top + value * page.Height), 0, image.Height - 1);
+        int left = X(slot.X), right = X(slot.X + slot.W), top = Y(slot.Y), bottom = Y(slot.Y + slot.H);
+        return Coverage(image, true, left, top, bottom) < MinEdgeCoverage
+            || Coverage(image, true, right, top, bottom) < MinEdgeCoverage
+            || Coverage(image, false, top, left, right) < MinEdgeCoverage
+            || Coverage(image, false, bottom, left, right) < MinEdgeCoverage;
+    }
+
+    /// <summary>Tỉ lệ dài nhất của cạnh có điểm tối trên cùng một đường (rộng 3 điểm ảnh) quanh vị trí mong đợi.</summary>
+    private static double Coverage(SKBitmap image, bool vertical, int position, int from, int to)
+    {
+        if (to <= from) return 0;
+        var pixels = image.GetPixelSpan();
+        var stride = image.RowBytes;
+        var size = vertical ? image.Width : image.Height;
+        var reach = Math.Max(2, (int)Math.Round(Math.Min(image.Width, image.Height) * EdgeTolerance));
+        var hits = new int[2 * reach + 1];
+        for (var along = from; along < to; along++)
+        for (var i = 0; i < hits.Length; i++)
+        for (var line = position - reach + i - 1; line <= position - reach + i + 1; line++)
+        {
+            if (line < 0 || line >= size) continue;
+            var offset = vertical ? along * stride + line * 4 : line * stride + along * 4;
+            if (299 * pixels[offset] + 587 * pixels[offset + 1] + 114 * pixels[offset + 2] >= MaxLineLuma * 1000) continue;
+            hits[i]++;
+            break;
+        }
+        return (double)hits.Max() / (to - from);
     }
 
     private static bool HasDivider(byte[] gray, int width, int height)

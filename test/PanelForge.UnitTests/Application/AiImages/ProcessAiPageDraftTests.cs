@@ -148,6 +148,7 @@ public sealed class ProcessAiPageDraftTests
         });
         Assert.Empty(draft.CheckResult!.BlockingErrors);
         Assert.Contains(draft.CheckResult.Warnings, w => w.PanelId == seed.Panel.Id && w.Code == "SLOT_DIVIDER_LINE");
+        Assert.Contains(draft.CheckResult.Warnings, w => w.PanelId == seed.Panel.Id && w.Code == "SLOT_FRAME_MISMATCH");
         Assert.Equal(AssetRules.ComputeSha256(_stored!), draft.Sha256);
         Assert.Equal(draft.Sha256, (await _db.Assets.SingleAsync()).Sha256);
         using var bitmap = SKBitmap.Decode(_stored);

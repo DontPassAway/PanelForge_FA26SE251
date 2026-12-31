@@ -13,7 +13,8 @@ public sealed record CanvasTransform(PageCanvas Canvas, double X, double Y, doub
     }
 }
 
-public sealed record SlotStats(Guid PanelId, double DetailRatio, double ColorRatio, bool HasDividerLine);
+/// <param name="FrameMismatch">Ảnh AI không vẽ viền ở đúng cạnh ô: khung bị kéo dài, thu ngắn hoặc chia lại. Chỉ đo cho ảnh cả trang.</param>
+public sealed record SlotStats(Guid PanelId, double DetailRatio, double ColorRatio, bool HasDividerLine, bool FrameMismatch = false);
 
 public interface IPageFrameRenderer
 {

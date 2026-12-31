@@ -113,6 +113,25 @@ public class SkiaPageFrameRendererTests
         Assert.Throws<InvalidImageException>(() => _renderer.Enforce(bytes, Page, fit));
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(4, false)] // trong dung sai 1%
+    [InlineData(60, true)] // khung trái kéo dài quá cạnh dưới
+    [InlineData(-60, true)]
+    public void Flags_only_the_slot_whose_drawn_frame_misses_the_layout(int shift, bool mismatch)
+    {
+        var fit = _renderer.RenderGuide(Page, Page.Canvas).Transform;
+        var bytes = Image(600, 600, SKColors.White, bmp =>
+        {
+            foreach (var (x, bottom) in new[] { (30, 460 + shift), (330, 460) })
+            {
+                bmp.Erase(new SKColor(120, 120, 120), new SKRectI(x, 140, x + 240, bottom));
+                bmp.Erase(new SKColor(235, 235, 235), new SKRectI(x + 2, 142, x + 238, bottom - 2));
+            }
+        });
+        _renderer.Enforce(bytes, Page, fit).SlotStats.Select(s => s.FrameMismatch).Should().Equal(mismatch, false);
+    }
+
     [Fact]
     public void Solid_black_and_white_are_both_empty_excluding_borders()
     {

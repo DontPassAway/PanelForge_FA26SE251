@@ -531,6 +531,9 @@ public sealed class ProcessNextAiImageDraftCommandHandler(
                 errors.Add(new("SLOT_HAS_COLOR", "Khung cần ảnh đơn sắc.", slot.PanelId));
             if (slot.HasDividerLine)
                 warnings.Add(new("SLOT_DIVIDER_LINE", "Có thể có đường chia trong khung.", slot.PanelId));
+            // Khung trống đã có lỗi riêng.
+            if (slot.FrameMismatch && slot.DetailRatio >= MinDetailRatio)
+                warnings.Add(new("SLOT_FRAME_MISMATCH", "Tranh có thể bị vẽ lệch khung của trang. Hãy xem lại trước khi dùng.", slot.PanelId));
         }
         return new(errors, warnings);
     }
