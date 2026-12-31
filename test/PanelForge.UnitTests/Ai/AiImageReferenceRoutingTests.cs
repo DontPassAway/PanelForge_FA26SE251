@@ -649,12 +649,12 @@ public sealed class AiImageReferenceRoutingTests
         var parts = JsonNode.Parse(handler.Calls.Single().Body)!["contents"]![0]!["parts"]!.AsArray();
         var texts = parts.Where(p => p?["text"] is not null).Select(p => p!["text"]!.GetValue<string>()).ToList();
 
-        texts[0].Should().Contain("nhân vật").And.Contain("Mai").And.Contain("khuôn mặt");
-        texts[1].Should().Contain("địa điểm").And.Contain("Tiệm đồng hồ").And.Contain("kiến trúc").And.Contain("ánh sáng")
-            .And.NotContain("khuôn mặt").And.NotContain("nhân vật");
-        texts[2].Should().Contain("đạo cụ").And.Contain("Đồng hồ bỏ túi").And.Contain("hình dáng").And.Contain("chất liệu")
-            .And.NotContain("khuôn mặt").And.NotContain("nhân vật").And.NotContain("kiến trúc");
-        texts[3].Should().Contain("nhân vật").And.Contain("Rin").And.Contain("khuôn mặt");
+        texts[0].Should().Contain("character reference sheet").And.Contain("Mai").And.Contain("face");
+        texts[1].Should().Contain("location reference sheet").And.Contain("Tiệm đồng hồ").And.Contain("architecture").And.Contain("lighting")
+            .And.NotContain("face").And.NotContain("character");
+        texts[2].Should().Contain("prop reference sheet").And.Contain("Đồng hồ bỏ túi").And.Contain("shape").And.Contain("material")
+            .And.NotContain("face").And.NotContain("character").And.NotContain("architecture");
+        texts[3].Should().Contain("character reference sheet").And.Contain("Rin").And.Contain("face");
         texts[4].Should().Be("draw panel");
     }
 
@@ -676,17 +676,17 @@ public sealed class AiImageReferenceRoutingTests
         res.Succeeded.Should().BeTrue();
         var body = handler.Calls.Single().Body;
         var lines = body.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        var line1 = lines.Single(l => l.StartsWith("Ảnh 1:", StringComparison.Ordinal));
-        var line2 = lines.Single(l => l.StartsWith("Ảnh 2:", StringComparison.Ordinal));
-        var line3 = lines.Single(l => l.StartsWith("Ảnh 3:", StringComparison.Ordinal));
-        var line4 = lines.Single(l => l.StartsWith("Ảnh 4:", StringComparison.Ordinal));
+        var line1 = lines.Single(l => l.StartsWith("Image 1,", StringComparison.Ordinal));
+        var line2 = lines.Single(l => l.StartsWith("Image 2,", StringComparison.Ordinal));
+        var line3 = lines.Single(l => l.StartsWith("Image 3,", StringComparison.Ordinal));
+        var line4 = lines.Single(l => l.StartsWith("Image 4,", StringComparison.Ordinal));
 
-        line1.Should().Contain("nhân vật Mai").And.Contain("khuôn mặt");
-        line2.Should().Contain("địa điểm Tiệm đồng hồ").And.Contain("kiến trúc").And.Contain("ánh sáng")
-            .And.NotContain("khuôn mặt").And.NotContain("nhân vật");
-        line3.Should().Contain("đạo cụ Đồng hồ bỏ túi").And.Contain("hình dáng").And.Contain("chất liệu")
-            .And.NotContain("khuôn mặt").And.NotContain("nhân vật").And.NotContain("kiến trúc");
-        line4.Should().Contain("nhân vật Rin").And.Contain("khuôn mặt");
+        line1.Should().Contain("character reference sheet: Mai").And.Contain("face");
+        line2.Should().Contain("location reference sheet: Tiệm đồng hồ").And.Contain("architecture").And.Contain("lighting")
+            .And.NotContain("face").And.NotContain("character");
+        line3.Should().Contain("prop reference sheet: Đồng hồ bỏ túi").And.Contain("shape").And.Contain("material")
+            .And.NotContain("face").And.NotContain("character").And.NotContain("architecture");
+        line4.Should().Contain("character reference sheet: Rin").And.Contain("face");
     }
 
     [Theory]
@@ -716,8 +716,8 @@ public sealed class AiImageReferenceRoutingTests
                 .Where(p => p?["text"] is not null)
                 .Select(p => p!["text"]!.GetValue<string>()))
             : body;
-        text.Should().Contain("đầu vào").And.Contain("nháp trước").And.Contain("panel liền trước");
-        text.Should().NotContain("địa điểm").And.NotContain("đạo cụ");
+        text.Should().Contain("input image").And.Contain("previous version").And.Contain("previous panel");
+        text.Should().NotContain("location reference").And.NotContain("prop reference");
     }
 
     // ── 4. Vision (AiDraftVision.CompareAsync) giữ nguyên trần 3 mục ──

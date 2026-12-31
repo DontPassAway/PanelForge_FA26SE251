@@ -35,7 +35,7 @@ public sealed class CreateAiPageDraftCommandHandler(IPanelForgeDbContext db, IWo
         var snapshot = new PageDraftSnapshot(evaluation.Geometry!, sheets);
         var model = evaluation.Model!;
         string prompt;
-        try { prompt = evaluation.Content.Prompt(evaluation.Tool, evaluation.Instruction); }
+        try { prompt = evaluation.Content.Prompt(evaluation.Tool, evaluation.Instruction, evaluation.Geometry, series.ReadingDirection); }
         catch (ArgumentException ex) { return Result<AiImageDraftDto>.Failure(ex.Message, ResultErrorCodes.Validation); }
         var draft = AiImageDraft.CreateForPage(series.WorkspaceId, series.Id, cmd.ChapterId, cmd.PageId, cmd.StageId,
             evaluation.Tool, cmd.UserId, evaluation.Instruction, prompt, AiPageContent.TemplateFor(evaluation.Tool),

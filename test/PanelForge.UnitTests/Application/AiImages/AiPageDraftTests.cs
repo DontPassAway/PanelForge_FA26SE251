@@ -353,4 +353,47 @@ public sealed class AiPageDraftTests
         Assert.Equal(limit, new AiImageChainCapabilities(8, [], 0).PageSheetLimit(tool));
         _ = new UTF8Encoding(false, true).GetBytes(prompt);
     }
+
+    private static (AiPageContent Content, PageGeometry Geometry) TwoPanelPage(string dna)
+    {
+        Guid mai = Guid.NewGuid(), teen = Guid.NewGuid(), first = Guid.NewGuid(), second = Guid.NewGuid();
+        var look = new AiImageDraftRules.CharacterContext(mai, "Mai", "writer note", teen, BibleEntryCategory.Character, dna);
+        var content = new AiPageContent(
+            [new(first, 1, new("Rain", [], null), []), new(second, 2, new("Mai runs", [], null, new string('s', 5000)), [look])],
+            [new(new(mai, teen, [2]), "Mai", "Teen", true, [second])]);
+        return (content, new PageGeometry(800, 1200, new(848, 1264),
+            [new(first, 1, 0.52, 0.03, 0.43, 0.27), new(second, 2, 0.05, 0.7, 0.9, 0.27)]));
+    }
+
+    [Theory]
+    [InlineData(ReadingDirection.RightToLeft, "right to left")]
+    [InlineData(ReadingDirection.LeftToRight, "left to right")]
+    public void Prompt_DescribesPanelPositionReadingOrderAndVisualDna(ReadingDirection direction, string reading)
+    {
+        var (content, geometry) = TwoPanelPage("short black hair, scar on left cheek");
+        var prompt = content.Prompt(AiImageTool.TextToImage, null, geometry, direction);
+
+        Assert.Contains($"Reading order: {reading}, top to bottom.", prompt);
+        Assert.Contains("Panel 1: [top right, x 52-95%, y 3-30%] Rain", prompt);
+        Assert.Contains("Panel 2: [bottom full width, x 5-95%, y 70-97%] Mai runs", prompt);
+        Assert.Contains("- Character Mai (Teen), panel 2: short black hair, scar on left cheek", prompt);
+        Assert.DoesNotContain("writer note", prompt);
+        Assert.Contains("do not paint them", prompt);
+        Assert.DoesNotContain("do not paint them", content.Prompt(AiImageTool.FlatColor, null, geometry, direction));
+        Assert.InRange(prompt.Length, 1, ImageGenRequest.MaxPromptChars);
+    }
+
+    [Fact]
+    public void PatchPrompt_IncludesVisualDnaAndStaysWithinLimit()
+    {
+        var (content, geometry) = TwoPanelPage(new string('d', 500));
+        var patch = content.ForPanel(geometry.Slots[1].PanelId);
+        foreach (var feedback in new[] { "fix the hair", new string('f', 1000) })
+        {
+            var prompt = patch.PatchPrompt(AiImageTool.LineArt, feedback, new string('n', 500));
+            Assert.Contains("- Character Mai (Teen), panel 2: " + new string('d', 200), prompt);
+            Assert.Contains("Panel 2: Mai runs", prompt);
+            Assert.InRange(prompt.Length, 1, ImageGenRequest.MaxPromptChars);
+        }
+    }
 }

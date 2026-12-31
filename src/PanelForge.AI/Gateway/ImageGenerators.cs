@@ -46,6 +46,23 @@ public sealed class ImageGeneratorFactory(IHttpClientFactory http, IOptions<Imag
 
 internal static class ImageGen
 {
+    /// <summary>
+    /// Vai trò của một ảnh gửi kèm. Tiếng Anh như prompt, và mở đầu bằng đúng tên mà prompt nhắc tới
+    /// ("previous version", "previous panel", "guide frame", "reference sheet").
+    /// </summary>
+    public static string ReferenceRole(ImageReference r) => r.Label switch
+    {
+        ImageReference.GuideFrameLabel => "guide frame: the page layout. Draw each scene inside its own box. Do not add, remove or move boxes, and draw nothing outside them.",
+        ImageReference.InputLabel => "input image: transform it as requested below. Keep its composition and lines.",
+        ImageReference.PreviousPanelLabel => "previous panel: keep the setting, lighting and character positions continuous with it.",
+        ImageReference.ParentDraftLabel => "previous version: an earlier draft of this same panel. Keep its composition, framing and characters, and change only what is requested below.",
+        _ when string.Equals(r.Category, ImageReference.CategoryLocation, StringComparison.OrdinalIgnoreCase)
+            => $"location reference sheet: {r.Label}. Match its architecture, layout, lighting and fixed objects.",
+        _ when string.Equals(r.Category, ImageReference.CategoryProp, StringComparison.OrdinalIgnoreCase)
+            => $"prop reference sheet: {r.Label}. Match its shape, material, colors and identifying details.",
+        _ => $"character reference sheet: {r.Label}. Match the face, hair and outfit."
+    };
+
     public static ImageGenResponse Fail(DateTime started, string code, string message, bool safety = false) =>
         new(false, null, null, safety, null, null, started, DateTime.UtcNow, code, message);
 
@@ -137,18 +154,7 @@ public sealed class GeminiImageGenerator(HttpClient http, ImageGenOptions option
         var parts = new JsonArray();
         foreach (var r in req.References)
         {
-            parts.Add(new JsonObject { ["text"] = r.Label switch
-            {
-                ImageReference.GuideFrameLabel => "ảnh bố cục khung của trang, vẽ mỗi cảnh đúng trong ô tương ứng, không thêm, bớt hay dời ô, không vẽ ra ngoài ô.",
-                ImageReference.InputLabel => "Ảnh đầu vào cần biến đổi theo yêu cầu bên dưới. Giữ bố cục và nét của ảnh này.",
-                ImageReference.PreviousPanelLabel => "Ảnh panel liền trước: giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
-                ImageReference.ParentDraftLabel => "Bản nháp trước của chính panel này: giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
-                _ when string.Equals(r.Category, ImageReference.CategoryLocation, StringComparison.OrdinalIgnoreCase)
-                    => $"Ảnh tham chiếu địa điểm: {r.Label}. Giữ đúng kiến trúc, bố cục, ánh sáng và vật cố định.",
-                _ when string.Equals(r.Category, ImageReference.CategoryProp, StringComparison.OrdinalIgnoreCase)
-                    => $"Ảnh tham chiếu đạo cụ: {r.Label}. Giữ đúng hình dáng, chất liệu, màu sắc và chi tiết nhận diện.",
-                _ => $"Ảnh tham chiếu nhân vật: {r.Label}. Giữ đúng khuôn mặt, tóc, trang phục."
-            } });
+            parts.Add(new JsonObject { ["text"] = ImageGen.ReferenceRole(r) });
             parts.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = r.MimeType, ["data"] = r.Base64 } });
         }
         parts.Add(new JsonObject { ["text"] = req.Prompt });
@@ -283,18 +289,7 @@ public sealed class OpenAiImageGenerator(HttpClient http, ImageGenOptions option
     /// <summary>Images API không gắn chú thích cho từng ảnh như Gemini: liệt kê vai trò của từng ảnh theo thứ tự gửi.</summary>
     private static string EditPrompt(ImageGenRequest req)
     {
-        var lines = req.References.Select((r, i) => $"Ảnh {i + 1}: " + r.Label switch
-        {
-            ImageReference.GuideFrameLabel => "ảnh bố cục khung của trang, vẽ mỗi cảnh đúng trong ô tương ứng, không thêm, bớt hay dời ô, không vẽ ra ngoài ô.",
-            ImageReference.InputLabel => "ảnh đầu vào cần biến đổi theo yêu cầu bên dưới; giữ bố cục và nét của ảnh này.",
-            ImageReference.PreviousPanelLabel => "panel liền trước; giữ liên tục bối cảnh, ánh sáng và vị trí nhân vật.",
-            ImageReference.ParentDraftLabel => "bản nháp trước của chính panel này; giữ bố cục, khung hình và nhân vật, chỉ đổi theo yêu cầu bên dưới.",
-            _ when string.Equals(r.Category, ImageReference.CategoryLocation, StringComparison.OrdinalIgnoreCase)
-                => $"ảnh tham chiếu địa điểm {r.Label}; giữ đúng kiến trúc, bố cục, ánh sáng và vật cố định.",
-            _ when string.Equals(r.Category, ImageReference.CategoryProp, StringComparison.OrdinalIgnoreCase)
-                => $"ảnh tham chiếu đạo cụ {r.Label}; giữ đúng hình dáng, chất liệu, màu sắc và chi tiết nhận diện.",
-            _ => $"ảnh tham chiếu nhân vật {r.Label}; giữ đúng khuôn mặt, tóc, trang phục."
-        });
+        var lines = req.References.Select((r, i) => $"Image {i + 1}, " + ImageGen.ReferenceRole(r));
         return string.Join('\n', lines) + "\n\n" + req.Prompt;
     }
 

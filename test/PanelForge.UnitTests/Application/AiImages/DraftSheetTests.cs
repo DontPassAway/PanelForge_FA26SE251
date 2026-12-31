@@ -55,7 +55,7 @@ public class DraftSheetTests
         var adult = Revision("Trưởng thành", Jpeg);
         var result = await Load(true, 2, new(_entry.Id, child, [3]), new(_entry.Id, adult, [2]), new(_entry.Id, child, [1, 3]));
         result.Missing.Should().BeEmpty();
-        result.References.Select(r => r.Label).Should().Equal("Mai (Lúc nhỏ) – khung 1, 3", "Mai (Trưởng thành) – khung 2");
+        result.References.Select(r => r.Label).Should().Equal("Mai (Lúc nhỏ) – panel 1, 3", "Mai (Trưởng thành) – panel 2");
         result.References.Select(r => r.MimeType).Should().Equal("image/png", "image/jpeg");
     }
 

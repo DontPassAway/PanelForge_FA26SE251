@@ -521,7 +521,7 @@ internal static class AiImageDraftRules
             }
             var label = entry.Name;
             if (revision is not null && pairs.Count(p => p.EntryId == entry.Id) > 1) label += $" ({revision.StageName})";
-            if (source.PanelNumbers.Count > 0) label += $" – khung {string.Join(", ", source.PanelNumbers)}";
+            if (source.PanelNumbers.Count > 0) label += $" – panel {string.Join(", ", source.PanelNumbers)}";
             result.References.Add(new ImageReference(label, mime, Convert.ToBase64String(bytes!), ImageCategoryOf(entry.Category)));
         }
         return result;

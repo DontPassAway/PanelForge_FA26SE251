@@ -304,9 +304,9 @@ public sealed class AiPatchDraftTests
     }
 
     [Theory]
-    [InlineData("pencil", "patch-text-to-image@1", true)]
-    [InlineData("ink", "patch-line-art@1", true)]
-    [InlineData("color", "patch-flat-color@1", false)]
+    [InlineData("pencil", "patch-text-to-image@2", true)]
+    [InlineData("ink", "patch-line-art@2", true)]
+    [InlineData("color", "patch-flat-color@2", false)]
     public async Task PatchPrompt_SanitizesInjectionAndMarkers_IsolatesFeedback_ScopesSheets_AndBlocksForbiddenTerms(
         string slug, string expectedTemplate, bool expectedMono)
     {

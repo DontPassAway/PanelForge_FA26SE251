@@ -67,7 +67,7 @@ public class OpenAiImageGeneratorTests
         req.RequestUri!.ToString().Should().Be("https://api.openai.com/v1/images/edits");
         req.Content!.Headers.ContentType!.MediaType.Should().Be("multipart/form-data");
         body.Should().Contain("name=\"image[]\"; filename=ref1.jpg").And.Contain("name=\"image[]\"; filename=ref2.png");
-        body.Should().Contain("Ảnh 1: ảnh đầu vào").And.Contain("Ảnh 2: ảnh tham chiếu nhân vật Rin").And.Contain("a fox");
+        body.Should().Contain("Image 1, input image").And.Contain("Image 2, character reference sheet: Rin").And.Contain("a fox");
     }
 
     [Theory]

@@ -217,7 +217,7 @@ public class ImageAspectTests
         var prompt = provider == ImageProviders.Gemini
             ? JsonNode.Parse(body)!["contents"]![0]!["parts"]![0]!["text"]!.GetValue<string>()
             : body;
-        prompt.Should().Contain("ảnh bố cục khung của trang, vẽ mỗi cảnh đúng trong ô tương ứng").And.NotContain("nhân vật");
+        prompt.Should().Contain("guide frame: the page layout. Draw each scene inside its own box").And.NotContain("character");
         result.ActualWidth.Should().Be(31);
         result.ActualHeight.Should().Be(19);
         result.WasDowngraded.Should().BeFalse();
