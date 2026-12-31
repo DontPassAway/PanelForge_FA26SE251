@@ -67,7 +67,7 @@ public sealed class CheckNextAiImageDraftCommandHandler(
             : interrupted ? AiImageSelfCheckStatus.Unavailable
             : results.All(r => r.Skipped) ? AiImageSelfCheckStatus.Skipped : AiImageSelfCheckStatus.Passed;
         await CompleteAsync(draft, status, failed.Select(r =>
-            new AiImageCheckIssue(MismatchCode, $"{r.CharacterName} lệch thiết kế ({r.Score:0.00}): {Describe(r)}", draft.PanelId)).ToList(), ct);
+            new AiImageCheckIssue(MismatchCode, $"{r.CharacterName} lệch thiết kế ({r.Score:0.00}): {Describe(r, FlagWarning)}", draft.PanelId)).ToList(), ct);
 
         if (status == AiImageSelfCheckStatus.Failed && !draft.IsAutoFix && draft.Status == AiImageDraftStatus.Ready && settings.AutoFixImageDrafts)
             await CreateFixAsync(draft, failed, ct);
@@ -105,7 +105,7 @@ public sealed class CheckNextAiImageDraftCommandHandler(
     /// <summary>Đi qua đúng lệnh tạo nháp của Artist nên vẫn kiểm giao việc, từ cấm, token và số lượt. Không tạo được thì giữ cảnh báo.</summary>
     private async Task CreateFixAsync(AiImageDraft draft, IReadOnlyList<ImageConsistencyResultDto> failed, CancellationToken ct)
     {
-        var instruction = FixInstruction(draft.Instruction, failed);
+        var instruction = FixInstruction(draft.Instruction, failed, hasPreviousVersion: draft.Kind != AiImageDraftKind.Page);
         try
         {
             var result = draft.Kind == AiImageDraftKind.Page
@@ -123,24 +123,51 @@ public sealed class CheckNextAiImageDraftCommandHandler(
         }
     }
 
-    internal static string FixInstruction(string? original, IEnumerable<ImageConsistencyResultDto> failed)
+    private const int MinFixChars = 150;
+
+    /// <summary>
+    /// Yêu cầu gốc → chỉ sửa các lỗi này (có cờ chặn trước, rồi điểm thấp trước) → phần phải giữ. Quá dài thì cắt yêu cầu gốc
+    /// và danh sách lỗi, không cắt câu giữ nguyên. Nháp cả trang không gửi kèm ảnh cũ nên không bảo model giữ theo ảnh đó.
+    /// </summary>
+    internal static string FixInstruction(string? original, IEnumerable<ImageConsistencyResultDto> failed, bool hasPreviousVersion)
     {
-        var prefix = string.IsNullOrWhiteSpace(original) ? "" : original.Trim() + "\n";
-        var text = prefix + "Fix to match the reference sheets: " + string.Join("; ", failed.Select(r => $"{r.CharacterName}: {Describe(r)}"));
-        return text.Length <= CopilotRules.MaxInstructionLength ? text : text[..CopilotRules.MaxInstructionLength];
+        var head = hasPreviousVersion ? "ONLY CHANGE, to match the reference sheets: " : "Match the reference sheets; the last attempt had these problems, fix them: ";
+        var tail = hasPreviousVersion
+            ? ".\nKeep everything else exactly as in the previous version: composition, framing, poses, background and all correct details."
+            : ".";
+        var room = CopilotRules.MaxInstructionLength - head.Length - tail.Length;
+        var fixes = string.Join("; ", failed.OrderByDescending(r => r.Flags is { Count: > 0 }).ThenBy(r => r.Score)
+            .Select(r => $"{r.CharacterName}: {Describe(r, FlagFix)}")).TrimEnd('.', ' ');
+        var prefix = string.IsNullOrWhiteSpace(original) ? "" : Cut(original.Trim(), room - Math.Min(fixes.Length, MinFixChars) - 1) + "\n";
+        return prefix + head + Cut(fixes, room - prefix.Length) + tail;
     }
 
-    // Chỉ có cờ (vd vẽ trùng) thì lời tóm tắt của model có thể vẫn nói "khớp", nên không chép vào
-    private static string Describe(ImageConsistencyResultDto r)
+    private static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
+
+    // Câu lệnh cho model ảnh: tiếng Anh như phần còn lại của prompt, nói việc phải làm
+    private static string FlagFix(string flag) => flag switch
     {
-        var parts = (r.Flags ?? []).Select(f => f switch
-        {
-            VisionFlags.WrongCharacter => "vẽ nhầm hoặc thiếu nhân vật",
-            VisionFlags.ExtraCharacter => "nhân vật bị vẽ nhiều lần trong một khung, chỉ vẽ một lần",
-            VisionFlags.OutfitMismatch => "sai trang phục",
-            VisionFlags.HairOrFaceMismatch => "sai tóc hoặc khuôn mặt",
-            _ => f
-        }).Concat(r.Deviations.Select(d => d.Description)).ToList();
+        VisionFlags.WrongCharacter => "draw the correct character, not missing or replaced",
+        VisionFlags.ExtraCharacter => "draw this character only once per panel, remove the duplicates",
+        VisionFlags.OutfitMismatch => "correct the outfit",
+        VisionFlags.HairOrFaceMismatch => "correct the hair and face",
+        _ => flag
+    };
+
+    // Cảnh báo cho người dùng
+    private static string FlagWarning(string flag) => flag switch
+    {
+        VisionFlags.WrongCharacter => "vẽ nhầm hoặc thiếu nhân vật",
+        VisionFlags.ExtraCharacter => "nhân vật bị vẽ nhiều lần trong một khung, chỉ vẽ một lần",
+        VisionFlags.OutfitMismatch => "sai trang phục",
+        VisionFlags.HairOrFaceMismatch => "sai tóc hoặc khuôn mặt",
+        _ => flag
+    };
+
+    // Chỉ có cờ (vd vẽ trùng) thì lời tóm tắt của model có thể vẫn nói "khớp", nên không chép vào
+    private static string Describe(ImageConsistencyResultDto r, Func<string, string> flagText)
+    {
+        var parts = (r.Flags ?? []).Select(flagText).Concat(r.Deviations.Select(d => d.Description)).ToList();
         return parts.Count > 0 ? string.Join(", ", parts) : r.SummaryReason ?? "khác thiết kế";
     }
 }

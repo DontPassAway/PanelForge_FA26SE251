@@ -189,13 +189,23 @@ public sealed class AiDraftSelfCheckTests
     public void Fix_instruction_keeps_the_artist_request_and_the_length_limit()
     {
         var bad = new ImageConsistencyResultDto(Guid.Empty, null, "Mai", 1, 0.4m, 0.75m, false, null, [new("hair", new string('x', 900))]);
-        var text = CheckNextAiImageDraftCommandHandler.FixInstruction("Trời tối", [bad]);
-        Assert.StartsWith("Trời tối\n", text);
+        var text = CheckNextAiImageDraftCommandHandler.FixInstruction("Trời tối", [bad], hasPreviousVersion: true);
+        Assert.StartsWith("Trời tối\nONLY CHANGE", text);
+        Assert.EndsWith("all correct details.", text);
         Assert.Equal(CopilotRules.MaxInstructionLength, text.Length);
-        var twice = bad with { Score = 1m, SummaryReason = "Khớp hoàn toàn", Deviations = [], Flags = [VisionFlags.ExtraCharacter] };
-        var fix = CheckNextAiImageDraftCommandHandler.FixInstruction(null, [twice]);
-        Assert.Contains("chỉ vẽ một lần", fix);
+        var twice = bad with { CharacterName = "Ken", Score = 1m, SummaryReason = "Khớp hoàn toàn", Deviations = [], Flags = [VisionFlags.ExtraCharacter] };
+        var fix = CheckNextAiImageDraftCommandHandler.FixInstruction(null, [bad, twice], hasPreviousVersion: true);
+        Assert.StartsWith("ONLY CHANGE, to match the reference sheets: Ken: draw this character only once", fix);
         Assert.DoesNotContain("Khớp", fix);
+
+        // Yêu cầu gốc dài kịch trần vẫn phải chừa chỗ cho phần sửa
+        var full = CheckNextAiImageDraftCommandHandler.FixInstruction(new string('a', CopilotRules.MaxInstructionLength), [twice], hasPreviousVersion: true);
+        Assert.Contains("remove the duplicates", full);
+        Assert.Equal(CopilotRules.MaxInstructionLength, full.Length);
+
+        // Nháp cả trang không gửi kèm ảnh cũ
+        var page = CheckNextAiImageDraftCommandHandler.FixInstruction(null, [twice], hasPreviousVersion: false);
+        Assert.DoesNotContain("previous version", page);
     }
 
     [Fact]
